@@ -338,3 +338,69 @@ private enum SHA256Digest {
         return h.map { String(format: "%08x", $0) }.joined()
     }
 }
+
+/// The short IDs of a set of epics: the vendor key, else the tail of the native id.
+public struct EpicShortIDs: Sendable, Hashable {
+    public static let tailLength = 6
+    public static let minQuery = 4
+
+    private var ids: [String: String] = [:]
+
+    public init(_ epics: [Epic]) {
+        var tails: [(slot: String, hex: String)] = []
+        for e in epics {
+            let slot = Self.slot(e)
+            if let k = e.key, !k.isEmpty { ids[slot] = k; continue }
+            if let h = Self.hex(e.id), h.count > Self.tailLength { tails.append((slot, h)) } else { ids[slot] = e.id.rawValue.lowercased() }
+        }
+        // Grow the tail until no other epic shares it (like git short SHAs).
+        var n = Self.tailLength
+        var open = tails
+        while !open.isEmpty {
+            var counts: [String: Int] = [:]
+            for t in open { counts[String(t.hex.suffix(n)), default: 0] += 1 }
+            var next: [(slot: String, hex: String)] = []
+            for t in open {
+                let tail = String(t.hex.suffix(n))
+                if counts[tail] == 1 || n >= t.hex.count { ids[t.slot] = tail } else { next.append(t) }
+            }
+            open = next
+            n += 1
+        }
+    }
+
+    public subscript(_ e: Epic) -> String { ids[Self.slot(e)] ?? e.id.rawValue.lowercased() }
+
+    /// The id in lower case with no dashes. Nil when a character is not hex.
+    public static func hex(_ id: EpicID) -> String? {
+        let h = id.rawValue.lowercased().replacingOccurrences(of: "-", with: "")
+        guard !h.isEmpty, h.allSatisfy({ $0.isHexDigit }) else { return nil }
+        return h
+    }
+
+    private static func slot(_ e: Epic) -> String { e.project.storeKey + "|" + e.id.rawValue }
+}
+
+public enum EpicMatch: Equatable, Sendable {
+    case one(Epic), many([Epic]), none
+}
+
+extension EpicShortIDs {
+    /// Finds epics by full id, key, hex tail (4 or more characters) or title. The first step with a match wins.
+    public func find(_ text: String, in epics: [Epic]) -> EpicMatch {
+        let q = text.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return .none }
+        let lower = q.lowercased()
+        var steps: [[Epic]] = [
+            epics.filter { $0.id.rawValue.lowercased() == lower },
+            epics.filter { ($0.key ?? "").lowercased() == lower },
+        ]
+        let tail = lower.replacingOccurrences(of: "-", with: "")
+        if tail.count >= Self.minQuery, tail.allSatisfy({ $0.isHexDigit }) {
+            steps.append(epics.filter { Self.hex($0.id)?.hasSuffix(tail) == true })
+        }
+        steps.append(epics.filter { $0.title.caseInsensitiveCompare(q) == .orderedSame })
+        for hits in steps where !hits.isEmpty { return hits.count == 1 ? .one(hits[0]) : .many(hits) }
+        return .none
+    }
+}
