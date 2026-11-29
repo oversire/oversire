@@ -154,6 +154,11 @@ class Page: NSViewController {
     var shownProjects: Set<String>? { nil }
     var shownItems: Set<String>? { nil }
 
+    /// A title bar from the data of the page. Nil keeps the title and crumbs of the route.
+    var titleBar: (title: String, subtitle: String)? { nil }
+    /// Set by the window. The page calls it after each build.
+    var titleBarChanged: (() -> Void)?
+
     /// The rows of the page. Nil: the page builds all its views in `build(_:)`.
     func sections() -> [PageSection]? { nil }
 
@@ -221,6 +226,7 @@ class Page: NSViewController {
             scroll.rebuild(fills: fillsHeight) { build($0) }
         }
         logBuild(reason, ms: Int(Date().timeIntervalSince(start) * 1000))
+        titleBarChanged?()
         if let f = pendingFocus, reveal(f) { pendingFocus = nil }
     }
 
@@ -538,16 +544,26 @@ final class AppWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, 
                 p.view.bottomAnchor.constraint(equalTo: host.view.bottomAnchor),
             ])
             page = p
+            p.titleBarChanged = { [weak self, weak p] in
+                guard let self, let p, self.page === p else { return }
+                self.applyTitle()
+            }
             p.attach()
             if cached != nil, p.route != r { p.show(r) }
         }
-        window?.title = r.title
-        window?.subtitle = r.crumbs.joined(separator: " › ")
-        window?.setAccessibilityTitle("OverSire, \(r.title)")
+        applyTitle()
         updateNav()
         reloadSidebar()
         syncRefresh()
         if isVisible { page?.viewed() }
+    }
+
+    private func applyTitle() {
+        guard let page else { return }
+        let bar = page.titleBar ?? (page.route.title, page.route.crumbs.joined(separator: " › "))
+        window?.title = bar.title
+        window?.subtitle = bar.subtitle
+        window?.setAccessibilityTitle("OverSire, \(bar.title)")
     }
 
     func windowDidBecomeKey(_ notification: Notification) { page?.viewed() }

@@ -7,7 +7,7 @@ import OverSireCore
 
 extension UIShots {
     /// The id of the epic that the shots open.
-    static let epicID: EpicID = "uishots-epic"
+    static let epicID: EpicID = "4dc93800-c1e5-4c38-9cb2-49b367bec97f"
 
     func seedEpics() {
         guard let snap = projectStore.snapshot("OVERSIRE") else { print("UISHOTS epics: no OVERSIRE project"); return }
@@ -43,10 +43,10 @@ extension UIShots {
         - Keep the verdict of a review with its item.
         """
         let epics = [epic(Self.epicID, "Review desk", .active, goal: goal, start: 30, target: 2),
-                     epic("uishots-ready", "Planner docs", .active, start: 20, target: -5),
-                     epic("uishots-later", "Mobile client", .planned, target: -40),
-                     epic("uishots-done", "Contract v2", .done, start: 60, target: 10)]
-        let members: [EpicID: [Item]] = [Self.epicID: desk, "uishots-ready": ready, "uishots-later": later, "uishots-done": finished]
+                     epic("7a1f0c52-3d84-4e0b-9a67-5e2d1ac61bea", "Planner docs", .active, start: 20, target: -5),
+                     epic("b19e6a73-80cf-4f12-8d35-0c4e2bc61bea", "Mobile client", .planned, target: -40),
+                     epic("e3c2a9d4-1b6f-4a58-8c07-2f9d4e6a31c8", "Contract v2", .done, start: 60, target: 10)]
+        let members: [EpicID: [Item]] = [Self.epicID: desk, "7a1f0c52-3d84-4e0b-9a67-5e2d1ac61bea": ready, "b19e6a73-80cf-4f12-8d35-0c4e2bc61bea": later, "e3c2a9d4-1b6f-4a58-8c07-2f9d4e6a31c8": finished]
         var byItem: [String: EpicID] = [:]
         for (id, list) in members { list.forEach { byItem[$0.id] = id } }
 

@@ -100,10 +100,23 @@ final class EpicPage: Page {
 
     private func headRow(_ snap: ProjectSnapshot, _ r: EpicRollup, _ plan: EpicPlan) -> PageRow {
         let next = snap.nextReady(in: r.epic.id, blocked: blocked(snap)).prefix(5).map(\.key)
-        return PageRow("head", r, snap.summary, next, saving, plan.next?.key, plan.forecast.lateBy) { [unowned self] in self.head(snap, r, plan) }
+        let short = shortID(r.epic)
+        return PageRow("head", r, snap.summary, next, saving, plan.next?.key, plan.forecast.lateBy, short) { [unowned self] in self.head(snap, r, plan, short) }
     }
 
-    private func head(_ snap: ProjectSnapshot, _ r: EpicRollup, _ plan: EpicPlan) -> NSView {
+    private func shortID(_ e: Epic) -> String { data.projectStore.epicShortIDs[e] }
+
+    override var titleBar: (title: String, subtitle: String)? {
+        guard let (snap, epic) = found() else { return nil }
+        return ("Epic \(shortID(epic))", "\(snap.summary.identifier) › Epics")
+    }
+
+    /// ⌘C (Edit › Copy) copies the short ID. A text with a selection takes the key first.
+    @objc func copy(_ sender: Any?) {
+        if let e = found()?.epic { RowActions.copy(shortID(e)) }
+    }
+
+    private func head(_ snap: ProjectSnapshot, _ r: EpicRollup, _ plan: EpicPlan, _ short: String) -> NSView {
         let e = r.epic
         let desc = ENV.descriptor(snap.summary.ref.account)
         let late = r.lateDays != nil || plan.forecast.isLate
@@ -112,7 +125,6 @@ final class EpicPage: Page {
 
         var chips: [NSView] = [Chiplet(EpicColor.word(e.state), icon: EpicGlyph(e.state, late: false, size: 12), color: Palette.fg)]
         if let d = desc, let noun = d.epicNoun { chips.append(Chiplet("\(d.displayName) \(noun)", symbol: "square.stack.3d.up")) }
-        chips.append(Chiplet(snap.summary.title, symbol: "folder", color: Palette.acc) { [weak self] in self?.go(.project(snap.summary.identifier)) })
         if let lead = e.lead { chips.append(Chiplet("Lead \(lead)", symbol: "person")) }
         let due = plan.lateText ?? r.due
         if e.targetDate != nil || late { chips.append(Chiplet(due, symbol: late ? nil : "calendar", color: late ? Palette.bad : Palette.mut)) }
@@ -122,7 +134,12 @@ final class EpicPage: Page {
         let buttons = actions(snap, r, plan)
         let line = NSStackView(h: [title, Spacer()] + buttons, spacing: 8)
         let chipRow = Wrap(chips)
-        let column = NSStackView(v: [line, chipRow], spacing: 8)
+        let trail = TrailView([
+            Chiplet(snap.summary.title, symbol: "folder", color: Palette.acc) { [weak self] in self?.go(.project(snap.summary.identifier)) },
+            Chiplet("Epics", symbol: "square.stack.3d.up", color: Palette.acc) { [weak self] in self?.go(.work(.epics)) },
+            Chiplet.copying(short, label: "Copy epic ID \(short)", tip: "Copy epic ID (⌘C)\n\(e.id.rawValue)"),
+        ])
+        let column = NSStackView(v: [trail, line, chipRow], spacing: 8)
         line.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         chipRow.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         let glyph = EpicGlyph(e.state, late: late, size: 28)

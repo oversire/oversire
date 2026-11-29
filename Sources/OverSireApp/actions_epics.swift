@@ -8,21 +8,24 @@ struct EpicActions {
     let link: ActionLink
 
     static let project = ("string", "The project identifier, for example OVERSIRE.")
-    static let epic = ("string", "The epic id or title.")
+    static let projectOptional = ("string", "The project identifier, for example OVERSIRE. Optional: without it, the search covers all projects.")
+    static let epic = ("string", "The short ID, the id, the key or the title of the epic.")
     static let day = ("string", "A date as YYYY-MM-DD. `none` removes it.")
 
     var specs: [ActionSpec] {
         let link = link
         return [
-            ActionSpec(id: "item.setEpic", title: "Set epic", help: "Puts an item in an epic of its project, or takes it out. Give the epic id or title, or `none`.",
-                       kind: .change, input: ActionSpec.args(["key": ItemActions.key, "epic": ("string", "The epic id or title. `none` takes the item out of its epic.")],
+            ActionSpec(id: "item.setEpic", title: "Set epic", help: "Puts an item in an epic of its project, or takes it out. Give the short ID, the id, the key or the title of the epic, or `none`.",
+                       kind: .change, input: ActionSpec.args(["key": ItemActions.key, "epic": ("string", "The short ID, the id, the key or the title of the epic. `none` takes the item out of its epic.")],
                                                               required: ["key", "epic"]), capability: .epics) { a in
                 await link.item(a) { d, f, done in
                     let text = a.string("epic") ?? ""
                     var target: Epic?
                     if text.caseInsensitiveCompare("none") != .orderedSame {
-                        guard let e = f.snap.findEpic(text) else { done(.notAllowed(f.snap.unknownEpic(text))); return }
-                        target = e
+                        switch d.projectStore.lookUpEpic(text, project: f.snap.summary.ref.storeKey) {
+                        case .refused(let why): done(.notAllowed(why)); return
+                        case .found(_, let e): target = e
+                        }
                     }
                     d.projectStore.setEpic(target?.id, itemId: f.item.id, by: a.caller.actor) {
                         done(ActionLink.stored(d, $0, target.map { "\(f.item.key) is in \($0.title)." } ?? "\(f.item.key) is in no epic."))
@@ -42,13 +45,14 @@ struct EpicActions {
                         }
                     }
                     var rows: [JSONValue] = []
+                    let ids = d.projectStore.epicShortIDs
                     for s in snaps {
                         let blocked = Set(s.items.filter { !d.projectStore.blockers(of: $0.key).isEmpty }.map(\.id))
                         let keys = Dictionary(s.items.map { ($0.id, $0.key) }, uniquingKeysWith: { x, _ in x })
                         for e in s.epics ?? [] {
                             let r = s.rollup(e, blocked: blocked)
                             var o: [String: JSONValue] = [
-                                "project": .string(s.summary.identifier), "id": .string(e.id.rawValue), "title": .string(e.title),
+                                "project": .string(s.summary.identifier), "id": .string(e.id.rawValue), "shortId": .string(ids[e]), "title": .string(e.title),
                                 "state": .string(e.state.rawValue), "progress": .string("\(r.done) of \(r.total) done"),
                                 "next": .array(r.next.compactMap { keys[$0] }.map(JSONValue.string)),
                             ]
@@ -78,7 +82,7 @@ struct EpicActions {
                     }
                     d.projectStore.createEpic(draft, projectKey: snap.summary.ref.storeKey, by: a.caller.actor) { r in
                         switch r {
-                        case .success(let e): done(.ok(summary: "Epic \(e.title) is made.", data: .object(["id": .string(e.id.rawValue)])))
+                        case .success(let e): done(.ok(summary: "Epic \(e.title) is made.", data: .object(["id": .string(e.id.rawValue), "shortId": .string(d.projectStore.epicShortIDs[e])])))
                         case .failure(let e): done(.failed(d.projectStore.lastError ?? e.message))
                         }
                     }
@@ -86,12 +90,12 @@ struct EpicActions {
             },
             ActionSpec(id: "epic.update", title: "Update epic", help: "Changes the title, the goal, the state, the dates or the lead of an epic, or posts an epic update with a health. "
                            + "State: planned, active, paused, done or canceled.", kind: .change,
-                       input: ActionSpec.args(["project": Self.project, "epic": Self.epic, "title": ("string", "The new title."),
+                       input: ActionSpec.args(["project": Self.projectOptional, "epic": Self.epic, "title": ("string", "The new title."),
                                                "goal": ("string", "The new goal, in Markdown."), "state": ("string", "planned, active, paused, done or canceled."),
                                                "targetDate": Self.day, "startDate": Self.day, "lead": ("string", "A person id. `none` removes the lead."),
                                                "health": ("string", "on_track, at_risk or off_track. Posts an epic update."),
                                                "note": ("string", "The Markdown text of the epic update.")],
-                                              required: ["project", "epic"]), capability: .epics) { a in
+                                              required: ["epic"]), capability: .epics) { a in
                 await link.epic(a) { d, f, done in
                     let note = a.string("note")
                     var health: EpicHealth?
@@ -147,7 +151,7 @@ struct EpicActions {
                 }
             },
             ActionSpec(id: "epic.close", title: "Close epic", help: "Sets an epic to done. An epic with open items does not close.", kind: .change,
-                       input: ActionSpec.args(["project": Self.project, "epic": Self.epic], required: ["project", "epic"]), capability: .epics) { a in
+                       input: ActionSpec.args(["project": Self.projectOptional, "epic": Self.epic], required: ["epic"]), capability: .epics) { a in
                 await link.epic(a) { d, f, done in
                     guard !f.epic.state.isClosed else { done(.notAllowed("\(f.epic.title) is \(f.epic.state.rawValue) already.")); return }
                     let open = f.snap.rollup(f.epic).open
@@ -156,8 +160,8 @@ struct EpicActions {
                 }
             },
             ActionSpec(id: "epic.addItems", title: "Add items to epic", help: "Puts items in an epic of their project. An item sits in one epic only.", kind: .change,
-                       input: ActionSpec.args(["project": Self.project, "epic": Self.epic, "keys": ("array", "The item keys.")],
-                                              required: ["project", "epic", "keys"]), capability: .epics) { a in
+                       input: ActionSpec.args(["project": Self.projectOptional, "epic": Self.epic, "keys": ("array", "The item keys.")],
+                                              required: ["epic", "keys"]), capability: .epics) { a in
                 await link.epic(a) { d, f, done in
                     let keys = a.list("keys").map { $0.uppercased() }
                     guard !keys.isEmpty else { done(.notAllowed("Give the item keys.")); return }
@@ -207,30 +211,35 @@ struct EpicActions {
                 }
             },
             ActionSpec(id: "epic.show", title: "Show epic", help: "Gives an epic: the progress, the members, the numbered next steps and the forecast.",
-                       kind: .read, input: ActionSpec.args(["project": Self.project, "epic": Self.epic], required: ["project", "epic"]),
+                       kind: .read, input: ActionSpec.args(["project": Self.projectOptional, "epic": Self.epic], required: ["epic"]),
                        capability: .epics) { a in
                 await link.epic(a) { d, f, done in
                     d.projectStore.loadPlan(f.snap.summary.ref.storeKey)
                     let m = PlanModel.build(data: d, snap: f.snap, controls: PlanControls())
-                    done(.ok(summary: m.epicText(f.epic), data: m.epicJSON(f.epic)))
+                    done(.ok(summary: m.epicText(f.epic), data: m.epicJSON(f.epic, shortID: d.projectStore.epicShortIDs[f.epic])))
                 }
             },
             ActionSpec(id: "epic.plan", title: "Project plan", help: "Gives the plan of a project, or of one epic: the ordered steps, the critical path, "
                            + "the slack and the forecast of each epic. Relations that did not load yet can change the order.",
-                       kind: .read, input: ActionSpec.args(["project": Self.project, "epic": ("string", "The epic id or title. Empty: all open epics.")],
-                                                            required: ["project"]), capability: .epics) { a in
+                       kind: .read, input: ActionSpec.args(["project": Self.projectOptional, "epic": ("string", "The short ID, the id, the key or the title of the epic. Empty: all open epics.")],
+                                                            required: []), capability: .epics) { a in
                 await link.run { d, done in
-                    guard let snap = d.projectStore.snapshot(a.string("project") ?? "") else {
-                        done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
-                    }
+                    let text = a.string("epic") ?? ""
+                    let snap: ProjectSnapshot
                     var only: Epic?
-                    if let text = a.string("epic"), !text.isEmpty {
-                        guard let e = snap.findEpic(text) else { done(.notAllowed(snap.unknownEpic(text))); return }
-                        only = e
+                    if text.isEmpty {
+                        guard let p = a.string("project"), !p.isEmpty else { done(.notAllowed("Give the project or an epic.")); return }
+                        guard let s = d.projectStore.snapshot(p) else { done(.notAllowed("OverSire has no loaded project \(p).")); return }
+                        snap = s
+                    } else {
+                        switch d.projectStore.lookUpEpic(text, project: a.string("project")) {
+                        case .refused(let why): done(.notAllowed(why)); return
+                        case .found(let s, let e): (snap, only) = (s, e)
+                        }
                     }
                     d.projectStore.loadPlan(snap.summary.ref.storeKey)
                     let m = PlanModel.build(data: d, snap: snap, controls: PlanControls())
-                    done(.ok(summary: m.planText(only: only), data: m.planJSON(only: only)))
+                    done(.ok(summary: m.planText(only: only), data: m.planJSON(only: only, shortIDs: d.projectStore.epicShortIDs)))
                 }
             },
         ]
@@ -245,28 +254,47 @@ struct EpicActions {
 }
 
 extension ActionLink {
-    /// Runs `body` with the project of the `project` arg and its epic of the `epic` arg: the id, else the title.
+    /// Runs `body` with the epic of the `epic` arg: a short ID, an id, a key or a title. The `project` arg narrows the search.
     func epic(_ a: ActionArgs, _ body: @escaping (AppData, (snap: ProjectSnapshot, epic: Epic), @escaping (ActionResult) -> Void) -> Void) async -> ActionResult {
         await run { d, done in
-            guard let snap = d.projectStore.snapshot(a.string("project") ?? "") else {
-                done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
+            switch d.projectStore.lookUpEpic(a.string("epic") ?? "", project: a.string("project")) {
+            case .refused(let why): done(.notAllowed(why))
+            case .found(let snap, let e): body(d, (snap, e), done)
             }
-            let text = a.string("epic") ?? ""
-            guard let e = snap.findEpic(text) else { done(.notAllowed(snap.unknownEpic(text))); return }
-            body(d, (snap, e), done)
         }
     }
 }
 
-extension ProjectSnapshot {
-    /// An epic by id, else by title.
-    func findEpic(_ s: String) -> Epic? {
-        epics?.first { $0.id.rawValue == s } ?? epics?.first { $0.title.caseInsensitiveCompare(s) == .orderedSame }
-    }
+enum EpicLookup {
+    case found(snap: ProjectSnapshot, epic: Epic)
+    case refused(String)
+}
 
-    func unknownEpic(_ s: String) -> String {
-        let id = summary.identifier
-        guard let list = epics, !list.isEmpty else { return "\(id) has no epics." }
-        return "\(id) has no epic \(s). It has: \(list.map(\.title).joined(separator: ", "))."
+extension ProjectStore {
+    /// Finds an epic in one project, or in all loaded projects when `project` is nil or empty.
+    func lookUpEpic(_ text: String, project: String?) -> EpicLookup {
+        let ids = epicShortIDs
+        let scoped = project.flatMap { $0.isEmpty ? nil : $0 }
+        var pool = allEpics
+        if let scoped {
+            guard let snap = snapshot(scoped) else { return .refused("OverSire has no loaded project \(scoped).") }
+            pool = (snap.epics ?? []).map { (snap, $0) }
+        }
+        func label(_ p: (snap: ProjectSnapshot, epic: Epic), project: Bool) -> String {
+            (project ? "\(p.snap.summary.identifier) " : "") + "\(ids[p.epic]) \(p.epic.title)"
+        }
+        switch ids.find(text, in: pool.map(\.epic)) {
+        case .one(let e):
+            guard let hit = pool.first(where: { $0.epic.id == e.id && $0.epic.project.storeKey == e.project.storeKey }) else { return .refused("No loaded project has an epic \(text).") }
+            return .found(snap: hit.snap, epic: hit.epic)
+        case .many(let list):
+            let hits = list.compactMap { e in pool.first { $0.epic.id == e.id && $0.epic.project.storeKey == e.project.storeKey } }
+            return .refused("\(text) matches \(hits.count) epics: \(hits.map { label($0, project: true) }.joined(separator: ", ")). "
+                            + (scoped == nil ? "Give more characters or the project." : "Give more characters."))
+        case .none:
+            guard let scoped, let snap = snapshot(scoped) else { return .refused("No loaded project has an epic \(text).") }
+            guard !pool.isEmpty else { return .refused("\(snap.summary.identifier) has no epics.") }
+            return .refused("\(snap.summary.identifier) has no epic \(text). It has: \(pool.map { label($0, project: false) }.joined(separator: ", ")).")
+        }
     }
 }

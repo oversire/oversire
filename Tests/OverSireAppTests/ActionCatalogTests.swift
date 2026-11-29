@@ -216,7 +216,7 @@ final class ActionCatalogTests: XCTestCase {
         snap = await rig.snapshot()
         XCTAssertNil(snap?.epicId(of: rig.items[0].id))
         let bad = await rig.d.actions.run("item.setEpic", args(["key": .string(key), "epic": .string("Nope")]))
-        XCTAssertEqual(bad, .notAllowed("FAKE has no epic Nope. It has: Review desk."))
+        XCTAssertEqual(bad, .notAllowed("FAKE has no epic Nope. It has: e1 Review desk."))
     }
 
     func testCloseEpicRefusesOpenItems() async throws {
@@ -245,7 +245,7 @@ final class ActionCatalogTests: XCTestCase {
         let made = try XCTUnwrap(snap?.items.first { $0.key == key })
         XCTAssertEqual(made.epicId, rig.epic.id)
         let bad = await rig.d.actions.run("item.create", args(["project": .string("FAKE"), "title": .string("Two"), "epic": .string("Nope")]))
-        XCTAssertEqual(bad, .notAllowed("FAKE has no epic Nope. It has: Review desk."))
+        XCTAssertEqual(bad, .notAllowed("FAKE has no epic Nope. It has: e1 Review desk."))
     }
 
     func testEpicListCreateUpdateAndAddItems() async throws {
@@ -393,7 +393,7 @@ final class ActionCatalogTests: XCTestCase {
         XCTAssertNotNil(data["next"]?.string)
         XCTAssertNotNil(data["forecast"]?["end"]?.string)
         let bad = await rig.d.actions.run("epic.show", args(["project": .string("FAKE"), "epic": .string("Nope")]))
-        XCTAssertEqual(bad, .notAllowed("FAKE has no epic Nope. It has: Review desk."))
+        XCTAssertEqual(bad, .notAllowed("FAKE has no epic Nope. It has: e1 Review desk."))
     }
 
     func testPlanReportsPartialRelations() async throws {

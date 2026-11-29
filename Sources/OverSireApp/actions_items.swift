@@ -306,8 +306,11 @@ struct ItemActions {
                     }
                     var epic: Epic?
                     if let text = a.string("epic") {
-                        guard d.has(.epics), let e = snap.findEpic(text) else { done(.notAllowed(snap.unknownEpic(text))); return }
-                        epic = e
+                        guard d.has(.epics) else { done(.notAllowed("\(snap.summary.identifier) has no epics.")); return }
+                        switch d.projectStore.lookUpEpic(text, project: snap.summary.ref.storeKey) {
+                        case .refused(let why): done(.notAllowed(why)); return
+                        case .found(_, let e): epic = e
+                        }
                     }
                     let names = a.list("labels")
                     if !names.isEmpty, !d.projectStore.has(.labels, in: snap) { done(ActionLink.unsupported(snap, "labels")); return }

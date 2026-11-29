@@ -303,6 +303,47 @@ class Chiplet: Box {
     override var focusRingMaskBounds: NSRect { bounds }
 }
 
+extension Chiplet {
+    /// A mono chip with a copy glyph. A click copies `text` and shows "Copied" for a short time.
+    static func copying(_ text: String, label: String, tip: String) -> Chiplet {
+        let chip = Chiplet(text, symbol: "doc.on.doc", color: Palette.dim, mono: true)
+        chip.onClick = { [weak chip] in
+            RowActions.copy(text)
+            chip?.flash("Copied")
+        }
+        chip.toolTip = tip
+        chip.setAccessibilityRole(.button)
+        chip.setAccessibilityLabel(label)
+        return chip
+    }
+}
+
+// A breadcrumb row: the parts with a dim "›" between them.
+final class TrailView: NSStackView {
+    init(_ parts: [NSView]) {
+        var views: [NSView] = []
+        for (i, p) in parts.enumerated() {
+            if i > 0 {
+                let sep = NSTextField.text("›", size: 12, color: Palette.dim)
+                sep.setAccessibilityElement(false)
+                views.append(sep)
+            }
+            views.append(p)
+        }
+        super.init(frame: .zero)
+        views.forEach { addArrangedSubview($0) }
+        orientation = .horizontal
+        spacing = 6
+        alignment = .centerY
+        translatesAutoresizingMaskIntoConstraints = false
+        detachesHiddenViews = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Breadcrumb")
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+
 // A chip that stays on or off. An "on" chip shows a check mark, so the state does not rely on color.
 final class ToggleChip: Chiplet {
     init(_ text: String, on: Bool, enabled: Bool = true, icon: NSView? = nil, _ flip: @escaping () -> Void) {

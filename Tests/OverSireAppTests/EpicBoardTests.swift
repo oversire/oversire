@@ -58,4 +58,16 @@ final class EpicBoardTests: XCTestCase {
         let busy = EpicBoard.build([snap], filter: .init(), sessions: { $0 == rig.items[0].key ? (true, false) : (false, false) }, now: Date())
         XCTAssertEqual(busy[0].1[0].sessionText, "▲ 1 needs input")
     }
+
+    @MainActor
+    func testRowShortIDAndCopyKeys() async throws {
+        let (rig, _) = try await rig()
+        let page = EpicsPage(.work(.epics), data: rig.d, router: Router())
+        _ = page.view
+        let ids = rig.d.projectStore.epicShortIDs
+        let rows = page.scroll.rows.compactMap { $0.view as? Row }.filter { $0.copyID != nil }
+        XCTAssertEqual(rows.count, 3)
+        let byID = Dictionary(uniqueKeysWithValues: rig.d.projectStore.allEpics.map { (ids[$0.epic], $0.epic.url) })
+        for r in rows { XCTAssertEqual(r.copyLink, byID[r.copyID ?? ""], "copyID \(r.copyID ?? "nil")") }
+    }
 }

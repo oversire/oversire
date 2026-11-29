@@ -33,12 +33,12 @@ extension PlanModel {
     }
 
     /// The epic, its rollup, its members, its numbered steps and its forecast.
-    func epicJSON(_ e: Epic) -> JSONValue {
+    func epicJSON(_ e: Epic, shortID: String) -> JSONValue {
         let r = snap.rollup(e, now: today)
         let steps = PlanSteps.build(epic: e.id, graph: graph, schedule: schedule)
         var o: [String: JSONValue] = [
-            "project": .string(ident), "id": .string(e.id.rawValue), "title": .string(e.title), "state": .string(e.state.rawValue),
-            "url": .string(e.url), "forecast": forecastJSON(e), "relations": relationsJSON,
+            "project": .string(ident), "id": .string(e.id.rawValue), "shortId": .string(shortID), "title": .string(e.title),
+            "state": .string(e.state.rawValue), "url": .string(e.url), "forecast": forecastJSON(e), "relations": relationsJSON,
             "progress": .object(["done": .int(r.done), "total": .int(r.total), "open": .int(r.open), "started": .int(r.started),
                                  "readyToClose": .bool(r.readyToClose)]),
         ]
@@ -75,7 +75,7 @@ extension PlanModel {
     }
 
     /// The ordered steps of each epic with the slack, the critical path and the forecasts. `only` limits it to one epic.
-    func planJSON(only: Epic?) -> JSONValue {
+    func planJSON(only: Epic?, shortIDs: EpicShortIDs) -> JSONValue {
         let epics = only.map { [$0] } ?? graph.epics.filter { !$0.state.isClosed }
         let rows = epics.map { e -> JSONValue in
             let steps = PlanSummary.steps(of: e.id, graph: graph, schedule: schedule).map { k -> JSONValue in
@@ -86,7 +86,7 @@ extension PlanModel {
                 slotJSON(k, into: &row)
                 return .object(row)
             }
-            return .object(["id": .string(e.id.rawValue), "title": .string(e.title), "state": .string(e.state.rawValue),
+            return .object(["id": .string(e.id.rawValue), "shortId": .string(shortIDs[e]), "title": .string(e.title), "state": .string(e.state.rawValue),
                             "forecast": forecastJSON(e), "steps": .array(steps)])
         }
         let ids = Set(epics.map(\.id))

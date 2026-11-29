@@ -249,8 +249,8 @@ enum Route: Equatable {
         .run(repo: "oversire/oversire", id: "123"), .prs, .insights, .settings(.ai), .settings(.general), .settings(.accounts), .settings(.agents),
         .settings(.projects, tab: .repos), .settings(.agents, anchor: "queue"),
         .project("FRITZ"), .projectSettings("FRITZ", .appearance), .item("FRITZ-17", .overview), .item("FRITZ-17", .session),
-        .item("FRITZ-17", .changes), .item("OVERSIRE-349", .plan), .epic("OVERSIRE", "uishots-epic", .overview),
-        .epic("OVERSIRE", "uishots-epic", .steps),
+        .item("FRITZ-17", .changes), .item("OVERSIRE-349", .plan), .epic("OVERSIRE", UIShots.epicID.rawValue, .overview),
+        .epic("OVERSIRE", UIShots.epicID.rawValue, .steps),
     ]
 }
 

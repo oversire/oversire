@@ -1173,6 +1173,9 @@ final class ProjectStore {
         snapshots.values.sorted { $0.summary.identifier < $1.summary.identifier }.flatMap { s in (s.epics ?? []).map { (s, $0) } }
     }
 
+    /// The short IDs of all loaded epics. One short ID means one epic on this Mac.
+    var epicShortIDs: EpicShortIDs { EpicShortIDs(allEpics.map(\.epic)) }
+
     func assignMe(itemId: String, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
         write(itemId, by: actor, failure: "Could not assign the item", done: done) { c, ref in try await ProjectStore.assignMe(c, ref) }
     }

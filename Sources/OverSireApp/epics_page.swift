@@ -55,6 +55,7 @@ final class EpicsPage: Page {
             Set(snap.items.filter { $0.epicId != nil && !store.blockers(of: $0.key).isEmpty }.map(\.id))
         }, now: Date())
         let shown = groups.reduce(0) { $0 + $1.1.count }
+        let ids = store.epicShortIDs
         let f = filter
         let top = WorkPage.header(self, tab: .epics, caption: "Late first · then nearest target date", extra: [AnyHashable(f), AnyHashable(projects)],
                                   actions: { [] }, trailing: { [weak self] in self?.filters(projects: projects) ?? [] })
@@ -67,7 +68,7 @@ final class EpicsPage: Page {
                 section == .readyToClose ? [NSTextField.text("All items are done", size: 12, color: Palette.dim)] : []
             }))
             guard fold.expanded else { continue }
-            rows += list.map(line)
+            rows += list.map { line($0, shortID: ids[$0.epic]) }
         }
         if rows.isEmpty {
             let loading = data.projectsLoading, supported = data.has(.epics)
@@ -80,11 +81,11 @@ final class EpicsPage: Page {
         return [PageSection("top", rows: top), PageSection("epics", rows: [PageRow.list("table", rows: rows) { StickyListCard.table(nil) }])]
     }
 
-    private func line(_ r: EpicBoard.Row) -> PageRow {
+    private func line(_ r: EpicBoard.Row, shortID: String) -> PageRow {
         let e = r.epic
         let id = r.project + "/" + e.id.rawValue
         let noun = vendor(r.project)
-        return PageRow("epic." + id, hash: PageRow.hash([r, noun])) { [weak self] in
+        return PageRow("epic." + id, hash: PageRow.hash([r, noun, shortID])) { [weak self] in
             let late = r.rollup.lateDays != nil
             let sub = [r.projectTitle, noun, e.lead.map { "lead \($0)" }]
             let title = NSTextField.text(e.title, size: 13, weight: .semibold)
@@ -101,12 +102,21 @@ final class EpicsPage: Page {
             let tone = r.needsInput > 0 ? Palette.warn : r.working > 0 ? Palette.run : Palette.dim
             let status = NSStackView(v: [due, NSTextField.text(r.sessionText, size: 11.5, color: tone)], spacing: 4)
 
-            let who: NSView = e.lead.map { Avatar($0) } ?? Spacer(22)
-            var cells: [NSView] = [EpicGlyph(e.state, late: late), name, progress.fixedWidth(210), status.fixedWidth(128), who, self?.button(r) ?? Spacer(96)]
-            if e.lead != nil { cells[4] = cells[4].fixedWidth(22) }
-            let label = [e.title, r.project, EpicColor.word(e.state), r.progressText, r.dueText.replacingOccurrences(of: "▲ ", with: ""),
+            let who: NSView = e.lead.map { Avatar($0).fixedWidth(22) } ?? Spacer(22)
+            let idLabel = NSTextField.text(shortID, size: 11.5, color: Palette.dim, mono: true)
+            idLabel.toolTip = e.id.rawValue
+            idLabel.setAccessibilityElement(false)
+            let copies = NSStackView(h: [IconButton("link", label: "Copy link of \(shortID)", tip: "Copy link (⇧⌘C)", copy: e.url),
+                                         IconButton("number", label: "Copy ID \(shortID)", tip: "Copy ID (⌘C)", copy: shortID)], spacing: 2)
+            let cells: [NSView] = [EpicGlyph(e.state, late: late), idLabel.fixedWidth(68), name, progress.fixedWidth(210), status.fixedWidth(128), who,
+                                   copies.fixedWidth(50), self?.button(r) ?? Spacer(96)]
+            let label = [shortID, e.title, r.project, EpicColor.word(e.state), r.progressText, r.dueText.replacingOccurrences(of: "▲ ", with: ""),
                          r.sessionText.replacingOccurrences(of: "▲ ", with: "").replacingOccurrences(of: "● ", with: "")].joined(separator: ", ")
-            return Row(cells, height: 58, inset: 14, label: label) { self?.go(.epic(r.project, e.id.rawValue, .overview)) }
+            let row = Row(cells, height: 58, inset: 14, label: label) { self?.go(.epic(r.project, e.id.rawValue, .overview)) }
+            row.copyID = shortID
+            row.copyLink = e.url
+            row.revealViews = [copies]
+            return row
         }
     }
 
