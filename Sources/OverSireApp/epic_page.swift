@@ -139,11 +139,14 @@ final class EpicPage: Page {
             Chiplet("Epics", symbol: "square.stack.3d.up", color: Palette.acc) { [weak self] in self?.go(.work(.epics)) },
             Chiplet.copying(short, label: "Copy epic ID \(short)", tip: "Copy epic ID (⌘C)\n\(e.id.rawValue)"),
         ])
-        let column = NSStackView(v: [trail, line, chipRow], spacing: 8)
+        let column = NSStackView(v: [line, chipRow], spacing: 8)
         line.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         chipRow.widthAnchor.constraint(equalTo: column.widthAnchor).isActive = true
         let glyph = EpicGlyph(e.state, late: late, size: 28)
-        return NSStackView(h: [glyph, column], spacing: 12, align: .top)
+        let body = NSStackView(h: [glyph, column], spacing: 12, align: .top)
+        let head = NSStackView(v: [trail, body], spacing: 10)
+        body.widthAnchor.constraint(equalTo: head.widthAnchor).isActive = true
+        return head
     }
 
     private func actions(_ snap: ProjectSnapshot, _ r: EpicRollup, _ plan: EpicPlan) -> [NSView] {
