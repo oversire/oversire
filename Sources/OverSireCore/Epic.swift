@@ -206,6 +206,19 @@ public struct EpicBurnUp: Hashable, Sendable {
     }
 }
 
+/// Where the epic of an item comes from. `fromItemId` and `fromKey` name the ancestor, and are nil for an own epic.
+public struct EpicSource: Hashable, Sendable {
+    public let epicId: EpicID
+    public let fromItemId: String?
+    public let fromKey: String?
+
+    public init(epicId: EpicID, fromItemId: String? = nil, fromKey: String? = nil) {
+        self.epicId = epicId
+        self.fromItemId = fromItemId
+        self.fromKey = fromKey
+    }
+}
+
 /// A tracker that groups items in epics: a Plane module, a Jira epic.
 public protocol EpicTracking: Tracker {
     /// All epics of the project, in all states.
@@ -230,6 +243,40 @@ extension ProjectSnapshot {
     public func epicId(of itemId: String) -> EpicID? {
         if let i = items.first(where: { $0.id == itemId }) { return i.epicId }
         return index?.first { $0.id == itemId }?.epicId
+    }
+
+    /// The parent of an item. The loaded item wins over the index.
+    public func parentId(of itemId: String) -> String? {
+        if let i = items.first(where: { $0.id == itemId }) { return i.parentId }
+        return index?.first { $0.id == itemId }?.parentId
+    }
+
+    /// The key of an item. The loaded item wins over the index.
+    public func key(of itemId: String) -> String? {
+        if let i = items.first(where: { $0.id == itemId }) { return i.key }
+        return index?.first { $0.id == itemId }?.key
+    }
+
+    /// The own epic of the item, else the epic of the nearest ancestor with one. An epic that `epics` does not list
+    /// counts as no epic. The walk stops at a loop and after 32 steps.
+    public func epicSource(of itemId: String) -> EpicSource? {
+        var id = itemId
+        var seen: Set<String> = []
+        for step in 0..<32 {
+            guard seen.insert(id).inserted else { return nil }
+            if let e = epicId(of: id), epic(e) != nil {
+                return step == 0 ? EpicSource(epicId: e) : EpicSource(epicId: e, fromItemId: id, fromKey: key(of: id))
+            }
+            guard let parent = parentId(of: id) else { return nil }
+            id = parent
+        }
+        return nil
+    }
+
+    /// The loaded sub-items in key number order: ENG-9 before ENG-10.
+    public func subItemsByKey(of parentId: String) -> [Item] {
+        func n(_ k: String) -> Int { Int(k.split(separator: "-").last ?? "") ?? 0 }
+        return items.filter { $0.parentId == parentId }.sorted { (n($0.key), $0.key) < (n($1.key), $1.key) }
     }
 
     /// The loaded and the index-only items of the epic, one row for each id.

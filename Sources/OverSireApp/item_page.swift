@@ -166,12 +166,12 @@ final class ItemPage: Page, NSTextFieldDelegate {
 
     // The fetches of the page run here, not in `sections()`: the window calls `sections()` for each change.
     override func reload(reason: String) {
-        if let (_, _, item) = data.projectStore.item(key: key) {
+        if let (_, snap, item) = data.projectStore.item(key: key) {
             loadData(item: item, stream: data.workstreams.stream(key))
             if tab == .overview, data.projectStore.relations.supports(item.key) { data.projectStore.relations.load([item.key]) }
             loadReview()
             if tab == .overview || tab == .activity { JOURNAL.load(item.key) }
-            if tab == .activity, let p = parentKey(item) { JOURNAL.load(p) }
+            if tab == .activity, let p = item.parentId.flatMap({ snap.key(of: $0) }) { JOURNAL.load(p) }
             if tab == .overview, let (snap, cu) = catchUp(), let rows = JOURNAL.rows(key) {
                 RECAPS.want(key, title: item.title, since: cu.since, rows: cu.fresh.isEmpty ? [] : rows.filter { r in cu.fresh.contains { $0.id == r.id } },
                             open: !snap.isClosed(item.statusOptionId))
@@ -405,7 +405,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         return PageRow("head", item, snap.summary, snap.statusOptions, prog.done, prog.total, snap.openSubItems(of: item.id),
                        snap.canCloseParent(item), data.questions.count(key: key), saving, data.queue.contains(key),
                        Self.sig(cleanup, data.statusJob.item(key)), canEnhance, refining,
-                       Self.sig(epicRollup(snap, item), item.otherEpicIds)) { [unowned self] in self.head(snap: snap, item: item, cleanup: cleanup) }
+                       Self.sig(epicRollup(snap, item), item.otherEpicIds), trail(snap, item)) { [unowned self] in self.head(snap: snap, item: item, cleanup: cleanup) }
     }
 
     private var enhanceTarget: EnhanceTarget? {
@@ -418,17 +418,11 @@ final class ItemPage: Page, NSTextFieldDelegate {
     }
 
     private func head(snap: ProjectSnapshot, item: Item, cleanup: [CleanupLine]) -> NSView {
-        let project = Chiplet(snap.summary.title, symbol: "folder", color: Palette.acc) { [weak self] in self?.go(.project(snap.summary.identifier)) }
-        let copy = Chiplet(item.key, symbol: "doc.on.doc", color: Palette.dim, mono: true)
-        copy.toolTip = "Copy \(item.key)"
-        copy.setAccessibilityLabel("Copy \(item.key)")
-        copy.onClick = { [weak copy] in
-            RowActions.copy(item.key)
-            copy?.flash("Copied")
-        }
-        var top: [NSView] = [copy, project, Spacer()]
+        let trailView = TrailView.item(trail(snap, item)) { [weak self] in self?.go($0) }
+        var top: [NSView] = [trailView, Spacer()]
         let asks = data.questions.count(key: key)
         if asks > 0 { top.append(Pill(.question, text: "Waits for you · \(asks) question\(asks == 1 ? "" : "s")")) }
+        if let sib = trail(snap, item).siblings { top.append(siblingStepper(sib)) }
         let keyLine = NSStackView(h: top, spacing: 8)
         var chips: [NSView] = [statusChip(snap: snap, item: item)]
         if !snap.isDoneWithOpenSubItems(item),
@@ -626,33 +620,73 @@ final class ItemPage: Page, NSTextFieldDelegate {
         }.follows("item.setPriority")
     }
 
+    private func trail(_ snap: ProjectSnapshot, _ item: Item) -> ItemTrail {
+        ItemTrail.build(snap: snap, item: item, shortIDs: data.projectStore.epicShortIDs)
+    }
+
+    override var titleBar: (title: String, subtitle: String)? {
+        guard let (_, snap, item) = data.projectStore.item(key: key) else { return nil }
+        return (item.key, trail(snap, item).subtitle)
+    }
+
+    /// "Sub-item 2 of 4" with buttons for the sibling before and after, in key order.
+    private func siblingStepper(_ s: ItemTrail.Siblings) -> NSView {
+        func step(_ symbol: String, _ label: String, to key: String?) -> ActionButton {
+            let b = ActionButton("", symbol: symbol, style: .ghost) { [weak self] in
+                if let key { self?.go(.item(key, .overview)) }
+            }
+            b.isEnabled = key != nil
+            b.toolTip = key.map { "\(label) \($0)" } ?? "No \(label.lowercased())"
+            b.setAccessibilityLabel(key.map { "\(label) \($0)" } ?? label)
+            return b
+        }
+        let text = NSTextField.text("Sub-item \(s.index) of \(s.count)", size: 12, color: Palette.mut)
+        text.setAccessibilityElement(false)
+        text.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let stack = NSStackView(h: [step("chevron.left", "Previous sub-item", to: s.previous), text,
+                                    step("chevron.right", "Next sub-item", to: s.next)], spacing: 4)
+        stack.setAccessibilityElement(true)
+        stack.setAccessibilityRole(.group)
+        stack.setAccessibilityLabel("Sub-item \(s.index) of \(s.count)")
+        return stack
+    }
+
     // MARK: Epic
 
     /// "Epic: Review desk · 6/8 ▾" or "No epic ▾". `conflict`: the tracker has the item in more than one epic.
-    static func epicChipText(snap: ProjectSnapshot, item: Item) -> (text: String, conflict: Bool) {
+    /// `via`: the key of the ancestor that gives the epic. The text has no "▾" then, because the epic is not the item's own.
+    static func epicChipText(snap: ProjectSnapshot, item: Item) -> (text: String, conflict: Bool, via: String?) {
         let conflict = !(item.otherEpicIds ?? []).isEmpty
-        guard let id = snap.epicId(of: item.id), let epic = snap.epic(id) else { return ("No epic ▾", conflict) }
+        guard let src = snap.epicSource(of: item.id), let epic = snap.epic(src.epicId) else { return ("No epic ▾", conflict, nil) }
         let r = snap.rollup(epic)
         let name = epic.title.count > 36 ? String(epic.title.prefix(35)) + "…" : epic.title
-        return ("Epic: \(name) · \(r.done)/\(r.total) ▾", conflict)
+        guard src.fromItemId != nil else { return ("Epic: \(name) · \(r.done)/\(r.total) ▾", conflict, nil) }
+        return ("Epic: \(name) · \(r.done)/\(r.total)", false, src.fromKey ?? "the parent")
     }
 
     private func epicRollup(_ snap: ProjectSnapshot, _ item: Item) -> EpicRollup? {
-        guard snap.epics != nil, let id = snap.epicId(of: item.id), let e = snap.epic(id) else { return nil }
+        guard snap.epics != nil, let src = snap.epicSource(of: item.id), let e = snap.epic(src.epicId) else { return nil }
         return snap.rollup(e)
     }
 
     /// The chip shows only when the project has epics (`snap.epics` is nil without the capability or with Modules off).
     private func epicChip(snap: ProjectSnapshot, item: Item) -> NSView? {
         guard snap.epics != nil else { return nil }
-        let (text, conflict) = Self.epicChipText(snap: snap, item: item)
+        let (text, conflict, via) = Self.epicChipText(snap: snap, item: item)
         let roll = epicRollup(snap, item)
         let glyph = roll.map { EpicGlyph($0.epic.state, late: $0.lateDays != nil, size: 12) as NSView }
-        let chip = Chiplet((conflict ? "▲ " : "") + text, symbol: roll == nil ? "target" : nil, icon: glyph, color: Palette.fg) { [weak self] in self?.showEpicPicker() }
+        let chip = Chiplet((conflict ? "▲ " : "") + text, symbol: roll == nil ? "target" : nil, icon: glyph, color: Palette.fg,
+                           detail: via.map { "· via \($0)" }) { [weak self] in
+            if let r = roll, via != nil { self?.go(.epic(snap.summary.identifier, r.epic.id.rawValue, .overview)) } else { self?.showEpicPicker() }
+        }
         if roll != nil { chip.border = EpicColor.accent }
-        chip.setAccessibilityRole(.popUpButton)
+        chip.setAccessibilityRole(via == nil ? .popUpButton : .button)
         var label = roll.map { "Epic: \($0.epic.title), \($0.done) of \($0.total) done" } ?? "No epic"
-        if conflict {
+        if let via {
+            let why = "The epic comes from the parent. Change it on \(via)."
+            chip.toolTip = why
+            label = "Epic \(roll?.epic.title ?? ""), from \(via). " + why
+        } else if conflict {
             let n = (item.otherEpicIds ?? []).count + 1
             let noun = ENV.descriptor(snap.summary.ref.account).flatMap { d in d.epicNoun.map { "\(d.displayName) \($0)s" } } ?? "epics"
             let why = "This item is in \(n) \(noun). Pick one."
@@ -851,7 +885,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
     /// The catch-up of the item tree from the event rows. Nil before the first read.
     private func catchUp() -> (ProjectSnapshot, CatchUp)? {
         guard let (_, snap, item) = data.projectStore.item(key: key), let rows = JOURNAL.rows(key) else { return nil }
-        let subs = subItems(snap, item).map { CatchUpBuilder.Sub(key: $0.key, title: $0.title, closed: snap.isClosed($0.statusOptionId)) }
+        let subs = snap.subItemsByKey(of: item.id).map { CatchUpBuilder.Sub(key: $0.key, title: $0.title, closed: snap.isClosed($0.statusOptionId)) }
         let since = JOURNAL.since(key, before: localLook, opened: openedAt)
         return (snap, CatchUpBuilder(key: item.key, subs: subs, rows: rows, since: since, notPushed: REVIEWS.notPushed).build())
     }
@@ -1488,26 +1522,16 @@ final class ItemPage: Page, NSTextFieldDelegate {
 
     // MARK: Timeline
 
-    /// The sub-items in key order: OVERSIRE-378 before OVERSIRE-379.
-    private func subItems(_ snap: ProjectSnapshot, _ item: Item) -> [Item] {
-        func n(_ k: String) -> Int { Int(k.split(separator: "-").last ?? "") ?? 0 }
-        return snap.children(of: item.id).sorted { (n($0.key), $0.key) < (n($1.key), $1.key) }
-    }
-
-    private func parentKey(_ item: Item) -> String? {
-        guard let pid = item.parentId, let (_, snap, _) = data.projectStore.item(key: item.key) else { return nil }
-        return snap.items.first { $0.id == pid }?.key
-    }
-
     /// The lane graph and the event rows. Nil with no rows: the page then shows the tracker activity.
     private func timelineRows(item: Item) -> [PageRow]? {
         guard let (_, snap, _) = data.projectStore.item(key: item.key), var rows = JOURNAL.rows(item.key), !rows.isEmpty else { return nil }
         var parent: TimelineModel.Lane?
-        if let pk = parentKey(item), let p = snap.items.first(where: { $0.key == pk }) {
+        if let pid = item.parentId, let p = snap.items.first(where: { $0.id == pid }) {
+            let pk = p.key
             parent = TimelineModel.Lane(key: p.key, title: p.title)
             rows = ItemJournal.merge(rows, (JOURNAL.rows(pk) ?? []).filter { $0.item?.uppercased() == pk.uppercased() })
         }
-        let subs = parent == nil ? subItems(snap, item).map { TimelineModel.Lane(key: $0.key, title: $0.title) } : []
+        let subs = parent == nil ? snap.subItemsByKey(of: item.id).map { TimelineModel.Lane(key: $0.key, title: $0.title) } : []
         let now = Date()
         let model = TimelineModel.build(key: item.key, title: item.title, subs: subs, parent: parent, rows: rows, now: now)
         let since = JOURNAL.since(item.key, before: localLook, opened: openedAt)

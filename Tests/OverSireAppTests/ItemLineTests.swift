@@ -38,4 +38,16 @@ final class ItemLineTests: XCTestCase {
         XCTAssertEqual(marks(line(stream(nil))), 0)
         XCTAssertTrue(line(stream("completed", conclusion: "failure")).accessibilityLabel()?.contains("CI Failed") == true, "the label keeps the CI word")
     }
+
+    func testSubItemShowsParentPrefix() {
+        let snap = EpicFixture.snap(subs: true)
+        let sub = snap.items.first { $0.key == "ENG-13" }!
+        let layout = ColumnLayout(id: "t-\(UUID().uuidString)", columns: ItemLine.columns(), defaults: UserDefaults(suiteName: UUID().uuidString)!)
+        let with = ItemLine(sub, snap: snap, stream: nil, status: nil, layout: layout, showsParent: true) { _ in }
+        let without = ItemLine(sub, snap: snap, stream: nil, status: nil, layout: layout) { _ in }
+        XCTAssertTrue(with.accessibilityLabel()?.contains("sub-item of ENG-8") == true)
+        XCTAssertFalse(without.accessibilityLabel()?.contains("sub-item of") == true)
+        XCTAssertNotEqual(ItemLine.hash(sub, snap: snap, stream: nil, status: nil, showsParent: true),
+                          ItemLine.hash(sub, snap: snap, stream: nil, status: nil))
+    }
 }

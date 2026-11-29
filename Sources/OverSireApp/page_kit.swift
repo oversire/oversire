@@ -254,13 +254,14 @@ class Chiplet: Box {
 
     // `icon` takes the place of `symbol`, for a drawn glyph such as StatusGlyph.
     init(_ text: String, symbol: String? = nil, icon: NSView? = nil, color: NSColor = Palette.mut, fill: NSColor = Palette.raise,
-         mono: Bool = false, onClick: (() -> Void)? = nil) {
+         mono: Bool = false, detail: String? = nil, onClick: (() -> Void)? = nil) {
         label = .text(text, size: 11.5, weight: .medium, color: color, mono: mono)
         self.onClick = onClick
         super.init(fill: fill, border: Palette.line, radius: 5)
         var views: [NSView] = []
         if let icon { views.append(icon) } else if let symbol { views.append(Glyph(symbol, color: color, size: 10.5)) }
         views.append(label)
+        if let detail { views.append(NSTextField.text(detail, size: 11.5, color: Palette.dim)) }
         let s = NSStackView(h: views, spacing: 4)
         addSubview(s)
         NSLayoutConstraint.activate([
@@ -342,6 +343,35 @@ final class TrailView: NSStackView {
         setAccessibilityLabel("Breadcrumb")
     }
     required init?(coder: NSCoder) { fatalError() }
+}
+
+extension TrailView {
+    /// The clickable trail of an item. `go` takes the route of a part. The current key copies.
+    static func item(_ trail: ItemTrail, go: @escaping (Route) -> Void) -> TrailView {
+        func cut(_ s: String) -> String { s.count > 40 ? String(s.prefix(39)) + "…" : s }
+        let views: [NSView] = trail.parts.map { part in
+            switch part {
+            case .project(let ident, let title):
+                let c = Chiplet(title, symbol: "folder", color: Palette.acc) { go(.project(ident)) }
+                c.toolTip = "Open project \(title)"
+                c.setAccessibilityLabel("Project \(title)")
+                return c
+            case .epic(let project, let id, let title, let short):
+                let c = Chiplet(cut(title), symbol: "target", color: Palette.fg) { go(.epic(project, id.rawValue, .overview)) }
+                c.toolTip = "Epic \(short)" + (title.count > 40 ? "\n\(title)" : "")
+                c.setAccessibilityLabel("Epic \(title), \(short)")
+                return c
+            case .parent(let key, let title):
+                let c = Chiplet(key, color: Palette.fg, mono: true, detail: title.map(cut)) { go(.item(key, .overview)) }
+                c.toolTip = title.map { "Parent \(key)\n\($0)" } ?? "Parent \(key)"
+                c.setAccessibilityLabel("Parent \(key)" + (title.map { ", \($0)" } ?? ""))
+                return c
+            case .current(let key):
+                return Chiplet.copying(key, label: "Copy \(key)", tip: "Copy \(key)")
+            }
+        }
+        return TrailView(views)
+    }
 }
 
 // A chip that stays on or off. An "on" chip shows a check mark, so the state does not rely on color.

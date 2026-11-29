@@ -106,7 +106,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     private var glance: NSWindow?
     private var snapPanel: ShotEditorPanel?
     private var basketPanel: BasketPanel?
-    private var sessionWindow: NSWindow?
+    var sessionWindow: NSWindow?
     var logs: LogStore?
 
     init(dir: String, paths: [String]) {
@@ -1225,6 +1225,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
                         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                             AlertConfirm.show(CloseGuard.spec(key: k, state: "Done", open: 3), in: w.window)
                         }
+                    } else if p.hasPrefix("trail:") {
+                        self.trailState(String(p.dropFirst(6)), in: w)
                     } else if p == "epicpicker" {
                         // epicpicker: the picker of the epic chip on the open item page.
                         if let page = w.page as? ItemPage { page.showEpicPicker() } else { print("UISHOTS no item page \(p)") }

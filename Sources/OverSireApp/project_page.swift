@@ -15,8 +15,9 @@ final class ItemLine: TableRow {
     }
 
     init(_ item: Item, snap: ProjectSnapshot, stream: Workstream?, status: ItemStatus?, layout: ColumnLayout, commands: RowCommander? = nil,
-         cleanup: [CleanupLine] = [], go: @escaping (Route) -> Void) {
+         cleanup: [CleanupLine] = [], showsParent: Bool = false, go: @escaping (Route) -> Void) {
         let opt = snap.option(item.statusOptionId)
+        let parentKey = showsParent ? item.parentId.flatMap { snap.key(of: $0) } : nil
         let finish = ItemLine.finishChip(item, snap: snap, cleanup: cleanup)
         var cells: [String: NSView] = [
             "status": StatusGlyph.item(item, snap: snap).sized(16),
@@ -24,6 +25,13 @@ final class ItemLine: TableRow {
             "title": NSTextField.text(item.title, size: 13),
             "updated": RelativeTimeLabel(item.activityAt),
         ]
+        if let parentKey {
+            let prefix = NSTextField.text("\(parentKey) ›", size: 11.5, color: Palette.dim, mono: true)
+            prefix.setContentCompressionResistancePriority(.required, for: .horizontal)
+            let title = cells["title"]!
+            title.setContentCompressionResistancePriority(.init(200), for: .horizontal)
+            cells["title"] = NSStackView(h: [prefix, title], spacing: 5)
+        }
         let prog = snap.progress(of: item.id)
         if prog.total > 0 {
             cells["sub"] = NSStackView(h: [ProgressRing(done: prog.done, started: snap.started(of: item.id), total: prog.total).sized(14),
@@ -33,7 +41,7 @@ final class ItemLine: TableRow {
         if let p = item.fields["Priority"], p != "None" { cells["priority"] = Chiplet(p) }
         if let who = item.assignees.first { cells["who"] = Avatar(who) }
         let parts = [finish?.accessibilityLabel() ?? opt?.name, status?.label, stream?.ci.map { "CI \($0.word)" }, item.fields["Priority"]].compactMap { $0 }
-        super.init(layout, cells: cells, label: "\(item.key) \(item.title). " + parts.joined(separator: ", ")) { go(.item(item.key, .overview)) }
+        super.init(layout, cells: cells, label: "\(item.key) \(item.title)\(parentKey.map { ", sub-item of \($0)" } ?? ""). " + parts.joined(separator: ", ")) { go(.item(item.key, .overview)) }
         itemActions(url: item.url, key: item.key, tracker: ENV.trackerName(snap.summary.ref.account))
         commands?.attach(self) { RowMenu.item(item, snap: snap, stream: stream, local: PROJECTS_CFG.local(snap.summary.identifier), caps: $0,
                                           tracker: ENV.trackerName(snap.summary.ref.account)) }
@@ -58,9 +66,10 @@ final class ItemLine: TableRow {
     }
 
     /// The values that an item line shows.
-    static func hash(_ item: Item, snap: ProjectSnapshot, stream: Workstream?, status: ItemStatus?, cleanup: [CleanupLine] = []) -> Int {
+    static func hash(_ item: Item, snap: ProjectSnapshot, stream: Workstream?, status: ItemStatus?, cleanup: [CleanupLine] = [],
+                     showsParent: Bool = false) -> Int {
         let prog = snap.progress(of: item.id)
-        return PageRow.hash([item, snap.option(item.statusOptionId), prog.done, snap.started(of: item.id), prog.total, status?.label, status?.tone.word, status?.tip,
+        return PageRow.hash([showsParent ? item.parentId.flatMap { snap.key(of: $0) } : nil, item, snap.option(item.statusOptionId), prog.done, snap.started(of: item.id), prog.total, status?.label, status?.tone.word, status?.tip,
                              stream?.ci?.word, snap.isDoneWithOpenSubItems(item), snap.openSubItems(of: item.id), cleanup.map(\.kind.noun)])
     }
 }

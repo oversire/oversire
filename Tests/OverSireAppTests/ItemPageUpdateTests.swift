@@ -54,7 +54,7 @@ final class ItemPageUpdateTests: XCTestCase {
 
     func testEpicChipText() {
         let snap = EpicFixture.snap(deskOthers: ["e2"])
-        func chip(_ n: Int) -> (text: String, conflict: Bool) {
+        func chip(_ n: Int) -> (text: String, conflict: Bool, via: String?) {
             ItemPage.epicChipText(snap: snap, item: snap.items.first { $0.key == "ENG-\(n)" }!)
         }
         XCTAssertEqual(chip(8).text, "Epic: Review desk · 6/8 ▾")
@@ -63,5 +63,35 @@ final class ItemPageUpdateTests: XCTestCase {
         XCTAssertEqual(chip(12).text, "No epic ▾", "an epic that the project does not list counts as no epic")
         XCTAssertEqual(chip(7).text, "Epic: Review desk · 6/8 ▾")
         XCTAssertTrue(chip(7).conflict, "the tracker has the item in two modules")
+    }
+
+    func testInheritedEpicChipText() {
+        let snap = EpicFixture.snap(subs: true)
+        let sub = ItemPage.epicChipText(snap: snap, item: snap.items.first { $0.key == "ENG-13" }!)
+        XCTAssertEqual(sub.text, "Epic: Review desk · 6/8")
+        XCTAssertEqual(sub.via, "ENG-8")
+        XCTAssertNil(ItemPage.epicChipText(snap: snap, item: snap.items.first { $0.key == "ENG-8" }!).via)
+    }
+
+    private func subPage(_ data: TestAppData, parentTitle: String? = nil) -> ItemPage {
+        let snap = EpicFixture.snap(subs: true, parentTitle: parentTitle)
+        data.projectStore.seed(snap)
+        let p = ItemPage(.item("ENG-14", .overview), data: data, router: Router())
+        _ = p.view
+        return p
+    }
+
+    func testItemPageTitleBar() {
+        let bar = subPage(TestAppData()).titleBar
+        XCTAssertEqual(bar?.title, "ENG-14")
+        XCTAssertEqual(bar?.subtitle, "Board › Review desk › ENG-8")
+    }
+
+    func testParentTitleChangeRebuildsHead() {
+        let data = TestAppData()
+        let p = subPage(data)
+        _ = subPage(data, parentTitle: "New parent title")
+        p.receive(DataChange(.projects))
+        XCTAssertEqual(p.lastResult?.updated, 1)
     }
 }

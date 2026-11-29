@@ -183,8 +183,8 @@ final class WorkPage: Page {
             more[g.title + lane.priority] = m
             rows += PageRow.limited(lane.entries, more: m, reload: { [weak self] in self?.reload() }) { [weak self, table, commands] e in
                 let st = job.item(e.item.key)
-                return PageRow(e.item.key, hash: PageRow.hash([ItemLine.hash(e.item, snap: e.snap, stream: e.stream, status: st), queue])) {
-                    let row = ItemLine(e.item, snap: e.snap, stream: e.stream, status: st, layout: table, commands: commands) { self?.go($0) }
+                return PageRow(e.item.key, hash: PageRow.hash([ItemLine.hash(e.item, snap: e.snap, stream: e.stream, status: st, showsParent: true), queue])) {
+                    let row = ItemLine(e.item, snap: e.snap, stream: e.stream, status: st, layout: table, commands: commands, showsParent: true) { self?.go($0) }
                     if queue {
                         let add = ActionButton("Queue", symbol: "plus", action: "queue.add", ["key": .string(e.item.key)]) { _ in self?.reload() }
                         add.setAccessibilityLabel("Add \(e.item.key) to the queue")
@@ -208,8 +208,8 @@ final class WorkPage: Page {
         more["Favorites"] = m
         rows += PageRow.limited(list, more: m, reload: { [weak self] in self?.reload() }) { [weak self, table, commands] e in
             let stream = ws.stream(e.item.key), st = job.item(e.item.key)
-            return PageRow("fav." + e.item.key, hash: ItemLine.hash(e.item, snap: e.snap, stream: stream, status: st)) {
-                ItemLine(e.item, snap: e.snap, stream: stream, status: st, layout: table, commands: commands) { self?.go($0) }
+            return PageRow("fav." + e.item.key, hash: ItemLine.hash(e.item, snap: e.snap, stream: stream, status: st, showsParent: true)) {
+                ItemLine(e.item, snap: e.snap, stream: stream, status: st, layout: table, commands: commands, showsParent: true) { self?.go($0) }
             }
         }.map { r in r.id == "more" ? PageRow("more.favorites", hash: r.hash, make: r.make) : r }
         return rows
@@ -237,8 +237,8 @@ final class WorkPage: Page {
         more["Done"] = m
         rows += PageRow.limited(list, more: m, reload: { [weak self] in self?.reload() }) { [weak self, table, commands] e in
             let st = job.item(e.item.key), cleanup = cleanups[e.item.key] ?? []
-            return PageRow("done." + e.item.key, hash: ItemLine.hash(e.item, snap: e.snap, stream: e.stream, status: st, cleanup: cleanup)) {
-                ItemLine(e.item, snap: e.snap, stream: e.stream, status: st, layout: table, commands: commands, cleanup: cleanup) { self?.go($0) }
+            return PageRow("done." + e.item.key, hash: ItemLine.hash(e.item, snap: e.snap, stream: e.stream, status: st, cleanup: cleanup, showsParent: true)) {
+                ItemLine(e.item, snap: e.snap, stream: e.stream, status: st, layout: table, commands: commands, cleanup: cleanup, showsParent: true) { self?.go($0) }
             }
         }.map { r in r.id == "more" ? PageRow("more.done", hash: r.hash, make: r.make) : r }
         return rows

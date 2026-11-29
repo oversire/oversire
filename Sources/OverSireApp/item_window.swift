@@ -40,9 +40,11 @@ final class ItemWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
     private static let descriptionCap: CGFloat = 320
 
     static var isOpen: Bool { shared?.window?.isVisible == true }
+    /// For `--uishots`.
+    static var frontWindow: NSWindow? { shared?.window }
 
-    static func show(_ itemId: String) {
-        guard let store = (NSApp.delegate as? GHActionsBar)?.projectStore else { return }
+    static func show(_ itemId: String, store given: ProjectStore? = nil) {
+        guard let store = given ?? (NSApp.delegate as? GHActionsBar)?.projectStore else { return }
         let w = shared ?? ItemWindow(store: store)
         shared = w
         w.open(itemId, push: false)
@@ -198,15 +200,30 @@ final class ItemWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
             b.toolTip = "Back to \(prev.title) (Esc)"
             x = b.frame.maxX + 8
         }
-        let crumb = NSTextField(labelWithString: "\(snap.summary.ref.workspace) › \(snap.summary.title) › \(item.key)")
-        crumb.font = .systemFont(ofSize: 11.5); crumb.textColor = .secondaryLabelColor
-        crumb.lineBreakMode = .byTruncatingTail
-        crumb.frame = NSRect(x: x, y: y + 3, width: w - x - 230, height: 16)
-        content.addSubview(crumb)
         let open = button("Open in \(ENV.trackerName(snap.summary.ref.account))", #selector(openInTracker), in: content)
         open.frame.origin = NSPoint(x: w - pad - open.frame.width, y: y)
         let copy = button("Copy link", #selector(copyLink), in: content)
         copy.frame.origin = NSPoint(x: open.frame.minX - copy.frame.width - 6, y: y)
+        // The trail ends before the buttons. A parent title that does not fit is left out.
+        let room = copy.frame.minX - x - 10
+        func trailView(_ t: ItemTrail) -> TrailView {
+            let v = TrailView.item(t) { [weak self] route in
+                guard let self else { return }
+                if case .item(let k, _) = route, let id = self.store.item(key: k)?.item.id { self.open(id, push: true) }
+                else { (NSApp.delegate as? GHActionsBar)?.open(route) }
+            }
+            v.translatesAutoresizingMaskIntoConstraints = true
+            return v
+        }
+        var shape = ItemTrail.build(snap: snap, item: item, shortIDs: store.epicShortIDs)
+        var trail = trailView(shape)
+        if trail.fittingSize.width > room {
+            shape = ItemTrail(parts: shape.parts.map { if case .parent(let k, _) = $0 { return .parent(key: k, title: nil) } else { return $0 } },
+                              siblings: shape.siblings)
+            trail = trailView(shape)
+        }
+        trail.frame = NSRect(x: x, y: y, width: min(trail.fittingSize.width, room), height: max(trail.fittingSize.height, 22))
+        content.addSubview(trail)
         y += 32
 
         let font = NSFont.systemFont(ofSize: 18, weight: .semibold)

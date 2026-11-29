@@ -197,4 +197,53 @@ final class EpicModelTests: XCTestCase {
         XCTAssertEqual(b.points.last, EpicBurnUp.Point(at: now.addingTimeInterval(3600), scope: 2, done: 2))
         XCTAssertEqual(b.target, now)
     }
+
+    func child(_ id: String, parent: String?, epic: String? = nil, key: String? = nil) -> Item {
+        Item(id: id, key: key ?? "ENG-\(id)", title: "Item \(id)", url: "https://plane/\(id)", statusOptionId: "s1", fields: [:], assignees: [],
+             labels: [], author: "bea", updatedBy: "bea", updatedAt: now, activityAt: now, commentCount: 0, lastComment: nil,
+             mentionsMe: false, parentId: parent, epicId: epic.map(EpicID.init(rawValue:)))
+    }
+
+    func testEpicSourceOwnWins() {
+        let s = snap([child("1", parent: nil, epic: "m1"), child("2", parent: "1", epic: "m2")], epics: [epic("m1"), epic("m2")])
+        XCTAssertEqual(s.epicSource(of: "2"), EpicSource(epicId: "m2"))
+        XCTAssertNil(s.epicSource(of: "2")?.fromItemId)
+    }
+
+    func testEpicSourceFromNearestAncestor() {
+        let s = snap([child("1", parent: nil, epic: "m1"), child("2", parent: "1"), child("3", parent: "2")], epics: [epic("m1")])
+        let src = s.epicSource(of: "3")
+        XCTAssertEqual(src?.epicId, "m1")
+        XCTAssertEqual(src?.fromItemId, "1")
+        XCTAssertEqual(src?.fromKey, "ENG-1")
+        XCTAssertNil(snap([child("1", parent: nil)], epics: [epic("m1")]).epicSource(of: "1"))
+    }
+
+    func testEpicSourceSkipsUnknownEpic() {
+        let s = snap([child("1", parent: nil, epic: "m1"), child("2", parent: "1", epic: "gone")], epics: [epic("m1")])
+        XCTAssertEqual(s.epicSource(of: "2")?.epicId, "m1")
+        XCTAssertEqual(s.epicSource(of: "2")?.fromItemId, "1")
+    }
+
+    func testEpicSourceStopsOnLoop() {
+        let s = snap([child("1", parent: "2"), child("2", parent: "1")], epics: [epic("m1")])
+        XCTAssertNil(s.epicSource(of: "1"))
+    }
+
+    func testParentIdAndKeyFromIndex() {
+        let idx = [ItemStub(id: "p", parentId: nil, stateId: "s1", activityAt: nil, key: "ENG-77"),
+                   ItemStub(id: "c", parentId: "p", stateId: "s1", activityAt: nil, key: "ENG-78")]
+        let s = snap([child("1", parent: "p")], index: idx)
+        XCTAssertEqual(s.parentId(of: "1"), "p")
+        XCTAssertEqual(s.parentId(of: "c"), "p")
+        XCTAssertEqual(s.key(of: "p"), "ENG-77", "an unloaded parent gives its key from the index")
+        XCTAssertEqual(s.key(of: "1"), "ENG-1")
+        XCTAssertNil(s.key(of: "none"))
+    }
+
+    func testSubItemsByKeyOrder() {
+        let s = snap([child("1", parent: nil), child("a", parent: "1", key: "ENG-10"), child("b", parent: "1", key: "ENG-9"),
+                      child("c", parent: "other", key: "ENG-5")])
+        XCTAssertEqual(s.subItemsByKey(of: "1").map(\.key), ["ENG-9", "ENG-10"])
+    }
 }
