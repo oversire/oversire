@@ -1,6 +1,6 @@
 # Runbooks
 
-A runbook takes one item through fixed steps (OVERSIRE-349). Each runbook ends at a review gate in Work › Review (OVERSIRE-365). The agent does not merge: you review the diff or the plan, and you merge from OverSire. See [review.md](review.md). Each step is a new agent session in the workspace of the item. The daemon of the sessions machine (Settings › Machines › Run sessions on) runs the steps. You answer the questions and approve the gates in Needs you.
+A runbook takes one item through fixed steps (OVERSIRE-349). Each runbook ends at a review gate in Work › Review (OVERSIRE-365). The agent of a runbook step does not merge. (Only the `land` command of the `oversire` skill merges. See [review.md](review.md).) You review the diff or the plan, and you merge from OverSire. Each step is a new agent session in the workspace of the item. The daemon of the sessions machine (Settings › Machines › Run sessions on) runs the steps. You answer the questions and approve the gates in Needs you.
 
 The daemon side (routes, the engine, `oversire step done`) is in the README of the CLI, section "Runbooks". The wire bodies are in `Contract/schema/runbook.json`.
 

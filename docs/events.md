@@ -53,6 +53,8 @@ An `epic.*` row has the epic as its `parent_item`. The key of the epic is `Epic.
 
 A reader keeps a row of a kind that it does not know.
 
+A merge with `oversire review merge` from an agent session writes `git.merge` and `item.shipped` with `actorType: agent`, the actor of the session, `onBehalf` the user and `via: cli`.
+
 The CI writes of the app (`ci.rerun`, `ci.cancel`, `ci.dispatch`, `ci.approve`) go through `CIOps`. A rerun by an agent names the agent in the `ci.rerun` row of the next poll. `ci.cancelled`, `ci.dispatched` and `ci.approved` rows are written at once. The `ci.dispatched` payload has the input keys, never the values. A command from another machine of the group has `via` `cli@<machine>`.
 
 `oversire vendor run` writes one `vendor.call` row for each run of a vendor CLI. The summary has the CLI name, the subcommand words and the exit code, never the args. The app writes no row for a refused call.

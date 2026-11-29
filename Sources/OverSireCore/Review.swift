@@ -544,9 +544,23 @@ public struct MergeRequest: Codable, Hashable, Sendable {
     public var removeGroup: Bool
     /// The groups to merge as all or none. Nil: the key of the path only.
     public var items: [String]?
-    public init(removeGroup: Bool, items: [String]? = nil) {
+    /// The agent session that asks for the merge. The app never sets it.
+    public var caller: MergeCaller?
+    public init(removeGroup: Bool, items: [String]? = nil, caller: MergeCaller? = nil) {
         self.removeGroup = removeGroup
         self.items = items
+        self.caller = caller
+    }
+}
+
+public struct MergeCaller: Codable, Hashable, Sendable {
+    public var session: String?
+    public var paneKey: String?
+    public var harnessSession: String?
+    public init(session: String? = nil, paneKey: String? = nil, harnessSession: String? = nil) {
+        self.session = session
+        self.paneKey = paneKey
+        self.harnessSession = harnessSession
     }
 }
 

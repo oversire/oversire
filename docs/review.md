@@ -1,6 +1,6 @@
 # Review gate
 
-An agent ends a task with commits in its worktree group. It does not merge. You review the diff in OverSire from any of your Macs, comment in batches, and merge on the machine of the session (OVERSIRE-365). A plan gets the same gate before the code starts.
+An agent ends a task with commits in its worktree group. It does not merge. The one exception is the `land` command of the `oversire` skill. It merges with `oversire review merge` after its own tests pass. You review the diff in OverSire from any of your Macs, comment in batches, and merge on the machine of the session (OVERSIRE-365). A plan gets the same gate before the code starts.
 
 The daemon of the session machine does the work: it computes the diff, keeps the comments and the rounds, sends each round to the agent, and merges. The app reads it over `/v1` on loopback or Tailscale. The daemon never pushes. The routes and the commands are in the README of the CLI, section "Reviews". The wire bodies are in `Contract/schema/review.json`.
 
@@ -117,7 +117,11 @@ The Merge sheet shows the merge mode of each repository:
 | Rebase | The base moved, and `git merge-tree` finds no conflict. The daemon rebases the branch, then fast-forwards. |
 | Conflict | The rebase has conflicts. **Fix with agent** sends the conflict files to the session. The agent rebases and runs `oversire review ready` again. |
 
-The merge is all or none: when one repository fails, the daemon merges none. The repositories merge in the order of `review.order` in the daemon config, for example `["agent-binder", "oversire", "cloud", "cli"]`. A repository that is not in the list merges after them, in alphabetic order. **Remove the group** removes the worktrees and the links of `.wt/<KEY>/` after the merge. A file that is not a link, for example `.wt/<KEY>/.claude/`, keeps the folder: the merge is done, and OverSire tells you that the group stays. OverSire then sets the item to Done. The daemon never pushes: the base branch shows under "Merged, not pushed".
+The merge is all or none: when one repository fails, the daemon merges none. The repositories merge in the order of `review.order` in the daemon config, for example `["agent-binder", "oversire", "cloud", "cli"]`. A repository that is not in the list merges after them, in alphabetic order. **Remove the group** removes the worktrees and the links of `.wt/<KEY>/` after the merge. A file that is not a link, for example `.wt/<KEY>/.claude/`, keeps the folder: the merge is done, and OverSire tells you that the group stays. After a merge from the app, OverSire sets the item to Done. The daemon never pushes: the base branch shows under "Merged, not pushed".
+
+### Merge from the CLI
+
+`oversire review merge <KEY>` uses the same engine. The merge order, the all-or-none rule, the rebase and the group removal are the same. The calling agent session names itself in `caller`. The merge check skips that session only. Another working session of the key still stops the merge. The rows `git.merge` and `item.shipped` have `actorType: agent`. OverSire does not set Done for this merge: the agent does. Nothing is pushed.
 
 ## Two Macs
 
