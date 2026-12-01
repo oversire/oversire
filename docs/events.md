@@ -65,6 +65,8 @@ The CI writes of the app (`ci.rerun`, `ci.cancel`, `ci.dispatch`, `ci.approve`) 
 
 `oversire vendor install` writes one `vendor.installed` row for a new or updated OverSire copy of a vendor CLI, and `oversire vendor remove` writes one `vendor.removed` row. An install of the version that is there already, or a remove with no OverSire copy, writes no row.
 
+`item.edit` (the title and description editor of the app, and the `oversire item edit` command) writes one `item.updated` row. The `fields` list has `title` and `body`, for each field that changed. The summary tells the size of the change, for example `Description (+71 characters)`. The row holds no title or body text. A write of dates only writes no edit row.
+
 A write from an `oversire` command (an app call) names the agent as the actor. This holds for `item.state_changed`, `item.link_added`, `item.attachment_added`, `item.areas_set`, the triage rows `intake.accepted`, `intake.declined`, `intake.snoozed`, `intake.duplicated`, `intake.deleted` and `intake.updated`, and the poll rows `item.created`, `item.updated`, `comment.created` and `intake.created` of that write. The app marks the item until the refresh after the write ends.
 
 ## The path
