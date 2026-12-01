@@ -89,6 +89,19 @@ final class TrackerPlaneTests: XCTestCase {
         XCTAssertNil(PlaneTracker.change(["verb": "updated", "field": "description"], names: names, states: states))
     }
 
+    // OVERSIRE-612: the editor re-appends the block as Markdown. Plane must give the same Markdown back.
+    func testBlockMarkdownRoundTrips() {
+        let block = "OverSire block ▾ (OverSire updates this part)\n\n- Status: working\n- PR: #12\n\nOverSire block ▴"
+        let body = "Text before.\n\n" + block
+        let once = PlaneMarkup.markdown(fromHTML: PlaneMarkup.html(fromMarkdown: body))
+        XCTAssertEqual(once, body)
+        XCTAssertEqual(PlaneMarkup.markdown(fromHTML: PlaneMarkup.html(fromMarkdown: once)), once)
+        let id = "0b9f7c1e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
+        let html = PlaneMarkup.html(fromMarkdown: "![a](\(id))")
+        XCTAssertTrue(html.contains("<image-component") && html.contains(id), html)
+        XCTAssertEqual(PlaneMarkup.markdown(fromHTML: html), "![](\(id))", "Plane keeps no alt text")
+    }
+
     func testMarkup() {
         let names = ["u1": "Ada"]
         let html = #"<h2>Context</h2><p>Hi <mention-component entity_identifier="u1" entity_name="user_mention"></mention-component>, see <a href="https://x.dev">this</a> &amp; <strong>that</strong>.</p><ul data-type="taskList"><li data-type="taskItem" data-checked="true"><p>one</p></li><li data-type="taskItem" data-checked="false"><p>two</p></li></ul><pre><code>let a = 1 &lt; 2</code></pre>"#

@@ -188,6 +188,19 @@ final class MemberCallsTests: XCTestCase {
         XCTAssertEqual(rows.compactMap(\.body), ["Hello"])
     }
 
+    // OVERSIRE-612
+    func testReadItem() async throws {
+        let rig = try await EpicRig()
+        let key = rig.items[0].key
+        _ = await rig.d.actions.run("item.edit", ActionArgs(.object(["key": .string(key), "body": .string("Fresh body")])))
+        let r = await rig.d.actions.run("mirror.read", ActionArgs(.object(["what": .string("item"), "item": .string(key)])))
+        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        let rows = try MirrorCodec.value(MirrorRows<Item>.self, from: data).rows
+        XCTAssertEqual(rows.body, "Fresh body")
+        let gone = await rig.d.actions.run("mirror.read", ActionArgs(.object(["what": .string("item"), "item": .string("NOPE-1")])))
+        if case .ok = gone { XCTFail("an unknown item must not read") }
+    }
+
     func testMirrorReadGivesOptionsAndRefusesUnknown() async throws {
         let rig = try await EpicRig()
         let project = rig.d.projectStore.snapshots.keys.first ?? ""

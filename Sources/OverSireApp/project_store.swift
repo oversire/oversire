@@ -119,7 +119,7 @@ final class ProjectStore {
     var catalog: ClientCatalog?
     /// Set on a client. It asks the source app for the reads that need a live tracker. `what` is "comments", "timeline",
     /// "options", "intakeDetail", "labels", "links", "projectSettings", "attachments", "attachmentLink", "intakeKeys",
-    /// "images", "intakeDetails" or "groomChanged". It gives the `data` of the answer.
+    /// "images", "intakeDetails", "item" or "groomChanged". It gives the `data` of the answer.
     var remote: ((_ what: String, _ args: JSONValue) async throws -> JSONValue)?
     /// Items that came before their project doc, by store key.
     private var orphans: [String: [Item]] = [:]
@@ -964,9 +964,28 @@ final class ProjectStore {
 
     /// One write for the title, the body, the dates and the estimate of the patch.
     func edit(itemId: String, _ patch: ItemPatch, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
-        let local = item(itemId).map { ProjectStore.localChanges(patch, in: $0.snap) } ?? []
+        let before = item(itemId)
+        let local = before.map { ProjectStore.localChanges(patch, in: $0.snap) } ?? []
+        let done = { [events] (ok: Bool) in
+            if ok, let b = before { events.edited(b.item, in: b.snap, patch: patch, by: actor) }
+            done(ok)
+        }
         write(itemId, by: actor, failure: nil, patch: local, done: done) { c, ref in
             try await c.update(ref, patch)
+        }
+    }
+
+    /// The fields of one item from the tracker, not from the snapshot. The editor reads it before a save.
+    func readItem(key: String, done: @escaping (Result<Item, ProviderError>) -> Void) {
+        if remote != nil {
+            remoteRead("item", ["item": .string(key)], done: done)
+            return
+        }
+        guard let found = item(key: key), let client = trackers.tracker(found.snap.summary.ref.workspace),
+              let ref = found.item.ref(in: found.snap.summary.ref) else { done(.failure(.notFound)); return }
+        CallPriority.task(.user) {
+            let r = await Result(awaiting: { try await Self.item(client, ref) })
+            DispatchQueue.main.async { done(r) }
         }
     }
 

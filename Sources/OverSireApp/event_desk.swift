@@ -212,6 +212,31 @@ final class EventDesk: @unchecked Sendable {
                actorType: actor.type, actor: actor.name, via: actor.via)
     }
 
+    /// The fields that a patch of title or body changes, and a short summary. Nil when neither changes. The summary holds no body text.
+    static func editRow(old: Item, patch: ItemPatch) -> (fields: [String], summary: String)? {
+        var fields: [String] = [], parts: [String] = []
+        if let t = patch.title, t != old.title {
+            fields.append("title")
+            parts.append("Title")
+        }
+        if let b = patch.bodyMarkdown {
+            let was = old.body ?? ""
+            if b != was {
+                let d = b.count - was.count
+                fields.append("body")
+                parts.append(d == 0 ? "Description (changed)" : "Description (\(d > 0 ? "+" : "−")\(abs(d)) characters)")
+            }
+        }
+        return fields.isEmpty ? nil : (fields, parts.joined(separator: ", "))
+    }
+
+    /// You, or an agent through a CLI call, edited the title or the description of an item in OverSire.
+    func edited(_ i: Item, in snap: ProjectSnapshot, patch: ItemPatch, by actor: EventActor = .user) {
+        guard let row = Self.editRow(old: i, patch: patch) else { return }
+        action(.itemUpdated, item: i.key, project: snap.summary.identifier, verb: "edit", row.summary,
+               payload: ["fields": .array(row.fields.map(JSONValue.string))], actorType: actor.type, actor: actor.name, via: actor.via)
+    }
+
     /// The queue no longer holds the item.
     func released(_ key: String) { held[key] = nil }
 

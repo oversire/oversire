@@ -429,6 +429,35 @@ final class ItemCliActionsTests: XCTestCase {
         assertNotAllowed(empty, "Give a title, a body, a start, a due day or an estimate.")
     }
 
+    // OVERSIRE-612
+    func testEditWritesItemUpdatedRow() async throws {
+        let rig = try await EpicRig()
+        let key = rig.items[0].key
+        _ = await run(rig, "item.edit", ["key": .string(key), "body": .string("A short body")])
+        let body = await rig.row(.itemUpdated)
+        XCTAssertEqual(body?.item, key)
+        XCTAssertEqual(body?.actorType, .agent)
+        XCTAssertEqual(body?.actor, "codex s1")
+        XCTAssertEqual(body?.payload?["fields"]?.array?.compactMap(\.string), ["body"])
+        XCTAssertEqual(body?.summary, "Description (+12 characters)")
+        XCTAssertFalse(body?.summary.contains("short body") ?? true)
+        if let body { XCTAssertEqual(EventCatalog.repo.problems(body), []) }
+        _ = await run(rig, "item.edit", ["key": .string(key), "title": .string("Renamed")])
+        let all = await rig.rows(count: 2)
+        let titles = all.filter { $0.kind == .itemUpdated && $0.payload?["fields"]?.array?.compactMap(\.string) == ["title"] }
+        XCTAssertEqual(titles.count, 1)
+        XCTAssertEqual(titles.first?.summary, "Title")
+    }
+
+    func testEditOfDatesOnlyWritesNoEditRow() async throws {
+        let rig = try await EpicRig()
+        let key = rig.items[0].key
+        _ = await run(rig, "item.edit", ["key": .string(key), "dueDate": .string("2026-12-15")])
+        try await Task.sleep(nanoseconds: 100_000_000)
+        let rows = await rig.outlet.rows.filter { $0.kind == .itemUpdated && ($0.summary.hasPrefix("Title") || $0.summary.hasPrefix("Description")) }
+        XCTAssertEqual(rows.count, 0)
+    }
+
     func testSearchAllProject() async throws {
         let rig = try await EpicRig()
         let all = await run(rig, "search.all", ["query": .string("Item"), "project": .string("FAKE")])

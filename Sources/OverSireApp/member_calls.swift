@@ -107,6 +107,7 @@ struct MemberActions {
         case "links":
             guard let id = (store.item(item) ?? store.item(key: item))?.item.id else { done(.notAllowed("OverSire has no loaded item \(item).")); return }
             store.links(itemId: id) { rows(.success($0), done) }
+        case "item": store.readItem(key: item) { rows($0, done) }
         case "intakeDetail":
             guard let v = a["intake"], let i = try? MirrorCodec.value(IntakeItem.self, from: v) else { done(.notAllowed("Give the intake item.")); return }
             store.intakeDetail(projectKey: project, item: i) { rows($0, done) }

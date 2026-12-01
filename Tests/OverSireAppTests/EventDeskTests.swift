@@ -31,6 +31,24 @@ final class EventDeskTests: XCTestCase {
         return await o.rows
     }
 
+    // OVERSIRE-612
+    func testEditRowSummary() {
+        let old = Item(id: "i1", key: "K-1", title: "Old", url: "", statusOptionId: nil, fields: [:], assignees: [], labels: [],
+                       author: nil, updatedBy: nil, updatedAt: start, activityAt: start, commentCount: 0, lastComment: nil,
+                       mentionsMe: false, body: "12345")
+        func edit(_ title: String? = nil, _ body: String? = nil) -> (fields: [String], summary: String)? {
+            EventDesk.editRow(old: old, patch: ItemPatch(title: title, bodyMarkdown: body))
+        }
+        XCTAssertEqual(edit(nil, "1234567890")?.summary, "Description (+5 characters)")
+        XCTAssertEqual(edit(nil, "12")?.summary, "Description (\u{2212}3 characters)")
+        XCTAssertEqual(edit(nil, "abcde")?.summary, "Description (changed)")
+        XCTAssertEqual(edit("New", nil)?.fields, ["title"])
+        XCTAssertEqual(edit("New", "12345678")?.fields, ["title", "body"])
+        XCTAssertEqual(edit("New", "12345678")?.summary, "Title, Description (+3 characters)")
+        XCTAssertNil(edit("Old", "12345"))
+        XCTAssertNil(edit())
+    }
+
     func testStateSetWritesOneHumanRow() async {
         let o = Outlet()
         let d = desk(o) { self.start }
