@@ -34,6 +34,12 @@ final class ItemPage: Page, NSTextFieldDelegate {
 
     private let markdown = MarkdownView(width: 600)
     private var markdownHeight: NSLayoutConstraint?
+    // The description editor (OVERSIRE-612). The unsaved text lives in `data.descriptionDrafts`.
+    private(set) var descEditor: DescriptionEditor?
+    private var savedAt: Date?
+    private var lastCurrent: CurrentBody?
+    private var titleTries = 0
+    private var keyMonitor: Any?
     private let summaryMarkdown = MarkdownView(width: 600)
     private var summaryHeight: NSLayoutConstraint?
     private var descriptionOpen = false
@@ -113,6 +119,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
     override func viewDidLoad() {
         markdown.translatesAutoresizingMaskIntoConstraints = true
         markdown.onHeight = { [weak self] h in self?.markdownHeight?.constant = max(24, h) }
+        markdown.onDoubleClick = { [weak self] in self?.beginDescriptionEdit() }
         summaryMarkdown.translatesAutoresizingMaskIntoConstraints = true
         summaryMarkdown.onHeight = { [weak self] h in self?.summaryHeight?.constant = max(20, h) }
         super.viewDidLoad()
@@ -122,6 +129,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         if case .item(let k, let t) = r, k != key || t != tab {
             if k != key {
                 timeline = nil; timelineFailed = false; tail = []; descriptionOpen = false
+                descEditor = nil; savedAt = nil; lastCurrent = nil
                 localLook = JOURNAL.lastLook(k)
                 openedAt = Date()
                 recapOpen = false
@@ -135,9 +143,25 @@ final class ItemPage: Page, NSTextFieldDelegate {
         super.show(r)
     }
 
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in self?.editKey(e) ?? e }
+    }
+
     override func viewWillDisappear() {
         super.viewWillDisappear()
+        keyMonitor.map(NSEvent.removeMonitor)
+        keyMonitor = nil
         dropLive()
+    }
+
+    // E starts the edit of the description, unless a text field has the keyboard.
+    private func editKey(_ e: NSEvent) -> NSEvent? {
+        guard isShown, tab == .overview, e.window === view.window, e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+              e.charactersIgnoringModifiers == "e", descEditor == nil, !(view.window?.firstResponder is NSText) else { return e }
+        beginDescriptionEdit()
+        return descEditor == nil ? e : nil
     }
 
     private func dropLive() {
@@ -161,11 +185,16 @@ final class ItemPage: Page, NSTextFieldDelegate {
 
     override var isEditing: Bool {
         super.isEditing || !(replyField?.stringValue.isEmpty ?? true) || !(commentField?.stringValue.isEmpty ?? true) || !(askField?.stringValue.isEmpty ?? true)
-            || questionCards.values.contains { $0.isTyping }
+            || questionCards.values.contains { $0.isTyping } || descEditor != nil
     }
 
     // The fetches of the page run here, not in `sections()`: the window calls `sections()` for each change.
     override func reload(reason: String) {
+        if UIShots.shooting, let state = UIShots.description, !shotDone, key.uppercased() == "FRITZ-17",
+           let (pk, snap, item) = data.projectStore.item(key: key) {
+            shotDescription(state, pk: pk, snap: snap, item: item)
+            return
+        }
         if let (_, snap, item) = data.projectStore.item(key: key) {
             loadData(item: item, stream: data.workstreams.stream(key))
             if tab == .overview, data.projectStore.relations.supports(item.key) { data.projectStore.relations.load([item.key]) }
@@ -405,7 +434,8 @@ final class ItemPage: Page, NSTextFieldDelegate {
         return PageRow("head", item, snap.summary, snap.statusOptions, prog.done, prog.total, snap.openSubItems(of: item.id),
                        snap.canCloseParent(item), data.questions.count(key: key), saving, data.queue.contains(key),
                        Self.sig(cleanup, data.statusJob.item(key)), canEnhance, refining,
-                       Self.sig(epicRollup(snap, item), item.otherEpicIds), trail(snap, item)) { [unowned self] in self.head(snap: snap, item: item, cleanup: cleanup) }
+                       Self.sig(epicRollup(snap, item), item.otherEpicIds), trail(snap, item), titleTries,
+                       data.actions.refusal("item.edit")) { [unowned self] in self.head(snap: snap, item: item, cleanup: cleanup) }
     }
 
     private var enhanceTarget: EnhanceTarget? {
@@ -492,7 +522,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         ]
         let v = NSStackView(v: [], spacing: 7)
         v.addFull(keyLine)
-        v.addFull(NSTextField.text(item.title, size: 22, weight: .semibold, lines: 3))
+        v.addFull(TitleField(item.title, enabled: data.actions.refusal("item.edit") == nil) { [weak self] in self?.saveTitle($0) })
         v.addFull(NSStackView(h: [Wrap(chips), Spacer()] + actions, spacing: 6))
         return v
     }
@@ -788,8 +818,13 @@ final class ItemPage: Page, NSTextFieldDelegate {
         if let r = attachmentRow(snap: snap, item: item) { rows.append(r) }
         if let r = epicRow(snap: snap, item: item) { rows.append(r) }
         let open = descriptionOpen, hasSummary = summary != nil
-        rows.append(PageRow("description", body, hasSummary, open, pk) { [unowned self] in
-            self.descriptionCard(body, pk: pk, hasSummary: hasSummary, open: open)
+        let parts = DescriptionParts.split(item.body ?? ""), draft = data.descriptionDrafts[DescriptionDrafts.key(item: item.key)]
+        let hasDraft = draft.map { $0.text != $0.base } ?? false
+        // The open editor is one view. Its text and draft never change the hash, so typing keeps the focus.
+        let key: [AnyHashable] = descEditor.map { [ObjectIdentifier($0)] }
+            ?? [parts.text.trimmed, parts.block != nil, hasSummary, open, pk, hasDraft, savedAt, data.actions.refusal("item.edit")]
+        rows.append(PageRow("description", hash: PageRow.hash(key)) { [unowned self] in
+            self.descriptionCard(item, parts: parts, hasDraft: hasDraft, pk: pk, hasSummary: hasSummary, open: open)
         })
         return rows
     }
@@ -915,25 +950,193 @@ final class ItemPage: Page, NSTextFieldDelegate {
         return PageRow("attachments", hash: PageRow.hash(AttachmentStrip.sig(files, of: ref, book: book))) { AttachmentStrip(files, of: ref, book: book) }
     }
 
-    private func descriptionCard(_ body: String, pk: String, hasSummary: Bool, open: Bool) -> NSView {
-        let d = Card(title: "Description", trailing: body.isEmpty ? [] : [NSTextField.text("\(body.count.formatted()) characters", size: 12, color: Palette.dim)])
+    private func descriptionCard(_ item: Item, parts: DescriptionParts, hasDraft: Bool, pk: String, hasSummary: Bool, open: Bool) -> NSView {
+        if let e = descEditor {
+            e.removeFromSuperview()
+            return e
+        }
+        let body = parts.text.trimmed
+        var trailing: [NSView] = []
+        if let at = savedAt {
+            let tracker = data.projectStore.trackerName(of: item.key)
+            let note = RelativeTimeLabel({ at }, size: 12, color: Palette.ok, format: { "Saved to \(tracker) · " + $0 })
+            trailing.append(NSStackView(h: [Glyph("checkmark.circle.fill", color: Palette.ok, size: 12, label: "Saved"), note], spacing: 4))
+        }
+        if !body.isEmpty { trailing.append(NSTextField.text("\(body.count.formatted()) characters", size: 12, color: Palette.dim)) }
+        let edit = ActionButton(hasDraft ? "Draft" : "Edit", symbol: "pencil") { [weak self] in self?.beginDescriptionEdit() }
+        edit.toolTip = hasDraft ? "Open the unsaved draft (E)" : "Edit the description (E)"
+        edit.setAccessibilityLabel(hasDraft ? "Open the unsaved draft of the description" : "Edit the description")
+        edit.gate = data.actions.refusal("item.edit")
+        trailing.append(edit)
+        let d = Card(title: "Description", trailing: trailing)
         if body.isEmpty {
             d.add(NSTextField.text("No description.", size: 12.5, color: Palette.dim))
-            return d
+        } else {
+            if hasSummary {
+                d.add(Row([Glyph(open ? "chevron.down" : "chevron.right", color: Palette.dim, size: 11),
+                           NSTextField.text(open ? "Hide full description" : "Show full description", size: 12.5, color: Palette.mut), Spacer()],
+                          height: 26, inset: 2, label: open ? "Hide full description" : "Show full description") { [weak self] in
+                    self?.descriptionOpen.toggle()
+                    self?.reload()
+                })
+            }
+            if !hasSummary || open {
+                d.add(markdownHolder(markdown, height: &markdownHeight, min: 24))
+                data.projectStore.resolveImages(body, projectKey: pk) { [weak self] out in self?.markdown.show(out, mode: .rendered) }
+            }
         }
-        if hasSummary {
-            d.add(Row([Glyph(open ? "chevron.down" : "chevron.right", color: Palette.dim, size: 11),
-                       NSTextField.text(open ? "Hide full description" : "Show full description", size: 12.5, color: Palette.mut), Spacer()],
-                      height: 26, inset: 2, label: open ? "Hide full description" : "Show full description") { [weak self] in
-                self?.descriptionOpen.toggle()
-                self?.reload()
-            })
-        }
-        if !hasSummary || open {
-            d.add(markdownHolder(markdown, height: &markdownHeight, min: 24))
-            data.projectStore.resolveImages(body, projectKey: pk) { [weak self] out in self?.markdown.show(out, mode: .rendered) }
-        }
+        if parts.block != nil { d.add(LockedBlockRow()) }
         return d
+    }
+
+    // MARK: Description editor
+
+    private var draftKey: String { DescriptionDrafts.key(item: key) }
+
+    func beginDescriptionEdit() {
+        guard descEditor == nil, data.actions.refusal("item.edit") == nil, let (pk, snap, item) = data.projectStore.item(key: key) else { return }
+        let body = item.body ?? ""
+        let draft = data.descriptionDrafts[draftKey]
+            ?? DescriptionDrafts.Draft(text: DescriptionParts.split(body).text, baseBody: body, startedAt: Date())
+        let e = DescriptionEditor(draft: draft, block: DescriptionParts.split(body).block, tracker: data.projectStore.trackerName(of: key),
+                                  resolveImages: { [weak self] text, done in
+            guard let self else { return }
+            self.data.projectStore.resolveImages(text, projectKey: pk, done: done)
+        })
+        configure(e, snap: snap)
+        descEditor = e
+        savedAt = nil
+        note = nil
+        reload()
+        DispatchQueue.main.async { [weak e] in e?.focus() }
+    }
+
+    /// Hooks an editor to the page. The uishots use it too.
+    func configure(_ e: DescriptionEditor, snap: ProjectSnapshot) {
+        let k = draftKey
+        e.onChange = { [weak self] d in
+            self?.data.descriptionDrafts[k] = d.text == d.base ? nil : d
+        }
+        e.onSave = { [weak self] force in self?.saveDescription(force: force) }
+        e.onCancel = { [weak self] in self?.cancelDescriptionEdit() }
+        e.onTakeTheirs = { [weak self] c in self?.takeTheirs(c) }
+        if data.projectStore.has(.attachments, in: snap) {
+            e.attach = { [weak self] name, mime, bytes, done in
+                guard let self else { return }
+                let args: [String: JSONValue] = ["key": .string(self.key), "name": .string(name), "mimeType": .string(mime), "data": .string(bytes.base64EncodedString())]
+                self.data.actions.run("item.attach", args) { r in
+                    if case .ok(_, let d, _) = r, let id = d?["id"]?.string { done(.success(id)) }
+                    else { done(.failure(.vendor(code: "attach", message: r.summary))) }
+                }
+            }
+        }
+    }
+
+    private func saveDescription(force: Bool) {
+        guard let e = descEditor else { return }
+        let key = self.key
+        let draft = e.draft
+        e.phase = .saving
+        let saver = DescriptionSaver(
+            read: { [weak self] done in
+                guard let self else { return }
+                self.data.projectStore.readItem(key: key) { r in done(r.map { CurrentBody(body: $0.body ?? "", by: $0.updatedBy, at: $0.updatedAt) }) }
+            },
+            write: { [weak self] body, done in
+                guard let self else { return }
+                self.data.actions.run("item.edit", ["key": .string(key), "body": .string(body)]) { r in
+                    if case .ok = r { done(nil) } else { done(r.summary) }
+                }
+            })
+        let known = lastCurrent ?? CurrentBody(body: data.projectStore.item(key: key)?.item.body ?? draft.baseBody)
+        saver.save(draft, force: force, current: known) { [weak self] outcome in
+            guard let self, self.descEditor === e else { return }
+            switch outcome {
+            case .saved:
+                self.data.descriptionDrafts.drop(self.draftKey)
+                self.descEditor = nil
+                self.lastCurrent = nil
+                self.savedAt = Date()
+                self.reload()
+            case .conflict(let c):
+                self.lastCurrent = c.current
+                e.phase = .conflict(c)
+            case .unchecked(let why): e.phase = .unchecked(why)
+            case .failed(let why): e.phase = .failed(why)
+            }
+        }
+    }
+
+    private func cancelDescriptionEdit() {
+        data.descriptionDrafts.drop(draftKey)
+        descEditor = nil
+        lastCurrent = nil
+        reload()
+    }
+
+    // Their version wins. The draft goes, and the item loads again from the tracker.
+    private func takeTheirs(_ c: DescriptionConflict) {
+        data.descriptionDrafts.drop(draftKey)
+        descEditor = nil
+        lastCurrent = nil
+        if let pk = data.projectStore.item(key: key)?.key {
+            data.projectStore.refresh([pk], force: true, priority: .user) { [weak self] _ in self?.reload() }
+        }
+        reload()
+    }
+
+    // OVERSIRE_UISHOTS_DESCRIPTION: opens the editor of FRITZ-17 in a fixed state, with no tracker call.
+    private var shotDone = false
+
+    private func shotDescription(_ state: String, pk: String, snap: ProjectSnapshot, item: Item) {
+        shotDone = true
+        let parts = DescriptionParts.split(item.body ?? "")
+        let more = "\n\n## Open\n\n- [ ] Add a Stop button to the row.\n- [x] Show the agent state in the row."
+        let theirs = parts.text.replacingOccurrences(of: "A second ▶ opens the same terminal.", with: "A second ▶ focuses the same terminal.")
+        switch state {
+        case "saved": savedAt = Date().addingTimeInterval(-20)
+        case "draft":
+            data.descriptionDrafts[draftKey] = DescriptionDrafts.Draft(text: parts.text + more, baseBody: item.body ?? "", startedAt: Date())
+        case "title":
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+                guard let self, let f = Self.find(TitleField.self, in: self.view) else { return }
+                f.begin()
+                f.currentEditor()?.string = item.title + " and show the state"
+            }
+        default:
+            let draft = DescriptionDrafts.Draft(text: parts.text + more, baseBody: item.body ?? "", preview: state == "preview", startedAt: Date())
+            let e = DescriptionEditor(draft: draft, block: parts.block, tracker: data.projectStore.trackerName(of: key),
+                                      resolveImages: { text, done in done(text) })
+            e.attach = { _, _, _, _ in }
+            switch state {
+            case "conflict":
+                let d = DescriptionDiff.lines(from: draft.text, to: theirs)
+                e.phase = .conflict(DescriptionConflict(current: CurrentBody(body: theirs, by: "flarco", at: Date().addingTimeInterval(-120)),
+                                                        theirs: theirs, diff: d.lines, more: d.more))
+            case "unchecked": e.phase = .unchecked("Plane did not answer in time.")
+            case "saving": e.phase = .saving
+            default: break
+            }
+            descEditor = e
+        }
+        reload()
+    }
+
+    private static func find<T: NSView>(_ type: T.Type, in v: NSView) -> T? {
+        if let t = v as? T { return t }
+        for s in v.subviews { if let t = find(type, in: s) { return t } }
+        return nil
+    }
+
+    private func saveTitle(_ title: String) {
+        data.actions.run("item.edit", ["key": .string(key), "title": .string(title)]) { [weak self] r in
+            guard let self else { return }
+            if case .ok = r {} else {
+                self.note = (.bad, "OverSire could not save the title: \(r.summary)")
+                self.titleTries += 1
+            }
+            self.reload()
+        }
     }
 
     private func markdownHolder(_ view: MarkdownView, height: inout NSLayoutConstraint?, min: CGFloat) -> NSView {

@@ -71,6 +71,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     lazy var groomAgent = GroomAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, queue: queue,
                                      enhance: enhanceAgent, journal: GroomJournal(store: writes.store), actions: actions)
     lazy var attachments = MainActor.assumeIsolated { AttachmentBook(store: projectStore) }
+    let descriptionDrafts = DescriptionDrafts()
     lazy var sessions = SessionNotes(path: UIShots.tmp + "/sessions.json", agents: agentIndex, store: projectStore,
                                      writeBack: PlaneWriteBack(path: UIShots.tmp + "/wb.json", store: projectStore, trackers: ENV))
     let busy = BusyTracker()
@@ -182,6 +183,9 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     static let failedStart = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_FAILED"] == "1"
     // OVERSIRE_UISHOTS_INTAKE=edit: the intake detail page opens its description in the editor.
     static let intakeEdit = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_INTAKE"] == "edit"
+    // OVERSIRE_UISHOTS_DESCRIPTION=write, preview, conflict, unchecked, saving, saved, draft or title: the item page of FRITZ-17
+    // shows the description editor (OVERSIRE-612) in that state. The body is a sample with an OverSire block. No tracker call runs.
+    static let description = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_DESCRIPTION"]
     // OVERSIRE_UISHOTS_ENHANCE=1: the item page of FRITZ-17 has an Enhance result to apply.
     static let enhanceTicket = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_ENHANCE"] == "1"
     // OVERSIRE_UISHOTS_GROOM=grooming, asking, ready, applied or failed: the TREBI project has a Groom run in that state.
@@ -485,6 +489,43 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         ], at: Date())
         worktreeScan.set(["mbp": mbp])
         worktreeScan.seedOld(["mini"])
+    }
+
+    /// The sample body of FRITZ-17 for the description editor shots. It ends with an OverSire block.
+    static let sampleBody = """
+        ## Goal
+
+        Press ▶ on a Todo or Backlog item in the Cat Eye Projects tab. Cat Eye then starts a Claude agent in an Orca terminal on the Orca server (mbp), with this prompt:
+
+        `work on https://app.plane.so/ocral/browse/TOWERTAIL-2/ in worktree group .wt/towertail-2`
+
+        The row then shows the live agent state. The agent does the rest: it sets In progress, makes the worktree group, does the work, merges locally and closes the item through the Plane API.
+
+        ## Decisions (approved)
+
+        - **Worktree groups, made by the agent.** Cat Eye does not make worktrees. A shared skill holds the generic procedure. Each root [CLAUDE.md](#) holds only its special rules.
+        - **The agent sets In progress.** ▶ does not change the Plane item.
+        - **One terminal for each item.** A second ▶ opens the same terminal.
+
+        \(OverSireBlock.start)
+
+        - Status: done
+        - Pull request: oversire/oversire#412 merged
+
+        \(OverSireBlock.end)
+        """
+
+    private func seedDescription() {
+        guard UIShots.description != nil, let found = projectStore.item(key: "FRITZ-17") else { return }
+        let snap = found.snap
+        let items = snap.items.map { i -> Item in
+            guard i.id == found.item.id else { return i }
+            var o = i
+            o.body = Self.sampleBody
+            return o
+        }
+        projectStore.seed(ProjectSnapshot(summary: snap.summary, statusOptions: snap.statusOptions, items: items, fetchedAt: snap.fetchedAt,
+                                          fields: snap.fields, me: snap.me, meId: snap.meId, index: snap.index, intake: snap.intake, epics: snap.epics))
     }
 
     private func seedCleanup() {
@@ -1018,6 +1059,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         seedSummaries()
         seedSessions()
         seedCleanup()
+        seedDescription()
         seedWorktrees()
         seedEpics()
         // OVERSIRE_UISHOTS_FAVORITES=FRITZ-17,FRITZ-12: these items are favorites.

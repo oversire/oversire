@@ -190,7 +190,7 @@ final class PlanStarterTests: XCTestCase {
         let page = await MainActor.run { IntakeDetailPage(.intakeItem("FAKE", i.id), data: d, router: Router()) }
         for (patch, what) in [(ItemPatch(bodyMarkdown: "## New body"), "body"), (ItemPatch(priority: "high"), "priority")] {
             let saved = expectation(description: what)
-            await MainActor.run { page.update(i, patch, what: what) { saved.fulfill() } }
+            await MainActor.run { page.update(i, patch, what: what) { _ in saved.fulfill() } }
             await fulfillment(of: [saved], timeout: 5)
         }
         XCTAssertEqual(fake.intakeEdits.map(\.patch), [ItemPatch(bodyMarkdown: "## New body"), ItemPatch(priority: "high")])

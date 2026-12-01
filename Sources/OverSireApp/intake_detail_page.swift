@@ -1,4 +1,5 @@
 import Cocoa
+import OverSireAssistant
 import OverSireCore
 import OverSireSync
 
@@ -26,7 +27,9 @@ final class IntakeDetailPage: Page {
     /// True while `reload` starts a read. The change of that start must not call `reload` again.
     private var starting = false
     private var mode = MarkdownView.Mode.rendered
-    private var editor: MarkdownEditor?
+    private(set) var descEditor: DescriptionEditor?
+    private var lastCurrent: CurrentBody?
+    private var titleTries = 0
     private var busy: String?
     private var note: (Tone, String)?
     private var refining = false
@@ -42,12 +45,7 @@ final class IntakeDetailPage: Page {
     override var watches: DataDomains { [.projects, .intake, .agents, .questions, .config] }
     override var shownProjects: Set<String>? { snap.map { [$0.summary.ref.storeKey] } }
 
-    override var isEditing: Bool { super.isEditing || editor != nil }
-    override var hasDraft: Bool {
-        guard let editor, let item = current else { return false }
-        return editor.string != (details[item.workItemId]?.body ?? "")
-    }
-    override func dropDraft() { editor = nil }
+    override var isEditing: Bool { super.isEditing || descEditor != nil }
 
     private func key(of item: IntakeItem) -> String? {
         guard let snap, let n = data.projectStore.intakeKeys[item.workItemId] ?? details[item.workItemId]?.sequence else { return nil }
@@ -74,7 +72,8 @@ final class IntakeDetailPage: Page {
 
     override func show(_ r: Route) {
         if case .intakeItem(_, let id) = r, id != intakeId {
-            editor = nil
+            descEditor = nil
+            lastCurrent = nil
             note = nil
             mode = .rendered
         }
@@ -85,6 +84,7 @@ final class IntakeDetailPage: Page {
     private func key(_ e: NSEvent) -> NSEvent? {
         guard isShown, e.window === view.window, e.modifierFlags.intersection([.command, .option, .control]).isEmpty,
               !(view.window?.firstResponder is NSText) else { return e }
+        if e.charactersIgnoringModifiers == "e", descEditor == nil, let item = current { beginEdit(item); return descEditor == nil ? e : nil }
         switch e.keyCode {
         case 125: step(1); return nil
         case 126: step(-1); return nil
@@ -94,7 +94,7 @@ final class IntakeDetailPage: Page {
     }
 
     private func step(_ by: Int) {
-        guard editor == nil, let i = list.firstIndex(where: { $0.id == current?.id }), list.indices.contains(i + by) else { return }
+        guard descEditor == nil, let i = list.firstIndex(where: { $0.id == current?.id }), list.indices.contains(i + by) else { return }
         go(.intakeItem(projectId, list[i + by].id))
     }
 
@@ -122,7 +122,7 @@ final class IntakeDetailPage: Page {
             },
             onRead: { [weak self] d in
                 guard let self else { return }
-                if UIShots.shooting, UIShots.intakeEdit, self.editor == nil { self.beginEdit(item) }
+                if UIShots.shooting, UIShots.intakeEdit, self.descEditor == nil { self.beginEdit(item) }
                 store.resolveImages(d.body, projectKey: pk) { body in
                     self.bodies[item.workItemId] = body
                     self.reload()
@@ -134,6 +134,10 @@ final class IntakeDetailPage: Page {
             })
         if let seed = Self.presetRead { r.seed(seed) }
         reads[item.workItemId] = r
+        if UIShots.shooting, UIShots.intakeEdit, Self.presetRead == nil {
+            r.seed(Read(value: IntakeDetail(sequence: 1, body: UIShots.sampleBody, labels: []), at: Date()))
+            DispatchQueue.main.async { [weak self] in if self?.descEditor == nil { self?.beginEdit(item) } }
+        }
         return r
     }
 
@@ -188,7 +192,7 @@ final class IntakeDetailPage: Page {
         let canEnhance = agent.available && agent.state(.intake(item)) == nil
         let session = key.flatMap { PlanStarter(data.agentIndex, store: data.projectStore).session($0) } != nil
         let canRefine = key != nil && data.has(.sessionInput)
-        let editing = editor != nil
+        let editing = descEditor != nil
         return PageRow("bar", ids, i, busy, canEnhance, session, canRefine, refining, editing) { [unowned self] in
             let p = self.projectId
             let back = ActionButton("‹ Intake (\(ids.count))") { [weak self] in self?.go(.intake(p)) }
@@ -257,7 +261,7 @@ final class IntakeDetailPage: Page {
 
     private func headRow(snap: ProjectSnapshot, item: IntakeItem, key: String?) -> PageRow {
         let labels = details[item.workItemId]?.labels ?? []
-        return PageRow("head", item, key, labels) { [unowned self] in
+        return PageRow("head", item, key, labels, titleTries, data.actions.refusal("intake.edit")) { [unowned self] in
             var chips: [NSView] = []
             if let key {
                 let copy = Chiplet(key, symbol: "doc.on.doc", color: Palette.dim, mono: true)
@@ -275,7 +279,11 @@ final class IntakeDetailPage: Page {
             chips.append(Chiplet(relativeTime(item.createdAt), symbol: "clock"))
             if let s = item.source { chips.append(Chiplet(s == "IN_APP" ? "In-app" : s.capitalized)) }
             let v = NSStackView(v: [], spacing: 8)
-            v.addFull(NSTextField.text(item.name, size: 22, weight: .semibold, lines: 3))
+            v.addFull(TitleField(item.name, enabled: self.data.actions.refusal("intake.edit") == nil) { [weak self] t in
+                self?.update(item, ItemPatch(title: t), what: "title") { [weak self] r in
+                    if case .ok = r {} else { self?.titleTries += 1 }
+                }
+            })
             v.addFull(NSStackView(h: [Wrap(chips), Spacer()], spacing: 6))
             return v
         }
@@ -348,38 +356,38 @@ final class IntakeDetailPage: Page {
     private func descriptionRow(pk: String, item: IntakeItem) -> PageRow {
         let d = details[item.workItemId]
         let body = d?.body, shown = bodies[item.workItemId]
-        let editing = editor != nil, saving = busy == "body", mode = mode
+        let editing = descEditor.map(ObjectIdentifier.init), saving = busy == "body", mode = mode
+        let draft = data.descriptionDrafts[DescriptionDrafts.key(intake: item.workItemId)]
+        let hasDraft = draft.map { $0.text != $0.base } ?? false
         let part = reads[item.workItemId]?.part(id: "description", title: "Description")
-        return PageRow("description", body, shown, editing, saving, mode.rawValue, part?.state, part?.retry) { [unowned self] in
-            self.descriptionCard(item, body: body, shown: shown ?? body, part: part, editing: editing, saving: saving, mode: mode)
+        // The open editor is one view. Its text and draft never change the hash, so typing keeps the focus.
+        let key: [AnyHashable] = editing.map { [$0] }
+            ?? [body, shown, saving, mode.rawValue, part?.state, part?.retry, hasDraft, data.actions.refusal("intake.edit")]
+        return PageRow("description", hash: PageRow.hash(key)) { [unowned self] in
+            self.descriptionCard(item, body: body, shown: shown ?? body, part: part, hasDraft: hasDraft, saving: saving, mode: mode)
         }
     }
 
-    private func descriptionCard(_ item: IntakeItem, body: String?, shown: String?, part: PagePart?, editing: Bool, saving: Bool, mode: MarkdownView.Mode) -> NSView {
+    private func descriptionCard(_ item: IntakeItem, body: String?, shown: String?, part: PagePart?, hasDraft: Bool, saving: Bool, mode: MarkdownView.Mode) -> NSView {
+        if let e = descEditor {
+            e.removeFromSuperview()
+            return e
+        }
         var trailing: [NSView] = part.map { [ReadAccessory($0)] } ?? []
         if let url = URL(string: intakeURL(item)) {
             trailing.append(ActionButton("Open in Plane", symbol: "arrow.up.right.square", style: .ghost) { NSWorkspace.shared.open(url) })
         }
-        if !editing {
-            let seg = NSSegmentedControl(labels: ["Rendered", "Code"], trackingMode: .selectOne, target: self, action: #selector(modeChanged(_:)))
-            seg.controlSize = .small
-            seg.selectedSegment = mode.rawValue
-            seg.setAccessibilityLabel("Description view")
-            let edit = ActionButton("Edit", symbol: "pencil", style: .primary) { [weak self] in self?.beginEdit(item) }
-            edit.isEnabled = body != nil && busy == nil
-            trailing += [seg, edit]
-        }
+        let seg = NSSegmentedControl(labels: ["Rendered", "Code"], trackingMode: .selectOne, target: self, action: #selector(modeChanged(_:)))
+        seg.controlSize = .small
+        seg.selectedSegment = mode.rawValue
+        seg.setAccessibilityLabel("Description view")
+        let edit = ActionButton(hasDraft ? "Draft" : "Edit", symbol: "pencil", style: .primary) { [weak self] in self?.beginEdit(item) }
+        edit.toolTip = hasDraft ? "Open the unsaved draft (E)" : "Edit the description (E)"
+        edit.setAccessibilityLabel(hasDraft ? "Open the unsaved draft of the description" : "Edit the description")
+        edit.isEnabled = body != nil && busy == nil
+        edit.gate = data.actions.refusal("intake.edit")
+        trailing += [seg, edit]
         let c = Card(title: "Description", trailing: trailing)
-        if let editor {
-            editor.removeFromSuperview()
-            c.add(editor)
-            let save = ActionButton(saving ? "Saving…" : "Save", style: .primary) { [weak self] in self?.save(item) }
-            save.isEnabled = !saving
-            let cancel = ActionButton("Cancel", style: .ghost) { [weak self] in self?.cancelEdit() }
-            c.add(NSStackView(h: [save, cancel, NSTextField.text("⌘S saves to Plane. Esc cancels. The body stays Markdown.", size: 12, color: Palette.dim), Spacer()],
-                              spacing: 8))
-            return c
-        }
         guard let body else {
             if let part, case .failed = part.state {
                 c.add(ReadNote("OverSire cannot read the description.", part: part, framed: false))
@@ -388,9 +396,11 @@ final class IntakeDetailPage: Page {
             }
             return c
         }
-        let text = (shown ?? body).trimmingCharacters(in: .whitespacesAndNewlines)
+        let parts = DescriptionParts.split(shown ?? body)
+        let text = parts.text.trimmed
         if text.isEmpty {
             c.add(NSTextField.text("No description.", size: 12.5, color: Palette.dim))
+            if parts.block != nil { c.add(LockedBlockRow()) }
             return c
         }
         let holder = NSView()
@@ -403,6 +413,7 @@ final class IntakeDetailPage: Page {
         h.isActive = true
         markdownHeight = h
         c.add(holder)
+        if parts.block != nil { c.add(LockedBlockRow()) }
         // Code mode shows the Markdown as Plane keeps it, with asset ids.
         markdown.show(mode == .code ? body : text, mode: mode)
         return c
@@ -413,33 +424,98 @@ final class IntakeDetailPage: Page {
         reload()
     }
 
-    private func beginEdit(_ item: IntakeItem) {
-        let e = MarkdownEditor(details[item.workItemId]?.body ?? "")
-        e.onSave = { [weak self] in self?.save(item) }
-        e.onCancel = { [weak self] in self?.cancelEdit() }
-        editor = e
+    func beginEdit(_ item: IntakeItem) {
+        guard descEditor == nil, data.actions.refusal("intake.edit") == nil, let snap, let body = details[item.workItemId]?.body else { return }
+        let pk = snap.summary.ref.storeKey
+        let k = DescriptionDrafts.key(intake: item.workItemId)
+        let parts = DescriptionParts.split(body)
+        let draft = data.descriptionDrafts[k] ?? DescriptionDrafts.Draft(text: parts.text, baseBody: body, startedAt: Date())
+        let e = DescriptionEditor(draft: draft, block: parts.block, tracker: ENV.trackerName(snap.summary.ref.account), resolveImages: { [weak self] text, done in
+            guard let self else { return }
+            self.data.projectStore.resolveImages(text, projectKey: pk, done: done)
+        })
+        configure(e, item: item, snap: snap)
+        descEditor = e
         note = nil
         reload()
-        DispatchQueue.main.async { [weak self, weak e] in if let e { self?.view.window?.makeFirstResponder(e.text) } }
+        DispatchQueue.main.async { [weak e] in e?.focus() }
     }
 
-    private func cancelEdit() {
-        editor = nil
+    /// Hooks an editor to the page. The uishots use it too.
+    func configure(_ e: DescriptionEditor, item: IntakeItem, snap: ProjectSnapshot) {
+        let k = DescriptionDrafts.key(intake: item.workItemId)
+        e.onChange = { [weak self] d in self?.data.descriptionDrafts[k] = d.text == d.base ? nil : d }
+        e.onSave = { [weak self] force in self?.save(item, force: force) }
+        e.onCancel = { [weak self] in self?.cancelEdit(item) }
+        e.onTakeTheirs = { [weak self] _ in self?.takeTheirs(item) }
+        // A file needs a work item key. The tracker must keep files.
+        if let key = key(of: item), data.projectStore.has(.attachments, in: snap), let url = URL(string: snap.summary.url) {
+            e.attach = { [weak self] name, mime, bytes, done in
+                let args: [String: JSONValue] = ["key": .string(key), "project": .string(snap.summary.ref.storeKey), "id": .string(item.workItemId),
+                                                 "url": .string(url.absoluteString), "name": .string(name), "mimeType": .string(mime),
+                                                 "data": .string(bytes.base64EncodedString())]
+                self?.data.actions.run("item.attach", args) { r in
+                    if case .ok(_, let d, _) = r, let id = d?["id"]?.string { done(.success(id)) }
+                    else { done(.failure(.vendor(code: "attach", message: r.summary))) }
+                }
+            }
+        }
+    }
+
+    private func cancelEdit(_ item: IntakeItem) {
+        data.descriptionDrafts.drop(DescriptionDrafts.key(intake: item.workItemId))
+        descEditor = nil
+        lastCurrent = nil
         reload()
     }
 
-    private func save(_ item: IntakeItem) {
-        guard let text = editor?.string, busy == nil else { return }
-        guard text != details[item.workItemId]?.body else { cancelEdit(); return }
-        update(item, ItemPatch(bodyMarkdown: text), what: "body") { [weak self] in
-            self?.editor = nil
-            self?.reads[item.workItemId] = nil
-            self?.bodies[item.workItemId] = nil
+    private func takeTheirs(_ item: IntakeItem) {
+        data.descriptionDrafts.drop(DescriptionDrafts.key(intake: item.workItemId))
+        descEditor = nil
+        lastCurrent = nil
+        reads[item.workItemId] = nil
+        bodies[item.workItemId] = nil
+        reload()
+    }
+
+    private func save(_ item: IntakeItem, force: Bool) {
+        guard let e = descEditor, busy == nil, let snap else { return }
+        let pk = snap.summary.ref.storeKey
+        let draft = e.draft
+        e.phase = .saving
+        let saver = DescriptionSaver(
+            read: { [weak self] done in
+                self?.data.projectStore.intakeDetail(projectKey: pk, item: item) { r in done(r.map { CurrentBody(body: $0.body, by: nil, at: nil) }) }
+            },
+            write: { [weak self] body, done in
+                guard let self else { return }
+                self.update(item, ItemPatch(bodyMarkdown: body), what: "body") { r in
+                    if case .ok = r { done(nil) } else { done(r.summary) }
+                }
+            })
+        saver.save(draft, force: force, current: lastCurrent ?? CurrentBody(body: details[item.workItemId]?.body ?? draft.baseBody)) { [weak self] outcome in
+            guard let self, self.descEditor === e else { return }
+            switch outcome {
+            case .saved:
+                self.data.descriptionDrafts.drop(DescriptionDrafts.key(intake: item.workItemId))
+                self.descEditor = nil
+                self.lastCurrent = nil
+                self.reads[item.workItemId] = nil
+                self.bodies[item.workItemId] = nil
+                self.reload()
+            case .conflict(let c):
+                self.lastCurrent = c.current
+                e.phase = .conflict(c)
+            case .unchecked(let why): e.phase = .unchecked(why)
+            case .failed(let why):
+                e.phase = .failed(why)
+                self.note = nil
+            }
         }
     }
 
     // Body and priority writes keep the item in the intake.
-    func update(_ item: IntakeItem, _ patch: ItemPatch, what: String, then: (() -> Void)? = nil) {
+    func update(_ item: IntakeItem, _ patch: ItemPatch, what: String, then: ((ActionResult) -> Void)? = nil) {
         guard let snap, busy == nil,
               let (id, args) = IntakeAction.update(IntakeEdit(patch: patch)).action(project: snap.summary.ref.storeKey, id: item.id) else { return }
         busy = what
@@ -448,7 +524,9 @@ final class IntakeDetailPage: Page {
         data.actions.run(id, args) { [weak self] r in
             guard let self else { return }
             self.busy = nil
-            if case .ok = r { then?() } else { self.note = (.bad, r.summary) }
+            then?(r)
+            // The description editor shows the failure of a body save itself.
+            if case .ok = r {} else if what != "body" { self.note = (.bad, r.summary) }
             self.reload()
         }
     }

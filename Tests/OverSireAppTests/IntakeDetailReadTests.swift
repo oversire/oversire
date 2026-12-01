@@ -78,4 +78,22 @@ final class IntakeDetailReadTests: XCTestCase {
         XCTAssertEqual(r.last.retry(now: Date())?.k, 1)
         XCTAssertEqual(page.parts.map(\.id), ["description", "plane"])
     }
+
+    func testEditOpensTheSharedEditorAndKeepsADraft() async throws {
+        page.reload()
+        await page.read(item, pk: pk).settled()
+        let card = try description()
+        let edit = try XCTUnwrap(buttons(card).first { $0.accessibilityLabel() == "Edit the description" })
+        XCTAssertTrue(edit.isEnabled)
+        page.beginEdit(item)
+        let e = try XCTUnwrap(page.descEditor)
+        XCTAssertEqual(e.textView.string, "label sync is broken")
+        XCTAssertFalse(page.hasDraft, "the editor keeps its own draft")
+        e.textView.insertText("!", replacementRange: NSRange(location: e.textView.string.count, length: 0))
+        let kept = page.data.descriptionDrafts[DescriptionDrafts.key(intake: item.workItemId)]
+        XCTAssertEqual(kept?.text, "label sync is broken!")
+        e.onCancel?()
+        XCTAssertNil(page.descEditor)
+        XCTAssertNil(page.data.descriptionDrafts[DescriptionDrafts.key(intake: item.workItemId)])
+    }
 }
