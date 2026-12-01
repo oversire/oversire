@@ -64,6 +64,7 @@ final class TestAppData: AppData {
     lazy var groomAgent = GroomAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, queue: queue,
                                      enhance: enhanceAgent, journal: GroomJournal(store: writes.store), actions: actions)
     lazy var attachments = MainActor.assumeIsolated { AttachmentBook(store: projectStore) }
+    let descriptionDrafts = DescriptionDrafts()
     lazy var sessions = SessionNotes(path: tmp + "/sessions.json", agents: agentIndex, store: projectStore,
                                      writeBack: PlaneWriteBack(path: tmp + "/wb.json", store: projectStore, trackers: ENV))
     let busy = BusyTracker()

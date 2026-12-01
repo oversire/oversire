@@ -8,6 +8,8 @@ final class MarkdownView: NSView, WKNavigationDelegate {
     enum Mode: Int { case rendered, code }
 
     var onHeight: ((CGFloat) -> Void)?
+    /// A double-click on the text. A double-click on a link does not call it.
+    var onDoubleClick: (() -> Void)?
     private(set) var contentHeight: CGFloat = 0
     private(set) var text = ""
     private(set) var mode = Mode.rendered
@@ -18,6 +20,7 @@ final class MarkdownView: NSView, WKNavigationDelegate {
         let cfg = WKWebViewConfiguration()
         let relay = HeightRelay()
         cfg.userContentController.add(relay, name: "height")
+        cfg.userContentController.add(relay, name: "edit")
         web = WheelPassingWebView(frame: NSRect(x: 0, y: 0, width: width, height: 20), configuration: cfg)
         super.init(frame: web.frame)
         relay.view = self
@@ -49,6 +52,8 @@ final class MarkdownView: NSView, WKNavigationDelegate {
         contentHeight = h
         onHeight?(h)
     }
+
+    fileprivate func doubleClicked() { onDoubleClick?() }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         ready = true
@@ -149,6 +154,9 @@ final class MarkdownView: NSView, WKNavigationDelegate {
           report();
         }
         new ResizeObserver(report).observe(root);
+        document.addEventListener('dblclick', e => {
+          if (!e.target.closest('a')) window.webkit.messageHandlers.edit.postMessage(1);
+        });
         </script></body></html>
         """
     }()
@@ -166,6 +174,7 @@ private final class WheelPassingWebView: WKWebView {
 private final class HeightRelay: NSObject, WKScriptMessageHandler {
     weak var view: MarkdownView?
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
-        if let h = message.body as? Double { view?.reported(CGFloat(h)) }
+        if message.name == "edit" { view?.doubleClicked() }
+        else if let h = message.body as? Double { view?.reported(CGFloat(h)) }
     }
 }

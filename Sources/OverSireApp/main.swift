@@ -250,6 +250,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         return g
     }()
     lazy var attachments = MainActor.assumeIsolated { AttachmentBook(store: projectStore) }
+    let descriptionDrafts = DescriptionDrafts()
     lazy var sessions = SessionNotes(path: SESSIONS_PATH, agents: agentIndex, store: projectStore, writeBack: writeBack)
     let busy = BusyTracker()
     lazy var ciAssist = CIAssist(path: CI_ASSIST_PATH)

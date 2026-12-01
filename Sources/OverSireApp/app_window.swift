@@ -25,6 +25,8 @@ protocol AppData: AnyObject {
     var enhanceAgent: EnhanceAgent { get }
     var groomAgent: GroomAgent { get }
     var attachments: AttachmentBook { get }
+    /// Unsaved descriptions of items and intake items, in memory.
+    var descriptionDrafts: DescriptionDrafts { get }
     var sessions: SessionNotes { get }
     var questions: QuestionHub { get }
     var ciAssist: CIAssist { get }

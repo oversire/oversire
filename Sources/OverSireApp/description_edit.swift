@@ -4,7 +4,7 @@ import OverSireCore
 // ─── Description editing, without views ──────────────────────────────────────
 // The text rules of the description editor (OVERSIRE-612). The views are in description_editor.swift.
 
-private extension String {
+extension String {
     var trimmed: String { trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var withoutTrailingSpace: String {
