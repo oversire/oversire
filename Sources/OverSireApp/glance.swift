@@ -173,11 +173,19 @@ final class GlanceVC: NSViewController {
 
     private func runRow(_ repo: String, _ r: Run) -> NSView {
         let t = Tone(r)
-        let name = repo.split(separator: "/").last.map(String.init) ?? repo
         let link = data.workstreams.link(runId: r.id)
-        let sub = [name, r.headBranch, link?.key, relativeTime(r.lastActivity)].compactMap { $0 }.joined(separator: " · ")
-        let row = Row([Glyph(t), TwoLine("\(r.workflowName ?? r.name) #\(r.number)", sub)], height: 40,
+        let sub = [repo, r.headBranch, link?.key, relativeTime(r.lastActivity)].compactMap { $0 }.joined(separator: " · ")
+        // The owner is dimmer, so the repo name reads first.
+        let subLabel = NSTextField.text(sub, size: 11.5, color: Palette.dim)
+        if let slash = repo.firstIndex(of: "/") {
+            let s = NSMutableAttributedString(attributedString: subLabel.attributedStringValue)
+            s.addAttribute(.foregroundColor, value: Palette.dim.withAlphaComponent(0.6),
+                           range: NSRange(repo.startIndex...slash, in: sub))
+            subLabel.attributedStringValue = s
+        }
+        let row = Row([Glyph(t), TwoLine("\(r.workflowName ?? r.name) #\(r.number)", subView: subLabel)], height: 40,
                       label: "\(t.word): \(r.workflowName ?? r.name) #\(r.number), \(sub)") { [weak self] in self?.open(.run(repo: repo, id: r.id)) }
+        row.toolTip = repo
         if r.status != "completed" {
             let history = data.grouped.first { $0.0 == repo }?.1 ?? []
             row.stack.addArrangedSubview(Spacer())
