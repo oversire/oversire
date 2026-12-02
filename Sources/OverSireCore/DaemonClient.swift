@@ -316,6 +316,12 @@ public final class DaemonClient: Sendable {
         return try Self.decode(try await send(r))
     }
 
+    public func updatePR(_ key: String, _ u: PRUpdate) async throws -> PRUpdateResult {
+        var r = try json("PUT", Self.reviewPath(key, "/prs"), u)
+        r.timeoutInterval = 60
+        return try Self.decode(try await send(r))
+    }
+
     public func fix(_ key: String) async throws -> ReviewRound {
         var r = try json("POST", Self.reviewPath(key, "/fix") + Self.query(["kind": ReviewKind.code.rawValue]), [String: String]())
         r.timeoutInterval = 60

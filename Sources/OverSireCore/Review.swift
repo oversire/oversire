@@ -9,6 +9,66 @@ public enum ReviewState: String, Codable, Hashable, Sendable { case ready, waiti
 
 public enum MergeMode: String, Codable, Hashable, Sendable { case fastForward, rebase, conflict }
 
+/// How a review lands. `local`: the user reviews the diff in OverSire and land merges locally. `pr`: a GitHub pull request.
+public enum ReviewMode: String, Codable, Hashable, Sendable { case local, pr }
+
+public enum ReviewPRState: String, Codable, Hashable, Sendable { case open, merged, closed }
+
+/// One pull request of a review in pull request mode.
+public struct ReviewPR: Codable, Hashable, Sendable {
+    /// owner/name.
+    public var repo: String
+    /// The repo folder in the group.
+    public var folder: String?
+    public var number: Int
+    public var url: String
+    public var branch: String
+    public var base: String
+    public var headSha: String
+    public var state: ReviewPRState
+
+    public init(repo: String, folder: String? = nil, number: Int, url: String, branch: String, base: String, headSha: String,
+                state: ReviewPRState = .open) {
+        self.repo = repo
+        self.folder = folder
+        self.number = number
+        self.url = url
+        self.branch = branch
+        self.base = base
+        self.headSha = headSha
+        self.state = state
+    }
+}
+
+/// The body of PUT /v1/reviews/{key}/prs. The owner app tells the daemon the state of the pull requests.
+public struct PRUpdate: Codable, Hashable, Sendable {
+    public var prs: [ReviewPR]
+    public var cleanup: Bool
+    public var caller: MergeCaller?
+
+    public init(prs: [ReviewPR], cleanup: Bool, caller: MergeCaller? = nil) {
+        self.prs = prs
+        self.cleanup = cleanup
+        self.caller = caller
+    }
+}
+
+public struct PRUpdateResult: Codable, Hashable, Sendable {
+    public var key: String
+    /// All pull requests of the review are merged.
+    public var merged: Bool
+    public var removed: Bool
+    /// The reason the group stays: dirty, moved or working.
+    public var kept: String?
+
+    public init(key: String, merged: Bool, removed: Bool = false, kept: String? = nil) {
+        self.key = key
+        self.merged = merged
+        self.removed = removed
+        self.kept = kept
+    }
+}
+
 public struct ReviewSession: Codable, Hashable, Sendable {
     public enum State: String, Codable, Hashable, Sendable { case idle, working, ended, none }
 
@@ -129,13 +189,18 @@ public struct ReviewSummary: Codable, Hashable, Sendable, Identifiable {
     public var updatedAt: Date
     /// The groups of a folded parent row. Nil when the row is not folded.
     public var parts: [ReviewPart]?
+    /// Nil: local.
+    public var mode: ReviewMode?
+    /// The pull requests of a review in pull request mode.
+    public var prs: [ReviewPR]?
 
     /// Unique across machines and kinds.
     public var id: String { "\(machine)/\(kind.rawValue)/\(key)" }
 
     public init(key: String, kind: ReviewKind, title: String? = nil, machine: String, state: ReviewState, round: Int = 0, pending: Int = 0,
                 unanswered: Int = 0, root: String, group: String? = nil, repos: [ReviewRepo] = [], subitems: [String] = [],
-                session: ReviewSession? = nil, note: String? = nil, readyAt: Date? = nil, updatedAt: Date, parts: [ReviewPart]? = nil) {
+                session: ReviewSession? = nil, note: String? = nil, readyAt: Date? = nil, updatedAt: Date, parts: [ReviewPart]? = nil,
+                mode: ReviewMode? = nil, prs: [ReviewPR]? = nil) {
         self.key = key
         self.kind = kind
         self.title = title
@@ -153,6 +218,8 @@ public struct ReviewSummary: Codable, Hashable, Sendable, Identifiable {
         self.readyAt = readyAt
         self.updatedAt = updatedAt
         self.parts = parts
+        self.mode = mode
+        self.prs = prs
     }
 
     /// The row holds the groups of sub-items.
@@ -532,11 +599,17 @@ public struct ReviewReady: Codable, Hashable, Sendable {
     public var kind: ReviewKind?
     public var root: String?
     public var note: String?
+    /// Nil: local.
+    public var mode: ReviewMode?
+    /// The pull requests that the agent opened or updated.
+    public var prs: [ReviewPR]?
 
-    public init(kind: ReviewKind? = nil, root: String? = nil, note: String? = nil) {
+    public init(kind: ReviewKind? = nil, root: String? = nil, note: String? = nil, mode: ReviewMode? = nil, prs: [ReviewPR]? = nil) {
         self.kind = kind
         self.root = root
         self.note = note
+        self.mode = mode
+        self.prs = prs
     }
 }
 

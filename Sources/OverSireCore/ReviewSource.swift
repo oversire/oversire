@@ -20,6 +20,8 @@ public protocol ReviewSource: Sendable {
     func submit(_ key: String, _ s: SubmitReview) async throws -> ReviewRound
     /// A conflict gives `merged` false. A failed check throws 409.
     func merge(_ key: String, _ r: MergeRequest) async throws -> MergeResult
+    /// The owner app gives the state of the pull requests of a review in pull request mode. 404 for an unknown key.
+    func updatePR(_ key: String, _ u: PRUpdate) async throws -> PRUpdateResult
     /// The agent rebases the group and fixes the conflict.
     func fix(_ key: String) async throws -> ReviewRound
 }

@@ -105,6 +105,68 @@ final class CodeHostGitHubTests: XCTestCase {
         do { try await host.deleteBranch(repo, name: "locked"); XCTFail("no error") } catch {}
     }
 
+    private let prJSON = #"{"number":7,"node_id":"PR_node7","title":"Add it","state":"open","draft":false,"user":{"login":"ada"},"head":{"ref":"big-3/x","sha":"abc123456789"},"base":{"ref":"main"},"html_url":"https://github.com/acme/app/pull/7"}"#
+
+    func testOpenPostsReadyPR() async throws {
+        gh.on("POST", "repos/acme/app/pulls", answer("201 Created", prJSON))
+        let c = try await host.open(repo, ChangeDraft(head: "big-3/x", base: "dev", title: "Add it", body: "Body\n\nItem: BIG-3"))
+        XCTAssertEqual(gh.calls.last?.args, ["api", "-i", "-X", "POST", "repos/acme/app/pulls", "--input", "-"])
+        let b = try XCTUnwrap(gh.body())
+        XCTAssertEqual(b["draft"] as? Bool, false)
+        XCTAssertEqual(b["head"] as? String, "big-3/x")
+        XCTAssertEqual(b["base"] as? String, "dev")
+        XCTAssertEqual(b["title"] as? String, "Add it")
+        XCTAssertEqual(b["body"] as? String, "Body\n\nItem: BIG-3")
+        XCTAssertEqual(c.number, 7)
+        XCTAssertEqual(c.headSha, "abc123456789")
+        XCTAssertEqual(c.state, "OPEN")
+    }
+
+    func testOpenWithNoBaseUsesTheDefaultBranch() async throws {
+        gh.on("GET", "repos/acme/app", answer("200 OK", #"{"default_branch":"trunk"}"#))
+        gh.on("POST", "repos/acme/app/pulls", answer("201 Created", prJSON))
+        _ = try await host.open(repo, ChangeDraft(head: "big-3/x", title: "t", body: "b"))
+        XCTAssertEqual(gh.body()?["base"] as? String, "trunk")
+    }
+
+    func testOpenUpdatesAPRThatExists() async throws {
+        gh.on("POST", "repos/acme/app/pulls", answer("422 Unprocessable Entity", #"{"message":"Validation Failed: A pull request already exists for acme:big-3/x."}"#))
+        gh.on("GET", "repos/acme/app/pulls?state=all&per_page=20&head=acme%3Abig-3%2Fx", answer("200 OK", "[\(prJSON)]"))
+        gh.on("PATCH", "repos/acme/app/pulls/7", answer("200 OK", prJSON))
+        let c = try await host.open(repo, ChangeDraft(head: "big-3/x", base: "main", title: "New title", body: "b"))
+        XCTAssertEqual(c.number, 7)
+        XCTAssertEqual(gh.body()?["title"] as? String, "New title")
+    }
+
+    func testUpdateMarksDraftReady() async throws {
+        let draft = prJSON.replacingOccurrences(of: #""draft":false"#, with: #""draft":true"#)
+        gh.on("PATCH", "repos/acme/app/pulls/7", answer("200 OK", draft))
+        gh.on("POST", "graphql", answer("200 OK", #"{"data":{"markPullRequestReadyForReview":{"pullRequest":{"number":7}}}}"#))
+        let c = try await host.update(repo, number: 7, ChangeDraft(head: "big-3/x", base: "dev", title: "T", body: "B"))
+        XCTAssertFalse(c.isDraft)
+        XCTAssertEqual(gh.calls.count, 2)
+        let patch = try XCTUnwrap(gh.body(0))
+        XCTAssertEqual(patch["title"] as? String, "T")
+        XCTAssertEqual(patch["base"] as? String, "dev")
+        let vars = gh.body(1)?["variables"] as? [String: Any]
+        XCTAssertEqual(vars?["id"] as? String, "PR_node7")
+        XCTAssertTrue((gh.body(1)?["query"] as? String)?.contains("markPullRequestReadyForReview") == true)
+    }
+
+    func testUpdateOfAReadyPRMakesNoGraphQLCall() async throws {
+        gh.on("PATCH", "repos/acme/app/pulls/7", answer("200 OK", prJSON))
+        _ = try await host.update(repo, number: 7, ChangeDraft(head: "big-3/x", title: "T", body: "B"))
+        XCTAssertEqual(gh.calls.count, 1)
+        XCTAssertNil(gh.body(0)?["base"], "no base: the PR keeps its base")
+    }
+
+    func testDefaultBranch() async throws {
+        gh.on("GET", "repos/acme/app", answer("200 OK", #"{"default_branch":"main","private":true}"#))
+        let b = try await host.defaultBranch(repo)
+        XCTAssertEqual(b, "main")
+        XCTAssertEqual(gh.calls.last?.args.prefix(5).last, "repos/acme/app")
+    }
+
     func testPerformSendsTheBody() async throws {
         gh.on("PUT", "repos/acme/app/pulls/7/merge", answer("200 OK", #"{"merged":true}"#))
         try await host.perform(.merge(.rebase), on: ChangeRef(repo: repo, number: 7, url: URL(string: "https://github.com/acme/app/pull/7")!))

@@ -3,11 +3,11 @@ import GitHubKit
 import OverSireCore
 
 /// One GitHub owner (a user or an org). `repos` limits the poll. Empty polls nothing.
-public final class GitHubCodeHost: CodeHost, BranchDeleting, ChangeSearching, CollaboratorListing, CommitChecking, RateReporting, @unchecked Sendable {
+public final class GitHubCodeHost: ChangeOpening, ChangeSearching, CollaboratorListing, CommitChecking, RateReporting, @unchecked Sendable {
     public let id: ProviderID = .github
     public let account: AccountID
     public let repoPaths: [String]
-    public var capabilities: Set<Capability> { [.changeActions, .deleteBranch, .changeSearch, .collaborators, .commitChecks] }
+    public var capabilities: Set<Capability> { [.changeActions, .deleteBranch, .openChange, .changeSearch, .collaborators, .commitChecks] }
     public var pollPolicy: PollPolicy { PollPolicy(minInterval: .seconds(15), requestsPerHour: 5000) }
 
     let client: GitHubClient
@@ -185,6 +185,52 @@ public final class GitHubCodeHost: CodeHost, BranchDeleting, ChangeSearching, Co
         } catch ProviderError.notFound {
         } catch ProviderError.vendor(let code, let message) where code == "422" || message.contains("Reference does not exist") {
         }
+    }
+
+    // MARK: ChangeOpening
+
+    /// Opens a ready PR. If one is open for the head already, GitHub answers 422 and this updates that PR.
+    public func open(_ r: RepoRef, _ d: ChangeDraft) async throws -> ChangeRequest {
+        let base: String
+        if let b = d.base { base = b } else { base = try await defaultBranch(r) }
+        do {
+            let o = try await client.json("POST", "repos/\(r.path)/pulls",
+                                          body: ["head": d.head, "base": base, "title": d.title, "body": d.body, "draft": false])
+            guard let p = o as? [String: Any], let c = Self.restChange(p) else { throw ProviderError.decoding("no pull request in the answer") }
+            return c
+        } catch ProviderError.vendor(let code, let message) where code == "422" && message.contains("already exists") {
+            guard let open = try await changes(r, head: d.head).first(where: { $0.state == "OPEN" }) else {
+                throw ProviderError.vendor(code: code, message: message)
+            }
+            return try await update(r, number: open.number, d)
+        }
+    }
+
+    public func update(_ r: RepoRef, number: Int, _ d: ChangeDraft) async throws -> ChangeRequest {
+        var body: [String: Any] = ["title": d.title, "body": d.body]
+        if let base = d.base { body["base"] = base }
+        let o = try await client.json("PATCH", "repos/\(r.path)/pulls/\(number)", body: body)
+        guard let p = o as? [String: Any], let c = Self.restChange(p) else { throw ProviderError.decoding("no pull request in the answer") }
+        guard c.isDraft else { return c }
+        guard let node = p["node_id"] as? String else { throw ProviderError.decoding("no node id in the answer") }
+        _ = try await client.graphQL(Self.readyMutation, ["id": node])
+        var ready = ChangeRequest(number: c.number, title: c.title, state: c.state, author: c.author, headRefName: c.headRefName,
+                                  baseRefName: c.baseRefName, url: c.url, createdAt: c.createdAt, updatedAt: c.updatedAt,
+                                  reviewDecision: c.reviewDecision, additions: c.additions, deletions: c.deletions, isDraft: false,
+                                  labels: c.labels, body: c.body)
+        ready.headSha = c.headSha
+        return ready
+    }
+
+    static let readyMutation = """
+        mutation($id: ID!) { markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { number } } }
+        """
+
+    public func defaultBranch(_ r: RepoRef) async throws -> String {
+        guard let o = try await client.json("GET", "repos/\(r.path)") as? [String: Any], let b = o["default_branch"] as? String, !b.isEmpty else {
+            throw ProviderError.decoding("no default branch in the answer")
+        }
+        return b
     }
 
     public func perform(_ a: ChangeAction, on c: ChangeRef) async throws {

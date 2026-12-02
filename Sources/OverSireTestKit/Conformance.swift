@@ -59,6 +59,7 @@ public enum ProviderConformance {
         (.liveFeed, "LiveFeeding", { $0 is any LiveFeeding }),
         (.logs, "LogReading", { $0 is any LogReading }),
         (.deleteBranch, "BranchDeleting", { $0 is any BranchDeleting }),
+        (.openChange, "ChangeOpening", { $0 is any ChangeOpening }),
         (.rerunJob, "JobRerunning", { $0 is any JobRerunning }),
         (.dispatch, "Dispatching", { $0 is any Dispatching }),
         (.gates, "GateApproving", { $0 is any GateApproving }),

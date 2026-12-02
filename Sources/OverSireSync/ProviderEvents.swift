@@ -201,15 +201,39 @@ public struct ChangeEvents: Sendable {
         }
     }
 
+    /// The row of a PR write of the app: pr.opened, pr.updated or pr.merged. The id is the id of the poll row of the same change,
+    /// so the later poll row is a repeat. `c` is the PR after the write.
+    public func acted(_ kind: Event.Kind, repo: String, _ c: ChangeRequest, actor: EventActor, machine: String, now: Date = Date(),
+                      item: String?) -> EventDraft {
+        let verb: String
+        let summary: String
+        switch kind {
+        case .prOpened:
+            verb = "opened"
+            summary = "#\(c.number) \(c.title)"
+        case .prUpdated:
+            verb = "updated:\(c.headSha ?? "")"
+            summary = "#\(c.number) new head \((c.headSha ?? "").prefix(7))"
+        case .prMerged:
+            verb = "merged"
+            summary = "#\(c.number) merged" + (c.mergeSha.map { " as \($0.prefix(7))" } ?? "")
+        default:
+            verb = kind.rawValue
+            summary = "#\(c.number) \(c.title)"
+        }
+        return row(kind, verb, c, repo: repo, machine: machine, at: now, summary, item: item, actorType: actor.type,
+                   actor: actor.name ?? actor.type.rawValue, via: actor.via ?? "app@\(machine)")
+    }
+
     private func row(_ kind: Event.Kind, _ verb: String, _ c: ChangeRequest, repo: String, machine: String, at: Date, _ summary: String,
-                     item: String?, actorType: ActorType = .human, actor: String? = nil) -> EventDraft {
+                     item: String?, actorType: ActorType = .human, actor: String? = nil, via: String = "poll") -> EventDraft {
         var p: [String: JSONValue] = ["number": .int(c.number), "title": .string(c.title), "url": .string(c.url)]
         if !c.headRefName.isEmpty { p["branch"] = .string(c.headRefName) }
         if !c.baseRefName.isEmpty { p["base"] = .string(c.baseRefName) }
         if let s = c.headSha { p["headSha"] = .string(String(s.prefix(12))) }
         if let s = c.mergeSha { p["mergeSha"] = .string(String(s.prefix(12))) }
         return EventDraft(id: "\(source):\(repo)#\(c.number):\(verb)", at: at, kind: kind, item: item, repo: repo, machine: machine,
-                          provider: provider, actorType: actorType, actor: actor ?? c.author.login, via: "poll", summary: summary, payload: p)
+                          provider: provider, actorType: actorType, actor: actor ?? c.author.login, via: via, summary: summary, payload: p)
     }
 }
 

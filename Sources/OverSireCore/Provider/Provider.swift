@@ -40,6 +40,8 @@ public struct Capability: RawRepresentable, Hashable, Sendable, Codable, Express
     public static let liveFeed: Capability = "liveFeed"
     public static let changeActions: Capability = "changeActions"
     public static let deleteBranch: Capability = "deleteBranch"
+    /// The host opens and updates a change request (`ChangeOpening`).
+    public static let openChange: Capability = "openChange"
     public static let rerun: Capability = "rerun"
     public static let rerunJob: Capability = "rerunJob"
     public static let cancel: Capability = "cancel"

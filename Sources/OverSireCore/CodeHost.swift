@@ -167,6 +167,30 @@ public protocol BranchDeleting: CodeHost {
     func deleteBranch(_ r: RepoRef, name: String) async throws
 }
 
+/// What a new change request needs.
+public struct ChangeDraft: Codable, Sendable, Equatable {
+    public var head: String
+    /// Nil: the default branch of the repo.
+    public var base: String?
+    public var title: String
+    public var body: String
+
+    public init(head: String, base: String? = nil, title: String, body: String) {
+        self.head = head
+        self.base = base
+        self.title = title
+        self.body = body
+    }
+}
+
+/// Opens and updates change requests. A change opens ready, never as a draft.
+public protocol ChangeOpening: BranchDeleting {
+    func open(_ r: RepoRef, _ d: ChangeDraft) async throws -> ChangeRequest
+    /// Sets the title, the body and the base (when set). A draft becomes ready.
+    func update(_ r: RepoRef, number: Int, _ d: ChangeDraft) async throws -> ChangeRequest
+    func defaultBranch(_ r: RepoRef) async throws -> String
+}
+
 /// Finds change requests of the account by text.
 public protocol ChangeSearching: CodeHost {
     /// Best match first, up to limit. Open, merged and closed changes. An empty query gives no changes.

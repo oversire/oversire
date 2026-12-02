@@ -131,4 +131,20 @@ final class MachineRuntimeReviewTests: XCTestCase {
         XCTAssertEqual(http.body(0)["postToTracker"] as? Bool, true)
         XCTAssertEqual(http.body(1)["removeGroup"] as? Bool, true)
     }
+
+    func testUpdatePRPuts() async throws {
+        let (rt, http) = runtime([.init(body: try fixture("pr-update-result", "removed")), .init(body: try fixture("pr-update-result", "kept"))])
+        let update = try JSONDecoder().decode(PRUpdate.self, from: try fixture("pr-update", "merged"))
+        let removed = try await rt.updatePR("BIG-3", update)
+        XCTAssertEqual(removed, PRUpdateResult(key: "BIG-3", merged: true, removed: true))
+        let kept = try await rt.updatePR("BIG-3", update)
+        XCTAssertEqual(kept.kept, "moved")
+        XCTAssertEqual(http.requests.map(line), ["PUT /v1/reviews/BIG-3/prs", "PUT /v1/reviews/BIG-3/prs"])
+        XCTAssertEqual(http.body(0)["cleanup"] as? Bool, true)
+        let prs = http.body(0)["prs"] as? [[String: Any]]
+        XCTAssertEqual(prs?.first?["number"] as? Int, 214)
+        XCTAssertEqual(prs?.first?["headSha"] as? String, "9d1e07a2c0ff")
+        XCTAssertEqual(prs?.first?["state"] as? String, "merged")
+        XCTAssertEqual((http.body(0)["caller"] as? [String: Any])?["paneKey"] as? String, "p-7")
+    }
 }

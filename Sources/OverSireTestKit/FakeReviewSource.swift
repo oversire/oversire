@@ -211,6 +211,22 @@ public final class FakeReviewSource: ReviewSource, @unchecked Sendable {
         return res
     }
 
+    /// The updates of `updatePR`, in order.
+    public private(set) var prUpdates: [(key: String, update: PRUpdate)] = []
+    /// The answer of `updatePR`. Nil: merged when all pull requests are merged, and removed with cleanup.
+    public var prResult: PRUpdateResult?
+
+    public func updatePR(_ key: String, _ u: PRUpdate) async throws -> PRUpdateResult {
+        with { prUpdates.append((key, u)) }
+        return try change(key, .code, "updatePR", event: .changed) { d in
+            d.summary.mode = .pr
+            d.summary.prs = u.prs
+            let merged = !u.prs.isEmpty && u.prs.allSatisfy { $0.state == .merged }
+            if merged { d.summary.state = .merged }
+            return prResult ?? PRUpdateResult(key: key, merged: merged, removed: merged && u.cleanup)
+        }
+    }
+
     public func fix(_ key: String) async throws -> ReviewRound {
         try change(key, .code, "fix") { d in
             let n = d.summary.round + 1

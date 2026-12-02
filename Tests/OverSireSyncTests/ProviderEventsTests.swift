@@ -110,6 +110,32 @@ final class ProviderEventsTests: XCTestCase {
         for d in opened.drafts + updated.drafts + [merged!] { XCTAssertEqual(EventCatalog.repo.problems(d), [], d.id) }
     }
 
+    func testAgentPRRowsHaveThePollIds() {
+        var m = ChangeEvents(source: "gh-pr", provider: "github")
+        let agent = EventActor(type: .agent, name: "claude", via: "cli@mba")
+        let c = pr(9, sha: "aaa")
+        let opened = m.acted(.prOpened, repo: "oversire/cli", c, actor: agent, machine: "mba", now: now, item: "OVERSIRE-374")
+        let poll = m.drafts(repo: "oversire/cli", open: [c], machine: "mba") { _ in "OVERSIRE-374" }.drafts
+        XCTAssertEqual(opened.id, poll.first?.id)
+        XCTAssertEqual(opened.id, "gh-pr:oversire/cli#9:opened")
+        XCTAssertEqual(opened.actorType, .agent)
+        XCTAssertEqual(opened.actor, "claude")
+        XCTAssertEqual(opened.via, "cli@mba")
+        XCTAssertEqual(opened.item, "OVERSIRE-374")
+        let moved = pr(9, sha: "bbb")
+        let updated = m.acted(.prUpdated, repo: "oversire/cli", moved, actor: agent, machine: "mba", now: now, item: nil)
+        XCTAssertEqual(updated.id, m.drafts(repo: "oversire/cli", open: [moved], machine: "mba") { _ in nil }.drafts.first?.id)
+        XCTAssertEqual(updated.id, "gh-pr:oversire/cli#9:updated:bbb")
+        let done = pr(9, sha: "bbb", state: "MERGED", merge: "ccc1234567")
+        let merged = m.acted(.prMerged, repo: "oversire/cli", done, actor: agent, machine: "mba", now: now, item: "OVERSIRE-374")
+        XCTAssertEqual(merged.id, m.ended(repo: "oversire/cli", done, machine: "mba", item: nil)?.id)
+        XCTAssertEqual(merged.id, "gh-pr:oversire/cli#9:merged")
+        XCTAssertEqual(merged.payload?["mergeSha"], .string("ccc1234567"))
+        for d in [opened, updated, merged] { XCTAssertEqual(EventCatalog.repo.problems(d), [], d.id) }
+        let app = m.acted(.prOpened, repo: "oversire/cli", c, actor: EventActor(type: .agent, name: "claude"), machine: "mba", now: now, item: nil)
+        XCTAssertEqual(app.via, "app@mba")
+    }
+
     func item(_ id: String, _ key: String, state: String, at: Date, parent: String? = nil) -> Item {
         Item(id: id, key: key, title: "Title \(key)", url: "https://plane/\(key)", statusOptionId: state, fields: [:], assignees: [], labels: [],
              author: "fritz", updatedBy: "fritz", updatedAt: at, activityAt: at, commentCount: 0, lastComment: nil, mentionsMe: false,

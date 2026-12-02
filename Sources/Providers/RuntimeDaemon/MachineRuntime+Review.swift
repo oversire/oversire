@@ -27,5 +27,7 @@ extension MachineRuntime: ReviewSource {
 
     public func merge(_ key: String, _ r: MergeRequest) async throws -> MergeResult { try await client.merge(key, r) }
 
+    public func updatePR(_ key: String, _ u: PRUpdate) async throws -> PRUpdateResult { try await client.updatePR(key, u) }
+
     public func fix(_ key: String) async throws -> ReviewRound { try await client.fix(key) }
 }
