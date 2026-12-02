@@ -23,6 +23,11 @@ final class AppCallsTests: XCTestCase {
         XCTAssertEqual(r.first?.data?.array?.first?["title"]?.string, "Review desk")
     }
 
+    // OVERSIRE-617
+    func testReviewActionsAllowed() {
+        for id in ["project.review", "project.setReview", "review.openPR", "review.mergePR"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
+    }
+
     func testAllowsItemReads() {
         for id in ["item.get", "item.list", "item.history", "item.markdown"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
     }

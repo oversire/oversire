@@ -179,4 +179,65 @@ final class ProjectSettingsPageTests: XCTestCase {
         let sent = try MirrorCodec.value(ProjectSettingsPatch.self, from: try XCTUnwrap(calls.first?.args["patch"]))
         XCTAssertEqual(sent.features, [.intake: true])
     }
+
+    // OVERSIRE-617
+    private func switches(_ v: NSView) -> [NSSwitch] {
+        ((v as? NSSwitch).map { [$0] } ?? []) + v.subviews.flatMap(switches)
+    }
+
+    @MainActor
+    private func reviewPage(_ mode: ReviewModeChoice, root: String? = "/nowhere/w") -> ProjectSettingsPage {
+        var l = ProjectLocalSettings()
+        l.orcaRoot = root
+        l.review.mode = mode
+        l.review.bases = ["w": "dev"]
+        PROJECTS_CFG.setLocal("SLING", l)
+        let data = TestAppData(trackers: NoTrackers())
+        let summary = ProjectSummary(ref: ref, identifier: "SLING", title: "Sling", url: "", closed: false)
+        data.projectStore.seed(ProjectSnapshot(summary: summary, statusOptions: [], items: [], fetchedAt: Date()))
+        data.projectStore.track([summary], live: [])
+        let page = ProjectSettingsPage(.projectSettings("SLING", .review), data: data, router: Router())
+        _ = page.view
+        return page
+    }
+
+    @MainActor
+    func testPRBlockIsHiddenInLocalMode() {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        let page = reviewPage(.local)
+        let t = texts(page.view)
+        XCTAssertTrue(t.contains("Code review"))
+        XCTAssertFalse(t.contains("Merge method"))
+        XCTAssertNil(switches(page.view).first { $0.accessibilityLabel() == "Land merges the PR when CI passes" })
+        let fold = switches(page.view).first { $0.accessibilityLabel() == "Review sub-items in the parent" }
+        XCTAssertEqual(fold?.isEnabled, true)
+    }
+
+    @MainActor
+    func testPRBlockShowsInPRModeAndTheFoldIsOff() {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        let page = reviewPage(.pr)
+        let t = texts(page.view)
+        XCTAssertTrue(t.contains("Merge method"))
+        let labels = switches(page.view).compactMap { $0.accessibilityLabel() }
+        XCTAssertTrue(labels.contains("Land merges the PR when CI passes"))
+        XCTAssertTrue(labels.contains("Remove the worktree after the merge"))
+        let fold = switches(page.view).first { $0.accessibilityLabel() == "Review sub-items in the parent" }
+        XCTAssertEqual(fold?.isEnabled, false, "the fold has no use in pull request mode")
+    }
+
+    @MainActor
+    func testAgentsCardShowsTheLine() {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        let pr = texts(reviewPage(.pr).view)
+        XCTAssertTrue(pr.contains("What agents get"))
+        XCTAssertTrue(pr.contains { $0.contains("- Review: pull request. Base: ") && $0.contains("Merge: squash. Land merges: yes.") }, "\(pr)")
+        let local = texts(reviewPage(.local).view)
+        XCTAssertTrue(local.contains { $0.contains("- Review: in OverSire. Land merges locally. No push.") })
+        let none = texts(reviewPage(.auto, root: nil).view)
+        XCTAssertTrue(none.contains { $0.contains("- Review: unknown. Set the workspace folder in Project settings › Links.") })
+    }
 }

@@ -1,5 +1,7 @@
 import OverSireAssistant
 import OverSireCore
+import OverSireSync
+import OverSireTestKit
 import XCTest
 @testable import OverSireApp
 
@@ -67,5 +69,61 @@ final class ProjectActionsTests: XCTestCase {
         XCTAssertEqual(rig.fake.patches.count, 0, "no tracker call")
         let rows = await rig.outlet.rows.filter { $0.kind == .projectSettingsChanged }
         XCTAssertTrue(rows.isEmpty)
+    }
+
+    // OVERSIRE-617
+    func testReviewReadReturnsLine() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        var l = ProjectLocalSettings()
+        l.orcaRoot = "/nowhere/w"
+        l.review.mode = .local
+        PROJECTS_CFG.setLocal("FAKE", l)
+        let rig = try await EpicRig()
+        let r = await call(rig, "project.review", ["project": .string("FAKE")])
+        guard case .ok(let summary, let data, _) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(summary, "- Review: in OverSire. Land merges locally. No push.")
+        XCTAssertEqual(data?["effective"]?.string, "local")
+        XCTAssertEqual(data?["project"]?.string, "FAKE")
+
+        let miss = await call(rig, "project.review", ["project": .string("NOPE")])
+        XCTAssertEqual(miss, .failed("No project matches NOPE. Pass --project."))
+    }
+
+    func testSetReviewWritesSettingsChanged() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        let rig = try await EpicRig()
+        let spec = ProjectActions(link: ActionLink(rig.d)).specs.first { $0.id == "project.setReview" }!
+        let args: JSONValue = .object(["project": .string("FAKE"), "mode": .string("pr"), "merge": .string("rebase"), "bases": .object(["app": .string("dev")])])
+        let r = await spec.perform(ActionArgs(args, caller: .cli(agent: "codex s1")))
+        guard case .ok = r else { return XCTFail("\(r)") }
+        let l = PROJECTS_CFG.local("FAKE").review
+        XCTAssertEqual(l.mode, .pr)
+        XCTAssertEqual(l.merge, .rebase)
+        XCTAssertEqual(l.bases, ["app": "dev"])
+        let row = await rig.row(.projectSettingsChanged)
+        XCTAssertEqual(row?.actorType, .agent)
+        XCTAssertEqual(row?.actor, "codex s1")
+        XCTAssertEqual(row?.project, "fake")
+        let fields = row?.payload?["fields"]?.array?.compactMap(\.string).sorted()
+        XCTAssertEqual(fields, ["reviewBases", "reviewMerge", "reviewMode"])
+        XCTAssertEqual(row.map { EventCatalog.repo.problems($0) }, [])
+
+        let same = await spec.perform(ActionArgs(.object(["project": .string("FAKE"), "mode": .string("pr")]), caller: .cli(agent: "codex s1")))
+        guard case .ok = same else { return XCTFail("\(same)") }
+        let n = await rig.outlet.rows.filter { $0.kind == .projectSettingsChanged }.count
+        XCTAssertEqual(n, 1, "no change, no row")
+    }
+
+    func testSetReviewBadMode() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        let rig = try await EpicRig()
+        let r = await call(rig, "project.setReview", ["project": .string("FAKE"), "mode": .string("both")])
+        XCTAssertEqual(r, .failed("mode is auto, local or pr."))
+        let m = await call(rig, "project.setReview", ["project": .string("FAKE"), "merge": .string("fast")])
+        XCTAssertEqual(m, .failed("merge is squash, merge or rebase."))
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").review, ProjectReviewSettings())
     }
 }

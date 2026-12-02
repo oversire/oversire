@@ -33,6 +33,31 @@ final class ProjectLocalSettingsTests: XCTestCase {
         XCTAssertEqual(ReviewBook.settingsFold(c), ReviewFold(on: true, except: ["SLING"]))
     }
 
+    // OVERSIRE-617
+    func testReviewDefaultsWhenMissing() throws {
+        let l = try decode(#"{"settings":{"OVERSIRE":{"muted":true}}}"#).local("oversire")
+        XCTAssertEqual(l.review, ProjectReviewSettings())
+        XCTAssertEqual(l.review.mode, .auto)
+        XCTAssertEqual(l.review.merge, .squash)
+        XCTAssertTrue(l.review.landMerges)
+        XCTAssertTrue(l.review.cleanup)
+        XCTAssertTrue(l.review.bases.isEmpty)
+    }
+
+    func testReviewRoundTrip() throws {
+        var c = ProjectsConfig()
+        var l = ProjectLocalSettings()
+        l.review = ProjectReviewSettings()
+        l.review.mode = .pr
+        l.review.bases = ["oversire": "main", "cli": "dev"]
+        l.review.merge = .rebase
+        l.review.landMerges = false
+        l.review.cleanup = false
+        c.setLocal("OVERSIRE", l)
+        let back = try JSONDecoder().decode(ProjectsConfig.self, from: JSONEncoder().encode(c))
+        XCTAssertEqual(back.local("oversire").review, l.review)
+    }
+
     func testIconChoiceRoundTrip() throws {
         for i in [IconChoice.auto, .upload, .tracker, .repo("a/b"), .org("a"), .letter] {
             XCTAssertEqual(IconChoice(raw: i.raw), i)

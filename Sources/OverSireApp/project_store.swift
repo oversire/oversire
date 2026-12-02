@@ -1251,7 +1251,8 @@ final class ProjectStore {
 
     // Sets the item and its open sub-items at all levels to the status. It answers, then reloads once (OVERSIRE-372).
     // A sub-item that is not loaded uses the parent URL: the tracker writes by id.
-    func setStatusWithSubItems(itemId: String, optionId: String, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
+    // row: false leaves the item.state_changed row to the caller.
+    func setStatusWithSubItems(itemId: String, optionId: String, by actor: EventActor = .user, row: Bool = true, done: @escaping (Bool) -> Void) {
         guard let found = item(itemId), let client = trackers.tracker(found.snap.summary.ref.workspace),
               let parent = found.item.ref(in: found.snap.summary.ref),
               let state = found.snap.option(optionId) else { done(false); return }
@@ -1274,7 +1275,7 @@ final class ProjectStore {
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 if failed > 0 { self.lastError = "Could not set \(failed) of \(refs.count) items to \(state.name)" }
-                else { self.events.stateSet(found.item, in: snap, to: optionId, actor: actor) }
+                else if row { self.events.stateSet(found.item, in: snap, to: optionId, actor: actor) }
                 self.record(LocalWrite(project: found.key, at: self.now(), marks: [], items: Dictionary(uniqueKeysWithValues: changed.map { ($0, [.status(optionId)]) }), epics: []))
                 done(failed == 0)
                 self.refreshAfterWrite(found.key)

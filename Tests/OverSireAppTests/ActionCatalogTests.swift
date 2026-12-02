@@ -525,6 +525,22 @@ final class ActionCatalogTests: XCTestCase {
         XCTAssertEqual(seen.n, 0)
     }
 
+    // OVERSIRE-617
+    func testOpenPRForwardedOnClient() async {
+        final class Seen: @unchecked Sendable { var ids: [String] = [] }
+        let d = seeded()
+        let seen = Seen()
+        d.actions.forward = { r in seen.ids.append(r.action); return AppCallResult(id: "m", status: .ok, summary: "Done.") }
+        d.actions.sourceName = { "mbp" }
+        for id in ["review.openPR", "review.mergePR"] {
+            XCTAssertTrue(d.actions.forwards(id), id)
+            _ = await d.actions.run(id, ActionArgs(.object(["key": .string("SLING-1")])))
+        }
+        XCTAssertEqual(seen.ids, ["review.openPR", "review.mergePR"])
+        XCTAssertFalse(d.actions.forwards("project.review"), "a client reads the review setting of its own Mac")
+        XCTAssertTrue(MemberCalls.local.contains("project.review"))
+    }
+
     func testClientMapsErrors() async {
         let d = seeded()
         d.actions.sourceName = { "mbp" }

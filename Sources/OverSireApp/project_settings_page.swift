@@ -158,6 +158,7 @@ final class ProjectSettingsPage: Page {
     private var visionDraft: String?
     private var editingFact: String?    // a fact id, or "" for a new entry
     private var iconObserver: Any?
+    private var defaultsFor: String?
 
     private var key: String { if case .projectSettings(let k, _) = route { return k }; return "" }
     private var section: ProjectSettingsSection { if case .projectSettings(_, let s) = route { return s }; return .appearance }
@@ -575,13 +576,113 @@ final class ProjectSettingsPage: Page {
     }
 
     private func review(_ body: NSStackView) {
-        let c = card("Review", local: true)
-        c.add(SwitchRow("Review sub-items in the parent", note: "Work › Review shows one row for the parent, with the code of each sub-item that has its own worktree. Off: each sub-item has its own row.",
-                        on: local.foldSubitems) { [weak self] on in
+        guard let p = project else { return }
+        loadGithubDefaults(p)
+        let r = PROJECTS_CFG.review(of: p, githubDefaults: ReviewDefaults.cached)
+        body.addFull(codeReview(p, r))
+        body.addFull(agentsGet(r))
+    }
+
+    private func saveReview(_ p: ProjectSummary, _ change: ReviewChange) {
+        change.save(project: p, events: data.projectStore.events, actor: .user)
+        Task { await REVIEWS.refresh() }
+        reload()
+    }
+
+    private func codeReview(_ p: ProjectSummary, _ r: ProjectReview) -> Card {
+        let c = card("Code review", local: true)
+        let modes: [(ReviewModeChoice, String)] = [(.auto, "Auto"), (.local, "In OverSire"), (.pr, "Pull request")]
+        let why = r.detected.prefix(1).lowercased() + r.detected.dropFirst()
+        let help: String
+        switch r.mode {
+        case .auto: help = r.effective == .unknown ? r.detected : "Auto uses \(r.effective == .pr ? "a pull request" : "review in OverSire"): \(why)"
+        case .pr: help = "Agents push the branch and open a PR on GitHub. Your team reviews and merges there."
+        case .local: help = "You review the diff in Work › Review and merge locally. Nothing is pushed."
+        }
+        c.add(field("Review in", Segmented(modes.map(\.1), selected: modes.firstIndex { $0.0 == r.mode } ?? 0, label: "Review in") { [weak self] i in
+            self?.saveReview(p, ReviewChange(mode: modes[i].0))
+        }, help: help))
+
+        let folder = NSTextField.text(r.root ?? "No workspace folder", size: 12, color: r.root == nil ? Palette.dim : Palette.fg, mono: true)
+        folder.lineBreakMode = .byTruncatingMiddle
+        let shape = Chiplet(r.repos.count == 1 ? "1 git repo" : "\(r.repos.count) repos", symbol: r.effective == .pr ? "shippingbox" : "square.stack.3d.up",
+                            color: r.effective == .pr ? Palette.acc : Palette.ok)
+        let change = ActionButton("Change in Links") { [weak self] in
+            guard let self else { return }
+            self.go(.projectSettings(self.key, .links))
+        }
+        let list = r.repos.isEmpty ? r.detected : (r.repos.count == 1 ? "Repo: " : "Repos: ") + r.repos.map { $0.repo ?? $0.folder }.joined(separator: ", ") + "."
+        c.add(field("Workspace", NSStackView(h: [folder, shape, Spacer(), change], spacing: 8), help: list))
+
+        let s = r.effective == .pr
+        if s {
+            for repo in r.repos {
+                let name = repo.repo ?? repo.folder
+                let input = TextInput(repo.base ?? "", placeholder: repo.githubDefault ?? "GitHub default", label: "Base branch of \(name)", mono: true) { [weak self] v in
+                    guard let self, v.trimmingCharacters(in: .whitespaces) != (repo.base ?? "") else { return }
+                    self.saveReview(p, ReviewChange(bases: [repo.folder: v]))
+                }
+                let note = repo.base.map { _ in "Empty uses the default branch on GitHub: \(repo.githubDefault ?? "unknown")." } ?? "Empty uses the default branch on GitHub."
+                c.add(field(r.repos.count > 1 ? name : "Base branch", input, help: "The PR goes into this branch. \(note)"))
+            }
+            let methods: [(MergeMethod, String)] = [(.squash, "Squash"), (.merge, "Merge commit"), (.rebase, "Rebase")]
+            c.add(field("Merge method", Segmented(methods.map(\.1), selected: methods.firstIndex { $0.0 == r.merge } ?? 0, label: "Merge method") { [weak self] i in
+                self?.saveReview(p, ReviewChange(merge: methods[i].0))
+            }, help: "Land uses this method when it merges the PR."))
+            c.add(SwitchRow("Land merges the PR when CI passes",
+                            note: "Land opens the PR, waits for CI and fixes failed runs. Then it merges. Off: land stops when CI passes, and a person merges on GitHub.",
+                            on: r.landMerges) { [weak self] on in self?.saveReview(p, ReviewChange(landMerges: on)) })
+            c.add(SwitchRow("Remove the worktree after the merge",
+                            note: "OverSire sees the merged PR, sets the item to Done, and deletes the worktree and the local branch.",
+                            on: r.cleanup) { [weak self] on in self?.saveReview(p, ReviewChange(cleanup: on)) })
+        }
+        c.add(SwitchRow("Review sub-items in the parent",
+                        note: s ? "Only for review in OverSire. In pull request mode, each item has one PR."
+                                : "Work › Review shows one row for the parent, with the code of each sub-item that has its own worktree. Off: each sub-item has its own row.",
+                        on: local.foldSubitems && !s, enabled: !s) { [weak self] on in
             self?.editLocal { $0.foldSubitems = on }
             Task { await REVIEWS.refresh() }
         })
-        body.addFull(c)
+        return c
+    }
+
+    /// The text that `oversire ticket skill` gives an agent for this project.
+    private func agentsGet(_ r: ProjectReview) -> Card {
+        let c = Card(title: "What agents get", trailing: [Chiplet("From this setting", symbol: "text.badge.checkmark", color: Palette.mut)])
+        let machine = data.projectStore.events.machine()
+        let folder = r.root.map { ($0 as NSString).expandingTildeInPath } ?? "unknown"
+        let lines = ["$ oversire ticket skill", "...", "## This session", "- Machine: \(machine). Folder: \(folder).", r.line]
+        let box = Box(fill: Palette.raise, border: Palette.line, radius: 6)
+        let text = NSTextField.text(lines.joined(separator: "\n"), size: 11.5, color: Palette.fg, lines: 6, mono: true)
+        text.isSelectable = true
+        text.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(text)
+        NSLayoutConstraint.activate([
+            text.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 10), text.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -10),
+            text.topAnchor.constraint(equalTo: box.topAnchor, constant: 8), text.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -8),
+        ])
+        c.add(box)
+        for (i, step) in ReviewFlow.steps(r).enumerated() {
+            let n = NSTextField.text("\(i + 1)", size: 11.5, weight: .semibold, color: Palette.dim)
+            n.widthAnchor.constraint(equalToConstant: 14).isActive = true
+            let t = NSTextField.text(step.title, size: 12, weight: .medium, mono: true)
+            let d = NSTextField.text(step.text, size: 12, color: Palette.mut, lines: 3)
+            c.add(NSStackView(h: [n, NSStackView(v: [t, d], spacing: 2)], spacing: 8, align: .top))
+        }
+        return c
+    }
+
+    /// Reads the default branch of each repo once. The page then shows it as the placeholder.
+    private func loadGithubDefaults(_ p: ProjectSummary) {
+        guard defaultsFor != p.identifier else { return }
+        defaultsFor = p.identifier
+        let r = PROJECTS_CFG.review(of: p)
+        guard r.effective == .pr else { return }
+        let before = ReviewDefaults.cached
+        Task { [weak self] in
+            let got = await ReviewDefaults.read(r)
+            await MainActor.run { if got != before { self?.reload() } }
+        }
     }
 
     private func notifications(_ body: NSStackView) {

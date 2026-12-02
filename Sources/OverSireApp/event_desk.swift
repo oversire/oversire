@@ -43,6 +43,8 @@ final class EventDesk: @unchecked Sendable {
     var failures: (String, String) async -> [Failure] = { _, _ in [] }
     /// The end state of a change that left the open list.
     var endState: (String, ChangeRequest) async -> ChangeRequest? = { _, _ in nil }
+    /// Called with the changes of a repo that ended as merged.
+    var landed: (@MainActor ([ChangeRequest], String) async -> Void)?
 
     init(outlet: any EventOutlet) { self.outlet = outlet }
 
@@ -104,6 +106,9 @@ final class EventDesk: @unchecked Sendable {
                     return self.prs[p]?.ended(repo: repo, c, machine: self.machine(), now: self.now(), item: self.changeItem(repo, c))
                 })
             }
+            guard let landed = self.landed else { return }
+            let merged = Dictionary(grouping: list.filter { $0.1.state.uppercased() == "MERGED" }, by: \.0)
+            for (repo, rows) in merged.sorted(by: { $0.key < $1.key }) { await landed(rows.map(\.1), repo) }
         }
     }
 
@@ -154,6 +159,13 @@ final class EventDesk: @unchecked Sendable {
         send([d])
     }
 
+    /// A row of a PR write of the app: pr.opened, pr.updated or pr.merged. `c` is the PR after the write.
+    func prActed(_ kind: Event.Kind, repo: String, _ c: ChangeRequest, actor: EventActor, item: String?) {
+        let p = provider(repo)
+        send([ChangeEvents(source: ChangeEvents.source(of: p), provider: p)
+            .acted(kind, repo: repo, c, actor: named(actor), machine: machine(), now: now(), item: item)])
+    }
+
     // MARK: Your actions
 
     /// A row of an action in this app. verb makes the id unique with the time. An agent caller gives its actor.
@@ -183,6 +195,17 @@ final class EventDesk: @unchecked Sendable {
         if let g = to.group { p["group"] = .string(g) }
         system(.itemStateChanged, item: i.key, project: snap.summary.identifier, actor: "parent-guard", verb: "reopen",
                "\(from ?? "None") → \(to.name): \(n) sub-item\(n == 1 ? " is" : "s are") open", payload: p)
+    }
+
+    /// The app set an item to Done because its pull request merged.
+    func prLanded(_ i: Item, in snap: ProjectSnapshot, to optionId: String, repo: String, number: Int) {
+        guard let to = snap.option(optionId) else { return }
+        var p: [String: JSONValue] = ["to": .string(to.name), "reason": .string("pr-merged")]
+        let from = snap.statusName(i.statusOptionId)
+        if let from { p["from"] = .string(from) }
+        if let g = to.group { p["group"] = .string(g) }
+        system(.itemStateChanged, item: i.key, project: snap.summary.identifier, actor: "pr-landing", verb: "pr-merged",
+               "\(from ?? "None") → \(to.name): \(repo)#\(number) merged", payload: p)
     }
 
     /// You opened an item page or acted on an item. At most one row each 10 min for each item.
@@ -301,6 +324,7 @@ extension GHActionsBar {
             let known = Set(self.projectStore.tracked.map { $0.identifier.uppercased() })
             return WorkstreamIndex.key(forPR: c, known: known, checkouts: self.workstreams.checkouts, repo: repo)
         }
+        EVENTS.landed = { [weak self] prs, repo in await self?.prLanding.ended(prs, repo: repo) }
         EVENTS.provider = { repo in REPO_CLIENT.branchHost(repo)?.host.account.provider.rawValue ?? "github" }
         EVENTS.failures = { repo, id in
             await REPO_CLIENT.failures(repo, runId: id, jobs: await REPO_CLIENT.jobs(repo, runId: id) ?? [])

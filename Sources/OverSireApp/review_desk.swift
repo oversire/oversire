@@ -442,6 +442,7 @@ final class ReviewDesk {
     /// for a folded review only when all parts are merged.
     func merge(items: [String]? = nil, removeGroup: Bool, setDone: Bool) async throws -> MergeResult {
         guard let source else { throw ProviderError.transport("No daemon has this review.") }
+        guard summary.mode != .pr else { throw ProviderError.vendor(code: "409", message: Self.prModeText) }
         await clearError()
         do {
             let r = try await source.merge(key, MergeRequest(removeGroup: removeGroup, items: items))
@@ -460,6 +461,8 @@ final class ReviewDesk {
             throw e
         }
     }
+
+    static let prModeText = "This review is a pull request. Merge it on GitHub or with land."
 
     static func oldDaemon(_ machine: String) -> ProviderError {
         .vendor(code: "400", message: "Update oversire on \(machine) to merge sub-items.")

@@ -265,7 +265,7 @@ final class WorkstreamIndex {
 
     var scanAge: TimeInterval { -lastScan.timeIntervalSinceNow }
 
-    private static func runGit(_ args: [String]) -> String? {
+    static func runGit(_ args: [String]) -> String? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: git)
         p.arguments = args

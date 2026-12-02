@@ -481,6 +481,56 @@ enum IconChoice: Codable, Hashable {
     }
 }
 
+typealias ReviewModeChoice = ProjectReview.Choice
+
+/// The review setting of a project (OVERSIRE-615). Old config files have none: they decode to the defaults.
+struct ProjectReviewSettings: Codable, Equatable {
+    var mode = ReviewModeChoice.auto
+    /// The base branch of each repo, by repo folder name. A missing key or an empty value: the GitHub default.
+    var bases: [String: String] = [:]
+    var merge = MergeMethod.squash
+    /// An agent may merge the pull request when CI passes.
+    var landMerges = true
+    /// Remove the worktree group after the merge.
+    var cleanup = true
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        mode = try c.decodeIfPresent(ReviewModeChoice.self, forKey: .mode) ?? .auto
+        bases = try c.decodeIfPresent([String: String].self, forKey: .bases) ?? [:]
+        merge = try c.decodeIfPresent(MergeMethod.self, forKey: .merge) ?? .squash
+        landMerges = try c.decodeIfPresent(Bool.self, forKey: .landMerges) ?? true
+        cleanup = try c.decodeIfPresent(Bool.self, forKey: .cleanup) ?? true
+    }
+}
+
+/// What Auto sees in the workspace folder of a project.
+enum ReviewModeDetect {
+    static let noRoot = "Set the workspace folder in Project settings › Links."
+
+    /// A git folder gives `pr`, a folder with many repos gives `local`, no folder gives nil. `exists` takes a path.
+    static func detect(root: String?, exists: (String) -> Bool) -> (mode: ReviewMode?, reason: String) {
+        guard let root, !root.isEmpty else { return (nil, noRoot) }
+        let path = (root as NSString).expandingTildeInPath
+        guard exists(path) else { return (.local, "The workspace folder is not on this Mac.") }
+        if exists((path as NSString).appendingPathComponent(".git")) { return (.pr, "The workspace folder is one git repo.") }
+        return (.local, "The workspace folder holds many repos.")
+    }
+}
+
+extension ProjectsConfig {
+    /// The review mode that applies to a project. An explicit choice wins. Nil: Auto cannot tell.
+    func effectiveReview(_ p: ProjectSummary, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> ReviewMode? {
+        switch local(p.identifier).review.mode {
+        case .local: return .local
+        case .pr: return .pr
+        case .auto: return ReviewModeDetect.detect(root: orcaRoot(p), exists: exists).mode
+        }
+    }
+}
+
 // Project settings that stay on this Mac. They work the same for each tracker.
 struct ProjectLocalSettings: Codable, Equatable {
     var icon = IconChoice.auto
@@ -497,6 +547,8 @@ struct ProjectLocalSettings: Codable, Equatable {
     var muted = false
     /// Work › Review shows the code of the sub-items in the row of the parent (OVERSIRE-591).
     var foldSubitems = true
+    /// Where the code of the project is reviewed (OVERSIRE-615).
+    var review = ProjectReviewSettings()
 
     static let defaultBranch = "{key}/{slug}"
 
@@ -517,6 +569,7 @@ struct ProjectLocalSettings: Codable, Equatable {
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
         muted = try c.decodeIfPresent(Bool.self, forKey: .muted) ?? false
         foldSubitems = try c.decodeIfPresent(Bool.self, forKey: .foldSubitems) ?? true
+        review = try c.decodeIfPresent(ProjectReviewSettings.self, forKey: .review) ?? ProjectReviewSettings()
     }
 
     // The branch name of an item: {key} lowercase, {KEY}, {slug} from the title, {title}.

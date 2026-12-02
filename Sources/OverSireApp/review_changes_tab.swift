@@ -119,7 +119,7 @@ final class ReviewChangesTab {
         t.reload = { [weak self] in self?.reload() }
         t.window = { [weak self] in self?.window() }
         t.approved = { [weak self, weak desk] in
-            guard let self, let desk else { return }
+            guard let self, let desk, desk.summary.mode != .pr else { return }
             ReviewMergeSheet(desk: desk) { self.reload() }.present(over: self.window())
         }
         t.jump = { [weak self, weak desk] c in
@@ -320,7 +320,11 @@ final class ReviewChangesTab {
             foot.append(n)
         }
         foot.append(Spacer())
-        if s.state == .conflict {
+        if s.mode == .pr {
+            foot += (s.prs ?? []).map { pr in
+                ActionButton("Pull request #\(pr.number)", symbol: "arrow.up.right.square", style: .plain) { URL(string: pr.url).map { NSWorkspace.shared.open($0) } }
+            }
+        } else if s.state == .conflict {
             foot.append(ActionButton("Fix with agent", style: .primary) { [weak self] in
                 ReviewMergeSheet(desk: desk) { self?.reload() }.present(over: self?.window())
             })

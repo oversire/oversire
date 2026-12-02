@@ -42,6 +42,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     lazy var queue = WorkQueue(writes: writes, store: projectStore, agents: agentIndex)
     lazy var actions = AppActionCatalog(data: self)
     lazy var memory = ProjectMemory(writes: writes)
+    lazy var prLanding = MainActor.assumeIsolated { PRLanding(store: projectStore, events: projectStore.events) }
     lazy var updater = Updater()
     lazy var cloudSetup = UIShots.sampleSetup()
     lazy var repoCatalog = RepoCatalog(path: UIShots.tmp + "/repo-cache.json")
@@ -1278,6 +1279,13 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
                         NewEpicSheet.present(over: w.window, snap: snap, data: self)
                     } else if p.hasPrefix("project-plan") {
                         self.planState(p, in: w)
+                    } else if p.hasPrefix("projectreview:") {
+                        // projectreview:pr or local: Project settings › Review, with the setting seeded in memory.
+                        var l = PROJECTS_CFG.local("OVERSIRE")
+                        l.review.mode = p.hasSuffix("local") ? .local : .pr
+                        l.review.bases = ["oversire": "main", "cli": "dev"]
+                        PROJECTS_CFG.setLocal("OVERSIRE", l)
+                        w.router.go(.projectSettings("OVERSIRE", .review))
                     } else if p.hasPrefix("clicks:") {
                         self.clicksScene(String(p.dropFirst(7)), in: w)
                     } else if p.hasPrefix("link:") {

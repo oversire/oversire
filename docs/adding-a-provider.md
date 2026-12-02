@@ -176,6 +176,7 @@ Vendor map:
 
 - `repos`, `changes`, `commitMessage`.
 - `perform(_:on:)` merges, closes or approves a change. Without the `changeActions` capability, throw `.unsupported(.changeActions)`.
+- Open and update (optional): `ChangeOpening` opens a ready change, updates the title, the body and the base, gives the default branch and deletes a branch. Add the capability `.openChange`. Pull request mode needs it (see review.md).
 - Search (optional): `ChangeSearching` finds the changes of the account by text. `CollaboratorListing` gives the people with access to a repo. `CodeHostConformance` checks that each gives a result.
 
 ### CI
@@ -210,6 +211,7 @@ A capability is an optional feature. Some capabilities need a second protocol:
 | `.projectSettingsEdit` | `ProjectSettingsEditing` |
 | `.itemSearch` | `ItemSearching` |
 | `.changeSearch` | `ChangeSearching` |
+| `.openChange` | `ChangeOpening` |
 | `.collaborators` | `CollaboratorListing` |
 | `.epics` | `EpicTracking` |
 | `.liveFeed` | `LiveFeeding` |

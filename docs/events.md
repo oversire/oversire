@@ -53,6 +53,8 @@ An `epic.*` row has the epic as its `parent_item`. The key of the epic is `Epic.
 
 A reader keeps a row of a kind that it does not know.
 
+The row `review.ready` has `mode` and the list `prs` (repo, number, url, state) for a review in pull request mode. An agent that opens or merges a PR through an app call (`review.openPR`, `review.mergePR`) writes `pr.opened`, `pr.updated` or `pr.merged` at once, with the agent as the actor. The later poll row has the same id and is a repeat. A merged PR that sets the item to Done writes one `item.state_changed` row with the actor `pr-landing` (type system) and the payload `reason: pr-merged`. A change of the review setting writes `project.settings_changed` with the field `reviewMode`, `reviewBases`, `reviewMerge`, `reviewLandMerges` or `reviewCleanup`.
+
 A merge with `oversire review merge` from an agent session writes `git.merge` and `item.shipped` with `actorType: agent`, the actor of the session, `onBehalf` the user and `via: cli`.
 
 The CI writes of the app (`ci.rerun`, `ci.cancel`, `ci.dispatch`, `ci.approve`) go through `CIOps`. A rerun by an agent names the agent in the `ci.rerun` row of the next poll. `ci.cancelled`, `ci.dispatched` and `ci.approved` rows are written at once. The `ci.dispatched` payload has the input keys, never the values. A command from another machine of the group has `via` `cli@<machine>`.

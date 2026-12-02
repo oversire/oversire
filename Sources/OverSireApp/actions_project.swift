@@ -127,6 +127,62 @@ struct ProjectActions {
                     }
                 }
             },
+            ActionSpec(id: "project.review", title: "Review setting",
+                       help: "Gives where the code of a project is reviewed: in OverSire or as a pull request. Give `project`, or `key` and `dirs` (folders) to find the project. "
+                           + "Returns {project, mode, effective, detected, root, repos, merge, landMerges, cleanup, line}.",
+                       kind: .read,
+                       input: ActionSpec.args(["project": ("string", "The project identifier. Optional."), "key": ("string", "An item key, for example OVERSIRE-12."),
+                                               "dirs": ("array", "Folders of the caller. The workspace folder that holds one of them picks the project.")])) { a in
+                await link.run { d, done in
+                    guard let p = ProjectMatch.forReview(project: a.string("project"), key: a.string("key"), dirs: a.list("dirs"), config: PROJECTS_CFG,
+                                                         projects: d.projectStore.tracked) else {
+                        let at = a.string("project") ?? a.list("dirs").first ?? a.string("key") ?? "here"
+                        done(.failed("No project matches \(at). Pass --project.")); return
+                    }
+                    let first = PROJECTS_CFG.review(of: p)
+                    CallPriority.task(.user) {
+                        let defaults = await ReviewDefaults.read(first)
+                        DispatchQueue.main.async {
+                            let r = PROJECTS_CFG.review(of: p, githubDefaults: defaults)
+                            guard let data = try? JSONValue.encoded(r) else { done(.failed("The review setting did not encode.")); return }
+                            done(.ok(summary: r.line, data: data))
+                        }
+                    }
+                }
+            },
+            ActionSpec(id: "project.setReview", title: "Set the review setting",
+                       help: "Changes where the code of a project is reviewed. A missing arg stays as it is. Returns the new review setting, as project.review does.",
+                       kind: .change,
+                       input: ActionSpec.args(["project": EpicActions.project, "mode": ("string", "auto, local or pr."),
+                                               "bases": ("object", "The base branch of each repo: folder name to branch. An empty branch clears the base."),
+                                               "merge": ("string", "squash, merge or rebase."), "landMerges": ("boolean", "True: an agent merges the pull request when CI passes."),
+                                               "cleanup": ("boolean", "True: remove the worktree group after the merge.")], required: ["project"])) { a in
+                await link.run { d, done in
+                    guard let p = d.projectStore.snapshot(a.string("project") ?? "")?.summary else {
+                        done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
+                    }
+                    var change = ReviewChange()
+                    if let m = a.string("mode") {
+                        guard let v = ReviewModeChoice(rawValue: m) else { done(.failed("mode is auto, local or pr.")); return }
+                        change.mode = v
+                    }
+                    if let m = a.string("merge") {
+                        guard let v = MergeMethod(rawValue: m) else { done(.failed("merge is squash, merge or rebase.")); return }
+                        change.merge = v
+                    }
+                    if let v = a["bases"] {
+                        guard let o = v.object, o.values.allSatisfy({ $0.string != nil }) else { done(.failed("bases maps a folder name to a branch.")); return }
+                        change.bases = o.mapValues { $0.string ?? "" }
+                    }
+                    change.landMerges = a.bool("landMerges")
+                    change.cleanup = a.bool("cleanup")
+                    guard !change.isEmpty else { done(.notAllowed("Give a change.")); return }
+                    change.save(project: p, events: d.projectStore.events, actor: a.caller.actor)
+                    let r = PROJECTS_CFG.review(of: p)
+                    guard let data = try? JSONValue.encoded(r) else { done(.failed("The review setting did not encode.")); return }
+                    done(.ok(summary: r.line, data: data))
+                }
+            },
             ActionSpec(id: "project.addLabel", title: "Add label", help: "Makes a label in the tracker project. Returns {id}.", kind: .change,
                        input: ActionSpec.args(["project": EpicActions.project, "name": ("string", "The label name."), "color": ("string", "The color, for example #3B82F6.")],
                                               required: ["project", "name", "color"]),

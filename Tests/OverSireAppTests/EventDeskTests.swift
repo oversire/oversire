@@ -31,6 +31,30 @@ final class EventDeskTests: XCTestCase {
         return await o.rows
     }
 
+    // OVERSIRE-617
+    @MainActor
+    func testEndedMergedCallsLanded() async {
+        func change(_ n: Int, _ state: String) -> ChangeRequest {
+            ChangeRequest(number: n, title: "T", state: state, author: .init(login: "me"), headRefName: "K-1/x", baseRefName: "main",
+                          url: "https://github.com/o/r/pull/\(n)", createdAt: "2026-10-01T10:00:00Z", updatedAt: "2026-10-01T10:00:00Z",
+                          reviewDecision: nil, additions: 0, deletions: 0, isDraft: false, labels: [], body: nil, mine: true)
+        }
+        final class Seen { var calls: [(repo: String, numbers: [Int])] = [] }
+        let seen = Seen()
+        let o = Outlet()
+        let d = desk(o) { self.start }
+        d.endState = { _, c in change(c.number, c.number == 3 ? "CLOSED" : "MERGED") }
+        d.landed = { prs, repo in seen.calls.append((repo, prs.map(\.number))) }
+        d.changes([("o/r", [change(1, "OPEN"), change(2, "OPEN"), change(3, "OPEN")])])
+        d.changes([("o/r", [])])
+        for _ in 0..<200 where seen.calls.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(seen.calls.count, 1, "one call for each repo")
+        XCTAssertEqual(seen.calls.first?.repo, "o/r")
+        XCTAssertEqual(seen.calls.first?.numbers.sorted(), [1, 2], "the closed change is not landed")
+        let ended = await rows(o, count: 6).filter { $0.kind == .prMerged || $0.kind == .prClosed }
+        XCTAssertEqual(ended.count, 3)
+    }
+
     // OVERSIRE-612
     func testEditRowSummary() {
         let old = Item(id: "i1", key: "K-1", title: "Old", url: "", statusOptionId: nil, fields: [:], assignees: [], labels: [],

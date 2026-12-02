@@ -15,6 +15,7 @@ protocol AppData: AnyObject {
     var cleaner: Cleaner { get }
     var queue: WorkQueue { get }
     var memory: ProjectMemory { get }
+    var prLanding: PRLanding { get }
     var areas: ItemAreaBook { get }
     var bindings: WorktreeBindingBook { get }
     var binder: WorktreeBinder { get }

@@ -35,6 +35,7 @@ final class TestAppData: AppData {
     let cleaner = Cleaner(defaults: UserDefaults(suiteName: "oversire-tests")!)
     lazy var queue = WorkQueue(writes: writes, store: projectStore, agents: agentIndex)
     lazy var memory = ProjectMemory(writes: writes)
+    lazy var prLanding = MainActor.assumeIsolated { PRLanding(store: projectStore, events: projectStore.events) }
     lazy var updater = Updater()
     lazy var cloudSetup = CloudSetup()
     lazy var repoCatalog = RepoCatalog(path: tmp + "/repo-cache.json")

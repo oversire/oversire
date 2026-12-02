@@ -123,6 +123,35 @@ The merge is all or none: when one repository fails, the daemon merges none. The
 
 `oversire review merge <KEY>` uses the same engine. The merge order, the all-or-none rule, the rebase and the group removal are the same. The calling agent session names itself in `caller`. The merge check skips that session only. Another working session of the key still stops the merge. The rows `git.merge` and `item.shipped` have `actorType: agent`. OverSire does not set Done for this merge: the agent does. Nothing is pushed.
 
+## Pull request mode
+
+A project reviews its code in one of two modes (OVERSIRE-615). The setting is in Project settings › Review › Code review. It is stored on this Mac, not in the tracker.
+
+| Setting | Meaning |
+|---|---|
+| Auto | OverSire reads the workspace folder. One git repo is pull request mode. A folder of many repos is review in OverSire. No folder is unknown. |
+| In OverSire | The flow above. Work › Review merges locally. Nothing is pushed. |
+| Pull request | Agents push the branch and open a pull request on GitHub. The team reviews and merges there. |
+
+The extra settings of pull request mode are the base branch of each repo, the merge method (squash, merge commit or rebase), "Land merges the PR when CI passes" and "Remove the worktree after the merge". An empty base uses the default branch on GitHub. "Review sub-items in the parent" has no effect in this mode: each item has one PR.
+
+The steps of an agent:
+
+1. `oversire review ready` pushes the branch. The app opens the pull request with `review.openPR`, or it updates the open one. It adds the link to the item and sets the item to In review. The repo must be in Project settings › Links › GitHub.
+2. CI runs on GitHub. Work › Review shows "Pull request #N" for each PR and opens it on GitHub. The Merge button does not show for a review in pull request mode. A merge from Work › Review fails with a message that tells you to merge on GitHub or with land.
+3. `land` calls `review.mergePR` when "Land merges the PR when CI passes" is on. The call checks that the head commit is the one that the review checked. A refusal of GitHub (for example a missing approval) returns `Refused: <reason>`. When the setting is off, an agent cannot merge: a person merges on GitHub.
+4. A PR that merges, on GitHub or with `review.mergePR`, makes the owner app set the item to Done. A review with many PRs waits until all are merged. The app then tells the daemon of the review, and the daemon removes the worktree group when "Remove the worktree after the merge" is on. The group stays when a file in it is not a link. A restart of the app does not lose a merge: the poll reads each open PR again.
+
+Only the owner app does these steps. Another app does nothing.
+
+`oversire ticket skill` prints one line "Review: ..." in the section "This session". The line follows the setting:
+
+- `- Review: pull request. Base: main. Merge: squash. Land merges: yes.`
+- `- Review: in OverSire. Land merges locally. No push.`
+- `- Review: unknown. Set the workspace folder in Project settings › Links.`
+
+The app call `project.review` gives the same line. The app call `project.setReview` changes the setting.
+
 ## Two Macs
 
 The comments and the rounds live on the daemon of the session machine. Each Mac in "My machines" sees the same reviews, the same pending batch and the same rounds. A Mac with no access to the daemon (no Tailscale) sees no reviews of that machine.

@@ -210,6 +210,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     /// Nil: the panel links to Settings › AI.
     var assistant: AssistantController? { assistantRoot.controller }
     lazy var memory = ProjectMemory(writes: STORE_WRITES)
+    lazy var prLanding = MainActor.assumeIsolated { PRLanding(store: projectStore, events: EVENTS) }
     lazy var areas = ItemAreaBook(writes: STORE_WRITES)
     lazy var bindings = WorktreeBindingBook(writes: STORE_WRITES)
     lazy var binder: WorktreeBinder = {
@@ -865,7 +866,10 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             DispatchQueue.main.async {
                 self.detectTransitions(runRes)
                 EVENTS.runs(runRes)
-                if includePRs { EVENTS.changes(prRes) }
+                if includePRs {
+                    EVENTS.changes(prRes)
+                    Task { await self.prLanding.reconcile() }
+                }
                 self.ciAssist.observe(runRes)
                 DeployLog.shared.record(runRes)
                 self.grouped = runRes
@@ -944,7 +948,10 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                 guard let self = self else { return }
                 self.detectTransitions(fresh, partial: true)
                 EVENTS.runs(fresh)
-                if includePRs { EVENTS.changes(prRes) }
+                if includePRs {
+                    EVENTS.changes(prRes)
+                    Task { await self.prLanding.reconcile() }
+                }
                 self.ciAssist.observe(fresh)
                 DeployLog.shared.record(fresh + backfill)
                 self.grouped = mergeGrouped(self.grouped, fresh, order: REPOS)
@@ -1249,6 +1256,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         writeBack.mayAct = may
         binder.mayAct = may
         parentGuard.mayAct = may
+        MainActor.assumeIsolated { prLanding.mayAct = may }
         sessions.mayAct = may
         ciAssist.mayAct = may
         itemSummaries.mayAct = may
