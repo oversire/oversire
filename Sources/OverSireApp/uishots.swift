@@ -1128,6 +1128,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     }
 
     private func shootStep(_ p: String, theme: Theme, in w: AppWindow) {
+        if p.hasPrefix("insights/findings/\(UIShots.progressID)") { seedFixRun() }
         if !p.hasPrefix("press:") { self.glance?.orderOut(nil); self.glance = nil }
         if p.hasPrefix("press:") {
             let spec = p.dropFirst(6).split(separator: "@", maxSplits: 1).map(String.init)
@@ -1357,6 +1358,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         MachineSheets.open?.dismiss()
         GroomSheet.open?.close()
         if p.hasPrefix("close-guard:") || p == "machines-mode-confirm", let s = w.window?.attachedSheet { w.window?.endSheet(s) }
+        if p.hasPrefix("insights/findings/\(UIShots.progressID)") { RUNBOOKS.set([]) }
+        if p == "press:Ignore…", let page = w.page { page.presentedViewControllers?.forEach { page.dismiss($0) } }
         if p.hasPrefix("machines-") {
             MODE = .full
             ClientMode.supported = false
@@ -2327,6 +2330,7 @@ extension UIShots {
         "machines": "What does the agent on studio-mini do now?",
         "problems": "Rerun the Linux tests of SLING-88 on studio-mini.",
         "runbooks": "Add a step after Implement that writes the missing tests with codex.",
+        "finding": "Why does trebi run so many second attempts? Propose a fix.",
     ]
 
     func makeAssistant() -> AssistantController? {
@@ -2362,6 +2366,10 @@ extension UIShots {
             spec("machine.status", "Read the machine", .read) { a in .failed("\(a.string("machine") ?? "The Mac") does not answer.") },
             spec("queue.list", "Read the queue", .read) { _ in .ok(summary: "4 items wait") },
             spec("pr.merge", "Merge the PR", .outward) { _ in .ok(summary: "#212 is merged") },
+            spec("finding.get", "Read CI finding", .read) { _ in .ok(summary: "Many second attempts · trebi-ai/trebi · 43 of 114 runs") },
+            spec("ci.jobs", "CI jobs", .read) { _ in .ok(summary: "43 runs of dispatch · notify-pro failed in 38") },
+            // A shot never runs it: the card waits for the approval.
+            spec("finding.fix", "Fix CI finding", .outward) { _ in .ok(summary: "TREBI-412 · Fix runbook started") },
             // Read kind: the shot shows the change, not the approval card.
             spec("runbook.update", "Change runbook", .read) { a in
                 await MainActor.run {
@@ -2412,6 +2420,14 @@ extension UIShots {
              call("m2", "session_tail", ["machine": .string("studio-mini")]), usage, end],
             [text("On **studio-mini**, Claude Code works on SLING-88. It runs the Linux tests again after a fix in the parser.\n\n"
                   + "- Started 12 min ago\n- 3 of 5 steps done\n\nReplies: Show the session | Ask it for a status"), usage, end],
+        ])
+        cli.script(p["finding"]!, [
+            [call("f1", "finding_get", ["id": .string(UIShots.rerunsID)]),
+             call("f2", "ci_jobs", ["repo": .string("trebi-ai/trebi"), "workflow": .string("dispatch")]), usage, end],
+            [text("Most second attempts are manual reruns of `dispatch` after the `notify-pro` job fails with HTTP 502 from the GitHub API. "
+                  + "The code passes each time. The job has no retry.\n\nI propose a retry with backoff in `notify-pro`, and a limit: "
+                  + "send the dispatch only when `go.mod` or `api/` changed. The limit also stops many trebi-pro runs."),
+             call("f3", "finding_fix", ["id": .string(UIShots.rerunsID), "project": .string("TREBI"), "mode": .string("session")]), usage, end],
         ])
         cli.script(p["runbooks"]!, [
             [call("r1", "runbook_update", ["id": .string("ship"), "patch": .array([.object([
@@ -2468,7 +2484,8 @@ extension UIShots {
         assistantOff = state == "setup"
         if let p = w.assistantPanel, (p.controller == nil) != assistantOff { w.resetAssistant() }
         if state == "closed" { w.hideAssistant(); return }
-        if w.router.current != .home { w.router.go(.home) }
+        let route: Route = state == "finding" ? .insights(.findings, focus: UIShots.rerunsID) : .home
+        if w.router.current != route { w.router.go(route) }
         w.showAssistant()
         guard let p = w.assistantPanel, let c = p.controller else { return }
         MainActor.assumeIsolated { if c.isRunning { c.stop() } }
@@ -2486,6 +2503,12 @@ extension UIShots {
                 p.composer.add(AssistantAttachment(kind: .mention(.item(ref), key: ref.key)))
             }
             p.composer.showDrop(true)
+        case "finding":
+            // The flow of "Ask the assistant", then the question.
+            guard let f = insights.findings.first(where: { $0.id == UIShots.rerunsID }) else { return }
+            w.ask(about: f)
+            p.composer.textView.string = Self.assistantPrompts[state]!
+            p.composer.submit()
         case "chats":
             let store = c.loop.store
             Task { @MainActor in

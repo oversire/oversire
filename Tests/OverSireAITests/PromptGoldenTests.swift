@@ -55,6 +55,10 @@ final class PromptGoldenTests: XCTestCase {
         ("digest", .digest, CIPrompts.digestInput(facts: ["2 PRs wait for review", "CI on main is green"])),
         ("groom", .groom, GroomPrompt.input(project: "OVERSIRE", file: "/tmp/oversire/groom/items.jsonl", scope: .all, staleDays: 14,
                                             vision: "Small and native.", note: "142 items. Skipped: OVERSIRE-311.")),
+        ("finding-rank", .findingRank, VerifyPrompts.rankInput(findings: ["f-1 · trebi-ai/trebi-ui · noTimeout · 2,552 min\nRelease runs hang"],
+                                                               facts: ["CI minutes: 4,699 (last week 2,091)"])),
+        ("ci-note", .ciNote, VerifyPrompts.noteInput(current: ["CI minutes: 4,699"], previous: ["CI minutes: 2,091"], findings: ["Release runs hang"])),
+        ("ci-note-bare", .ciNote, VerifyPrompts.noteInput(current: ["CI minutes: 4"], previous: [], findings: [])),
         ("groom-intake", .groom, GroomPrompt.input(project: "TREBI", file: "f.jsonl", scope: .intake, staleDays: 7)),
         ("test-map-draft", .testMap, TestMapPrompts.input(
             outline: TestMapOutline(repo: "fritz/site", paths: ["Makefile", "api/main.py", "docs/a.md"], dirs: [], manifests: ["Makefile"],

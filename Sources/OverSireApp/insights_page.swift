@@ -24,7 +24,10 @@ final class InsightsPage: Page {
     /// True when the home daemon gives the stats of the tabs.
     var hasStats: Bool { insights.available.contains(DaemonInfo.ciStats) }
 
-    override var watches: DataDomains { [.runs, .config, .verify] }
+    override var watches: DataDomains { [.runs, .config, .verify, .runbooks] }
+
+    /// The fix flow of the finding buttons. Tests and `--uishots` set their own.
+    lazy var flow: FindingFlow = MainActor.assumeIsolated { FindingFlow(fixer: FindingFixer(data: data), page: self) }
 
     private func legacyPrint() -> Int {
         let recs = DeployLog.shared.all()
@@ -171,7 +174,15 @@ final class InsightsPage: Page {
             guard insights.available.contains(DaemonInfo.verifyFindings) || !all.isEmpty else {
                 return [PageRow("none", 0) { EmptyNote("The home daemon has no findings. Update oversire on the home Mac.", symbol: "exclamationmark.circle") }]
             }
-            return InsightsFindings.rows(findings: all, counts: counts, filter: filter, focus: focus, cursor: cursor, go: go) { [weak self] s in
+            let run = focus.flatMap { id in all.first { $0.id == id }?.item }.flatMap { RUNBOOKS.run(for: $0) }
+            let actions: (VerifyFinding) -> NSView? = { [weak self] f in
+                guard let self else { return nil }
+                return FindingButtons.row(f, run: f.item.flatMap { RUNBOOKS.run(for: $0) }) { [weak self] a in
+                    MainActor.assumeIsolated { self?.flow.run(a, f) }
+                }
+            }
+            return InsightsFindings.rows(findings: all, counts: counts, filter: filter, focus: focus, cursor: cursor, actions: actions,
+                                         actionsPrint: run.hashValue, go: go) { [weak self] s in
                 self?.filter = s
                 self?.cursor = nil
                 self?.reload()
@@ -184,7 +195,8 @@ final class InsightsPage: Page {
         switch tab {
         case .overview, .ci:
             guard let ci = s.ci else { return [errorRow(s.error ?? "The home daemon gave no CI stats.")] }
-            return tab == .overview ? InsightsOverview.rows(stats: ci, findings: insights.findings, note: nil, go: go)
+            return tab == .overview ? InsightsOverview.rows(stats: ci, findings: insights.findings, note: insights.note.map(InsightsNote.init),
+                                                                 rank: insights.mayRank ? { [weak self] in self?.insights.rankAgain() } : nil, go: go)
                 : InsightsCI.rows(stats: ci, focus: focus, go: go)
         case .load:
             guard let load = s.load else { return [errorRow("The home daemon gave no test load stats. Verify runs give them.")] }

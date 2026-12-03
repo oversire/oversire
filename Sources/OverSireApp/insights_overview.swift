@@ -7,6 +7,10 @@ struct InsightsNote: Hashable {
     var lines: [String]
 }
 
+extension InsightsNote {
+    init(_ n: VerifyNote) { self.init(at: n.at, lines: n.lines) }
+}
+
 // The Overview tab: the totals against the period before, the minutes of each day, the AI note and the repositories by minutes.
 enum InsightsOverview {
     enum Change { case percent, points, plain }
@@ -29,7 +33,8 @@ enum InsightsOverview {
         return InsightTile.Delta(text: text, color: color, spoken: (up ? "up " : "down ") + (amount.isEmpty ? "" : amount + ", ") + "was \(format(was))")
     }
 
-    static func rows(stats: CIStats, findings: [VerifyFinding], note: InsightsNote?, go: @escaping (Route) -> Void) -> [PageRow] {
+    /// `rank`: the "Rank again" action on the Mac that runs automations. Nil on the other Macs.
+    static func rows(stats: CIStats, findings: [VerifyFinding], note: InsightsNote?, rank: (() -> Void)? = nil, go: @escaping (Route) -> Void) -> [PageRow] {
         [
             PageRow("tiles", stats.current, stats.previous, stats.previousDays) { tiles(stats, go: go) },
             PageRow("days", stats.daily, stats.days) {
@@ -37,7 +42,7 @@ enum InsightsOverview {
                 c.add(DayBars(stats.daily.map { DayBars.Day(date: InsightsFormat.day($0.day), value: $0.minutes, previous: $0.previousMinutes) }))
                 return c
             },
-            PageRow("note", note) { noteCard(note) },
+            PageRow("note", note, rank != nil) { noteCard(note, rank: rank) },
             PageRow("repos", stats.repos, stats.days) {
                 StatTable(title: "Organizations and repositories", trailing: [NSTextField.text("by run-minutes", size: 11.5, color: Palette.dim)],
                           columns: columns, lines: repoLines(stats.repos, go: go))
@@ -62,16 +67,18 @@ enum InsightsOverview {
         ])
     }
 
-    private static func noteCard(_ note: InsightsNote?) -> NSView {
-        let c = Card(title: "What changed", trailing: [NSTextField.text(note.map { "AI summary, " + InsightsFormat.day($0.at) } ?? "AI summary",
-                                                                         size: 11.5, color: Palette.dim)])
-        guard let note, !note.lines.isEmpty else {
+    private static func noteCard(_ note: InsightsNote?, rank: (() -> Void)?) -> NSView {
+        var trailing: [NSView] = [NSTextField.text(note.map { "AI summary, " + InsightsFormat.day($0.at) } ?? "AI summary", size: 11.5, color: Palette.dim)]
+        if let rank { trailing.append(ActionButton("Rank again", symbol: "arrow.clockwise", style: .link) { rank() }) }
+        let c = Card(title: "What changed", trailing: trailing)
+        if let note, !note.lines.isEmpty {
+            for l in note.lines {
+                c.add(NSStackView(h: [Glyph("lightbulb", color: Palette.warn, size: 12), NSTextField.text(l, size: 12.5, lines: 0)], spacing: 8, align: .top))
+            }
+        } else {
             c.add(NSTextField.text("No summary yet. The weekly AI job writes it.", size: 12.5, color: Palette.dim))
-            return c
         }
-        for l in note.lines {
-            c.add(NSStackView(h: [Glyph("lightbulb", color: Palette.warn, size: 12), NSTextField.text(l, size: 12.5, lines: 0)], spacing: 8, align: .top))
-        }
+        if rank == nil { c.add(NSTextField.text("The Mac that runs automations writes it.", size: 11.5, color: Palette.dim)) }
         return c
     }
 

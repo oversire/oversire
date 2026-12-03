@@ -9,8 +9,9 @@ final class RunbookConfigTests: XCTestCase {
 
     func testNoRunbooksDecodesToTheDefaults() throws {
         let r = try runtime(#"{"agent":"claude"}"#)
-        XCTAssertEqual(r.runbooks.map(\.id), ["plan", "ship"])
-        XCTAssertEqual(r.runbooks.map { $0.steps.map(\.id) }, [["plan", "review-plan", "plan-fixes"], ["implement", "review", "fixes"]])
+        XCTAssertEqual(r.runbooks.map(\.id), ["plan", "ship", "fix"])
+        XCTAssertEqual(r.runbooks.map { $0.steps.map(\.id) }, [["plan", "review-plan", "plan-fixes"], ["implement", "review", "fixes"],
+                                                               ["fix-change", "fix-review", "fix-fixes", "fix-hand-off"]])
         XCTAssertEqual(r.runbook("ship")?.steps.map(\.agent), Array(repeating: "claude", count: 3), "no claude-max: the default agent")
         XCTAssertEqual(r.runbooks.flatMap(\.steps).filter(\.pauses), [], "the review gate replaces the pause")
         XCTAssertNil(r.runbookNote)
@@ -29,7 +30,8 @@ final class RunbookConfigTests: XCTestCase {
     func testTheDefaultsUseClaudeMaxWhenItExists() throws {
         var r = RuntimeConfig()
         r.add("claude-max", cli: "claude")
-        XCTAssertEqual(r.defaultRunbooks.map { $0.steps.map(\.agent) }, [["claude-max", "claude", "claude-max"], ["claude", "claude-max", "claude-max"]])
+        XCTAssertEqual(r.defaultRunbooks.map { $0.steps.map(\.agent) }, [["claude-max", "claude", "claude-max"], ["claude", "claude-max", "claude-max"],
+                                                                     ["claude", "claude-max", "claude", "claude"]])
         for b in r.defaultRunbooks { XCTAssertEqual(b.validate(agents: r.runbookAgents), [], b.name) }
     }
 
@@ -53,7 +55,7 @@ final class RunbookConfigTests: XCTestCase {
         old.runbooks = oldBooks(implementAgent: "codex")
         old.runbooks.append(Runbook(id: "mine", name: "Mine", steps: [RunbookStep(id: "a", name: "A", agent: "claude", prompt: "Do {key}. {done}")]))
         let r = try JSONDecoder().decode(RuntimeConfig.self, from: JSONEncoder().encode(old))
-        XCTAssertEqual(r.runbooks.map(\.id), ["plan", "ship", "mine"], "Small with the old defaults goes; a user runbook stays")
+        XCTAssertEqual(r.runbooks.map(\.id), ["plan", "ship", "mine", "fix"], "Small with the old defaults goes; a user runbook stays")
         let ship = try XCTUnwrap(r.runbook("ship"))
         XCTAssertEqual(ship.name, "Ship")
         XCTAssertEqual(ship.steps.map(\.id), ["implement", "review", "fixes"])
@@ -75,10 +77,33 @@ final class RunbookConfigTests: XCTestCase {
         books[0].steps[3].prompt = "My implement {key}. {done}"
         books[1].steps[0].prompt = "Quick {key}. {done}"
         let m = RuntimeConfig.migrate(books, defaults: RuntimeConfig().defaultRunbooks)
-        XCTAssertEqual(m.books.map(\.id), ["plan", "ship", "small"])
+        XCTAssertEqual(m.books.map(\.id), ["plan", "ship", "small", "fix"])
         XCTAssertEqual(m.books[1].steps[0].prompt, "My implement {key}. {done}")
         XCTAssertNotNil(m.note)
         XCTAssertNil(RuntimeConfig.migrate(m.books, defaults: RuntimeConfig().defaultRunbooks).note, "nothing to move")
+    }
+
+    func testDefaultsHaveFixRunbook() throws {
+        let r = RuntimeConfig()
+        let fix = try XCTUnwrap(r.runbook(Runbook.fixID))
+        XCTAssertEqual(fix.name, "Fix")
+        XCTAssertEqual(fix.steps.count, 4)
+        XCTAssertEqual(fix.steps[1].review?.fix, "fix-fixes", "the review step points to the fixes step")
+        XCTAssertEqual(fix.validate(agents: r.runbookAgents), [])
+        XCTAssertTrue(fix.steps[0].prompt.contains("oversire verify --"))
+        XCTAssertTrue(fix.steps[3].prompt.contains("gh pr create") && fix.steps[3].prompt.contains("--kind code"))
+        XCTAssertEqual(Runbook.planAndShip(r).steps.count, 6, "the sample has no Fix steps")
+    }
+
+    func testAddFixOnceToSavedConfig() throws {
+        let plan = #"{"id":"plan","name":"Plan","steps":[{"id":"plan","name":"Plan","agent":"claude","prompt":"Plan {key}. {done}"}]}"#
+        let r = try runtime(#"{"agent":"claude","runbooks":[\#(plan)]}"#)
+        XCTAssertEqual(r.runbooks.map(\.id), ["plan", "fix"], "a saved config without Fix gets it")
+        XCTAssertTrue(r.fixRunbookAdded)
+        var gone = r
+        gone.runbooks.removeAll { $0.id == Runbook.fixID }
+        let again = try JSONDecoder().decode(RuntimeConfig.self, from: JSONEncoder().encode(gone))
+        XCTAssertEqual(again.runbooks.map(\.id), ["plan"], "a user who deletes Fix does not get it again")
     }
 
     func testASavedRunbookEncodesAndDecodesTheSame() throws {

@@ -135,4 +135,24 @@ final class AssistantPanelTests: XCTestCase {
         XCTAssertEqual(groups.map(\.0), ["Pinned", "Today", "Yesterday", "Earlier"])
         XCTAssertEqual(AssistantChats.groups(threads, query: "old", now: now, calendar: cal).map { $0.1.map(\.title) }, [["Old one"]])
     }
+
+    // MARK: Findings
+
+    func testFindingChipText() throws {
+        var f = try sampleFinding("f1", repo: "trebi-ai/trebi")
+        f.title = "Many second attempts"
+        XCTAssertEqual(FindingText.chip(f), "◆ Finding: Many second attempts · trebi-ai/trebi")
+    }
+
+    func testFindingAttachmentBecomesMarkdownFile() throws {
+        var f = try sampleFinding("f1", repo: "trebi-ai/trebi")
+        f.title = "Many second attempts"
+        let c = AssistantComposer()
+        c.add(AssistantAttachment(kind: .finding(f)))
+        guard case .finding(let got)? = c.attachments.first?.kind else { return XCTFail("no finding") }
+        XCTAssertEqual(got.id, "f1")
+        let file = AssistantController.findingFile(f)
+        XCTAssertEqual(file.name, "finding-f1.md")
+        XCTAssertTrue(String(decoding: file.data, as: UTF8.self).hasPrefix("# Finding: Many second attempts"))
+    }
 }

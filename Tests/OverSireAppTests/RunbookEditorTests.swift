@@ -127,7 +127,7 @@ final class RunbookEditorTests: XCTestCase {
         XCTAssertNil(e.addStep())
         e.restoreDefaults()
         e.follow()
-        XCTAssertEqual(e.runbooks.map(\.id), ["plan", "ship"])
+        XCTAssertEqual(e.runbooks.map(\.id), ["plan", "ship", "fix"])
     }
 
     func testTheAssistantSeesTheRunbook() {

@@ -18,18 +18,20 @@ The prompt can use `{key}`, `{url}`, `{title}`, `{item}`, `{workspace}`, `{proje
 
 ## Plan and Ship
 
-A new config has two runbooks (OVERSIRE-373). You can change them.
+A new config has three runbooks (OVERSIRE-373, OVERSIRE-640). You can change them.
 
 | Runbook | Steps | Ends with |
 |---|---|---|
 | Plan | Plan, Review Plan, Implement Plan Fixes | `oversire review ready --kind plan`: the plan waits in Work › Review › Plans to approve. |
 | Ship | Implement, Review Implementation, Implement Fixes | `oversire review ready --kind code`: the group waits in Work › Review › Code to review. |
+| Fix | Make the change, Review the change, Fix the gaps, Hand off | A PR, or `oversire review ready --kind code`, by the Review line of the project. |
 
 A step of `claude-max` uses the default agent when the config has no `claude-max`.
 
 - **Plan** writes no code. The agent writes the plan to `.oversire/plans/<KEY>.md`, with a `##` heading for each part, makes the sub-items and posts the plan as a comment. When you approve the plan, OverSire sets the item and its sub-items to Todo.
 - **Ship** works in the group `.wt/<parent key>`. It does the sub-items one after the other, in the plan order, in the same group. Each commit has an `Item: <KEY>` line, so that the review shows the sub-item of each commit.
-- The review step of each runbook runs `oversire review ready` when it finds no gaps. The fix step runs it at its end.
+- **Fix** starts from Insights › Findings › Fix in a session. The item body holds the finding. The agent changes only the CI or setup files and runs `oversire verify` before each commit. An old config gets Fix one time. When you delete it, Restore defaults adds it again.
+- The review step of Plan and Ship runs `oversire review ready` when it finds no gaps. The fix step runs it at its end.
 
 The Plan button of an item or an intake item starts the same plan as a talk: one session with the start key `plan:<KEY>`. On an intake item, the agent accepts the item first, with the same ID. See [enhance.md](enhance.md) for the ladder Enhance, Plan, Ship.
 

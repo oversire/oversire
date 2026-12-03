@@ -4,9 +4,26 @@ import OverSireCore
 // The Insights sample of the approved preview: 16 repositories in 4 organizations, 8 findings, 2 machines and 6 Verify runs.
 extension UIShots {
     static let findingID = "f-sample"
+    static let progressID = "f-progress"
+    static let progressItem = "BTD-41"
+    static let rerunsID = "f-reruns"
 
     func seedInsights() {
         insights = ShotInsights(now: Date())
+    }
+
+    /// The Fix run of f-progress on BTD-41, at step 2 of 4. Only the f-progress shot sets it.
+    func seedFixRun() {
+        guard let book = PROJECTS_CFG.runtime.runbook(Runbook.fixID) else { return }
+        let project = ProjectRef(account: AccountID(provider: "plane", id: "big-time-data"), id: "btd", key: "BTD")
+        let ref = ItemRef(project: project, id: "btd-41", key: Self.progressItem, url: URL(string: "https://plane.so/btd/41")!)
+        let t0 = Date().addingTimeInterval(-40 * 60)
+        let run = RunbookRun(id: RunbookRunID(rawValue: "rb_findings"), item: ref, title: "Fix CI waste: CI runs again after a merge (Big-Time-Data/big-timer)",
+                             machine: "mini", runtime: "orca", repo: "/Users/fritz/BTD/big-timer", runbook: book, agents: [:], state: .running,
+                             current: book.steps[1].id, steps: [StepRun(step: book.steps[0].id, state: .done, started: t0, ended: t0.addingTimeInterval(1500)),
+                                                                StepRun(step: book.steps[1].id, state: .working, started: t0.addingTimeInterval(1560))],
+                             started: t0, updated: Date())
+        RUNBOOKS.set([run])
     }
 }
 
@@ -25,6 +42,17 @@ final class ShotInsights: InsightsData {
     var counts: [VerifyFindingState: Int] { findings.reduce(into: [:]) { $0[$1.state, default: 0] += 1 } }
     var longWaits: Int { waits(now: now) }
     func open(_ id: String) {}
+    var mayRank: Bool { true }
+    func rankAgain() {}
+
+    var note: VerifyNote? {
+        VerifyNote(week: VerifyFindingsAI.week(of: now), text: [
+            "Two hung trebi-ui release runs on Dec 2 make 54% of the minutes of this week. Without them, the minutes are flat: 2,147 against 2,091.",
+            "Runs for each 7 days went from 148 to 376 in two weeks. Agents push more often, in smaller commits.",
+            "trebi ran 13 of 35 runs a second time (37%). Findings has the cause.",
+            "oversire/cli passes 67% of its runs, the lowest of all repositories.",
+        ].joined(separator: "\n"), at: now, model: "claude · opus", since: Self.day(now, 7), until: now)
+    }
 
     func stats(days: Int, org: String?) async -> (ci: CIStats?, load: VerifyStats?, error: String?) {
         (Self.ci(days: days, org: org, now: now), Self.load(days: days, org: org, now: now), nil)
@@ -50,14 +78,28 @@ final class ShotInsights: InsightsData {
             VerifyFinding(id: UIShots.findingID, repo: "trebi-ai/trebi-ui", detector: "noTimeout", severity: .high, state: .new,
                           title: "Release runs hang with no timeout", evidence: ev(2, note: "median 6.5 min, p90 7.5 min", minutes: 2552, runs: release),
                           minutes30d: 2552, openedAt: day(now, 1), subject: ".github/workflows/release.yml",
-                          rule: "No timeout: a run over 3× its median, with no limit", workflow: "release", lastSeen: day(now, 1)),
+                          rule: "No timeout: a run over 3× its median, with no limit", workflow: "release", lastSeen: day(now, 1), rank: 1,
+                          why: "The release job has no timeout-minutes, so GitHub stops it only after 6 hours of each job. "
+                              + "The two runs waited on the notarization step until you cancelled them.",
+                          fixShape: .timeout,
+                          diff: ".github/workflows/release.yml\n jobs:\n   release:\n     runs-on: macos-15\n+    timeout-minutes: 30\n     steps:",
+                          steps: ["Make the item \"Add a timeout to the trebi-ui release\" in Trebi.",
+                                  "Start a session with the agent claude-max on mini, in .wt/<key>.",
+                                  "The agent makes the change and runs Verify.",
+                                  "trebi-ui uses PRs, so the agent opens a PR. You review and merge it.",
+                                  "The finding closes when a release on main has the limit."],
+                          aiAt: day(now, 0), aiModel: "claude · opus"),
             VerifyFinding(id: "f-full-suite", repo: "trebi-ai/trebi-pro", detector: "fullSuite", severity: .high, state: .inProgress,
                           title: "Releases run the full suite again", evidence: ev(89, note: "4 organizations · 74% of minutes"),
                           openedAt: day(now, 6), waitsFor: "verify"),
-            VerifyFinding(id: "f-reruns", repo: "trebi-ai/trebi", detector: "reruns", severity: .medium, state: .new,
-                          title: "Many second attempts", evidence: ev(43, note: "43 of 114 runs"), openedAt: day(now, 2)),
-            VerifyFinding(id: "f-merge", repo: "Big-Time-Data/big-timer", detector: "mergeRerun", severity: .medium, state: .inProgress,
-                          title: "CI runs again after a merge", evidence: ev(32, note: "32 runs"), minutes30d: 279, openedAt: day(now, 9)),
+            VerifyFinding(id: UIShots.rerunsID, repo: "trebi-ai/trebi", detector: "reruns", severity: .medium, state: .new,
+                          title: "Many second attempts", evidence: ev(43, note: "43 of 114 runs"), openedAt: day(now, 2), rank: 2,
+                          why: "Most second attempts are manual reruns of dispatch after notify-pro fails with HTTP 502. The job has no retry."),
+            VerifyFinding(id: UIShots.progressID, repo: "Big-Time-Data/big-timer", detector: "mergeRerun", severity: .medium, state: .inProgress,
+                          title: "CI runs again after a merge", evidence: ev(32, note: "32 runs"), minutes30d: 279, fix: .workOrder,
+                          item: UIShots.progressItem, run: "rb_findings", openedAt: day(now, 9), changedBy: .human, session: "s-findings",
+                          pr: "https://github.com/Big-Time-Data/big-timer/pull/96", rank: 3,
+                          why: "Each merge to main runs the full CI again on the same tree.", aiAt: day(now, 0)),
             VerifyFinding(id: "f-push", repo: "oversire/cli", detector: "pushBeforePass", severity: .medium, state: .new,
                           title: "Pushes before tests pass", evidence: ev(19, note: "19 of 72 runs failed"), openedAt: day(now, 3)),
             VerifyFinding(id: "f-chain", repo: "trebi-ai/trebi", detector: "crossRepo", severity: .medium, state: .new,

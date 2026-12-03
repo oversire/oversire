@@ -277,8 +277,20 @@ public final class DaemonClient: Sendable {
 
     public func finding(_ id: String) async throws -> VerifyFinding { try await get("/v1/verify/findings/\(Self.escape(id))") }
 
-    public func setFindingState(_ id: String, _ change: VerifyFindingPatch) async throws -> VerifyFinding {
-        try await post("/v1/verify/findings/\(Self.escape(id))/state?by=human", change)
+    /// `by` is `.human` or `.agent`. The event of the change names it.
+    public func setFindingState(_ id: String, _ change: VerifyFindingPatch, by: VerifyChangedBy = .human) async throws -> VerifyFinding {
+        try await post("/v1/verify/findings/\(Self.escape(id))/state?by=\(by == .agent ? "agent" : "human")", change)
+    }
+
+    /// Writes the result of the weekly AI job. Gives the number of findings that changed.
+    public func putFindingsAI(_ a: VerifyFindingsAI) async throws -> Int {
+        let r: VerifyFindingsAIResult = try await post("/v1/verify/findings/ai", a)
+        return r.updated
+    }
+
+    /// The newest What changed note. Nil: the home has none, or it is an old daemon.
+    public func verifyNote() async throws -> VerifyNote? {
+        do { return try await get("/v1/verify/note") } catch ProviderError.notFound { return nil }
     }
 
     public func act(_ a: RunbookAction, on id: RunbookRunID) async throws -> RunbookRun {
