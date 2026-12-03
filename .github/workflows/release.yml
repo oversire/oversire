@@ -23,12 +23,83 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    # Only the owner can release. Runs for other actors and in forks skip this job.
+  # The tests and the two builds run at the same time. The release job needs all three.
+  test:
+    # Only the owner can release. Runs for other actors and in forks skip these jobs.
     if: github.repository == 'oversire/oversire' && github.actor == 'flarco'
     runs-on: macos-15
-    # A good run takes 5 to 30 minutes on a slow runner. A hung test fails here and does not run for hours.
-    timeout-minutes: 40
+    # A hung test fails here and does not run for hours.
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The pinned packages need Swift 6.2 or later.
+      - name: Select Xcode 26
+        run: sudo xcode-select -s /Applications/Xcode_26.0.app
+
+      - name: SwiftPM cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/repositories
+            ~/Library/Caches/org.swift.swiftpm
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-
+
+      - name: Test
+        run: swift test
+
+  build:
+    if: github.repository == 'oversire/oversire' && github.actor == 'flarco'
+    runs-on: macos-15
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        arch: [arm64, x86_64]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The pinned packages need Swift 6.2 or later.
+      - name: Select Xcode 26
+        run: sudo xcode-select -s /Applications/Xcode_26.0.app
+
+      - name: SwiftPM cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/repositories
+            ~/Library/Caches/org.swift.swiftpm
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-
+
+      - name: Build
+        env:
+          ARCHS: ${{ matrix.arch }}
+          BUILD_ONLY: "1"
+        run: ./build.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: oversire-${{ matrix.arch }}
+          path: .build/${{ matrix.arch }}-apple-macosx/release/oversire
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: [test, build]
+    # A dispatch from a branch runs the tests and the builds, and skips the release.
+    if: github.repository == 'oversire/oversire' && github.actor == 'flarco' && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 45
     # The signing secrets live in this environment. It accepts the main branch only.
     environment: release
     permissions:
@@ -78,16 +149,21 @@ jobs:
           rm "$RUNNER_TEMP/cert.p12"
           security find-identity -v -p codesigning "$kc"
 
-      - name: Build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: oversire-*
+          path: bins
+
+      - name: Bundle
         env:
           VERSION: ${{ steps.version.outputs.version }}
-          ARCHS: arm64 x86_64
           RELEASE: "1"
           CODESIGN_IDENTITY: "Developer ID Application: Fritz Larco (Q56WK6TB88)"
+          PREBUILT: bins/oversire-arm64/oversire bins/oversire-x86_64/oversire
         run: |
           ./build.sh
+          lipo OverSire.app/Contents/MacOS/oversire -verify_arch arm64 x86_64
           ./OverSire.app/Contents/MacOS/oversire --selftest
-          swift test
 
       - name: Notarize
         env:
