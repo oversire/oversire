@@ -145,7 +145,7 @@ final class FindingFlow {
             page?.presentAsSheet(sheet)
         case .openMap:
             guard let key = (try? fixer.snapshot(f, project: nil))?.summary.identifier else { tell(FindingFixError.noProject(f.repo), "Open the test map"); return }
-            page?.go(.projectSettings(key, .links))
+            page?.go(.projectSettings(key, .tests))
         case .openItem(let key): page?.go(.item(key, .runbook))
         case .openURL(let s): URL(string: s).map { _ = NSWorkspace.shared.open($0) }
         }
