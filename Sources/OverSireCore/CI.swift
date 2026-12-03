@@ -116,6 +116,67 @@ extension Array where Element == Run {
     }
 }
 
+extension Run {
+    /// A run that waits to start for longer than this is stuck.
+    public static let stuckAfter: TimeInterval = 3600
+
+    /// The run has not started: queued, pending, requested or waiting.
+    public var waitsToStart: Bool { ["queued", "pending", "requested", "waiting"].contains(status) }
+
+    /// The run waits to start for more than `stuckAfter`. A `waiting` run (deployment approval) is not counted.
+    public func queuedTooLong(now: Date = Date()) -> Bool {
+        guard waitsToStart, status != "waiting", let s = startDate else { return false }
+        return now.timeIntervalSince(s) > Self.stuckAfter
+    }
+
+    /// True when this run is stuck among the runs of its repo.
+    public func isStuck(among runs: [Run], now: Date = Date()) -> Bool {
+        runs.stuck(now: now).covers(self)
+    }
+}
+
+/// A run that does not start and will not start.
+public struct StuckRun: Hashable, Sendable {
+    public enum Reason: String, Hashable, Sendable { case queuedTooLong = "queued-too-long", superseded }
+    public let run: Run
+    public let reason: Reason
+    /// The newest completed run of the same workflow and branch that was created after `run` and finished after `run.startDate`.
+    public let newer: Run?
+    /// When the wait started: `run.startDate`.
+    public let since: Date
+}
+
+extension Array where Element == StuckRun {
+    /// True when the list has this run attempt.
+    public func covers(_ r: Run) -> Bool { contains { $0.run.id == r.id && $0.run.attempt == r.attempt } }
+}
+
+extension Array where Element == Run {
+    /// The stuck runs of one repo, longest wait first.
+    /// A run is stuck when it waits too long, or when a newer run of the same workflow and branch finished after the run was queued.
+    public func stuck(now: Date = Date()) -> [StuckRun] {
+        func workflow(_ r: Run) -> String { r.workflowName ?? r.name }
+        let done = filter { $0.status == "completed" }
+        var out: [StuckRun] = []
+        for r in self where r.waitsToStart {
+            guard let since = r.startDate else { continue }
+            let created = parseISO(r.createdAt)
+            let newer = done.filter { d in
+                guard workflow(d) == workflow(r), d.headBranch == r.headBranch,
+                      let end = parseISO(d.updatedAt), end > since else { return false }
+                if let created, let dc = parseISO(d.createdAt) { return dc > created }
+                return d.number > r.number
+            }.max { (parseISO($0.updatedAt) ?? .distantPast) < (parseISO($1.updatedAt) ?? .distantPast) }
+            if let newer {
+                out.append(StuckRun(run: r, reason: .superseded, newer: newer, since: since))
+            } else if r.queuedTooLong(now: now) {
+                out.append(StuckRun(run: r, reason: .queuedTooLong, newer: nil, since: since))
+            }
+        }
+        return out.sorted { $0.since < $1.since }
+    }
+}
+
 public struct Step: Codable, Hashable, Sendable {
     public let name: String
     public let status: String?

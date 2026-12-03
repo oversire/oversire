@@ -11,18 +11,22 @@ struct MenuIconState: Equatable {
     let label: String
     let active: Bool
     let dot: Bool
+    /// The stuck runs. They give the dot and the label, and no pulse.
+    let stuck: Int
     /// The open OverSire problems. The ▲ shows only when the Logs settings keep the mark on.
     let problems: Int
 
     /// `runbooks`: the runs that wait for the user, at a gate or paused. `reviews`: the reviews where it is your turn.
     init(runs: [(String, [Run])], waitingAgents: Int, unread: Int, unreadDot: Bool, problems: Int = 0, questions: Int = 0, runbooks: Int = 0,
-         reviews: Int = 0) {
-        let (c, b, l) = overallStatus(runs)
+         reviews: Int = 0, now: Date = Date()) {
+        let (c, b, l) = overallStatus(runs, now: now)
         color = c; badge = b
-        active = hasActive(runs)
-        dot = waitingAgents > 0 || questions > 0 || runbooks > 0 || reviews > 0 || (unreadDot && unread > 0)
+        active = hasActive(runs, now: now)
+        stuck = stuckRuns(runs, now: now).count
+        dot = waitingAgents > 0 || questions > 0 || runbooks > 0 || reviews > 0 || stuck > 0 || (unreadDot && unread > 0)
         self.problems = problems
-        var text = waitingAgents > 0 ? "\(l) · \(waitingAgents) session\(waitingAgents == 1 ? "" : "s") wait\(waitingAgents == 1 ? "s" : "")" : l
+        let ci = stuck > 0 ? "\(l) · \(stuck) run\(stuck == 1 ? "" : "s") stuck" : l
+        var text = waitingAgents > 0 ? "\(ci) · \(waitingAgents) session\(waitingAgents == 1 ? "" : "s") wait\(waitingAgents == 1 ? "s" : "")" : ci
         if questions > 0 { text += " · \(questions) question\(questions == 1 ? "" : "s")" }
         if runbooks > 0 { text += " · \(runbooks) runbook\(runbooks == 1 ? "" : "s") wait\(runbooks == 1 ? "s" : "")" }
         if reviews > 0 { text += " · \(reviews) review\(reviews == 1 ? "" : "s") to do" }

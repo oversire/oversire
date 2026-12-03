@@ -112,9 +112,8 @@ final class GlanceVC: NSViewController {
     private func now(_ needs: [NeedsYou]) {
         section("Needs you", count: needs.count, needs.prefix(5).map { n in needsRow(n) },
                 more: needs.count > 5 ? ("\(needs.count - 5) more on Home", .home) : nil, empty: "Nothing waits for you.")
-        let running = data.grouped.flatMap { g in g.1.filter { $0.status != "completed" }.map { (g.0, $0) } }
-            .sorted { ($0.1.createdAt) > ($1.1.createdAt) }
-        section("Running", count: running.count, running.prefix(6).map { runRow($0.0, $0.1) }, empty: "No run is in progress.")
+        let running = activeRuns(data.grouped).sorted { $0.run.createdAt > $1.run.createdAt }
+        section("Running", count: running.count, running.prefix(6).map { runRow($0.repo, $0.run) }, empty: "No run is in progress.")
         let agents = data.agentIndex.agents.filter { $0.value.phase != .failed }.sorted { ($0.value.rank, $0.key) < ($1.value.rank, $1.key) }
         section("Sessions", count: agents.count, agents.prefix(6).map { agentRow($0.key, $0.value) },
                 more: agents.count > 6 ? ("All worktrees", .work(.worktrees)) : nil, empty: "No session works now.")
@@ -124,7 +123,16 @@ final class GlanceVC: NSViewController {
         let latest = data.grouped.flatMap { g in latestPerWorkflow(g.1, acrossBranches: true).map { (g.0, $0) } }
             .map { ($0, $0.1.activityRank) }.sorted { $0.1 > $1.1 }.map(\.0)
         if latest.isEmpty, data.firstLoad { body.addFull(LoadingNote("Loading runs", height: 200)); return }
-        section("Latest run of each workflow", count: latest.count, latest.prefix(14).map { runRow($0.0, $0.1) },
+        let stuck = stuckRuns(visibleGrouped(data.grouped))
+        if !stuck.isEmpty {
+            let now = Date()
+            section("Stuck", count: stuck.count, stuck.prefix(6).map { stuckRow($0.repo, $0.stuck, now: now) },
+                    more: stuck.count > 6 ? ("All runs", .runs(.all)) : nil, empty: "")
+        }
+        // Stuck rows keep the chip when the user ignored the run.
+        let marked = Set(stuckRuns(visibleGrouped(data.grouped), ignored: { _ in false }).map { "\($0.repo)#\($0.stuck.run.id)#\($0.stuck.run.attempt ?? 1)" })
+        section("Latest run of each workflow", count: latest.count,
+                latest.prefix(14).map { runRow($0.0, $0.1, stuck: marked.contains("\($0.0)#\($0.1.id)#\($0.1.attempt ?? 1)")) },
                 more: ("All runs", .runs(.all)), empty: data.firstLoad ? "Loading runs…" : "No runs.")
     }
 
@@ -171,7 +179,7 @@ final class GlanceVC: NSViewController {
 
     // MARK: Rows
 
-    private func runRow(_ repo: String, _ r: Run) -> NSView {
+    private func runRow(_ repo: String, _ r: Run, stuck: Bool = false) -> NSView {
         let t = Tone(r)
         let link = data.workstreams.link(runId: r.id)
         let sub = [repo, r.headBranch, link?.key, relativeTime(r.lastActivity)].compactMap { $0 }.joined(separator: " · ")
@@ -186,7 +194,10 @@ final class GlanceVC: NSViewController {
         let row = Row([Glyph(t), TwoLine("\(r.workflowName ?? r.name) #\(r.number)", subView: subLabel)], height: 40,
                       label: "\(t.word): \(r.workflowName ?? r.name) #\(r.number), \(sub)") { [weak self] in self?.open(.run(repo: repo, id: r.id)) }
         row.toolTip = repo
-        if r.status != "completed" {
+        if stuck {
+            row.stack.addArrangedSubview(Spacer())
+            row.stack.addArrangedSubview(Chiplet("Stuck", symbol: Tone.stuck.symbol, color: Palette.warn))
+        } else if r.status != "completed" {
             let history = data.grouped.first { $0.0 == repo }?.1 ?? []
             row.stack.addArrangedSubview(Spacer())
             row.stack.addArrangedSubview(RunClock(r, total: r.estimatedTotal(history: history)))
@@ -196,7 +207,47 @@ final class GlanceVC: NSViewController {
             row.stack.addArrangedSubview(orcaButton(key))
             row.hoverViews.append(orcaButton(key))
         }
-        commands.attach(row) { RowMenu.run(repo: repo, run: r, linkedKey: link?.key, ignored: IGNORED.contains(r), caps: $0) }
+        commands.attach(row) { RowMenu.run(repo: repo, run: r, linkedKey: link?.key, ignored: IGNORED.contains(r), caps: $0, stuck: stuck) }
+        return row
+    }
+
+    /// The text of a row of the Stuck section.
+    static func stuckLines(repo: String, _ s: StuckRun, now: Date) -> (title: String, subtitle: String, note: String?) {
+        let r = s.run
+        let title = "\(r.workflowName ?? r.name) #\(r.number)"
+        let subtitle = [repo, r.headBranch, queuedText(now.timeIntervalSince(s.since))].filter { !$0.isEmpty }.joined(separator: " · ")
+        var note: String?
+        if s.reason == .superseded, let n = s.newer {
+            let end = parseISO(n.updatedAt)
+            let when = end.map { Calendar.current.isDate($0, inSameDayAs: now) ? clockFmt.string(from: $0) : timestampFmt.string(from: $0) }
+            note = "A newer run, \(n.workflowName ?? n.name) #\(n.number), finished" + (when.map { " at \($0)" } ?? "") + ". This run did not start."
+        }
+        return (title, subtitle, note)
+    }
+
+    private func stuckRow(_ repo: String, _ s: StuckRun, now: Date) -> NSView {
+        let r = s.run
+        let lines = GlanceVC.stuckLines(repo: repo, s, now: now)
+        let titleLine = NSStackView(h: [NSTextField.text(lines.title, size: 13, weight: .medium), Chiplet("Stuck", color: Palette.warn), Spacer()], spacing: 6)
+        let col = NSStackView(v: [titleLine, NSTextField.text(lines.subtitle, size: 11.5, color: Palette.dim)], spacing: 2)
+        col.alignment = .leading
+        if let note = lines.note {
+            let t = NSTextField.text(note, size: 11.5, color: Palette.dim, lines: 2)
+            col.addArrangedSubview(t)
+        }
+        col.setContentHuggingPriority(.init(1), for: .horizontal)
+        col.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        let link = data.workstreams.link(runId: r.id)
+        let row = Row([Glyph(Tone.stuck), col], height: lines.note == nil ? 48 : 64,
+                      label: "Stuck: \(lines.title), \(lines.subtitle.replacingOccurrences(of: " · ", with: ", "))") { [weak self] in self?.open(.run(repo: repo, id: r.id)) }
+        row.toolTip = repo
+        row.runActions(url: r.url, name: lines.title)
+        let args: [String: JSONValue] = ["repo": .string(repo), "runId": .string(r.id)]
+        let cancel = ActionButton("Cancel run", action: "run.cancel", args)
+        let ignore = ActionButton("Ignore", action: "run.ignore", args.merging(["on": .bool(true)]) { a, _ in a })
+        [cancel, ignore].forEach { $0.controlSize = .small }
+        row.hoverViews = [cancel] + row.hoverViews + [ignore]
+        commands.attach(row) { RowMenu.run(repo: repo, run: r, linkedKey: link?.key, ignored: IGNORED.contains(r), caps: $0, stuck: true) }
         return row
     }
 
@@ -219,6 +270,11 @@ final class GlanceVC: NSViewController {
 
     // The link buttons go before the action and Snooze of the row.
     private func needsRow(_ n: NeedsYou) -> NSView {
+        if n.kind == .runsStuck {
+            let tone = n.tone
+            return Row([Glyph(tone), TwoLine(n.reason, n.detail), Spacer(), Glyph("chevron.right", color: Palette.dim, size: 11)], height: 44,
+                       label: "\(tone.word): \(n.reason), \(n.detail ?? "")") { [weak self] in self?.select(.runs) }
+        }
         let row = NeedsYouRow(n, data: data, commands: commands) { [weak self] in self?.open($0) }
         let actions = row.hoverViews
         if case .run(let repo, let id) = n.route, let r = data.grouped.first(where: { $0.0 == repo })?.1.first(where: { $0.id == id }) {

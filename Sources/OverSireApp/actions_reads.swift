@@ -385,7 +385,7 @@ struct ReadActions {
                 let working = d.agentIndex.agents.keys.filter { d.agentIndex.state($0) == .working }.count
                 let failing = failingRuns(d.grouped).count
                 let o: [String: JSONValue] = [
-                    "runs": .object(["failing": .int(failing), "running": .int(runs.filter { $0.status != "completed" }.count),
+                    "runs": .object(["failing": .int(failing), "running": .int(activeRuns(d.grouped).count),
                                      "passRate7d": pass.rate.map(JSONValue.double) ?? .null, "passRateDaily": .array(pass.daily.map { $0.map(JSONValue.double) ?? .null })]),
                     "prs": .object(["open": .int(d.prGrouped.reduce(0) { $0 + $1.1.count }), "reviewsWaiting": .int(rv.count),
                                     "oldestReview": rv.oldest.flatMap { JSONValue(encoding: $0) } ?? .null]),

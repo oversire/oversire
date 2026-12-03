@@ -3,6 +3,7 @@ import OverSireCore
 
 // Failed runs the user chose to ignore. They do not turn the menu bar icon red.
 // The key holds the attempt, so a re-run that fails again shows red again.
+// A run that has not completed (a stuck run) gets its own key, so the ignore does not hide a later failure.
 final class IgnoredFailures {
     static let limit = 500
     private let writes: StoreWrites
@@ -19,7 +20,9 @@ final class IgnoredFailures {
         }
     }
 
-    static func key(_ r: Run) -> String { "\(r.url)#\(r.attempt ?? 1)" }
+    static func key(_ r: Run) -> String {
+        "\(r.url)#\(r.attempt ?? 1)" + (r.status == "completed" ? "" : "#stuck")
+    }
 
     func contains(_ r: Run) -> Bool { keys[IgnoredFailures.key(r)] != nil }
 
@@ -134,10 +137,11 @@ extension Run {
 
 // Overall state for the menu bar: tint colour + badge glyph + readable label.
 // The glyph shape carries the state so the icon works without colour perception.
-func overallStatus(_ g: [(String, [Run])]) -> (color: NSColor, badge: String?, label: String) {
+// A stuck run does not count as in progress.
+func overallStatus(_ g: [(String, [Run])], now: Date = Date()) -> (color: NSColor, badge: String?, label: String) {
     let all = g.flatMap { $0.1 }
     if all.isEmpty { return (.secondaryLabelColor, nil, "No runs") }
-    if all.contains(where: { $0.status == "in_progress" || $0.status == "queued" }) {
+    if hasActive(g, now: now) {
         return (C_RUNNING, "hourglass.circle.fill", "Run in progress")
     }
     if !failingRuns(g).isEmpty { return (C_FAILURE, "xmark.circle.fill", "Run failed") }
@@ -150,8 +154,36 @@ func failingRuns(_ g: [(String, [Run])]) -> [(repo: String, run: Run)] {
     g.flatMap { repo, runs in latestPerWorkflow(runs, acrossBranches: true).filter { $0.isFailure && !IGNORED.contains($0) }.map { (repo, $0) } }
 }
 
-func hasActive(_ g: [(String, [Run])]) -> Bool {
-    g.flatMap { $0.1 }.contains { $0.status == "in_progress" || $0.status == "queued" }
+// A stuck run is not active, also when the user ignored it.
+func hasActive(_ g: [(String, [Run])], now: Date = Date()) -> Bool {
+    g.contains { _, runs in
+        let stuck = runs.stuck(now: now)
+        return runs.contains { r in
+            (r.status == "in_progress" || r.status == "queued") && !stuck.covers(r)
+        }
+    }
+}
+
+// The stuck runs of all repos that the user did not ignore, longest wait first.
+func stuckRuns(_ g: [(String, [Run])], now: Date = Date(), ignored: (Run) -> Bool = IGNORED.contains) -> [(repo: String, stuck: StuckRun)] {
+    g.flatMap { repo, runs in runs.stuck(now: now).filter { !ignored($0.run) }.map { (repo, $0) } }.sorted { $0.stuck.since < $1.stuck.since }
+}
+
+// The runs that have not completed and are not stuck.
+func activeRuns(_ g: [(String, [Run])], now: Date = Date()) -> [(repo: String, run: Run)] {
+    g.flatMap { repo, runs -> [(repo: String, run: Run)] in
+        let stuck = runs.stuck(now: now)
+        return runs.filter { $0.status != "completed" && !stuck.covers($0) }.map { (repo, $0) }
+    }
+}
+
+// "queued 12 min", "queued 15 h", "queued 3 d".
+func queuedText(_ secs: TimeInterval) -> String {
+    switch secs {
+    case ..<3600: return "queued \(max(1, Int(secs / 60))) min"
+    case ..<(48 * 3600): return "queued \(Int(secs / 3600)) h"
+    default: return "queued \(Int(secs / 86400)) d"
+    }
 }
 
 // The rows the Actions list actually renders. The menu bar icon must agree with this,
@@ -189,11 +221,13 @@ extension Run {
     }
 
     var lastActivity: Date {
+        if queuedTooLong() { return startDate ?? .distantPast }
         if status != "completed" { return Date() }
         return parseISO(updatedAt) ?? parseISO(createdAt) ?? .distantPast
     }
 
     var activityRank: ActivityRank {
+        if queuedTooLong() { return ActivityRank(active: false, at: startDate ?? .distantPast) }
         if status != "completed" { return ActivityRank(active: true, at: parseISO(createdAt) ?? .distantPast) }
         return ActivityRank(active: false, at: parseISO(updatedAt) ?? parseISO(createdAt) ?? .distantPast)
     }

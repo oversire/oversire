@@ -83,6 +83,16 @@ final class RowMenuTests: XCTestCase {
         XCTAssertEqual(m.command("Explain failure…"), .explain(repo: "o/r", runId: "99", jobId: nil))
     }
 
+    func testStuckRunMenu() {
+        let queued = run(status: "queued", conclusion: nil)
+        let m = RowMenu.run(repo: "o/r", run: queued, linkedKey: nil, ignored: false, caps: all, stuck: true)
+        XCTAssertTrue(m.titles.contains("Cancel run"))
+        XCTAssertEqual(m.command("Ignore this stuck run"), .ignoreFailure(repo: "o/r", runId: "99", true))
+        let ignored = RowMenu.run(repo: "o/r", run: queued, linkedKey: nil, ignored: true, caps: all, stuck: true)
+        XCTAssertEqual(ignored.command("Count this run again"), .ignoreFailure(repo: "o/r", runId: "99", false))
+        XCTAssertFalse(RowMenu.run(repo: "o/r", run: queued, linkedKey: nil, ignored: false, caps: all).titles.contains("Ignore this stuck run"))
+    }
+
     func testRunMenuFollowsCapabilities() {
         let live = RowMenu.run(repo: "o/r", run: run(status: "in_progress", conclusion: nil), linkedKey: nil, ignored: false, caps: all)
         XCTAssertTrue(live.titles.contains("Cancel run"))

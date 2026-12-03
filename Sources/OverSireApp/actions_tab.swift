@@ -23,7 +23,7 @@ final class RunRow: HoverRow {
     static func pickPrimary(_ group: [Run]) -> Run {
         let inProg = group.filter { $0.status == "in_progress" }
         if let r = inProg.max(by: { $0.elapsed < $1.elapsed }) { return r }
-        if let r = group.first(where: { $0.status == "queued" }) { return r }
+        if let r = group.first(where: { $0.status == "queued" && !$0.queuedTooLong() }) { return r }
         if let r = group.first(where: { $0.isFailure && !IGNORED.contains($0) }) { return r }
         return group[0]
     }
@@ -104,7 +104,7 @@ final class RunRow: HoverRow {
         let groupStart = group.compactMap { $0.startDate }.min()
         let startedISO: String? = groupStart.map { isoFmt.string(from: $0) } ?? (primary.startedAt ?? primary.createdAt)
 
-        let anyActive = group.contains { $0.status == "in_progress" || $0.status == "queued" }
+        let anyActive = group.contains { ($0.status == "in_progress" || $0.status == "queued") && !$0.isStuck(among: history) }
         if anyActive {
             let started = lbl(fmtStartedAt(startedISO), .systemFont(ofSize: 10.5), .secondaryLabelColor)
             started.alignment = .right
@@ -530,8 +530,8 @@ func buildActionsContent(_ w: CGFloat) -> [NSView] {
             rows.append(EmptyRow(msg, w: w))
         } else {
             let sorted = shownRuns(visible).sorted { a, b in
-                let aActive = a.status == "in_progress" || a.status == "queued"
-                let bActive = b.status == "in_progress" || b.status == "queued"
+                let aActive = (a.status == "in_progress" || a.status == "queued") && !a.isStuck(among: visible)
+                let bActive = (b.status == "in_progress" || b.status == "queued") && !b.isStuck(among: visible)
                 if aActive != bActive { return aActive }
                 return false  // preserve API order otherwise
             }

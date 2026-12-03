@@ -6,7 +6,7 @@ import OverSireCore
 // that it sent for each subject, so a poll with no change gives no row. The ids follow event.json, so a webhook of the
 // same change gives the same id, and the daemon drops the repeat.
 
-/// The rows of CI runs: ci.queued, ci.started, ci.completed and ci.rerun.
+/// The rows of CI runs: ci.queued, ci.started, ci.completed, ci.rerun and ci.stuck.
 public struct CIEvents: Sendable {
     /// The id prefix: "gha" for GitHub Actions.
     public let source: String
@@ -15,6 +15,7 @@ public struct CIEvents: Sendable {
     /// On the first sight of a run, older runs give no row.
     public var horizon: TimeInterval = 3 * 86400
     private var sent: [String: Int] = [:]
+    private var stuckSent: Set<String> = []
 
     public init(source: String, provider: String) {
         self.source = source
@@ -29,6 +30,7 @@ public struct CIEvents: Sendable {
     public mutating func drafts(repo: String, runs: [Run], machine: String, now: Date = Date(),
                                 actor override: (Run, Int) -> EventActor? = { _, _ in nil }, item: (Run) -> String?) -> [EventDraft] {
         var out: [EventDraft] = []
+        out += stuckDrafts(repo: repo, runs: runs, machine: machine, now: now, item: item)
         for r in runs {
             let attempt = r.attempt ?? 1
             let subject = "\(r.id):\(attempt)"
@@ -69,6 +71,30 @@ public struct CIEvents: Sendable {
                 }
                 row(.ciCompleted, "completed", at: parseISO(r.updatedAt), "\(name) \(Self.word(c))", extra: extra)
             }
+        }
+        return out
+    }
+
+    /// One ci.stuck row for each run attempt that becomes stuck.
+    private mutating func stuckDrafts(repo: String, runs: [Run], machine: String, now: Date, item: (Run) -> String?) -> [EventDraft] {
+        var out: [EventDraft] = []
+        for s in runs.stuck(now: now) {
+            let r = s.run
+            let attempt = r.attempt ?? 1
+            let subject = "\(r.id):\(attempt)"
+            guard !stuckSent.contains(subject) else { continue }
+            let seen = parseISO(r.updatedAt) ?? s.since
+            guard now.timeIntervalSince(max(seen, s.since)) <= horizon else { continue }
+            stuckSent.insert(subject)
+            var p = Self.payload(r, attempt: attempt)
+            p["reason"] = .string(s.reason.rawValue)
+            p["queuedSec"] = .int(max(0, Int(now.timeIntervalSince(s.since))))
+            if let n = s.newer { p["newerRun"] = .int(n.number) }
+            let name = "\(Self.short(repo)) \(r.workflowName ?? r.name) #\(r.number)"
+            let why = s.reason == .superseded ? "a newer run finished" : "queued \(max(1, Int(now.timeIntervalSince(s.since) / 3600))) h"
+            out.append(EventDraft(id: "\(source):\(r.id):\(attempt):stuck", at: now, kind: .ciStuck, item: item(r), repo: repo, machine: machine,
+                                  provider: provider, actorType: .system, actor: "stuck-runs", via: "poll",
+                                  summary: EventDraft.clip("\(name) is stuck: \(why)"), payload: p))
         }
         return out
     }

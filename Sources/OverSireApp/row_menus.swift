@@ -129,7 +129,8 @@ enum RowMenu {
         return .action(on ? "Remove from Favorites" : "Add to Favorites", .favorite(key: key, !on))
     }
 
-    static func run(repo: String, run r: Run, linkedKey: String?, ignored: Bool, caps: Set<Capability>) -> [MenuEntry] {
+    static func run(repo: String, run r: Run, linkedKey: String?, ignored: Bool, caps: Set<Capability>,
+                    stuck: Bool = false) -> [MenuEntry] {
         let route = Route.run(repo: repo, id: r.id)
         var out: [MenuEntry] = [.action("Open", .open(route)), .action("Open on GitHub", .openURL(r.url)), .separator,
                                 .action("Copy link", .copy(r.url)), .action("Copy run ID", .copy(r.id)), .action("Copy commit SHA", .copy(r.headSha)),
@@ -138,6 +139,9 @@ enum RowMenu {
         if done && r.isFailure && caps.contains(.rerun) { out.append(.action("Re-run failed jobs", .run(repo: repo, runId: r.id, .rerunFailed))) }
         if done && caps.contains(.rerun) { out.append(.action("Re-run all jobs", .run(repo: repo, runId: r.id, .rerun))) }
         if !done && caps.contains(.cancel) { out.append(.action("Cancel run", .run(repo: repo, runId: r.id, .cancel))) }
+        if stuck {
+            out += [.separator, .action(ignored ? "Count this run again" : "Ignore this stuck run", .ignoreFailure(repo: repo, runId: r.id, !ignored))]
+        }
         if r.isFailure && caps.contains(.logs) { out.append(.action("Explain failure…", .explain(repo: repo, runId: r.id, jobId: nil))) }
         if r.isFailure {
             out += [.separator, .action(ignored ? "Count this failure again" : "Ignore this failure", .ignoreFailure(repo: repo, runId: r.id, !ignored))]

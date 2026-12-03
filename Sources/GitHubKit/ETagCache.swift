@@ -42,15 +42,23 @@ public final class ETagCache: @unchecked Sendable {
     }
 }
 
-/// The poll mark of one repo. A nil `busy` is not in the JSON.
+/// The poll mark of one repo. A nil `busy` or `busyUntil` is not in the JSON.
 public struct ETagMark: Codable, Sendable {
     public var etag: String?
     public var at: Date
     public var busy: Bool?
+    /// When `busy` ends if the repo stays unchanged: a queued run becomes stuck then.
+    public var busyUntil: Date?
 
-    public init(etag: String?, at: Date, busy: Bool? = nil) {
+    public init(etag: String?, at: Date, busy: Bool? = nil, busyUntil: Date? = nil) {
         self.etag = etag
         self.at = at
         self.busy = busy
+        self.busyUntil = busyUntil
+    }
+
+    /// The busy state at `now`, for a 304 answer.
+    public func isBusy(now: Date = Date()) -> Bool {
+        busy == true && busyUntil.map { now < $0 } != false
     }
 }

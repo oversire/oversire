@@ -20,7 +20,7 @@ OverSire is built on three principles:
 
 ### Actions Tab
 - **Live status icon** — a ring of three arcs (tracker, CI, agents) around a status light. The light takes the status colour and shows a glyph (check / cross / hourglass), so state is readable without colour
-- **Pulsing animation** — icon gently pulses when any action is actively running
+- **Pulsing animation** — icon gently pulses when a run is in progress or waits for a short time. A run that waits more than 1 h, or that a newer run passed, is stuck. It does not pulse the icon. The dot shows, and the panel lists it under Stuck.
 - **Rich popover** — scrollable list of recent runs across all your repos, styled like the GitHub Actions UI
 - **Per-run details** — workflow name, run number, branch badge, timestamps, and duration
 - **Expandable run rows** — click a run to expand it inline: failed runs show the exact failure annotations (job/step + message), successful runs show the full commit message and durations, in-progress runs show live elapsed time and per-workflow status
@@ -390,10 +390,10 @@ Colours come from the [Okabe-Ito colour-blind-safe palette](https://jfly.uni-koe
 |------|-------|---------|
 | Bluish green | Checkmark | The latest run of each workflow passed |
 | Vermillion | Cross | The latest run of a workflow failed |
-| Sky blue (pulsing) | Hourglass | A run is currently in progress |
+| Sky blue (pulsing) | Hourglass | A run is in progress, or waits for less than 1 h |
 | Gray | — | No data or no repos configured |
 
-Each workflow on each branch counts. A newer run of the same workflow replaces an old failure. To keep a failure from turning the icon red, ignore that run. To skip feature branches, select **Default only**.
+Each workflow on each branch counts. A newer run of the same workflow replaces an old failure. A run that waits more than 1 h, or that a newer run passed, is stuck. It does not pulse the icon. The dot shows, and the panel lists it under Stuck. To keep a failure from turning the icon red, or to hide a stuck run, ignore that run. To skip feature branches, select **Default only**.
 
 A small blue dot on the icon means a tracked project has unread activity. The CI colour still wins. Turn the dot off in Settings › General › Menu bar popover.
 

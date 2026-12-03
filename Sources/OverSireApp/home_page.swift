@@ -187,7 +187,7 @@ final class HomePage: Page {
         })
 
         let failing = failingRuns(data.grouped).count
-        let running = data.grouped.reduce(0) { $0 + $1.1.filter { $0.status != "completed" }.count }
+        let running = activeRuns(data.grouped).count
         let pass = WorkStats.passRate(data.grouped.flatMap(\.1), now: now, calendar: cal)
         let runDetail = ["\(running) running", pass.rate.map { "\(pct($0)) passed, 7 days" }]
         out.append(TileSpec(failing, runDetail, pass.daily) { [weak self] in
@@ -286,16 +286,14 @@ final class HomePage: Page {
                 HomePage.line(tone, k, title, since: a.since) { self?.go(.item(k, .session)) }
             }
         }
-        for (repo, runs) in data.grouped {
-            for r in runs where r.status != "completed" {
-                let name = repo.split(separator: "/").last.map(String.init) ?? repo
-                let key = data.workstreams.link(runId: r.id)?.key ?? name
-                let since = parseISO(r.startedAt ?? r.createdAt) ?? Date()
-                let tone = Tone(r), text = "\(r.workflowName ?? r.name) #\(r.number) · \(r.headBranch)"
-                lines.append(PageRow("run." + repo + "#" + r.id, tone.word, key, text, since) { [weak self] in
-                    HomePage.line(tone, key, text, since: since) { self?.go(.run(repo: repo, id: r.id)) }
-                })
-            }
+        for (repo, r) in activeRuns(data.grouped) {
+            let name = repo.split(separator: "/").last.map(String.init) ?? repo
+            let key = data.workstreams.link(runId: r.id)?.key ?? name
+            let since = parseISO(r.startedAt ?? r.createdAt) ?? Date()
+            let tone = Tone(r), text = "\(r.workflowName ?? r.name) #\(r.number) · \(r.headBranch)"
+            lines.append(PageRow("run." + repo + "#" + r.id, tone.word, key, text, since) { [weak self] in
+                HomePage.line(tone, key, text, since: since) { self?.go(.run(repo: repo, id: r.id)) }
+            })
         }
         let max = 6
         rows += lines.prefix(max)
