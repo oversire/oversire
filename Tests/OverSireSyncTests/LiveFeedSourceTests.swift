@@ -17,6 +17,11 @@ private struct Rig {
                                 onResync: { [resyncs] a in resyncs.with { $0.append(a) } })
     }
 
+    private let streams = Locked<[AsyncStream<ProviderEvent>]>([])
+
+    /// Starts the source and keeps its stream. A dropped stream stops the source.
+    func start() { streams.with { $0.append(source.events()) } }
+
     var key: String { LiveFeedSource.cursorKey(feed.account) }
 
     /// The stream is open, so a push reaches it.
@@ -65,7 +70,7 @@ final class LiveFeedSourceTests: XCTestCase {
 
     func testSignalsDuringAPullGiveOneMorePull() async {
         let r = Rig()
-        _ = r.source.events()
+        r.start()
         await r.connected()
         await eventually("baseline") { r.cursors[r.key] != nil }
         let open = Locked(false)
@@ -82,12 +87,13 @@ final class LiveFeedSourceTests: XCTestCase {
 
     func testReconnectSendsLastEventID() async throws {
         let r = Rig()
-        _ = r.source.events()
+        r.start()
         await r.connected()
         r.feed.push(LiveSignal(.changed, id: "x-1"))
         r.feed.push(LiveSignal(.alive, id: "x-2"))
         await r.state(.live)
         await eventually("id") { await r.source.lastEventID == "x-2" }
+        await eventually("pulls end") { let busy = await r.source.pulling; return !busy && r.feed.pulls.count >= 2 }
         r.feed.drop()
         await eventually("backoff") { r.inRange(r.clock.sleeps.last ?? .zero, 1, 1.2) }
         r.clock.advance(by: .seconds(2))
@@ -100,7 +106,7 @@ final class LiveFeedSourceTests: XCTestCase {
     func testBackoffGrowsAndResetsAfterASignal() async {
         let r = Rig()
         for _ in 0..<3 { r.feed.refuseNextConnect(.transport("down")) }
-        _ = r.source.events()
+        r.start()
         for (i, base) in [1.0, 2.0, 4.0].enumerated() {
             await eventually("sleep \(i)") { r.clock.sleeps.count == i + 1 }
             XCTAssertTrue(r.inRange(r.clock.sleeps[i], base, base * 1.2), "sleep \(i) is \(r.clock.sleeps[i])")
@@ -118,7 +124,7 @@ final class LiveFeedSourceTests: XCTestCase {
     func testRateLimitWaitsRetryAfter() async {
         let r = Rig()
         r.feed.refuseNextConnect(.rateLimited(retryAfter: .seconds(30)))
-        _ = r.source.events()
+        r.start()
         await eventually("sleep") { r.clock.sleeps.count == 1 }
         XCTAssertGreaterThanOrEqual(r.clock.sleeps[0], .seconds(30))
         await r.state(.retrying(.rateLimited(retryAfter: .seconds(30))))
@@ -127,7 +133,7 @@ final class LiveFeedSourceTests: XCTestCase {
 
     func testNoDataForTheTimeoutReconnects() async throws {
         let r = Rig()
-        _ = r.source.events()
+        r.start()
         await r.connected()
         r.feed.push(LiveSignal(.alive))
         await r.state(.live)
@@ -142,7 +148,7 @@ final class LiveFeedSourceTests: XCTestCase {
 
     func testKeepAliveKeepsTheStream() async {
         let r = Rig()
-        _ = r.source.events()
+        r.start()
         await r.connected()
         r.feed.push(LiveSignal(.alive))
         await r.state(.live)
@@ -162,7 +168,7 @@ final class LiveFeedSourceTests: XCTestCase {
         let r = Rig()
         r.cursors[r.key] = Cursor(rawValue: "0")
         r.feed.addItemEvent(project: "p1", item: "i1")
-        _ = r.source.events()
+        r.start()
         await r.connected()
         await eventually("catch-up") { r.cursors[r.key]?.rawValue == "1" }
         r.feed.push(LiveSignal(.resync, id: "b-9"))
@@ -177,10 +183,9 @@ final class LiveFeedSourceTests: XCTestCase {
     func testExpiredCursorAsksForAResync() async {
         let r = Rig()
         r.cursors[r.key] = Cursor(rawValue: "0")
-        _ = r.source.events()
+        r.start()
         await r.connected()
-        await eventually("catch-up") { r.feed.pulls.count == 1 }
-        await r.settle()
+        await eventually("catch-up") { let busy = await r.source.pulling; return !busy && r.feed.pulls.count == 1 }
         XCTAssertTrue(r.resyncs.get().isEmpty)
         r.feed.expireCursor()
         r.feed.push(LiveSignal(.changed))
@@ -191,7 +196,7 @@ final class LiveFeedSourceTests: XCTestCase {
     func testUnauthorizedStops() async {
         let r = Rig()
         r.feed.refuseNextConnect(.unauthorized)
-        _ = r.source.events()
+        r.start()
         await r.state(.stopped(.unauthorized))
         r.clock.advance(by: .seconds(3600))
         await r.settle()
@@ -204,7 +209,7 @@ final class LiveFeedSourceTests: XCTestCase {
     func testNotFoundStops() async {
         let r = Rig()
         r.feed.refuseNextConnect(.notFound)
-        _ = r.source.events()
+        r.start()
         await r.state(.stopped(.notFound))
         r.clock.advance(by: .seconds(3600))
         await r.settle()
@@ -215,7 +220,7 @@ final class LiveFeedSourceTests: XCTestCase {
     func testPullUnauthorizedStops() async {
         let r = Rig()
         r.feed.failPolls(.unauthorized)
-        _ = r.source.events()
+        r.start()
         await r.state(.stopped(.unauthorized))
         r.clock.advance(by: .seconds(3600))
         await r.settle()
@@ -226,9 +231,9 @@ final class LiveFeedSourceTests: XCTestCase {
     func testFailedPullKeepsTheStreamAndTriesAtTheNextSignal() async {
         let r = Rig()
         r.feed.failPolls(.transport("down"))
-        _ = r.source.events()
+        r.start()
         await r.connected()
-        await eventually("failed pull") { r.feed.pulls.count == 1 }
+        await eventually("failed pull") { let failed = await r.source.pullFailed; return failed && r.feed.pulls.count == 1 }
         r.feed.push(LiveSignal(.alive))
         await r.state(.live)
         await eventually("retry at the signal") { r.feed.pulls.count >= 2 }
@@ -242,7 +247,7 @@ final class LiveFeedSourceTests: XCTestCase {
     func testOfflineWaitsForWake() async {
         let r = Rig()
         r.online.with { $0 = false }
-        _ = r.source.events()
+        r.start()
         await r.state(.retrying(.transport("This Mac is offline")))
         await r.settle()
         XCTAssertTrue(r.feed.connects.isEmpty)
@@ -256,7 +261,7 @@ final class LiveFeedSourceTests: XCTestCase {
         let r = Rig()
         let idle = await r.source.health()
         XCTAssertEqual(idle, .off)
-        _ = r.source.events()
+        r.start()
         await r.connected()
         await r.state(.connecting)
         let connecting = await r.source.health()
@@ -279,7 +284,7 @@ final class LiveFeedSourceTests: XCTestCase {
         var it = updates.makeAsyncIterator()
         let first = await it.next()
         XCTAssertEqual(first, .off)
-        _ = r.source.events()
+        r.start()
         let next = await it.next()   // the buffer keeps only the newest state
         XCTAssertEqual(next, .connecting)
         await r.source.stop()

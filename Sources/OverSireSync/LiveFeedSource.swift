@@ -51,9 +51,9 @@ public actor LiveFeedSource: EventSource {
     private var fatal: ProviderError?
     private var reader: Task<Void, Error>?
     private var pullTask: Task<Void, Never>?
-    private var pulling = false
+    private(set) var pulling = false
     private var pullAgain = false
-    private var pullFailed = false
+    private(set) var pullFailed = false
     private var forceResync = false
     private(set) var lastEventID: String?
     /// The count of signals that the source has handled. Tests wait on it.
