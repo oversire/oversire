@@ -21,6 +21,8 @@ struct MachinesSnapshot: Equatable {
     var hooks: [HarnessHooks] = []
     /// The hook switches of this Mac. nil: an old daemon.
     var hookSettings: HookSettings?
+    /// machine → its Verify settings. A machine without an entry gave no answer (an old daemon).
+    var verify: [String: VerifyMachineSettings] = [:]
     /// machine → its sessions. A machine without an entry has no count.
     var sessions: [String: [DaemonSession]] = [:]
     var health: [String: SourceHealth] = [:]
@@ -269,6 +271,14 @@ struct MachinesModel: Equatable {
         func confirmButton(to: AppMode) -> String { to == .client ? "Use as client" : "Use Full mode" }
     }
 
+    /// The test slots of one machine, and if it takes heavy runs from the other machines.
+    struct TestSlots: Equatable {
+        var machine: String
+        var slots: Int
+        var takeRemote: Bool
+        var isThis: Bool
+    }
+
     var state: State
     var groupName: String
     var machines: [Machine]
@@ -276,6 +286,10 @@ struct MachinesModel: Equatable {
     var hooks: [Hook]
     /// The switch "Send CI polls to OverSire". nil: an old daemon.
     var ciRedirect: Bool?
+    /// The switch "Send tests to Verify". nil: an old daemon.
+    var verifyRedirect: Bool?
+    /// The test slots of each machine that answered, in the order of the machines.
+    var testSlots: [TestSlots]
     var daemon: DaemonInfo?
     var installed: Bool
     var path: String
@@ -366,8 +380,12 @@ struct MachinesModel: Equatable {
             : []
         hooks = s.info == nil ? [] : s.hooks.map(Self.hook)
         ciRedirect = s.info == nil ? nil : s.hookSettings?.ciRedirect
+        verifyRedirect = s.info == nil ? nil : s.hookSettings?.verifyRedirect
         sessionChoices = machines.filter(\.isThis).map(\.name) + machines.filter { !$0.isThis }.map(\.name)
         sessionsMachine = machines.first(where: \.runsSessions)?.name
+        testSlots = machines.compactMap { m in
+            s.verify[m.name].map { TestSlots(machine: m.name, slots: $0.slots, takeRemote: $0.takeRemote, isThis: m.isThis) }
+        }
         runtimes = machines.flatMap { m in (s.runtimes[m.name] ?? []).map { Runtime(machine: m.name, $0) } }
         // A Mac with no daemon joins as an app, so two apps can share one member.
         let apps = s.group?.devices.filter { $0.kind == .app }.count ?? 0
@@ -532,6 +550,7 @@ final class MachinesController {
             if (s.group?.members.count ?? 0) <= 1 { s.peers = (try? await local.peers()) ?? [] }
             s.hooks = (try? await local.hookState()) ?? me.harnesses
             s.hookSettings = try? await local.hookSettings()
+            if me.has(DaemonInfo.verify), let v = try? await local.verifyMachineSettings() { s.verify[me.machine.rawValue] = v }
             if let list = try? await local.sessions() { s.sessions[me.machine.rawValue] = list.sessions }
             if let page = try? await local.runtimes() { s.runtimes[me.machine.rawValue] = page.runtimes }
             await hub?.approvals.sync()
@@ -542,7 +561,10 @@ final class MachinesController {
                 let client = l.client(http: hub.http)
                 if let list = try? await client.sessions() { s.sessions[l.machine] = list.sessions }
                 if let page = try? await client.runtimes() { s.runtimes[l.machine] = page.runtimes }
-                if let i = try? await client.whoami() { s.features[l.machine] = i.features ?? [] }
+                if let i = try? await client.whoami() {
+                    s.features[l.machine] = i.features ?? []
+                    if i.has(DaemonInfo.verify), let v = try? await client.verifyMachineSettings() { s.verify[l.machine] = v }
+                }
             }
         }
         await loadReaders(&s)
@@ -722,6 +744,49 @@ final class MachinesController {
                 let me = self.snapshot.info?.machine.rawValue ?? self.desk().machine()
                 self.desk().action(.settingsChanged, item: nil, verb: "settings", "Hooks settings changed from \(me)",
                                    payload: ["section": .string("hooks"), "keys": .array([.string("ciRedirect")]), "from": .string(me)])
+                return nil
+            }
+            if failed != nil { self.changed() }
+        }
+    }
+
+    /// Turns the redirect of test commands to Verify on or off for this Mac, and writes the settings.changed row.
+    func setVerifyRedirect(_ on: Bool) {
+        let l = local
+        Task { @MainActor in
+            let current = self.snapshot.hookSettings?.ciRedirect ?? true
+            let failed = await self.call("Send tests to Verify") { _ in
+                let new = try await l.setHookSettings(HookSettings(ciRedirect: current, verifyRedirect: on))
+                self.snapshot.hookSettings = new
+                let me = self.snapshot.info?.machine.rawValue ?? self.desk().machine()
+                self.desk().action(.settingsChanged, item: nil, verb: "settings", "Hooks settings changed from \(me)",
+                                   payload: ["section": .string("hooks"), "keys": .array([.string("verifyRedirect")]), "from": .string(me)])
+                return nil
+            }
+            if failed != nil { self.changed() }
+        }
+    }
+
+    /// Sets the test slots of a machine.
+    func setTestSlots(_ machine: String, _ slots: Int) {
+        setVerify(machine, key: "slots") { $0.slots = slots }
+    }
+
+    /// Lets a machine take heavy runs from the other machines, or not.
+    func setTakeRemote(_ machine: String, _ on: Bool) {
+        setVerify(machine, key: "takeRemote") { $0.takeRemote = on }
+    }
+
+    private func setVerify(_ machine: String, key: String, _ edit: @escaping (inout VerifyMachineSettings) -> Void) {
+        guard var settings = snapshot.verify[machine], let client = daemon(machine) else { return }
+        edit(&settings)
+        let new = settings
+        Task { @MainActor in
+            let failed = await self.call("Test slots on \(machine)") { _ in
+                self.snapshot.verify[machine] = try await client.setVerifyMachineSettings(new)
+                let me = self.snapshot.info?.machine.rawValue ?? self.desk().machine()
+                self.desk().action(.settingsChanged, item: nil, verb: "settings", "Verify settings of \(machine) changed from \(me)",
+                                   payload: ["section": .string("verify"), "keys": .array([.string(key)]), "from": .string(me)])
                 return nil
             }
             if failed != nil { self.changed() }
@@ -939,12 +1004,43 @@ extension SettingsPage {
             if let l = offlineLink { pop.lock(l.refusal(l.homeName ?? data.clientName) ?? "") }
             card.add(Row([TwoLine("Run sessions on", Self.runSessionsNote, lines: 2), Spacer(), pop], height: 62, label: "Run sessions on"))
         }
+        for t in m.testSlots { card.add(testSlotsRow(t, offline: offlineLink)) }
         if let a = m.automations { card.add(automationsRow(a)) }
         v.addFull(card)
         v.addFull(NSTextField.text("Home keeps the shared OverSire state. Use the row menu to make another machine home.",
                                    size: 11.5, color: Palette.dim, lines: 2))
         v.identifier = SettingsAnchor.machines.id
         b.addFull(v)
+    }
+
+    private static let testSlotsNote = "Tests that run at the same time. Other machines can send heavy runs here when \"Take runs\" is on."
+    static let slotChoices = Array(1...8)
+    private static var flipKey = 0
+
+    /// The slots of one machine, with the switch that lets other machines send heavy runs there.
+    private func testSlotsRow(_ t: MachinesModel.TestSlots, offline: ClientLink?) -> NSView {
+        let c = MachinesController.shared
+        let title = "Test slots on \(t.machine)"
+        // A count above the list stays shown as its own item.
+        let counts = (Self.slotChoices + (Self.slotChoices.contains(t.slots) ? [] : [t.slots])).sorted()
+        let pop = PopUp(counts.map(String.init), selected: counts.firstIndex(of: t.slots) ?? 0, label: title) { i in
+            if i < counts.count { c.setTestSlots(t.machine, counts[i]) }
+        }
+        let sw = NSSwitch()
+        sw.state = t.takeRemote ? .on : .off
+        sw.controlSize = .small
+        sw.setAccessibilityLabel("Take runs from other machines on \(t.machine)")
+        let flip = ClosureTarget { [weak sw] in c.setTakeRemote(t.machine, sw?.state == .on) }
+        sw.target = flip
+        sw.action = #selector(ClosureTarget.fire)
+        objc_setAssociatedObject(sw, &Self.flipKey, flip, .OBJC_ASSOCIATION_RETAIN)
+        if let l = offline {
+            let why = l.refusal(l.homeName ?? data.clientName) ?? ""
+            pop.lock(why)
+            sw.lock(why)
+        }
+        let take = NSTextField.text("Take runs", size: 11.5, color: Palette.dim)
+        return Row([TwoLine(title, Self.testSlotsNote, lines: 2), Spacer(), pop, take, sw], height: 62, label: title)
     }
 
     private func automationsRow(_ a: MachinesModel.Automations) -> NSView {
@@ -1080,6 +1176,11 @@ extension SettingsPage {
                                   note: old ? "Update oversire to use this."
                                   : "Agents that run gh run watch, gh run view, gh run list, gh pr checks or glab ci get the oversire ci command instead. This saves the GitHub quota.",
                                   on: m.ciRedirect ?? false, enabled: !old) { c.setCIRedirect($0) })
+            let oldVerify = m.verifyRedirect == nil
+            rows.append(SwitchRow("Send tests to Verify",
+                                  note: oldVerify ? "Update oversire to use this."
+                                  : "Agents that run go test, swift test, xcodebuild test, npm test and other test commands get oversire verify instead. Runs wait in one queue and share results.",
+                                  on: m.verifyRedirect ?? false, enabled: !oldVerify) { c.setVerifyRedirect($0) })
         }
         let v = NSStackView(v: [SectionTitle(SettingsAnchor.hooks.title)], spacing: 6)
         let card = ListCard()

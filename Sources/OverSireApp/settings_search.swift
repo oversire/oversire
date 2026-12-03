@@ -238,6 +238,8 @@ struct SettingsIndex {
         Entry("Install hooks", .hooks, "claude codex opencode live status"),
         Entry("Remove hooks", .hooks, "claude codex opencode"),
         Entry("Send CI polls to OverSire", .hooks, "gh run watch glab ci pr checks redirect refuse quota github agents"),
+        Entry("Send tests to Verify", .hooks, "go test swift test xcodebuild npm test redirect refuse queue share results agents"),
+        Entry("Test slots", .machines, "verify tests run at the same time take runs heavy other machines"),
         Entry("Runner", .daemon, "work orders cloud hub"),
         Entry("Mute a project", .overrides, "unmute muted silence"),
     ]
