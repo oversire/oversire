@@ -222,6 +222,101 @@ final class CodeHostGitHubTests: XCTestCase {
         XCTAssertEqual(graphQL(), 3, "a new list or filter searches again")
     }
 
+    // MARK: Search lag
+
+    private let lagGate = "repos/acme/app/pulls?state=open&per_page=100"
+    private let lagNow = parseISO("2026-12-03T18:40:00Z")!
+
+    private func lagHost() -> GitHubCodeHost {
+        let t = lagNow
+        return GitHubCodeHost(owner: "acme", repos: ["acme/app"], client: GitHubClient(commands: gh, http: NoHTTP(), gh: "/bin/sh"), now: { t })
+    }
+
+    /// A REST pull created `age` seconds before `lagNow`.
+    private func restPR(_ n: Int, by login: String, age: TimeInterval, draft: Bool = false, reviewers: [String] = []) -> String {
+        let created = ISO8601DateFormatter().string(from: lagNow.addingTimeInterval(-age))
+        let who = reviewers.map { #"{"login":"\#($0)"}"# }.joined(separator: ",")
+        return #"{"number":\#(n),"title":"PR \#(n)","state":"open","draft":\#(draft),"user":{"login":"\#(login)"},"requested_reviewers":[\#(who)],"head":{"ref":"f\#(n)","sha":"s\#(n)"},"base":{"ref":"main"},"html_url":"https://github.com/acme/app/pull/\#(n)","created_at":"\#(created)","updated_at":"\#(created)"}"#
+    }
+
+    private func searchAnswer(_ nodes: [Int] = []) -> String {
+        let list = nodes.map { #"{"number":\#($0),"title":"PR \#($0)","author":{"login":"ada"}}"# }.joined(separator: ",")
+        return answer("200 OK", #"{"data":{"viewer":{"login":"ada"},"search":{"nodes":[\#(list)]}}}"#)
+    }
+
+    private func graphQLCount() -> Int { gh.calls.filter { $0.args[4] == "graphql" }.count }
+
+    func testChangesShowANewOwnPRBeforeTheSearchHasIt() async throws {
+        let list = "[\(restPR(30, by: "ada", age: 60))]"
+        gh.on("GET", lagGate, answer("200 OK", list, etag: "\"g1\""), answer("200 OK", list, etag: "\"g1\""),
+              answer("200 OK", list, etag: "\"g1\""), answer("304 Not Modified", "", etag: "\"g1\""))
+        gh.on("POST", "graphql", searchAnswer(), searchAnswer(), searchAnswer([30]))
+        let h = lagHost()
+        let f = ChangeFilter(reviewRequested: false)
+
+        let first = try await h.changes(repo, f)
+        XCTAssertEqual(first.map(\.number), [30])
+        XCTAssertEqual(first.map(\.mine), [true])
+        XCTAssertEqual(graphQLCount(), 1)
+
+        _ = try await h.changes(repo, f)
+        XCTAssertEqual(graphQLCount(), 2, "nothing was kept: the search runs again")
+        XCTAssertFalse(try XCTUnwrap(gh.calls.last(where: { $0.args[4] == lagGate })).args.contains("-H"), "no ETag was sent")
+
+        let third = try await h.changes(repo, f)
+        XCTAssertEqual(third.map(\.number), [30])
+        XCTAssertEqual(graphQLCount(), 3)
+
+        let kept = try await h.changes(repo, f)
+        XCTAssertEqual(kept.map(\.number), [30])
+        XCTAssertEqual(graphQLCount(), 3, "the search has the PR: the 304 keeps the list")
+        XCTAssertEqual(gh.calls.last?.args.suffix(2), ["-H", "If-None-Match: \"g1\""])
+    }
+
+    func testChangesKeepTheListWhenANewPRIsNotMine() async throws {
+        let list = "[\(restPR(31, by: "bo", age: 60))]"
+        gh.on("GET", lagGate, answer("200 OK", list, etag: "\"g1\""), answer("304 Not Modified", "", etag: "\"g1\""))
+        gh.on("POST", "graphql", searchAnswer())
+        let h = lagHost()
+        let f = ChangeFilter(reviewRequested: false)
+        let first = try await h.changes(repo, f)
+        XCTAssertTrue(first.isEmpty)
+        _ = try await h.changes(repo, f)
+        XCTAssertEqual(graphQLCount(), 1)
+    }
+
+    func testChangesKeepTheListWhenTheMissingPRIsOld() async throws {
+        let list = "[\(restPR(30, by: "ada", age: 700))]"
+        gh.on("GET", lagGate, answer("200 OK", list, etag: "\"g1\""), answer("304 Not Modified", "", etag: "\"g1\""))
+        gh.on("POST", "graphql", searchAnswer())
+        let h = lagHost()
+        let f = ChangeFilter(reviewRequested: false)
+        let first = try await h.changes(repo, f)
+        XCTAssertEqual(first.map(\.number), [30])
+        let kept = try await h.changes(repo, f)
+        XCTAssertEqual(kept.map(\.number), [30])
+        XCTAssertEqual(graphQLCount(), 1)
+    }
+
+    func testUnseenFollowsTheFilter() throws {
+        let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: Data("""
+            [\(restPR(1, by: "ada", age: 60)), \(restPR(2, by: "ada", age: 60, draft: true)),
+             \(restPR(3, by: "bo", age: 60, reviewers: ["ada"])), \(restPR(4, by: "bo", age: 60)),
+             \(restPR(5, by: "ada", age: 60))]
+            """.utf8)) as? [[String: Any]])
+        let have = [ChangeRequest(number: 5, title: "x", state: "OPEN", author: .init(login: "ada"), headRefName: "", baseRefName: "",
+                                  url: "", createdAt: "", updatedAt: "", reviewDecision: nil, additions: 0, deletions: 0,
+                                  isDraft: false, labels: [], body: nil)]
+        func numbers(_ f: ChangeFilter) -> [Int] { GitHubCodeHost.unseen(rows, in: have, login: "ada", f).map(\.number) }
+        XCTAssertEqual(numbers(ChangeFilter(includeDrafts: false)), [1, 3])
+        XCTAssertEqual(numbers(ChangeFilter(includeDrafts: true)), [1, 2, 3])
+        XCTAssertEqual(numbers(ChangeFilter(mine: true, reviewRequested: false)), [1, 2])
+        XCTAssertEqual(numbers(ChangeFilter(mine: false, reviewRequested: true)), [3])
+        XCTAssertEqual(numbers(ChangeFilter(mine: false, reviewRequested: false)), [])
+        let own = GitHubCodeHost.unseen(rows, in: have, login: "ada", ChangeFilter())
+        XCTAssertEqual(own.map(\.mine), [true, true, false])
+    }
+
     func testTokenUsesHTTP() async throws {
         final class Recorder: HTTPTransport, @unchecked Sendable {
             var last: URLRequest?
