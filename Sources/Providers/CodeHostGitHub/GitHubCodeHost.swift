@@ -13,11 +13,14 @@ public final class GitHubCodeHost: ChangeOpening, ChangeSearching, CollaboratorL
     let client: GitHubClient
     private let lock = NSLock()
     private var lastChanges: [String: (etag: String, filter: ChangeFilter, out: [ChangeRequest], at: Date)] = [:]
+    private var viewer: String?
+    private let now: @Sendable () -> Date
 
-    public init(owner: String, repos: [String] = [], client: GitHubClient) {
+    public init(owner: String, repos: [String] = [], client: GitHubClient, now: @escaping @Sendable () -> Date = Date.init) {
         account = AccountID(provider: .github, id: owner)
         repoPaths = repos
         self.client = client
+        self.now = now
     }
 
     public func repoRef(_ path: String) -> RepoRef {
@@ -58,18 +61,22 @@ public final class GitHubCodeHost: ChangeOpening, ChangeSearching, CollaboratorL
     }
 
     static let changesQuery = """
-        query($q: String!, $n: Int!) { search(query: $q, type: ISSUE, first: $n) { nodes { ... on PullRequest {
+        query($q: String!, $n: Int!) { viewer { login } search(query: $q, type: ISSUE, first: $n) { nodes { ... on PullRequest {
           number title state author { login } headRefName headRefOid baseRefName url createdAt updatedAt reviewDecision
           additions deletions isDraft labels(first: 20) { nodes { name color } } body } } } }
         """
 
+    /// The search index lags behind the REST list. A PR younger than this can be missing from the search.
+    static let searchLag: TimeInterval = 600
+
     /// Review requests first, then own PRs. Own PRs link runs to items.
     /// GraphQL has no ETag. A free 304 on the open PR list keeps the last result for up to 10 minutes.
     /// Reviews and checks do not change that list, so the age limit catches them.
+    /// The search lags, so the REST list adds the new PRs that it lacks. A result with such a PR is not kept.
     public func changes(_ r: RepoRef, _ f: ChangeFilter) async throws -> [ChangeRequest] {
         let last = lock.withLock { lastChanges[r.path] }
         let gate = try? await client.api("GET", "repos/\(r.path)/pulls?state=open&per_page=100", etag: last?.etag)
-        if gate?.status == 304, let last, last.filter == f, -last.at.timeIntervalSinceNow < 600 { return last.out }
+        if gate?.status == 304, let last, last.filter == f, now().timeIntervalSince(last.at) < Self.searchLag { return last.out }
         var out: [ChangeRequest] = []
         if f.reviewRequested { out += try await search(r, "review-requested:@me", f) }
         if f.mine {
@@ -78,15 +85,50 @@ public final class GitHubCodeHost: ChangeOpening, ChangeSearching, CollaboratorL
                 out.append(p)
             }
         }
-        if let gate, let etag = gate.etag ?? (gate.status == 304 ? last?.etag : nil) {
-            lock.withLock { lastChanges[r.path] = (etag, f, out, Date()) }
+        var young = false
+        if let gate, gate.status != 304, f.mine || f.reviewRequested,
+           let rows = (try? JSONSerialization.jsonObject(with: gate.body)) as? [[String: Any]] {
+            if let login = lock.withLock({ viewer }) {
+                let add = Self.unseen(rows, in: out, login: login, f)
+                out += add
+                young = add.contains(where: isYoung)
+            } else {
+                young = rows.compactMap(Self.restChange).contains { p in
+                    !out.contains(where: { $0.number == p.number }) && (f.includeDrafts || !p.isDraft) && isYoung(p)
+                }
+            }
+        }
+        if young {
+            lock.withLock { lastChanges[r.path] = nil }
+        } else if let gate, let etag = gate.etag ?? (gate.status == 304 ? last?.etag : nil) {
+            let at = now()
+            lock.withLock { lastChanges[r.path] = (etag, f, out, at) }
         }
         return out
+    }
+
+    private func isYoung(_ c: ChangeRequest) -> Bool {
+        guard let created = parseISO(c.createdAt) else { return false }
+        return now().timeIntervalSince(created) < Self.searchLag
+    }
+
+    /// The open PRs of the REST list that `out` lacks and that the filter wants.
+    static func unseen(_ rows: [[String: Any]], in out: [ChangeRequest], login: String, _ f: ChangeFilter) -> [ChangeRequest] {
+        rows.compactMap { row -> ChangeRequest? in
+            guard var p = restChange(row), p.state == "OPEN", !out.contains(where: { $0.number == p.number }),
+                  f.includeDrafts || !p.isDraft else { return nil }
+            let own = (row["user"] as? [String: Any])?["login"] as? String == login
+            let requested = (row["requested_reviewers"] as? [[String: Any]] ?? []).contains { $0["login"] as? String == login }
+            guard (f.mine && own) || (f.reviewRequested && requested) else { return nil }
+            p.mine = own
+            return p
+        }
     }
 
     private func search(_ r: RepoRef, _ who: String, _ f: ChangeFilter) async throws -> [ChangeRequest] {
         let q = "repo:\(r.path) is:pr is:open \(who)" + (f.includeDrafts ? "" : " draft:false")
         let data = try await client.graphQL(Self.changesQuery, ["q": q, "n": min(100, max(1, f.limit))])
+        if let login = (data["viewer"] as? [String: Any])?["login"] as? String { lock.withLock { viewer = login } }
         let nodes = (data["search"] as? [String: Any])?["nodes"] as? [[String: Any]] ?? []
         return nodes.compactMap(Self.change)
     }
