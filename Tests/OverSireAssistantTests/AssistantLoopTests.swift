@@ -384,7 +384,8 @@ final class AssistantLoopTests: XCTestCase {
     func testRunToolForEnginesThatRunTools() async throws {
         let e = FakeChatEngine(runsTools: true)
         // The engine reports its own calls; the loop ignores them and runs the MCP calls.
-        e.script([.event(.toolCall(ToolCall(id: "x", tool: "item_get"))), .wait(.milliseconds(300)), .event(.textDelta("ok")), .event(.end(.done))])
+        let (open, opened) = AsyncStream<Void>.makeStream()
+        e.script([.event(.toolCall(ToolCall(id: "x", tool: "item_get"))), .until { for await _ in open { break } }, .event(.textDelta("ok")), .event(.end(.done))])
         let n = Counter()
         let loop = makeLoop([e], [spec("item.get", .read, count: n)])
         let none = await loop.runTool(ToolCall(id: "m0", tool: "item_get"), thread: "t-1")
@@ -392,6 +393,7 @@ final class AssistantLoopTests: XCTestCase {
         let stream = await loop.send([.text("Get it")], in: thread())
         let r = await loop.runTool(ToolCall(id: "m1", tool: "item_get"), thread: "t-1")
         XCTAssertEqual(r.status, .ok)
+        opened.yield()
         var ev: [ChatEvent] = []
         for await x in stream { ev.append(x) }
         XCTAssertEqual(n.value, 1)

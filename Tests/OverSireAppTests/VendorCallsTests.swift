@@ -46,12 +46,35 @@ final class VendorCallsTests: XCTestCase {
         private var own: [String: String] = [:]
         private var counts: [String: Int] = [:]
         var offerVersion = "0.2.2"
-        var delay: UInt64 = 0
         var error: VendorInstallError?
+        private var held = false
+        private var gate: [CheckedContinuation<Void, Never>] = []
 
         init(own: [String: String] = [:]) { self.own = own }
 
         func count(_ k: String) -> Int { lock.withLock { counts[k] ?? 0 } }
+
+        /// The installs wait until `release()`.
+        func hold() { lock.withLock { held = true } }
+
+        func release() {
+            let waiting = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
+                held = false
+                defer { gate = [] }
+                return gate
+            }
+            waiting.forEach { $0.resume() }
+        }
+
+        private func passGate() async {
+            await withCheckedContinuation { c in
+                let open = lock.withLock { () -> Bool in
+                    if held { gate.append(c) }
+                    return !held
+                }
+                if open { c.resume() }
+            }
+        }
         private func bump(_ k: String) { lock.withLock { counts[k, default: 0] += 1 } }
 
         func offer(_ vendor: ProviderID, _ cli: VendorCLI) async throws -> VendorOffer {
@@ -63,7 +86,7 @@ final class VendorCallsTests: XCTestCase {
 
         func install(_ vendor: ProviderID, _ cli: VendorCLI, _ offer: VendorOffer) async throws -> String {
             bump("install")
-            if delay > 0 { try await Task.sleep(nanoseconds: delay) }
+            await passGate()
             lock.withLock { own[vendor.rawValue] = offer.version.description }
             return ownCopy(vendor, binary: cli.binary)!
         }
@@ -109,9 +132,13 @@ final class VendorCallsTests: XCTestCase {
         return w
     }
 
+    /// The desk of the last `rig`.
+    private var desk: EventDesk!
+
     func rig(_ w: VendorCalls.World? = nil, _ runner: FakeRunner = FakeRunner(), installer: FakeInstaller? = nil) -> (VendorCalls, FakeRunner, Outlet) {
         let o = Outlet()
         let desk = EventDesk(outlet: o)
+        self.desk = desk
         desk.machine = { "mba" }
         let calls = VendorCalls(world: w ?? world(installer: installer), runner: runner, installer: installer, events: desk)
         return (calls, runner, o)
@@ -127,11 +154,13 @@ final class VendorCallsTests: XCTestCase {
     }
 
     func rows(_ o: Outlet, count: Int) async -> [EventDraft] {
-        for _ in 0..<200 {
-            let r = await o.rows
-            if r.count >= count { return r }
-            try? await Task.sleep(nanoseconds: 5_000_000)
-        }
+        _ = await Wait.until(timeout: .seconds(1)) { await o.rows.count >= count }
+        return await o.rows
+    }
+
+    /// The rows after each send of the desk has ended.
+    func settledRows(_ o: Outlet) async -> [EventDraft] {
+        await desk.settled()
         return await o.rows
     }
 
@@ -241,8 +270,7 @@ final class VendorCallsTests: XCTestCase {
             XCTAssertEqual(r.status, .notAllowed, "\(args)")
         }
         XCTAssertTrue(runner.launches.isEmpty)
-        try? await Task.sleep(nanoseconds: 100_000_000)
-        let n = await o.rows.count
+        let n = await settledRows(o).count
         XCTAssertEqual(n, 0)
     }
 
@@ -260,8 +288,7 @@ final class VendorCallsTests: XCTestCase {
         XCTAssertEqual(r.status, .notAllowed)
         XCTAssertEqual(r.summary, "plane-cli 0.2.1 is older than 0.2.2. Run `oversire vendor install plane`.")
         XCTAssertTrue(runner.launches.isEmpty)
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        let n = await o.rows.count
+        let n = await settledRows(o).count
         XCTAssertEqual(n, 0, "a refusal writes no row")
     }
 
@@ -315,8 +342,7 @@ final class VendorCallsTests: XCTestCase {
         let (calls, _, o) = rig()
         _ = await calls.handle(call(project: "OVERSIRE"))
         let r = await rows(o, count: 1)
-        try await Task.sleep(nanoseconds: 100_000_000)
-        let all = await o.rows
+        let all = await settledRows(o)
         XCTAssertEqual(r.count, 1)
         XCTAssertEqual(all.count, 1)
         let e = all[0]
@@ -382,7 +408,7 @@ final class VendorCallsTests: XCTestCase {
 
     func testOneCallPerAccount() async {
         let runner = FakeRunner()
-        runner.delay = 80_000_000
+        runner.delay = 10_000_000
         let (calls, _, _) = rig(nil, runner)
         await withTaskGroup(of: Void.self) { g in
             for i in 0..<3 { g.addTask { _ = await calls.handle(self.call("p\(i)", project: "OVERSIRE")) } }
@@ -390,7 +416,7 @@ final class VendorCallsTests: XCTestCase {
         XCTAssertEqual(runner.launches.count, 3)
         XCTAssertEqual(runner.peak, 1, "one running call for each account")
         let other = FakeRunner()
-        other.delay = 150_000_000
+        other.delay = 40_000_000
         let (c2, _, _) = rig(nil, other)
         await withTaskGroup(of: Void.self) { g in
             g.addTask { _ = await c2.handle(self.call("a", project: "OVERSIRE")) }
@@ -493,8 +519,7 @@ final class VendorCallsTests: XCTestCase {
         XCTAssertNil(l.cwd)
         XCTAssertEqual(l.timeout, .seconds(45))
         XCTAssertEqual(l.logWords, ["plane-cli", "skill"])
-        try await Task.sleep(nanoseconds: 100_000_000)
-        let n = await o.rows.count
+        let n = await settledRows(o).count
         XCTAssertEqual(n, 0, "a read writes no row")
     }
 
@@ -709,8 +734,7 @@ final class VendorCallsTests: XCTestCase {
         XCTAssertEqual(r.summary, "plane-cli 0.2.2 is installed. It is the newest version.")
         XCTAssertEqual(try change(r).action, .unchanged)
         XCTAssertEqual(fake.count("install"), 0)
-        try await Task.sleep(nanoseconds: 50_000_000)
-        let n = await o.rows.count
+        let n = await settledRows(o).count
         XCTAssertEqual(n, 0)
     }
 
@@ -728,30 +752,33 @@ final class VendorCallsTests: XCTestCase {
 
     func testTwoInstallsShareOneJob() async throws {
         let fake = FakeInstaller()
-        fake.delay = 100_000_000
+        fake.hold()
         let (calls, _, o) = rig(installer: fake)
         async let a = calls.handle(action("vendor.install", id: "a"))
         async let b = calls.handle(action("vendor.install", id: "b"))
+        await until("the install runs") { fake.count("install") == 1 }
+        await flush()
+        fake.release()
         let (ra, rb) = await (a, b)
         XCTAssertEqual(ra.status, .ok)
         XCTAssertEqual(rb.status, .ok)
         XCTAssertEqual(ra.summary, rb.summary)
         XCTAssertEqual(fake.count("install"), 1)
-        try await Task.sleep(nanoseconds: 50_000_000)
-        let n = await o.rows.count
+        let n = await settledRows(o).count
         XCTAssertEqual(n, 1)
     }
 
     func testRemoveWhileInstallRefused() async throws {
         let fake = FakeInstaller()
-        fake.delay = 300_000_000
+        fake.hold()
         let (calls, _, _) = rig(installer: fake)
         let install = Task { await calls.handle(action("vendor.install")) }
-        try await Task.sleep(nanoseconds: 50_000_000)
+        await until("the install runs") { fake.count("install") == 1 }
         let r = await calls.handle(action("vendor.remove", id: "r"))
         XCTAssertEqual(r.status, .notAllowed)
         XCTAssertEqual(r.summary, "An install of plane-cli runs. Try again when it ends.")
         XCTAssertEqual(fake.count("remove"), 0)
+        fake.release()
         _ = await install.value
         let after = await calls.handle(action("vendor.remove", id: "r2"))
         XCTAssertEqual(after.status, .ok)
@@ -759,17 +786,18 @@ final class VendorCallsTests: XCTestCase {
 
     func testInstallLongerThanWaitGoesOn() async throws {
         let fake = FakeInstaller()
-        fake.delay = 400_000_000
+        fake.hold()
         let changed = Counter()
         let (calls, _, o) = rig(world(installer: fake, changed: changed), installer: fake)
-        calls.installWait = .milliseconds(100)
+        calls.installWait = .milliseconds(20)
         let r = await calls.handle(action("vendor.install"))
         XCTAssertEqual(r.status, .failed)
         XCTAssertEqual(r.summary, "The install of plane-cli goes on in the app. Run `oversire vendor ls` in one minute.")
         XCTAssertEqual(changed.value, 0)
+        fake.release()
         let e = await rows(o, count: 1)
         XCTAssertEqual(e.first?.kind, .vendorInstalled)
-        for _ in 0..<100 where changed.value == 0 { try await Task.sleep(nanoseconds: 5_000_000) }
+        await until("the app knows the change") { changed.value >= 1 }
         XCTAssertEqual(changed.value, 1)
         XCTAssertEqual(fake.ownCopy("plane", binary: "plane-cli"), "/own/plane/0.2.2/plane-cli")
     }
@@ -800,8 +828,7 @@ final class VendorCallsTests: XCTestCase {
         XCTAssertEqual(r.summary, "OverSire has no copy of plane-cli. Nothing to remove.")
         XCTAssertEqual(try change(r).action, .unchanged)
         XCTAssertEqual(fake.count("remove"), 0)
-        try await Task.sleep(nanoseconds: 50_000_000)
-        let n = await o.rows.count
+        let n = await settledRows(o).count
         XCTAssertEqual(n, 0)
     }
 
@@ -863,11 +890,12 @@ final class VendorCallsTests: XCTestCase {
         XCTAssertEqual(p.source, .path)
         XCTAssertEqual(p.ownVersion, "0.2.1")
         XCTAssertNil(p.job)
-        fake.delay = 300_000_000
+        fake.hold()
         let install = Task { await calls.handle(action("vendor.install")) }
-        try await Task.sleep(nanoseconds: 50_000_000)
+        await until("the install runs") { fake.count("install") == 1 }
         let during = await calls.list()
         XCTAssertEqual(during.first { $0.provider == "plane" }?.job, .installing)
+        fake.release()
         _ = await install.value
         let after = await calls.list()
         XCTAssertNil(after.first { $0.provider == "plane" }?.job)

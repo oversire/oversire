@@ -1,5 +1,6 @@
 import XCTest
 import OverSireCore
+import OverSireTestKit
 @testable import TrackerPlane
 
 /// Plane answers 429 to the first request and 200 to the others (OVERSIRE-428).
@@ -54,11 +55,12 @@ final class PlaneRateGateTests: XCTestCase {
     /// Keeps the order of the calls. A call takes a short time, so the others wait at the gate.
     final class Ordered: HTTPTransport, @unchecked Sendable {
         private let lock = NSLock()
-        private(set) var paths: [String] = []
+        private var seen: [String] = []
+        var paths: [String] { lock.withLock { seen } }
 
         func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-            lock.withLock { paths.append(request.url?.path() ?? "") }
-            try await Task.sleep(nanoseconds: 20_000_000)
+            lock.withLock { seen.append(request.url?.path() ?? "") }
+            try await Task.sleep(nanoseconds: 5_000_000)
             return (Data("{}".utf8), HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
         }
     }
@@ -72,7 +74,7 @@ final class PlaneRateGateTests: XCTestCase {
                 g.addTask { _ = try? await plane.api.send("GET", "/api/v1/background/\(n)/") }
             }
             g.addTask {
-                try? await Task.sleep(nanoseconds: 50_000_000)
+                _ = await Wait.until { http.paths.count >= 1 }
                 await CallPriority.user { _ = try? await plane.api.send("GET", "/api/v1/user/") }
             }
             await g.waitForAll()

@@ -115,7 +115,7 @@ final class APIKeyChatTests: XCTestCase {
     }
 
     func testTimeouts() async throws {
-        let quick = ChatTimeouts(firstByte: 0.3, idle: 0.3)
+        let quick = ChatTimeouts(firstByte: 0.1, idle: 0.1)
         let start = Date()
         do {
             _ = try await collect(engine(.openai, ScriptedHTTP([ScriptedHTTP.Reply(body: Data(), ends: false)]), timeouts: quick).turn(ChatEngineConformance.text))

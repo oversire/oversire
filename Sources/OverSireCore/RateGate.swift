@@ -37,6 +37,9 @@ public actor RateGate {
     private var backgroundWaiters: [Waiter] = []
     public private(set) var pausedUntil: Date?
 
+    /// The callers that wait for a slot. Tests wait on it.
+    var waiting: Int { userWaiters.count + backgroundWaiters.count }
+
     /// perMinute: the budget, read at each call, so it can follow the automation lease.
     /// reserved: slots that only user calls use. A background call enters while `running < concurrent - reserved`.
     public init(perMinute: @escaping @Sendable () -> Int, concurrent: Int = 2, reserved: Int = 0, clock: Clock = .system) {

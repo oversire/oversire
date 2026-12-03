@@ -4,7 +4,7 @@ import OverSireTestKit
 @testable import RuntimeDaemon
 
 final class MachineRuntimeSharedReadTests: XCTestCase {
-    /// Counts the workspace reads of a FakeDaemon and makes each one slow.
+    /// Counts the workspace reads of a FakeDaemon and makes the first one slow.
     final class SlowReads: HTTPTransport, @unchecked Sendable {
         let daemon = FakeDaemon()
         private let lock = NSLock()
@@ -13,8 +13,8 @@ final class MachineRuntimeSharedReadTests: XCTestCase {
 
         func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
             if request.url?.path == "/v1/workspaces" {
-                lock.withLock { n += 1 }
-                try await Task.sleep(for: .milliseconds(200))
+                let first = lock.withLock { () -> Bool in n += 1; return n == 1 }
+                if first { try await Task.sleep(for: .milliseconds(50)) }
             }
             return try await daemon.send(request)
         }

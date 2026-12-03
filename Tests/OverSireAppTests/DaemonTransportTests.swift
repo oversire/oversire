@@ -1,20 +1,34 @@
 import XCTest
 import Network
 import OverSireCore
+import OverSireTestKit
 @testable import OverSireApp
 
 /// A real HTTP server on loopback: "/slow" answers after 2 s, each other path at once.
 private final class SlowServer: @unchecked Sendable {
     let listener: NWListener
     private let queue = DispatchQueue(label: "slow-server")
+    private final class Tally: @unchecked Sendable {
+        private let lock = NSLock()
+        private var n = 0
+        func add() { lock.withLock { n += 1 } }
+        var value: Int { lock.withLock { n } }
+    }
+
+    private let tally = Tally()
+
+    /// The number of slow requests that the server has received.
+    var slowSeen: Int { tally.value }
 
     init() throws {
+        let tally = tally
         listener = try NWListener(using: .tcp, on: .any)
-        listener.newConnectionHandler = { [queue] c in
+        listener.newConnectionHandler = { [queue, tally] c in
             c.start(queue: queue)
             c.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, _, _ in
                 let head = String(decoding: data ?? Data(), as: UTF8.self)
                 let slow = head.hasPrefix("GET /slow")
+                if slow { tally.add() }
                 queue.asyncAfter(deadline: .now() + (slow ? 2 : 0)) {
                     let reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\n{}"
                     c.send(content: Data(reply.utf8), completion: .contentProcessed { _ in })
@@ -55,12 +69,13 @@ final class DaemonTransportTests: XCTestCase {
                 try await g.waitForAll()
             }
         }
-        try await Task.sleep(for: .milliseconds(300))
+        let seen = await Wait.until(timeout: .seconds(5)) { server.slowSeen == 16 }
+        XCTAssertTrue(seen, "the slow calls hold the connections")
         let t0 = Date()
         let (_, resp) = try await t.send(request("/fast", timeout: 5))
         XCTAssertEqual(resp.statusCode, 200)
         XCTAssertLessThan(Date().timeIntervalSince(t0), 1, "the fast call waited for a connection")
-        try await slow.value
+        slow.cancel()
     }
 
     func testLongTimeoutGoesOnTheLongSession() async throws {
