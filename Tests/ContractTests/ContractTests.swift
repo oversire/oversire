@@ -169,6 +169,26 @@ final class ContractTests: XCTestCase {
         "worktree-binding": roundTrip(WorktreeBinding.self),
         "worktree-bindings-page": roundTrip(WorktreeBindingsPage.self),
         "worktrees-page": roundTrip(WorktreesPage.self),
+        "verify-run": roundTrip(VerifyRun.self),
+        "verify-request": roundTrip(VerifyRequest.self),
+        "verify-run-answer": roundTrip(VerifyRunAnswer.self),
+        "verify-runs-page": roundTrip(VerifyRunsPage.self),
+        "verify-log": roundTrip(VerifyLog.self),
+        "verify-load": roundTrip(VerifyLoad.self),
+        "verify-machine-settings": roundTrip(VerifyMachineSettings.self),
+        "verify-claim": roundTrip(VerifyClaim.self),
+        "verify-claim-answer": roundTrip(VerifyClaimAnswer.self),
+        "verify-remote": roundTrip(VerifyRemote.self),
+        "verify-repo-settings": roundTrip(VerifyRepoSettings.self),
+        "verify-status": roundTrip(VerifyStatus.self),
+        "verify-statuses-page": roundTrip(VerifyStatusesPage.self),
+        "verify-push-check-answer": roundTrip(VerifyPushCheckAnswer.self),
+        "verify-frame": roundTrip(VerifyFrame.self),
+        "test-map": roundTrip(TestMap.self),
+        "test-map-revision": roundTrip(TestMapRevision.self),
+        "verify-finding": roundTrip(VerifyFinding.self),
+        "verify-finding-patch": roundTrip(VerifyFindingPatch.self),
+        "verify-findings-page": roundTrip(VerifyFindingsPage.self),
     ]
 
     // Schema file → x-oversire-schema. store.json is 2: QueueLane lost lastStarted and error.
@@ -181,6 +201,7 @@ final class ContractTests: XCTestCase {
         "assistant.json": 1, "session-stream.json": 1, "groom.json": 1, "runbook.json": 1, "review.json": 1,
         "event.json": 1, "event-kinds.json": 1, "app-call.json": 1, "mirror.json": 1, "ci.json": 1,
         "link.json": 1,
+        "verify-run.json": 1, "test-map.json": 1, "verify-finding.json": 1,
     ]
 
     static func roundTrip<T: Codable>(_: T.Type) -> @Sendable (Data) throws -> Data {
@@ -218,6 +239,16 @@ final class ContractTests: XCTestCase {
             }
         }
         XCTAssertGreaterThan(count, 10)
+    }
+
+    func testHookSettingsWithoutVerifyRedirect() throws {
+        let dir = Self.root.appendingPathComponent("fixtures/hook-settings")
+        let dec = JSONDecoder()
+        let old = try dec.decode(HookSettings.self, from: Data(contentsOf: dir.appendingPathComponent("on.json")))
+        XCTAssertTrue(old.ciRedirect)
+        XCTAssertNil(old.verifyRedirect)
+        let new = try dec.decode(HookSettings.self, from: Data(contentsOf: dir.appendingPathComponent("verify.json")))
+        XCTAssertEqual(new.verifyRedirect, false)
     }
 
     func testMemberCallCLI() throws {
