@@ -2,11 +2,11 @@ import Cocoa
 import OverSireCore
 
 enum ProjectSettingsSection: String, CaseIterable {
-    case appearance, links, memory, sessions, review, notifications
+    case appearance, links, memory, sessions, review, tests, notifications
     case general, workflow, labels, members, features
 
     var title: String { self == .memory ? "Vision and memory" : rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
-    var local: Bool { [.appearance, .links, .memory, .sessions, .review, .notifications].contains(self) }
+    var local: Bool { [.appearance, .links, .memory, .sessions, .review, .tests, .notifications].contains(self) }
 
     var symbol: String {
         switch self {
@@ -15,6 +15,7 @@ enum ProjectSettingsSection: String, CaseIterable {
         case .memory: return "scope"
         case .sessions: return "terminal"
         case .review: return "checklist"
+        case .tests: return "testtube.2"
         case .notifications: return "bell"
         case .general: return "info.circle"
         case .workflow: return "circle.dotted"
@@ -159,6 +160,8 @@ final class ProjectSettingsPage: Page {
     private var editingFact: String?    // a fact id, or "" for a new entry
     private var iconObserver: Any?
     private var defaultsFor: String?
+    var testsView: TestMapsView?
+    private var testsObserver: Any?
 
     private var key: String { if case .projectSettings(let k, _) = route { return k }; return "" }
     private var section: ProjectSettingsSection { if case .projectSettings(_, let s) = route { return s }; return .appearance }
@@ -169,7 +172,9 @@ final class ProjectSettingsPage: Page {
     override var fillsHeight: Bool { project != nil }
     override var watches: DataDomains { [.config, .projects] }
     override var shownProjects: Set<String>? { project.map { [$0.ref.storeKey] } }
-    override var isEditing: Bool { super.isEditing || !draft.isEmpty || visionDraft != nil }
+    override var isEditing: Bool { super.isEditing || !draft.isEmpty || visionDraft != nil || testsView?.isEditing == true }
+    override var hasDraft: Bool { testsView?.isEditing == true }
+    override func dropDraft() { testsView?.dropDraft() }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -177,9 +182,16 @@ final class ProjectSettingsPage: Page {
             guard let self, self.section == .appearance, !self.isEditing else { return }
             self.reload()
         }
+        testsObserver = NotificationCenter.default.addObserver(forName: TestMapBook.changed, object: data.testMaps, queue: .main) { [weak self] _ in
+            guard let self, self.section == .tests, !self.isEditing else { return }
+            self.reload()
+        }
     }
 
-    deinit { iconObserver.map(NotificationCenter.default.removeObserver) }
+    deinit {
+        iconObserver.map(NotificationCenter.default.removeObserver)
+        testsObserver.map(NotificationCenter.default.removeObserver)
+    }
 
     override func build(_ col: NSStackView) {
         guard let p = project else {
@@ -207,6 +219,7 @@ final class ProjectSettingsPage: Page {
         case .memory: memory(body, p)
         case .sessions: sessions(body)
         case .review: review(body)
+        case .tests: tests(body, p)
         case .notifications: notifications(body)
         default: tracker(body, p)
         }

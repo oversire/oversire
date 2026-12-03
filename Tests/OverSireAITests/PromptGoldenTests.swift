@@ -56,6 +56,17 @@ final class PromptGoldenTests: XCTestCase {
         ("groom", .groom, GroomPrompt.input(project: "OVERSIRE", file: "/tmp/oversire/groom/items.jsonl", scope: .all, staleDays: 14,
                                             vision: "Small and native.", note: "142 items. Skipped: OVERSIRE-311.")),
         ("groom-intake", .groom, GroomPrompt.input(project: "TREBI", file: "f.jsonl", scope: .intake, staleDays: 7)),
+        ("test-map-draft", .testMap, TestMapPrompts.input(
+            outline: TestMapOutline(repo: "fritz/site", paths: ["Makefile", "api/main.py", "docs/a.md"], dirs: [], manifests: ["Makefile"],
+                                    ciCommands: ["make test"]),
+            current: nil, graphs: [], suspects: [], mode: .draft)),
+        ("test-map-check", .testMap, TestMapPrompts.input(
+            outline: TestMapOutline(repo: "a/b", paths: ["Package.swift", "Sources/Core/A.swift"], dirs: [], manifests: ["Package.swift"]),
+            current: TestMap(repo: "a/b", revision: 2, state: .active, suites: [TestMapSuite(id: "swiftpm:.", kind: .swiftpm, root: ".",
+                             rules: [TestMapRule(glob: "docs/**", target: .none, source: .default)])], updatedAt: .distantPast),
+            graphs: [TestGraph(repo: "a/b", suite: "swiftpm:.", kind: .swiftpm, version: 1, manifest: "m",
+                               units: [TestGraphUnit(name: "CoreTests", reads: [TestRead(path: "Sources/Core", deep: true)])], builtAt: .distantPast)],
+            suspects: [TestSuspect(suite: "swiftpm:.", unit: "CoreTests", run: "vr_1", at: Date(timeIntervalSince1970: 0))], mode: .check)),
     ]
 
     func testPromptsMatchTheGolden() throws {

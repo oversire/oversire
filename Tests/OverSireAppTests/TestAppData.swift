@@ -46,6 +46,7 @@ final class TestAppData: AppData {
         return c
     }()
     lazy var agentSecrets = AgentSecrets(device: "app-tests") { .failure(.noHome) }
+    lazy var testMaps = TestMapBook(home: { nil }, local: { nil }, ai: { nil })
     var agentPlaces = AgentPlaces(this: "mbp")
     lazy var areas = ItemAreaBook(writes: writes)
     lazy var bindings = WorktreeBindingBook(writes: writes)

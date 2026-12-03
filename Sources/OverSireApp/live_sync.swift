@@ -121,6 +121,8 @@ final class LiveSync {
     var appCalls: ((MachineLink) -> AppCalls?)?
     /// A mirror frame of the group home. A client pulls then.
     var onMirror: (() -> Void)?
+    /// A test map changed on the group home.
+    var onTestMap: ((TestMapFrame) -> Void)?
     /// A click of a client for this app. It comes only from the group home, and only the app that leads runs it.
     var onMemberCall: ((MemberCall, MachineLink) -> Void)?
     /// A link click for this app, from any linked daemon. The owner lease does not apply.
@@ -316,6 +318,10 @@ final class LiveSync {
                     // hub.frame runs only for the local link, so a frame of a remote home needs this branch.
                     DispatchQueue.main.async { [weak self] in
                         if self?.group?.isHome(machine: machine, local: l.local) == true { self?.onMirror?() }
+                    }
+                case .testMap(let f)?:
+                    DispatchQueue.main.async { [weak self] in
+                        if self?.group?.isHome(machine: machine, local: l.local) == true { self?.onTestMap?(f) }
                     }
                 case .ci(let f)?:
                     DispatchQueue.main.async { [weak self] in

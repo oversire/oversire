@@ -276,6 +276,12 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         return c
     }()
     lazy var agentSecrets = AgentSecrets { [weak self] in self?.relay.group?.secretsHome() ?? .failure(.noHome) }
+    /// With no group, the daemon of this Mac is the home.
+    lazy var testMaps = TestMapBook(home: { [weak self] in await self?.relay.group?.mirrorHome() ?? self?.localDaemon() },
+                                    local: { [weak self] in self?.localDaemon() }, ai: { AIClient.current })
+    private func localDaemon() -> DaemonClient? {
+        machineHub.links.first(where: \.local)?.client(http: DaemonTransport.shared)
+    }
     var agentPlaces: AgentPlaces {
         relay.group?.places(sessions: MACHINES.sessions) ?? AgentPlaces(this: ProcessInfo.processInfo.hostName.components(separatedBy: ".").first ?? "Mac")
     }
@@ -317,6 +323,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         c.unhooked = { [weak self] in self?.cloudSetup.unhookedRepos(REPOS) ?? [] }
         c.ciDegraded = { [weak self] in MainActor.assumeIsolated { self?.ciQuota.degraded ?? false } }
         c.onMirror = { [weak self] in Task { @MainActor in self?.clientMirror?.pull() } }
+        c.onTestMap = { [weak self] f in self?.testMaps.received(f) }
         c.onMemberCall = { [weak self] call, link in
             guard let self else { return }
             let client = link.client(http: DaemonTransport.shared)
