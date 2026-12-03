@@ -64,12 +64,15 @@ public struct VerifyRun: Codable, Hashable, Sendable, Identifiable {
     public var answers: Answers?
     public var toolchains: [VerifyToolchain]?
     public var reason: String?
+    /// The tests that a test map selected.
+    public var selection: VerifySelection?
 
     public init(id: String, key: String, repo: String, dir: String? = nil, command: String? = nil, tool: String,
                 tree: String? = nil, head: String? = nil, clean: Bool? = nil, full: Bool, machine: String, requester: String,
                 session: String? = nil, item: String? = nil, state: VerifyRunState, queuedAt: Date, startedAt: Date? = nil,
                 endedAt: Date? = nil, durationMs: Int? = nil, exit: Int? = nil, failedTests: [String]? = nil,
-                waiters: Int? = nil, answers: Answers? = nil, toolchains: [VerifyToolchain]? = nil, reason: String? = nil) {
+                waiters: Int? = nil, answers: Answers? = nil, toolchains: [VerifyToolchain]? = nil, reason: String? = nil,
+                selection: VerifySelection? = nil) {
         self.id = id
         self.key = key
         self.repo = repo
@@ -95,6 +98,53 @@ public struct VerifyRun: Codable, Hashable, Sendable, Identifiable {
         self.answers = answers
         self.toolchains = toolchains
         self.reason = reason
+        self.selection = selection
+    }
+}
+
+/// The tests that a test map selected for a request.
+public struct VerifySelection: Codable, Hashable, Sendable {
+    /// off: no selection. cached: all units passed before. some, all: the units that run. full: --full or --fresh.
+    public enum Mode: String, Codable, Hashable, Sendable { case off, cached, some, all, full }
+
+    public var mode: Mode
+    public var reason: String?
+    public var suite: String?
+    public var revision: Int?
+    public var argv: [String]?
+    public var runKey: String?
+    public var units: [UnitState]?
+    public var unmapped: Int?
+
+    public init(mode: Mode, reason: String? = nil, suite: String? = nil, revision: Int? = nil, argv: [String]? = nil,
+                runKey: String? = nil, units: [UnitState]? = nil, unmapped: Int? = nil) {
+        self.mode = mode
+        self.reason = reason
+        self.suite = suite
+        self.revision = revision
+        self.argv = argv
+        self.runKey = runKey
+        self.units = units
+        self.unmapped = unmapped
+    }
+}
+
+/// One test unit of a selection.
+public struct UnitState: Codable, Hashable, Sendable {
+    public enum State: String, Codable, Hashable, Sendable { case run, cached, passed, failed, suspect }
+
+    public var name: String
+    public var key: String
+    public var state: State
+    public var passAt: Date?
+    public var passMachine: String?
+
+    public init(name: String, key: String, state: State, passAt: Date? = nil, passMachine: String? = nil) {
+        self.name = name
+        self.key = key
+        self.state = state
+        self.passAt = passAt
+        self.passMachine = passMachine
     }
 }
 
