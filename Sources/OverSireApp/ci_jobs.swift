@@ -53,6 +53,9 @@ final class CIJobsKeeper {
         }
     }
 
+    /// True when no fetch runs or waits.
+    var idle: Bool { flights.isEmpty }
+
     // MARK: Reads
 
     func docs(_ repos: [String]?) -> [MirrorDoc] {

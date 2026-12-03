@@ -146,12 +146,12 @@ final class LiveFeedSourceTests: XCTestCase {
         await r.connected()
         r.feed.push(LiveSignal(.alive))
         await r.state(.live)
-        for _ in 0..<12 {
-            await r.settle()
+        for n in 1...12 {
+            await eventually("signal \(n)") { await r.source.handledSignals >= n }
             r.clock.advance(by: .seconds(25))
             r.feed.push(LiveSignal(.alive))
         }
-        await r.settle()
+        await eventually("last signal") { await r.source.handledSignals >= 13 }
         XCTAssertEqual(r.feed.connects.count, 1)
         let s = await r.source.state()
         XCTAssertEqual(s, .live)

@@ -119,14 +119,15 @@ final class CIJobsKeeperTests: XCTestCase {
     }
 
     func testChangeDuringFlightMakesOneMorePass() async {
-        reader.jobsDelay = 50_000_000
+        reader.hold()
         reader.setJobs("o/r", run: "8", [.sample("81", status: "in_progress", conclusion: nil)])
         let k = keeper()
         k.observe([("o/r", [.ci(8, status: "in_progress", conclusion: nil, updated: "2026-11-21T10:00:00Z")])])
-        try? await Task.sleep(nanoseconds: 10_000_000)
+        await settle { reader.count("jobs") == 1 }
         k.observe([("o/r", [.ci(8, status: "in_progress", conclusion: nil, updated: "2026-11-21T10:01:00Z")])])
         k.observe([("o/r", [.ci(8, status: "in_progress", conclusion: nil, updated: "2026-11-21T10:02:00Z")])])
-        try? await Task.sleep(nanoseconds: 400_000_000)
+        reader.release()
+        await settle { k.idle }
         XCTAssertEqual(reader.count("jobs"), 2, "one running fetch and one more pass")
     }
 

@@ -105,6 +105,24 @@ final class ProjectRefreshTests: XCTestCase {
                             statePath: dir.path + "/state.json", activityPath: dir.path + "/activity.jsonl")
     }
 
+    /// Replaces the timers of the store by timers that the test fires.
+    private func timed(_ store: ProjectStore) async -> ManualTimers {
+        let timers = ManualTimers()
+        await MainActor.run { store.after = timers.after }
+        return timers
+    }
+
+    /// Fires the timers again and again until no read runs. A timer that fires without a read to start does not count.
+    private func quiet(_ store: ProjectStore, _ timers: ManualTimers) async {
+        var calm = 0
+        await until("no read", timeout: .seconds(2)) {
+            timers.fireAll()
+            calm = store.refreshing.isEmpty ? calm + 1 : 0
+            return calm >= 20
+        }
+        await flush()
+    }
+
     func testForcedRefreshesDuringOneGiveOneMore() async throws {
         let t = SlowTracker()
         let store = try store(t)
@@ -120,7 +138,7 @@ final class ProjectRefreshTests: XCTestCase {
         await until("one more refresh runs", timeout: .seconds(2)) { t.blocked == 1 && t.calls == 2 }
         t.release()
         await until("the three callers end with the second run", timeout: .seconds(2)) { finished == 3 }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await flush()
         XCTAssertEqual(t.calls, 2, "3 forced refreshes during one give 1 more")
     }
 
@@ -389,12 +407,13 @@ final class ProjectRefreshTests: XCTestCase {
         let (store, key) = try await loaded(t)
         let outlet = DraftCount()
         t.created = 1
+        let desk = EventDesk(outlet: outlet)
         await MainActor.run {
-            store.events = EventDesk(outlet: outlet)
+            store.events = desk
             store.create(NewItem(projectKey: key, title: "T", body: "", fieldOptions: [:])) { _ in }
         }
         await until("the refresh waits", timeout: .seconds(2)) { t.blocked == 1 }
-        try await Task.sleep(nanoseconds: 150_000_000)
+        await desk.settled()
         let drafts = await outlet.drafts
         XCTAssertEqual(drafts, 0)
     }
@@ -402,11 +421,14 @@ final class ProjectRefreshTests: XCTestCase {
     func testCreateStubLeavesAfterItsKeepTime() async throws {
         let t = SlowTracker()
         let (store, key) = try await loaded(t)
+        let timers = await timed(store)
+        let clock = WallClock()
         var changes: [DataChange] = []
         var inView: Bool?
         t.created = 1
         await MainActor.run {
             store.madeKeep = 0.3
+            store.now = { clock.now }
             store.onChange = { changes.append($0) }
             store.create(NewItem(projectKey: key, title: "T", body: "", fieldOptions: [:])) { _ in
                 inView = store.snapshots[key]?.items.contains { $0.id == "i2" }
@@ -414,8 +436,13 @@ final class ProjectRefreshTests: XCTestCase {
         }
         await until("create answers", timeout: .seconds(2)) { inView != nil }
         XCTAssertEqual(inView, true)
-        await until("the stub leaves", timeout: .seconds(3)) { store.snapshots[key]?.items.contains { $0.id == "i2" } == false }
+        clock.advance(1)
+        await until("the stub leaves", timeout: .seconds(2)) {
+            timers.fireAll()
+            return store.snapshots[key]?.items.contains { $0.id == "i2" } == false
+        }
         XCTAssertTrue(changes.contains { $0.domains.contains(.projects) && $0.projects.contains(key) && $0.origin == .event })
+        await until("the read waits", timeout: .seconds(2)) { t.blocked == 1 }
         t.release()
         await until("the read ends", timeout: .seconds(2)) { store.refreshing.isEmpty }
         let removed = await MainActor.run { store.activityEntries.filter { if case .removed = $0.change { return true } else { return false } } }
@@ -458,6 +485,7 @@ final class ProjectRefreshTests: XCTestCase {
         let t = SlowTracker()
         t.failCreate = true
         let store = try store(t)
+        let timers = await timed(store)
         let key = t.project.storeKey
         var made: Result<MadeItem, ProviderError>?
         await MainActor.run { store.absorb(snap(ProjectSummary(ref: t.project, identifier: "SLOW", title: "Slow", url: "https://x/SLOW", closed: false), at: Date())) }
@@ -465,7 +493,7 @@ final class ProjectRefreshTests: XCTestCase {
         await until("create answers", timeout: .seconds(2)) { made != nil }
         guard case .failure? = made else { return XCTFail("\(String(describing: made))") }
         XCTAssertNotNil(store.lastError)
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await quiet(store, timers)
         XCTAssertEqual(t.calls, 0)
     }
 
@@ -502,17 +530,19 @@ final class ProjectRefreshTests: XCTestCase {
     func testRetryStopsAfterTheLastTry() async throws {
         let t = SlowTracker()
         let (store, key) = try await loaded(t)
+        let timers = await timed(store)
         t.failReads = 99
         await MainActor.run { waitForRetry(store); create(store, key) }
-        await until("the first read and 3 retries run", timeout: .seconds(2)) { t.calls == 1 + 1 + 3 }
-        try await Task.sleep(nanoseconds: 300_000_000)
-        XCTAssertEqual(t.calls, 5, "no fifth try")
+        await until("the first read fails", timeout: .seconds(2)) { t.calls >= 2 }
+        await quiet(store, timers)
+        XCTAssertEqual(t.calls, 1 + 1 + 3, "the load, the first read and 3 retries: no fifth try")
         XCTAssertNotNil(store.errors[key])
     }
 
     func testRetryStopsWhenAReadEndsWell() async throws {
         let t = SlowTracker()
         let (store, key) = try await loaded(t)
+        let timers = await timed(store)
         t.failReads = 1
         await MainActor.run { store.writeRetryWaits = [0.4, 0.4, 0.4]; create(store, key) }
         await until("the first read fails", timeout: .seconds(2)) { store.errors[key] != nil }
@@ -520,7 +550,7 @@ final class ProjectRefreshTests: XCTestCase {
         await until("the poll reads", timeout: .seconds(2)) { t.blocked == 1 }
         t.release()
         await until("the poll ends well", timeout: .seconds(2)) { store.errors[key] == nil && store.refreshing.isEmpty }
-        try await Task.sleep(nanoseconds: 700_000_000)
+        await quiet(store, timers)
         XCTAssertEqual(t.calls, 3, "the load, the failed read and the poll")
     }
 
@@ -529,11 +559,14 @@ final class ProjectRefreshTests: XCTestCase {
         let (store, key) = try await loaded(t)
         let (lines, restore) = capture()
         defer { restore() }
+        let timers = await timed(store)
         t.limited = true
         await MainActor.run { waitForRetry(store); create(store, key) }
         await until("the pause starts", timeout: .seconds(2)) { store.cooldown["ws"] != nil && store.refreshing.isEmpty }
         let calls = t.calls
-        try await Task.sleep(nanoseconds: 400_000_000)
+        let due = await MainActor.run { timers.fire(through: 1) }
+        await flush()
+        XCTAssertEqual(due, 0, "no retry timer")
         XCTAssertEqual(t.calls, calls, "no call in the pause")
         XCTAssertTrue(tryLines(lines).isEmpty)
     }
@@ -541,21 +574,26 @@ final class ProjectRefreshTests: XCTestCase {
     func testStatusWriteSharesTheRetry() async throws {
         let t = SlowTracker()
         let (store, key) = try await loaded(t)
+        let timers = await timed(store)
         t.failReads = 1
         await MainActor.run { waitForRetry(store) }
         let ok = await setStatus(store, "i1", "b")
         XCTAssertTrue(ok)
-        await until("the retry read runs", timeout: .seconds(2)) { t.blocked == 1 }
+        await until("the retry read runs", timeout: .seconds(2)) {
+            timers.fireAll()
+            return t.blocked == 1
+        }
         t.list = [slowItem("i1", status: "b")]
         t.release()
         await until("the patch ends", timeout: .seconds(2)) { store.writeActors.isEmpty && store.errors[key] == nil }
-        try await Task.sleep(nanoseconds: 200_000_000)
+        await quiet(store, timers)
         XCTAssertEqual(t.calls, 3, "the load, the failed read and one retry")
     }
 
     func testTwoWritesShareOneRetryPlan() async throws {
         let t = SlowTracker()
         let (store, _) = try await loaded(t)
+        let timers = await timed(store)
         t.failReads = 99
         await MainActor.run { store.writeRetryWaits = [0.2, 0.2, 0.2] }
         let first = await setStatus(store, "i1", "b")
@@ -564,7 +602,7 @@ final class ProjectRefreshTests: XCTestCase {
         let second = await setStatus(store, "i1", "c")
         XCTAssertTrue(second)
         let before = t.calls
-        try await Task.sleep(nanoseconds: 1_200_000_000)
+        await quiet(store, timers)
         XCTAssertLessThanOrEqual(t.calls - before, 1 + 3, "the old plan stops")
         XCTAssertGreaterThanOrEqual(t.calls - before, 1 + 3)
     }
@@ -621,7 +659,7 @@ final class ProjectRefreshTests: XCTestCase {
         XCTAssertEqual(t.lanes("a"), [.background, .user])
         await until("the poll goes on to b without the old call of a", timeout: .seconds(2)) { t.blocked("b") == 1 }
         t.release("a")
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await flush()
         XCTAssertTrue(store.refreshing.contains(a.ref.storeKey), "the stale answer does not end the hold of the user")
         XCTAssertNil(result)
         t.release("a")
@@ -642,7 +680,7 @@ final class ProjectRefreshTests: XCTestCase {
         await takeA(t, store, a) { first = $0 }
         t.release("a")
         await MainActor.run { store.refresh([a.ref.storeKey], force: true, priority: .user) { second = $0 } }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await flush()
         XCTAssertEqual(t.blocked("a"), 1, "no cancel")
         t.release("a")
         await until("the rerun runs", timeout: .seconds(2)) { t.blocked("a") == 1 && t.calls == 3 }
@@ -667,7 +705,7 @@ final class ProjectRefreshTests: XCTestCase {
         await until("the first refresh ends", timeout: .seconds(2)) { store.snapshots[key] != nil && store.refreshing.isEmpty }
         probe.clear()
         await MainActor.run { store.viewed(key) }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await flush()
         XCTAssertTrue(probe.priorities("items").isEmpty, "a fresh snapshot reads nothing")
         store.now = { Date() + 120 }
         await MainActor.run { store.viewed(key) }
@@ -683,7 +721,7 @@ final class ProjectRefreshTests: XCTestCase {
         await until("the first refresh ends", timeout: .seconds(2)) { store.snapshots[key] != nil && store.refreshing.isEmpty }
         store.now = { Date() + 10 }
         await MainActor.run { store.viewed(key) }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await flush()
         XCTAssertEqual(t.calls.filter { $0 == "items" }.count, 1)
     }
 
@@ -695,11 +733,11 @@ final class ProjectRefreshTests: XCTestCase {
         await takeA(t, store, a) { _ in }
         t.release("a")
         await MainActor.run { store.viewed(a.ref.storeKey) }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await flush()
         XCTAssertEqual(t.blocked("a"), 1)
         t.release("a")
         await until("the refresh ends", timeout: .seconds(2)) { store.refreshing.isEmpty }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await flush()
         XCTAssertEqual(t.calls, 2, "no rerun")
     }
 
@@ -707,7 +745,7 @@ final class ProjectRefreshTests: XCTestCase {
         let t = SlowTracker()
         let store = try store(t)
         await MainActor.run { store.viewed("nope") }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await flush()
         XCTAssertEqual(t.calls, 0)
         XCTAssertTrue(store.refreshing.isEmpty)
     }
@@ -744,7 +782,7 @@ final class ProjectRefreshTests: XCTestCase {
         await MainActor.run { store.poll() }
         await until("the poll reads a again", timeout: .seconds(2)) { t.blocked("a") == 2 }
         t.release("a")
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await flush()
         XCTAssertNil(store.snapshots[ka], "the stale answer writes nothing")
         t.release("a")
         t.release("b")
@@ -859,6 +897,7 @@ final class ProjectRefreshTests: XCTestCase {
     func testOtherMacWaitsForCloudEvents() async throws {
         let t = SlowTracker()
         let store = try store(t)
+        let timers = await timed(store)
         let summary = ProjectSummary(ref: t.project, identifier: "SLOW", title: "Slow", url: "https://x/SLOW", closed: false)
         store.leads = { false }
         store.otherMacDelay = 0.2
@@ -870,7 +909,10 @@ final class ProjectRefreshTests: XCTestCase {
         await MainActor.run { store.refreshForEvents([(workspace: "ws", project: nil)]) { result = $0 } }
         XCTAssertEqual(result, true)
         XCTAssertEqual(t.calls, 1, "no refresh at once")
-        await until("the refresh runs after the delay", timeout: .seconds(2)) { t.calls == 2 }
+        await until("the refresh runs after the delay", timeout: .seconds(2)) {
+            timers.fireAll()
+            return t.calls == 2
+        }
         t.release()
     }
 
@@ -957,7 +999,7 @@ final class ProjectRefreshTests: XCTestCase {
         XCTAssertEqual(first.items.count, 2)
         let before = http.count
         // A later poll: the index is old, nothing changed.
-        try await Task.sleep(nanoseconds: 50_000_000)
+        await flush()
         let second = try await ProjectStore.snapshot(p, summary, limit: 50, previous: first)
         XCTAssertEqual(second.items.map(\.id).sorted(), ["i1", "i2"])
         let n = http.count - before
@@ -982,7 +1024,7 @@ final class ProjectRefreshTests: XCTestCase {
         var changes: [DataChange] = []
         await MainActor.run { store.onChange = { changes.append($0) }; store.track([summary], live: []) }
         await until("the first snapshot", timeout: .seconds(2)) { store.snapshots[key] != nil }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await flush()
         let first = await MainActor.run { changes.filter { $0.projects.contains(key) }.count }
         XCTAssertGreaterThan(first, 0, "the first snapshot is a change")
         await refreshOnce(store, key)
@@ -997,8 +1039,8 @@ final class ProjectRefreshTests: XCTestCase {
         let summary = try await fake.projects()[0]
         let key = summary.ref.storeKey
         await MainActor.run { store.track([summary], live: []) }
-        await until("the first snapshot", timeout: .seconds(2)) { store.snapshots[key] != nil }
-        try await Task.sleep(nanoseconds: 300_000_000)
+        await until("the first snapshot", timeout: .seconds(2)) { store.snapshots[key] != nil && store.refreshing.isEmpty }
+        await flush()
         var changes: [DataChange] = []
         await MainActor.run {
             // Same comment fields as the real data, a different body: the refresh restores the kept digest.
@@ -1096,7 +1138,7 @@ final class ProjectRefreshTests: XCTestCase {
         await until("the first refresh ends", timeout: .seconds(2)) { store.snapshots[key] != nil && store.refreshing.isEmpty }
         let loads = { t.calls.filter { $0 == "items" }.count }
         await MainActor.run { store.poll() }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await flush()
         XCTAssertEqual(loads(), 1, "a fresh live project waits for its events")
         store.now = { Date().addingTimeInterval(3600) }
         await MainActor.run { store.poll() }
@@ -1113,7 +1155,7 @@ final class ProjectRefreshTests: XCTestCase {
         await MainActor.run { store.track([order], live: []) }
         await until("the first refresh ends", timeout: .seconds(2)) { store.snapshots[key] != nil && store.refreshing.isEmpty }
         await MainActor.run { store.poll() }
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await flush()
         XCTAssertEqual(t.calls.filter { $0 == "items" }.count, 1, "a fresh feed project waits for its events")
         XCTAssertTrue(store.isLive(key))
         XCTAssertTrue(store.showsLive(key))
@@ -1243,7 +1285,7 @@ final class ProjectRefreshTests: XCTestCase {
         d.activity = [ActivityEntry(id: "a1", projectKey: mirrorRef.storeKey, itemId: "i1", change: .added, actor: nil, text: "New", url: "", at: Date(), unread: true)]
         d.reset = true
         store.mirrored(d)
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await flush()
         let drafts = await outlet.drafts
         XCTAssertEqual(drafts, 0)
         XCTAssertEqual(store.snapshots[mirrorRef.storeKey]?.items.count, 2)
