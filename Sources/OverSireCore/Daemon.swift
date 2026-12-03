@@ -266,6 +266,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let ciRedirect = "ci-redirect"
     public static let verify = "verify"
     public static let links = "links"
+    public static let testMaps = "test-maps"
 
     public func has(_ feature: String) -> Bool { features?.contains(feature) ?? false }
 
