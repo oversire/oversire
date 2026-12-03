@@ -78,6 +78,14 @@ public final class DaemonClient: Sendable {
         try await call("PUT", "/v1/hooks/settings", s)
     }
 
+    /// The Verify settings of a machine: test slots and the take-runs switch. Errors: `ProviderError.notFound` from an old daemon.
+    public func verifyMachineSettings() async throws -> VerifyMachineSettings { try await get("/v1/verify/machine") }
+
+    /// Sets the Verify settings of a machine, and gives the new value. An app may call it; a daemon may not.
+    public func setVerifyMachineSettings(_ s: VerifyMachineSettings) async throws -> VerifyMachineSettings {
+        try await call("PUT", "/v1/verify/machine", s)
+    }
+
     /// Loopback only. Removes the hooks of the named harnesses, and gives the hook state of all harnesses.
     public func removeHooks(_ names: [String]) async throws -> [HarnessHooks] {
         try await call("DELETE", "/v1/hooks/install", ["harnesses": names])

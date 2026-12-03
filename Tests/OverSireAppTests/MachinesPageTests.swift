@@ -286,6 +286,23 @@ final class MachinesModelTests: XCTestCase {
     }
 
 
+    func testTestSlotsRows() {
+        var s = snapshot()
+        s.verify = ["mba": VerifyMachineSettings(slots: 4, takeRemote: false), "mbp": VerifyMachineSettings(slots: 2, takeRemote: true)]
+        let m = MachinesModel(s, config: MachinesConfig(), now: now)
+        XCTAssertEqual(m.testSlots, [
+            .init(machine: "mbp", slots: 2, takeRemote: true, isThis: true),
+            .init(machine: "mba", slots: 4, takeRemote: false, isThis: false),
+        ])
+    }
+
+    func testNoSlotsRowForAnOldDaemon() {
+        var s = snapshot()
+        s.verify = ["mbp": VerifyMachineSettings(slots: 2, takeRemote: true)]
+        let m = MachinesModel(s, config: MachinesConfig(), now: now)
+        XCTAssertEqual(m.testSlots.map(\.machine), ["mbp"], "mba and devbox gave no answer")
+    }
+
     func testSessionsMachine() {
         var cfg = MachinesConfig()
         var m = MachinesModel(snapshot(), config: cfg, now: now)
@@ -883,5 +900,99 @@ final class CIRedirectSwitchTests: XCTestCase {
     func testSwitchIsFoundInTheSearch() {
         let hits = SettingsIndex.entries.filter { $0.title == "Send CI polls to OverSire" }
         XCTAssertEqual(hits.map(\.anchor), [.hooks])
+    }
+
+    private func slotsRows(_ v: NSView, _ title: String) -> [NSPopUpButton] {
+        ((v as? NSPopUpButton).flatMap { $0.accessibilityLabel() == title ? [$0] : nil } ?? []) + v.subviews.flatMap { slotsRows($0, title) }
+    }
+
+    func testSetTestSlotsCallsTheMachineAndWritesTheRow() async throws {
+        let d = FakeDaemon(machine: "mbp")
+        d.verifySettings = VerifyMachineSettings(slots: 2, takeRemote: true)
+        let outlet = Rows()
+        let desk = EventDesk(outlet: outlet)
+        desk.machine = { "mbp" }
+        let c = MachinesController.shared
+        let saved = (c.local, c.desk, c.frozen, c.changed, c.config, c.owner, c.daemon)
+        defer { (c.local, c.desk, c.frozen, c.changed, c.config, c.owner, c.daemon) = saved }
+        c.local = client(d)
+        c.desk = { desk }
+        c.frozen = true
+        c.changed = {}
+        c.config = { MachinesConfig(hooksConsent: true) }
+        c.owner = { nil }
+        c.daemon = { _ in client(d) }
+
+        var s = MachinesSnapshot()
+        s.installed = true
+        s.info = info("mbp")
+        s.group = group([member("mbp", "100.97.81.23")])
+        s.verify = ["mbp": VerifyMachineSettings(slots: 2, takeRemote: true)]
+        c.use(s)
+        let p = SettingsPage(.settings(.machines), data: TestAppData(), router: Router())
+        _ = p.view
+        let pop = try XCTUnwrap(slotsRows(p.view, "Test slots on mbp").first)
+        XCTAssertEqual(pop.titleOfSelectedItem, "2")
+        pop.selectItem(withTitle: "4")
+        _ = pop.target?.perform(pop.action, with: pop)
+        _ = await Wait.until(timeout: .seconds(2)) { d.body(of: "PUT /v1/verify/machine") != nil }
+        let body = d.body(of: "PUT /v1/verify/machine")
+        XCTAssertEqual(body?["slots"] as? Int, 4)
+        XCTAssertEqual(body?["takeRemote"] as? Bool, true)
+        for _ in 0..<200 where await outlet.rows.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
+        let rows = await outlet.rows
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?.kind, .settingsChanged)
+        XCTAssertEqual(rows.first?.payload, ["section": .string("verify"), "keys": .array([.string("slots")]), "from": .string("mbp")])
+        XCTAssertEqual(c.snapshot.verify["mbp"]?.slots, 4)
+    }
+
+    func testVerifyRedirectSwitch() async throws {
+        let d = FakeDaemon(machine: "mbp")
+        let outlet = Rows()
+        let desk = EventDesk(outlet: outlet)
+        desk.machine = { "mbp" }
+        let c = MachinesController.shared
+        let saved = (c.local, c.desk, c.frozen, c.changed, c.config, c.owner)
+        defer { (c.local, c.desk, c.frozen, c.changed, c.config, c.owner) = saved }
+        c.local = client(d)
+        c.desk = { desk }
+        c.frozen = true
+        c.changed = {}
+        c.config = { MachinesConfig(hooksConsent: true) }
+        c.owner = { nil }
+
+        let p = page(c, settings: HookSettings(ciRedirect: true, verifyRedirect: true))
+        let sw = try XCTUnwrap(switches(p.view).first { $0.accessibilityLabel() == "Send tests to Verify" })
+        XCTAssertEqual(sw.state, .on)
+        XCTAssertTrue(sw.isEnabled)
+        sw.performClick(nil)
+        _ = await Wait.until(timeout: .seconds(2)) { d.body(of: "PUT /v1/hooks/settings") != nil }
+        let body = d.body(of: "PUT /v1/hooks/settings")
+        XCTAssertEqual(body?["verifyRedirect"] as? Bool, false)
+        XCTAssertEqual(body?["ciRedirect"] as? Bool, true, "the other switch keeps its value")
+        for _ in 0..<200 where await outlet.rows.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
+        let rows = await outlet.rows
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?.payload, ["section": .string("hooks"), "keys": .array([.string("verifyRedirect")]), "from": .string("mbp")])
+        XCTAssertEqual(c.model.verifyRedirect, false)
+    }
+
+    func testOldDaemonShowsTheVerifySwitchOff() throws {
+        let c = MachinesController.shared
+        let saved = (c.frozen, c.config, c.owner)
+        defer { (c.frozen, c.config, c.owner) = saved }
+        c.frozen = true
+        c.config = { MachinesConfig(hooksConsent: true) }
+        c.owner = { nil }
+        let p = page(c, settings: nil)
+        let sw = try XCTUnwrap(switches(p.view).first { $0.accessibilityLabel() == "Send tests to Verify" })
+        XCTAssertEqual(sw.state, .off)
+        XCTAssertFalse(sw.isEnabled)
+    }
+
+    func testVerifySwitchsAreFoundInTheSearch() {
+        XCTAssertEqual(SettingsIndex.entries.filter { $0.title == "Send tests to Verify" }.map(\.anchor), [.hooks])
+        XCTAssertEqual(SettingsIndex.entries.filter { $0.title == "Test slots" }.map(\.anchor), [.machines])
     }
 }
