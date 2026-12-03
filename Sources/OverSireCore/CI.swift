@@ -25,10 +25,16 @@ public struct Run: Codable, Hashable, Sendable {
     public let workflowName: String?
     public let actorLogin: String?
     public var attempt: Int? = nil
+    /// The git tree of the head commit. Two runs on one tree run the same files.
+    public var headTreeId: String? = nil
+    /// The workflow file, for example `.github/workflows/release.yml`.
+    public var workflowPath: String? = nil
+    public var workflowId: String? = nil
 
     public init(id: String, name: String, displayTitle: String, status: String, conclusion: String?, headBranch: String,
                 headSha: String, event: String, url: String, updatedAt: String, createdAt: String, startedAt: String?,
-                number: Int, workflowName: String?, actorLogin: String?, attempt: Int? = nil) {
+                number: Int, workflowName: String?, actorLogin: String?, attempt: Int? = nil, headTreeId: String? = nil,
+                workflowPath: String? = nil, workflowId: String? = nil) {
         self.id = id
         self.name = name
         self.displayTitle = displayTitle
@@ -45,11 +51,15 @@ public struct Run: Codable, Hashable, Sendable {
         self.workflowName = workflowName
         self.actorLogin = actorLogin
         self.attempt = attempt
+        self.headTreeId = headTreeId
+        self.workflowPath = workflowPath
+        self.workflowId = workflowId
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, name, displayTitle, status, conclusion, headBranch, headSha, event, url
         case updatedAt, createdAt, startedAt, number, workflowName, actorLogin, attempt
+        case headTreeId, workflowPath, workflowId
     }
 
     public init(from decoder: Decoder) throws {
@@ -70,6 +80,9 @@ public struct Run: Codable, Hashable, Sendable {
         workflowName = try c.decodeIfPresent(String.self, forKey: .workflowName)
         actorLogin = try c.decodeIfPresent(String.self, forKey: .actorLogin)
         attempt = try c.decodeIfPresent(Int.self, forKey: .attempt)
+        headTreeId = try c.decodeIfPresent(String.self, forKey: .headTreeId)
+        workflowPath = try c.decodeIfPresent(String.self, forKey: .workflowPath)
+        workflowId = try c.decodeIfPresent(String.self, forKey: .workflowId)
     }
 
     public var isFailure: Bool { status == "completed" && conclusion == "failure" }
@@ -203,9 +216,15 @@ public struct Job: Codable, Hashable, Sendable {
     public let completedAt: String?
     public let runnerName: String?
     public let steps: [Step]?
+    /// The attempt of the run that the job belongs to.
+    public var attempt: Int? = nil
+    /// When the job entered the queue.
+    public var createdAt: String? = nil
+    public var labels: [String] = []
 
     public init(id: String, name: String, status: String?, conclusion: String?, url: String?, startedAt: String?,
-                completedAt: String?, runnerName: String?, steps: [Step]?) {
+                completedAt: String?, runnerName: String?, steps: [Step]?, attempt: Int? = nil, createdAt: String? = nil,
+                labels: [String] = []) {
         self.id = id
         self.name = name
         self.status = status
@@ -215,10 +234,13 @@ public struct Job: Codable, Hashable, Sendable {
         self.completedAt = completedAt
         self.runnerName = runnerName
         self.steps = steps
+        self.attempt = attempt
+        self.createdAt = createdAt
+        self.labels = labels
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, status, conclusion, url, startedAt, completedAt, runnerName, steps
+        case id, name, status, conclusion, url, startedAt, completedAt, runnerName, steps, attempt, createdAt, labels
     }
 
     public init(from decoder: Decoder) throws {
@@ -232,6 +254,26 @@ public struct Job: Codable, Hashable, Sendable {
         completedAt = try c.decodeIfPresent(String.self, forKey: .completedAt)
         runnerName = try c.decodeIfPresent(String.self, forKey: .runnerName)
         steps = try c.decodeIfPresent([Step].self, forKey: .steps)
+        attempt = try c.decodeIfPresent(Int.self, forKey: .attempt)
+        createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt)
+        labels = try c.decodeIfPresent([String].self, forKey: .labels) ?? []
+    }
+
+    /// Empty `labels` stay out, so the docs that exist keep their bytes and hashes.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(status, forKey: .status)
+        try c.encodeIfPresent(conclusion, forKey: .conclusion)
+        try c.encodeIfPresent(url, forKey: .url)
+        try c.encodeIfPresent(startedAt, forKey: .startedAt)
+        try c.encodeIfPresent(completedAt, forKey: .completedAt)
+        try c.encodeIfPresent(runnerName, forKey: .runnerName)
+        try c.encodeIfPresent(steps, forKey: .steps)
+        try c.encodeIfPresent(attempt, forKey: .attempt)
+        try c.encodeIfPresent(createdAt, forKey: .createdAt)
+        if !labels.isEmpty { try c.encode(labels, forKey: .labels) }
     }
 }
 
@@ -253,12 +295,23 @@ public struct RunQuery: Hashable, Sendable {
     public var pipeline: String?
     public var branch: String?
     public var limit: Int
+    /// The most runs of one page, for a query with `since`.
+    public static let pageSize = 100
+    /// Only runs created on or after this UTC day. With `since`, `page` picks the page (from 1).
+    public var since: Date? = nil
+    /// With `since`: only runs created on or before this UTC day.
+    public var until: Date? = nil
+    public var page: Int = 1
 
-    public init(repo: RepoRef? = nil, pipeline: String? = nil, branch: String? = nil, limit: Int = 30) {
+    public init(repo: RepoRef? = nil, pipeline: String? = nil, branch: String? = nil, limit: Int = 30, since: Date? = nil,
+                until: Date? = nil, page: Int = 1) {
         self.repo = repo
         self.pipeline = pipeline
         self.branch = branch
         self.limit = limit
+        self.since = since
+        self.until = until
+        self.page = page
     }
 }
 
@@ -353,6 +406,11 @@ public struct CIInterest: Hashable, Sendable {
 /// Errors: `ProviderError.rateLimited`, `ProviderError.notFound` (the repo is gone) and transport errors.
 public protocol CommitPolling: CIProvider {
     func pollCommit(_ i: CIInterest, since: Cursor?) async throws -> EventPage
+}
+
+/// The jobs of all attempts of a run, each with `attempt`. `jobs` gives only the newest attempt.
+public protocol AllAttemptJobs: CIProvider {
+    func allJobs(_ r: RunRef) async throws -> [Job]
 }
 
 public protocol LogReading: CIProvider {

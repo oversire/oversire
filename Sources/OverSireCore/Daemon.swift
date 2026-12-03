@@ -251,7 +251,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public var home: MachineName?
     public var device: String?              // set only on a call with a credential
     public var update: DaemonUpdate?
-    public var features: [String]?          // launch-env, agent-secrets, app-calls, mirror, member-calls, mirror-ci, ci, ci-redirect, verify, links
+    public var features: [String]?          // launch-env, agent-secrets, app-calls, mirror, member-calls, mirror-ci, ci, ci-history, ci-redirect, verify, verify-findings, links
     public var listen: Listen
 
     public static let launchEnv = "launch-env"
@@ -261,6 +261,8 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let memberCalls = "member-calls"
     public static let mirrorCI = "mirror-ci"
     public static let ci = "ci"
+    public static let ciHistory = "ci-history"
+    public static let verifyFindings = "verify-findings"
     public static let ciRedirect = "ci-redirect"
     public static let verify = "verify"
     public static let links = "links"

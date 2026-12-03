@@ -161,7 +161,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                                      ciJobs: { [weak self] in self?.ciJobs.docs($0) ?? [] }, ciChecks: { [weak self] in self?.ciChecks.docs($0) ?? [] },
                                      ciState: { [weak self] in
                                          self?.ciState.doc() ?? MirrorDoc(kind: .ciState, id: MirrorCodec.ciStateID, v: MirrorCodec.version, at: Date(), body: .object([:]))
-                                     })
+                                     },
+                                     ciHistory: { [weak self] in self?.ciHistory.docs($0) ?? [] })
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
             let name = relay.group?.selfName ?? ProcessInfo.processInfo.hostName.components(separatedBy: ".").first ?? "Mac"
             return MirrorPublisher(home: { [weak self] in
@@ -171,7 +172,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                 let group = await MainActor.run { self?.relay.group }
                 await group?.rereadAndWait()
             }, docs: docs, appVersion: version, source: AppEnvironment.appDevice, sourceName: name,
-               withCI: { [weak self] in self?.homeFeatures.contains(DaemonInfo.mirrorCI) ?? false })
+               withCI: { [weak self] in self?.homeFeatures.contains(DaemonInfo.mirrorCI) ?? false },
+               withCIHistory: { [weak self] in self?.homeFeatures.contains(DaemonInfo.ciHistory) ?? false })
         }
     }
     /// Reads the mirror of the home daemon. Nil in Full mode.
@@ -293,6 +295,10 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     lazy var ciJobs: CIJobsKeeper = MainActor.assumeIsolated {
         CIJobsKeeper(reader: REPO_CLIENT, quota: ciQuota, store: URL(fileURLWithPath: CONFIG_DIR).appendingPathComponent("cache/ci-jobs.json"),
                      touch: { [weak self] repos in self?.touchMirror(.ciJobs, repos) })
+    }
+    lazy var ciHistory: CIHistoryKeeper = MainActor.assumeIsolated {
+        CIHistoryKeeper(reader: REPO_CLIENT, quota: ciQuota, store: URL(fileURLWithPath: CONFIG_DIR).appendingPathComponent("ci-history"),
+                        touch: { [weak self] repos in self?.touchMirror(.ciHistory, repos) })
     }
     lazy var ciChecks: CIChecksKeeper = MainActor.assumeIsolated {
         CIChecksKeeper(reader: REPO_CLIENT, quota: ciQuota, touch: { [weak self] repos in self?.touchMirror(.ciChecks, repos) })
@@ -910,6 +916,9 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             guard MODE == .full, madePublisher?.isRunning == true, homeFeatures.contains(DaemonInfo.mirrorCI) else { return }
             ciJobs.observe(grouped)
             ciChecks.observe(runs: grouped, prs: prGrouped)
+            guard homeFeatures.contains(DaemonInfo.ciHistory) else { return }
+            ciHistory.observe(repos: grouped.map(\.0))
+            ciHistory.tick()
         }
     }
 
@@ -1344,7 +1353,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     func touchMirror(_ kind: MirrorKind, _ ids: [String]?) { MainActor.assumeIsolated { madePublisher?.touched(kind, ids: ids) } }
 
     /// The app that holds the lease sends its data to home. Home must have the mirror feed.
-    /// A change of the `mirror-ci` feature of home starts the publisher again, so that it diffs all docs with the new index.
+    /// A change of the `mirror-ci` or `ci-history` feature of home starts the publisher again, so that it diffs all docs with the new index.
     func syncPublisher() {
         guard MODE == .full, case .owner? = automations?.role else { MainActor.assumeIsolated { madePublisher?.stop() }; return }
         Task { [weak self] in
@@ -1354,6 +1363,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                 guard let self, let info, case .owner? = self.automations?.role else { return }
                 let features = Set(info.features ?? [])
                 let ciChanged = features.contains(DaemonInfo.mirrorCI) != self.homeFeatures.contains(DaemonInfo.mirrorCI)
+                    || features.contains(DaemonInfo.ciHistory) != self.homeFeatures.contains(DaemonInfo.ciHistory)
                 self.homeFeatures = features
                 let running = self.madePublisher?.isRunning ?? false
                 if running && ciChanged { self.publisher.stop() }

@@ -70,6 +70,36 @@ final class FakeCIReader: CIDetailReading, @unchecked Sendable {
         hit("checks")
         return lock.withLock { _checks["\(repo)/\(sha)"] }
     }
+
+    struct HistoryCall: Equatable {
+        var repo: String
+        var since: Date
+        var until: Date?
+        var page: Int
+    }
+
+    private var _history: [String: [(runs: [Run], more: Bool)]] = [:]
+    private var _allJobs: [String: [Job]] = [:]
+    private var _historyCalls: [HistoryCall] = []
+
+    /// The pages of `history` for a repo. Page n is element n - 1. A page after the last is empty.
+    func setHistory(_ repo: String, _ pages: [(runs: [Run], more: Bool)]) { lock.withLock { _history[repo] = pages } }
+    func setAllJobs(_ repo: String, run: String, _ jobs: [Job]) { lock.withLock { _allJobs["\(repo)/\(run)"] = jobs } }
+    var historyCalls: [HistoryCall] { lock.withLock { _historyCalls } }
+
+    func history(_ repo: String, since: Date, until: Date?, page: Int) async -> (runs: [Run], more: Bool)? {
+        hit("history")
+        return lock.withLock {
+            _historyCalls.append(HistoryCall(repo: repo, since: since, until: until, page: page))
+            guard let pages = _history[repo] else { return nil }
+            return page <= pages.count ? pages[page - 1] : ([], false)
+        }
+    }
+
+    func allJobs(_ repo: String, runId: String) async -> [Job]? {
+        hit("allJobs")
+        return lock.withLock { _allJobs["\(repo)/\(runId)"] }
+    }
 }
 
 enum CITestQuota {

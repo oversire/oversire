@@ -64,6 +64,7 @@ private final class FakeDocs: MirrorDocSource {
     var prs: [MirrorDoc] = []
     var activity: [MirrorDoc] = []
     var ciJobs: [MirrorDoc] = []
+    var ciHistory: [MirrorDoc] = []
     var ciChecks: [MirrorDoc] = []
     var ciState = MirrorDoc.make(.ciState, id: "home", Body(n: 0))!
     var catalog = MirrorDoc.make(.catalog, id: "home", Body(n: 0))!
@@ -81,6 +82,7 @@ private final class FakeDocs: MirrorDocSource {
     func ciJobDocs(_ repos: [String]?) -> [MirrorDoc] { ciJobs.filter { d in repos?.contains { d.id.hasPrefix($0 + "/") } ?? true } }
     func ciCheckDocs(_ repos: [String]?) -> [MirrorDoc] { ciChecks.filter { d in repos?.contains { d.id.hasPrefix($0 + "/") } ?? true } }
     func ciStateDoc() -> MirrorDoc { ciState }
+    func ciHistoryDocs(_ repos: [String]?) -> [MirrorDoc] { ciHistory.filter { d in repos?.contains { d.id.hasPrefix($0 + "/") } ?? true } }
     func catalogDoc() -> MirrorDoc { catalog }
     func settingsDoc() -> MirrorDoc { settings }
 }
@@ -89,6 +91,8 @@ private final class FakeDocs: MirrorDocSource {
 final class MirrorPublisherTests: XCTestCase {
     /// The answer of `withCI`. Home has `mirror-ci` when true.
     private var ci = false
+    /// The answer of `withCIHistory`. Home has `ci-history` when true.
+    private var history = false
 
     private func client(_ h: FakeMirrorHome, _ host: String = "mbp.test") -> DaemonClient {
         DaemonClient(base: URL(string: "http://\(host):7690")!, token: nil, http: h)
@@ -99,7 +103,8 @@ final class MirrorPublisherTests: XCTestCase {
     private func publisher(_ docs: FakeDocs, bus: ChangeBus = ChangeBus(delay: 0, schedule: { _, f in f() }),
                            home: @escaping () async -> DaemonClient?, rehome: @escaping () async -> Void = {}) -> MirrorPublisher {
         MirrorPublisher(home: home, rehome: rehome, docs: docs, bus: bus, appVersion: "1.0", source: "app-1", sourceName: "mbp",
-                        clock: { Date(timeIntervalSince1970: 1_000_000) }, debounce: 3600, withCI: { [unowned self] in self.ci })
+                        clock: { Date(timeIntervalSince1970: 1_000_000) }, debounce: 3600, withCI: { [unowned self] in self.ci },
+                        withCIHistory: { [unowned self] in self.history })
     }
 
     private func started(_ docs: FakeDocs, _ h: FakeMirrorHome, bus: ChangeBus = ChangeBus(delay: 0, schedule: { _, f in f() })) async throws -> MirrorPublisher {
@@ -167,6 +172,39 @@ final class MirrorPublisherTests: XCTestCase {
         p.touched(.ciJobs, ids: ["o/r"])
         try await p.flush()
         XCTAssertEqual(h.puts.last?.docs.map(\.id), ["o/r/2/1"])
+    }
+
+    func testCIHistoryNeedsBothFeatures() async throws {
+        let docs = FakeDocs()
+        docs.ciHistory = [doc(.ciHistory, "o/r/2026-12-02")]
+        ci = true
+        let h = FakeMirrorHome()
+        let p = try await started(docs, h)
+        XCTAssertFalse(h.puts[0].docs.contains { $0.kind == .ciHistory }, "home has no ci-history")
+        let before = h.puts.count
+        p.touched(.ciHistory, ids: ["o/r"])
+        try await p.flush()
+        XCTAssertEqual(h.puts.count, before)
+
+        history = true
+        ci = false
+        let h2 = FakeMirrorHome()
+        _ = try await started(docs, h2)
+        XCTAssertFalse(h2.puts[0].docs.contains { $0.kind == .ciHistory }, "no withCI")
+    }
+
+    func testCIHistorySentWithFeature() async throws {
+        ci = true
+        history = true
+        let docs = FakeDocs()
+        docs.ciHistory = [doc(.ciHistory, "o/r/2026-12-02")]
+        let h = FakeMirrorHome()
+        let p = try await started(docs, h)
+        XCTAssertEqual(h.puts[0].docs.filter { $0.kind == .ciHistory }.map(\.id), ["o/r/2026-12-02"])
+        docs.ciHistory = [doc(.ciHistory, "o/r/2026-12-02"), doc(.ciHistory, "o/r/2026-12-03")]
+        p.touched(.ciHistory, ids: ["o/r"])
+        try await p.flush()
+        XCTAssertEqual(h.puts.last?.docs.map(\.id), ["o/r/2026-12-03"])
     }
 
     func testCIJobsTombstonePerRepo() async throws {

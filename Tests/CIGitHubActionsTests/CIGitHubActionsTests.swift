@@ -340,4 +340,72 @@ final class CIGitHubActionsTests: XCTestCase {
             XCTAssertEqual(error as? ProviderError, .forbidden)
         }
     }
+
+    // MARK: History (OVERSIRE-638)
+
+    static let releaseRun = #"""
+        {"id":47168900263,"name":"Release","display_title":"Merge pull request #4","status":"completed","conclusion":"success","head_branch":"main",
+         "head_sha":"068f50863db61c117df1ae4c6eb754cde9035bf7","event":"push","html_url":"https://github.com/acme/app/actions/runs/47168900263",
+         "updated_at":"2026-12-03T18:10:47Z","created_at":"2026-12-03T18:00:42Z","run_started_at":"2026-12-03T18:00:42Z","run_number":117,"run_attempt":1,
+         "path":".github/workflows/release.yml@refs/heads/main","workflow_id":387232206,
+         "head_commit":{"id":"068f50863db61c117df1ae4c6eb754cde9035bf7","tree_id":"562f9a0af8141c61de558fb94d65befd49f55025"},"actor":{"login":"flarco"}}
+        """#
+
+    func testRunParsesTreeIdPathAndWorkflowId() async throws {
+        gh.on("GET", "repos/acme/app/actions/runs/47168900263", answer("200 OK", Self.releaseRun))
+        let r = try await ci.run(ci.runRef("acme/app", id: "47168900263"))
+        XCTAssertEqual(r.headTreeId, "562f9a0af8141c61de558fb94d65befd49f55025")
+        XCTAssertEqual(r.workflowPath, ".github/workflows/release.yml", "the ref after @ is cut")
+        XCTAssertEqual(r.workflowId, "387232206")
+        gh.on("GET", "repos/acme/app/actions/runs/77", answer("200 OK", Self.runJSON))
+        let old = try await ci.run(ref)
+        XCTAssertNil(old.headTreeId)
+        XCTAssertNil(old.workflowPath)
+    }
+
+    func testJobParsesAttemptCreatedAtLabels() throws {
+        let o = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(#"""
+            {"id":144476517823,"name":"build (x86_64)","status":"completed","conclusion":"success","run_attempt":2,
+             "created_at":"2026-12-03T18:00:43Z","started_at":"2026-12-03T18:00:45Z","labels":["macos-15"],"steps":[]}
+            """#.utf8)) as? [String: Any])
+        let j = try XCTUnwrap(ActionsCI.job(o))
+        XCTAssertEqual(j.attempt, 2)
+        XCTAssertEqual(j.createdAt, "2026-12-03T18:00:43Z")
+        XCTAssertEqual(j.labels, ["macos-15"])
+    }
+
+    func testRunsWithSinceAddsCreatedFilterAndPage() async throws {
+        let since = ISO8601DateFormatter().date(from: "2026-11-03T15:30:00Z")!
+        let r = ci.repoRef("acme/app")
+        gh.on("GET", "repos/acme/app/actions/runs?per_page=100&created=%3E%3D2026-11-03&page=2", answer("200 OK", #"{"workflow_runs":["# + Self.runJSON + "]}"))
+        let runs = try await ci.runs(RunQuery(repo: r, limit: 100, since: since, page: 2))
+        XCTAssertEqual(runs.map(\.id), ["77"])
+        let until = ISO8601DateFormatter().date(from: "2026-11-05T01:00:00Z")!
+        gh.on("GET", "repos/acme/app/actions/runs?per_page=100&created=2026-11-03..2026-11-05&page=1", answer("200 OK", #"{"workflow_runs":[]}"#))
+        _ = try await ci.runs(RunQuery(repo: r, limit: 100, since: since, until: until))
+        // No `since`: the URL is the same as before.
+        gh.on("GET", "repos/acme/app/actions/runs?per_page=5", answer("200 OK", #"{"workflow_runs":[]}"#))
+        _ = try await ci.runs(RunQuery(repo: r, limit: 5))
+        XCTAssertEqual(gh.calls.last?.args.contains("repos/acme/app/actions/runs?per_page=5"), true)
+    }
+
+    func testAllJobsUsesFilterAllAndPages() async throws {
+        func job(_ id: Int, _ attempt: Int) -> String {
+            #"{"id":\#(id),"name":"test","status":"completed","conclusion":"success","run_attempt":\#(attempt),"labels":["ubuntu-latest"]}"#
+        }
+        let page1 = (1...100).map { job($0, 1) }.joined(separator: ",")
+        gh.on("GET", "repos/acme/app/actions/runs/77/jobs?filter=all&per_page=100&page=1", answer("200 OK", #"{"jobs":["# + page1 + "]}"))
+        gh.on("GET", "repos/acme/app/actions/runs/77/jobs?filter=all&per_page=100&page=2", answer("200 OK", #"{"jobs":["# + job(101, 2) + "]}"))
+        let jobs = try await ci.allJobs(ref)
+        XCTAssertEqual(jobs.count, 101)
+        XCTAssertEqual(jobs.last?.attempt, 2)
+        XCTAssertEqual(Set(jobs.compactMap(\.attempt)), [1, 2])
+    }
+
+    func testJobEncodingKeepsOldBytes() throws {
+        let j = Job(id: "1", name: "n", status: nil, conclusion: nil, url: nil, startedAt: nil, completedAt: nil, runnerName: nil, steps: nil)
+        let enc = JSONEncoder()
+        enc.outputFormatting = [.sortedKeys]
+        XCTAssertEqual(String(decoding: try enc.encode(j), as: UTF8.self), #"{"id":"1","name":"n"}"#)
+    }
 }

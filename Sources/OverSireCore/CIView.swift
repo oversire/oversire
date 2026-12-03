@@ -43,6 +43,35 @@ public struct CIFailureView: Codable, Hashable, Sendable {
     }
 }
 
+/// The body of a `ciHistory` mirror doc: the runs of one repo that were created on one UTC day, with their jobs.
+/// The id is `<owner>/<repo>/<yyyy-mm-dd>`, and `.../<n>` for a part of a large day.
+public struct CIHistoryDoc: Codable, Hashable, Sendable {
+    public var repo: String
+    /// `yyyy-mm-dd` in UTC.
+    public var day: String
+    /// True when no run of the day is open and the day is older than 1 day.
+    public var final: Bool
+    public var runs: [Entry]
+
+    public struct Entry: Codable, Hashable, Sendable {
+        public var run: Run
+        /// The jobs of all attempts, each with `attempt`.
+        public var jobs: [Job]
+
+        public init(run: Run, jobs: [Job]) {
+            self.run = run
+            self.jobs = jobs
+        }
+    }
+
+    public init(repo: String, day: String, final: Bool, runs: [Entry]) {
+        self.repo = repo
+        self.day = day
+        self.final = final
+        self.runs = runs
+    }
+}
+
 /// The body of a `ciJobs` mirror doc. The id is `<owner>/<repo>/<run>/<attempt>`.
 public struct CIJobsDoc: Codable, Hashable, Sendable {
     public var repo: String
