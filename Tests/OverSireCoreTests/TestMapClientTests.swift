@@ -120,4 +120,12 @@ final class TestMapClientTests: XCTestCase {
         _ = try await c.setVerifySettings(s, project: "OVERSIRE")
         XCTAssertEqual(try sent(http)["pushCheck"] as? String, "block")
     }
+
+    func testReadsTheCIWorkflows() async throws {
+        let http = RecordedHTTP()
+        http.on("GET", base + "/v1/ci/workflows?repo=oversire/cli", 200,
+                #"{"repo":"oversire/cli","workflows":[{"id":"1","name":"ci"}],"asOf":"2026-12-03T09:00:00Z","source":"poll","stale":false,"degraded":false}"#)
+        let wf = try await client(http).ciWorkflows(repo: "oversire/cli")
+        XCTAssertEqual(wf.workflows.map(\.name), ["ci"])
+    }
 }

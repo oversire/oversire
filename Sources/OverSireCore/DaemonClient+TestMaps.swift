@@ -60,6 +60,11 @@ extension DaemonClient {
         try await call("PUT", "/v1/verify/settings" + Self.query(["repo": s.repo, "project": project]), s)
     }
 
+    /// The CI workflows of a repo, from the CI book of the daemon.
+    public func ciWorkflows(repo: String) async throws -> CIWorkflows {
+        try await get("/v1/ci/workflows" + Self.query(["repo": repo]))
+    }
+
     private static func errorText(_ data: Data) -> String? {
         struct Body: Decodable { let error: String }
         return (try? JSONDecoder().decode(Body.self, from: data))?.error
