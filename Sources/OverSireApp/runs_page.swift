@@ -219,7 +219,7 @@ final class RunsPage: Page {
         return list.filter { split(repo($0)).org == org }
     }
 
-    override var watches: DataDomains { [.runs, .agents, .projects, .config] }
+    override var watches: DataDomains { [.runs, .agents, .projects, .config, .verify] }
 
     override func sections() -> [PageSection]? {
         let ws = data.workstreams
@@ -291,7 +291,10 @@ final class RunsPage: Page {
         }
         let table = shown.isEmpty ? nil : RunLine.layout
         let list = PageRow.list(table == nil ? "list.plain" : "list", rows: rows) { StickyListCard.table(table) }
-        return [PageSection("top", rows: top), PageSection("runs", rows: [list])]
+        let on = orgs.contains { $0.org == org } ? org : nil
+        let verify = VerifyRunsSection.shown(data.insights.runs, org: on, filter: filter)
+        let local = verify.isEmpty ? [] : [PageSection("verify", rows: VerifyRunsSection.rows(verify, now: Date()))]
+        return [PageSection("top", rows: top)] + local + [PageSection("runs", rows: [list])]
     }
 
     private func pick(org o: String?) {
@@ -643,5 +646,43 @@ final class RunPage: Page {
             if case .ok = r { self.note = (.info, "GitHub cancels the run.") } else { self.note = (.bad, "Could not cancel: \(r.summary)") }
             self.load()
         }
+    }
+}
+
+// The Verify runs of the home: the open runs and the last that ended. A row shows the state only; T7 has no run page for them.
+enum VerifyRunsSection {
+    /// The runs of the org and the filter. Running shows Running and Waits; Failed shows the failed runs.
+    static func shown(_ runs: [VerifyRun], org: String?, filter: Route.RunFilter) -> [VerifyRun] {
+        runs.filter { r in
+            guard org.map({ RunsPage.split(r.repo).org == $0 }) ?? true else { return false }
+            switch filter {
+            case .all: return true
+            case .running: return r.state == .running || r.state == .queued
+            case .failed: return [.failed, .timedOut, .error].contains(r.state)
+            case .linked: return r.item != nil
+            case .unlinked: return r.item == nil
+            }
+        }
+    }
+
+    static func rows(_ runs: [VerifyRun], now: Date) -> [PageRow] {
+        let minute = Int(now.timeIntervalSince1970 / 60)
+        let lines = runs.map { r in PageRow(r.id, r, minute) { line(r, now: now) } }
+        return [PageRow("title", runs.count) { SectionTitle("Local Verify", count: runs.count) }, PageRow.list("list", rows: lines) { ListCard() }]
+    }
+
+    static func line(_ r: VerifyRun, now: Date) -> NSView {
+        let look = VerifyLook.run(r)
+        let state = VerifyLook.label(look)
+        state.widthAnchor.constraint(equalToConstant: 130).isActive = true
+        let what = r.command ?? r.tool
+        let sub = [r.item, r.full ? "full suite" : nil].compactMap { $0 }.joined(separator: " · ")
+        let repo = RepoLabel(r.repo)
+        repo.widthAnchor.constraint(equalToConstant: 190).isActive = true
+        let time = VerifyLook.time(r, now: now)
+        let row = Row([state, repo, TwoLine(what, sub.isEmpty ? nil : sub), Spacer(), NSTextField.text(r.machine, size: 12, color: Palette.mut),
+                       NSTextField.text(time, size: 12, color: Palette.dim)], height: 40,
+                      label: "Verify \(look.word): \(r.repo), \(what), on \(r.machine), \(time)")
+        return row
     }
 }

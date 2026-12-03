@@ -15,10 +15,12 @@ struct MenuIconState: Equatable {
     let stuck: Int
     /// The open OverSire problems. The ▲ shows only when the Logs settings keep the mark on.
     let problems: Int
+    /// The Verify runs that wait for a slot longer than 2 minutes. They give the hourglass mark.
+    let verifyWaits: Int
 
     /// `runbooks`: the runs that wait for the user, at a gate or paused. `reviews`: the reviews where it is your turn.
     init(runs: [(String, [Run])], waitingAgents: Int, unread: Int, unreadDot: Bool, problems: Int = 0, questions: Int = 0, runbooks: Int = 0,
-         reviews: Int = 0, now: Date = Date()) {
+         reviews: Int = 0, verifyWaits: Int = 0, now: Date = Date()) {
         let (c, b, l) = overallStatus(runs, now: now)
         color = c; badge = b
         active = hasActive(runs, now: now)
@@ -31,6 +33,8 @@ struct MenuIconState: Equatable {
         if runbooks > 0 { text += " · \(runbooks) runbook\(runbooks == 1 ? "" : "s") wait\(runbooks == 1 ? "s" : "")" }
         if reviews > 0 { text += " · \(reviews) review\(reviews == 1 ? "" : "s") to do" }
         if problems > 0 { text += " · \(problems) problem\(problems == 1 ? "" : "s")" }
+        self.verifyWaits = verifyWaits
+        if verifyWaits > 0 { text += " · \(verifyWaits) test\(verifyWaits == 1 ? "" : "s") wait\(verifyWaits == 1 ? "s" : "") > 2 min" }
         label = text
     }
 }
@@ -85,7 +89,7 @@ func tintedIcon(_ base: NSImage?, _ color: NSColor) -> NSImage {
 
 // Menu bar icon: the ring with a status glyph (check / cross / hourglass) as its light.
 // The shape conveys state independently of the tint colour. Without a glyph, a plain light shows.
-func statusBadgedIcon(_ base: NSImage?, color: NSColor, badge: String?, dot: Bool = false, problem: Bool = false) -> NSImage {
+func statusBadgedIcon(_ base: NSImage?, color: NSColor, badge: String?, dot: Bool = false, problem: Bool = false, wait: Bool = false) -> NSImage {
     guard let base = base else { return NSImage() }
     let sz = base.size
     let img = NSImage(size: sz, flipped: false) { rect in
@@ -138,6 +142,26 @@ func statusBadgedIcon(_ base: NSImage?, color: NSColor, badge: String?, dot: Boo
             }
             C_QUEUED.setFill()
             tri.fill()
+        }
+        // An amber hourglass at the lower left when Verify runs wait for a slot.
+        if wait {
+            let w: CGFloat = 5, h: CGFloat = 6
+            let glass = NSBezierPath()
+            glass.move(to: NSPoint(x: 0, y: h))
+            glass.line(to: NSPoint(x: w, y: h))
+            glass.line(to: NSPoint(x: 0, y: 0))
+            glass.line(to: NSPoint(x: w, y: 0))
+            glass.close()
+            if let ctx = NSGraphicsContext.current?.cgContext {
+                ctx.saveGState()
+                ctx.setBlendMode(.destinationOut)
+                NSColor.black.setStroke()
+                glass.lineWidth = 2
+                glass.stroke()
+                ctx.restoreGState()
+            }
+            C_QUEUED.setFill()
+            glass.fill()
         }
         return true
     }

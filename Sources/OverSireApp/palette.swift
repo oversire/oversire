@@ -157,7 +157,8 @@ final class CommandPalette: NSObject, NSTableViewDataSource, NSTableViewDelegate
             (.work(.epics), "Work › Epics", "target"),
             (.work(.worktrees), "Work › Worktrees", "cpu"), (.work(.lanes), "Work › Lane board", "list.number"),
             (.intake(nil), "Intake", "tray.and.arrow.down"),
-            (.runs(.all), "Runs", "play.circle"), (.prs, "Pull requests", "arrow.triangle.pull"), (.insights, "Insights", "chart.bar"),
+            (.runs(.all), "Runs", "play.circle"), (.prs, "Pull requests", "arrow.triangle.pull"), (.insights(.overview), "Insights", "chart.bar"),
+            (.insights(.findings), "Insights › Findings", "exclamationmark.triangle"), (.insights(.load), "Insights › Test load", "gauge"),
             (.activity, "Activity", "clock.arrow.circlepath"), (.runs(.failed), "Failing runs", "xmark.octagon"),
             (.runs(.unlinked), "Unlinked runs", "link.badge.plus"),
         ]

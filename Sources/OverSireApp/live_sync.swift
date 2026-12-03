@@ -338,6 +338,11 @@ final class LiveSync {
                     }
                 case .openRoute(let o)?:
                     DispatchQueue.main.async { [weak self] in self?.onOpenRoute?(o, l) }
+                case .verifyFinding(let f)?:
+                    DispatchQueue.main.async { [weak self] in
+                        if self?.group?.isHome(machine: machine, local: l.local) == true { VERIFY.apply(f) }
+                    }
+                case .verifyRun(let r)?: DispatchQueue.main.async { VERIFY.apply(r) }
                 default: break
                 }
                 guard l.local else { return }

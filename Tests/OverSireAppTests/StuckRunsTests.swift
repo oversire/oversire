@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 import OverSireCore
 @testable import OverSireApp
@@ -40,6 +41,16 @@ final class StuckRunsTests: XCTestCase {
         let one = MenuIconState(runs: [(repo, [repro[0].1[2]])], waitingAgents: 0, unread: 0, unreadDot: false, now: now)
         XCTAssertTrue(one.label.contains("1 run stuck"))
         XCTAssertFalse(MenuIconState(runs: [], waitingAgents: 0, unread: 0, unreadDot: false, now: now).dot)
+    }
+
+    func testMenuIconVerifyWaitsLabel() {
+        XCTAssertEqual(MenuIconState(runs: [], waitingAgents: 0, unread: 0, unreadDot: false, verifyWaits: 1, now: now).label,
+                       "No runs · 1 test waits > 2 min")
+        XCTAssertTrue(MenuIconState(runs: [], waitingAgents: 0, unread: 0, unreadDot: false, verifyWaits: 3, now: now).label
+            .hasSuffix(" · 3 tests wait > 2 min"))
+        XCTAssertEqual(MenuIconState(runs: [], waitingAgents: 0, unread: 0, unreadDot: false, now: now).verifyWaits, 0)
+        let plain = statusBadgedIcon(NSImage(size: NSSize(width: 18, height: 18)), color: C_SUCCESS, badge: nil).tiffRepresentation
+        XCTAssertNotEqual(statusBadgedIcon(NSImage(size: NSSize(width: 18, height: 18)), color: C_SUCCESS, badge: nil, wait: true).tiffRepresentation, plain, "the wait mark draws")
     }
 
     func testStuckRunsSkipsIgnored() {

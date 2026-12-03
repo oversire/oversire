@@ -8,6 +8,7 @@ enum Route: Equatable {
     enum WorkTab: String, CaseIterable { case items, epics, review, worktrees, lanes }
     enum ItemTab: String, CaseIterable { case overview, plan, runbook, session, changes, subitems, activity }
     enum EpicTab: String, CaseIterable { case overview, steps, items, timeline }
+    enum InsightsTab: String, CaseIterable { case overview, ci, load, findings }
     enum SettingsPage: String, CaseIterable {
         case general, accounts, projects, agents, machines, ai, notifications, logs
 
@@ -75,7 +76,7 @@ enum Route: Equatable {
     case runs(RunFilter)
     case run(repo: String, id: String)
     case prs
-    case insights
+    case insights(InsightsTab, focus: String? = nil) // focus: a repo org/name on CI, a finding id on Findings
     case settings(SettingsPage, tab: SettingsTab? = nil, anchor: String? = nil)
     case project(String)            // project identifier, for example FRITZ
     case projectSettings(String, ProjectSettingsSection)
@@ -92,7 +93,8 @@ enum Route: Equatable {
         case .runs(let f): return f == .all ? "runs" : "runs/\(f.rawValue)"
         case .run(let repo, let id): return "run/\(repo)/\(id)"
         case .prs: return "prs"
-        case .insights: return "insights"
+        case .insights(let t, let f):
+            return (["insights"] + (t == .overview ? [] : [t.rawValue]) + [f].compactMap { $0 }).joined(separator: "/")
         case .settings(let p, let t, let a):
             return (["settings", p.rawValue] + [t?.rawValue, a].compactMap { $0 }).joined(separator: "/")
         case .project(let k): return "project/\(k)"
@@ -149,7 +151,14 @@ enum Route: Equatable {
             guard rest.count == 3, Int(rest[2]) != nil else { return nil }
             self = .run(repo: rest[0] + "/" + rest[1], id: rest[2])
         case "prs": self = .prs
-        case "insights": self = .insights
+        case "insights":
+            let tab = rest.first.flatMap { InsightsTab(rawValue: $0.lowercased()) } ?? .overview
+            let more = rest.dropFirst().filter { !$0.isEmpty }
+            switch tab {
+            case .ci where more.count >= 2: self = .insights(.ci, focus: more.prefix(2).joined(separator: "/"))
+            case .findings where !more.isEmpty: self = .insights(.findings, focus: more.first)
+            default: self = .insights(tab)
+            }
         case "settings": self = Route.settings(Array(rest.map { $0.lowercased() }))
         case "project":
             guard let k = rest.first, !k.isEmpty else { return nil }
@@ -190,6 +199,7 @@ enum Route: Equatable {
         case .item(let k, _): return "project/" + (k.split(separator: "-").first.map(String.init) ?? k)
         case .projectSettings(let k, _): return "project/" + k
         case .epic: return "work"
+        case .insights: return "insights"
         default: return path
         }
     }
@@ -197,7 +207,7 @@ enum Route: Equatable {
     // Same page, other tab or filter: the window updates the page in place.
     func samePage(_ other: Route) -> Bool {
         switch (self, other) {
-        case (.intake, .intake), (.runs, .runs), (.settings, .settings): return true
+        case (.intake, .intake), (.runs, .runs), (.settings, .settings), (.insights, .insights): return true
         case (.item(let a, _), .item(let b, _)): return a == b
         case (.intakeItem(let a, _), .intakeItem(let b, _)): return a == b
         case (.run(let a, let x), .run(let b, let y)): return a == b && x == y
@@ -246,7 +256,8 @@ enum Route: Equatable {
     // Every route kind once, for the selftest and the palette.
     static let samples: [Route] = [
         .home, .intake(nil), .intake("SLING"), .intakeItem("FRITZ", "i1"), .activity, .work(.items), .work(.epics), .work(.review), .work(.worktrees), .work(.lanes), .runs(.all), .runs(.unlinked),
-        .run(repo: "oversire/oversire", id: "123"), .prs, .insights, .settings(.ai), .settings(.general), .settings(.accounts), .settings(.agents),
+        .run(repo: "oversire/oversire", id: "123"), .prs, .insights(.overview), .insights(.ci), .insights(.ci, focus: "oversire/cli"),
+        .insights(.load), .insights(.findings), .insights(.findings, focus: UIShots.findingID), .settings(.ai), .settings(.general), .settings(.accounts), .settings(.agents),
         .settings(.projects, tab: .repos), .settings(.agents, anchor: "queue"),
         .project("FRITZ"), .projectSettings("FRITZ", .appearance), .projectSettings("OVERSIRE", .tests), .item("FRITZ-17", .overview), .item("FRITZ-17", .session),
         .item("FRITZ-17", .changes), .item("OVERSIRE-349", .plan), .epic("OVERSIRE", UIShots.epicID.rawValue, .overview),
