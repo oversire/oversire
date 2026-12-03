@@ -5,6 +5,7 @@ import OverSireCore
 /// The GitHub Actions runs of one owner. `repos` limits the poll.
 public final class ActionsCI: CIProvider, CommitPolling, LogReading, JobRerunning, RateReporting, Dispatching, GateApproving, @unchecked Sendable {
     public static let tailBytes = 16_000
+    static let maxJobPages = 10
 
     public let id: ProviderID = .githubActions
     public let account: AccountID
@@ -49,6 +50,11 @@ public final class ActionsCI: CIProvider, CommitPolling, LogReading, JobRerunnin
         for path in paths {
             var url = "repos/\(path)/actions/" + (q.pipeline.map { "workflows/\($0)/" } ?? "") + "runs?per_page=\(min(100, max(1, q.limit)))"
             if let b = q.branch?.addingPercentEncoding(withAllowedCharacters: .alphanumerics) { url += "&branch=\(b)" }
+            // `>=` is percent-encoded, so that the URL is valid on all macOS versions.
+            if let since = q.since {
+                url += "&created=" + (q.until.map { "\(Self.day(since))..\(Self.day($0))" } ?? "%3E%3D\(Self.day(since))")
+                url += "&page=\(max(1, q.page))"
+            }
             let o = try await client.json("GET", url) as? [String: Any]
             out += (o?["workflow_runs"] as? [[String: Any]] ?? []).compactMap(Self.run)
         }
@@ -64,6 +70,14 @@ public final class ActionsCI: CIProvider, CommitPolling, LogReading, JobRerunnin
     public func jobs(_ r: RunRef) async throws -> [Job] {
         let o = try await client.json("GET", "repos/\(try path(r))/actions/runs/\(r.id)/jobs?per_page=100") as? [String: Any]
         return (o?["jobs"] as? [[String: Any]] ?? []).compactMap(Self.job)
+    }
+
+    /// The UTC day of a date, `yyyy-mm-dd`.
+    static func day(_ d: Date) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "UTC")!
+        let c = cal.dateComponents([.year, .month, .day], from: d)
+        return String(format: "%04d-%02d-%02d", c.year!, c.month!, c.day!)
     }
 
     public func failures(_ r: RunRef) async throws -> [Failure] {
@@ -168,7 +182,13 @@ public final class ActionsCI: CIProvider, CommitPolling, LogReading, JobRerunnin
                    updatedAt: o["updated_at"] as? String ?? "", createdAt: o["created_at"] as? String ?? "",
                    startedAt: o["run_started_at"] as? String, number: o["run_number"] as? Int ?? 0,
                    workflowName: o["name"] as? String, actorLogin: (o["actor"] as? [String: Any])?["login"] as? String,
-                   attempt: o["run_attempt"] as? Int)
+                   attempt: o["run_attempt"] as? Int, headTreeId: (o["head_commit"] as? [String: Any])?["tree_id"] as? String,
+                   workflowPath: (o["path"] as? String).map(Self.filePath), workflowId: (o["workflow_id"] as? NSNumber)?.stringValue)
+    }
+
+    /// GitHub gives `.github/workflows/ci.yml@refs/heads/main` for some runs. The file is the part before `@`.
+    static func filePath(_ p: String) -> String {
+        p.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? p
     }
 
     static func job(_ o: [String: Any]) -> Job? {
@@ -181,6 +201,22 @@ public final class ActionsCI: CIProvider, CommitPolling, LogReading, JobRerunnin
         }
         return Job(id: id.stringValue, name: name, status: o["status"] as? String, conclusion: o["conclusion"] as? String,
                    url: o["html_url"] as? String, startedAt: o["started_at"] as? String, completedAt: o["completed_at"] as? String,
-                   runnerName: o["runner_name"] as? String, steps: steps)
+                   runnerName: o["runner_name"] as? String, steps: steps, attempt: o["run_attempt"] as? Int,
+                   createdAt: o["created_at"] as? String, labels: o["labels"] as? [String] ?? [])
+    }
+}
+
+extension ActionsCI: AllAttemptJobs {
+    /// The jobs of all attempts. GitHub gives at most 100 jobs for each page.
+    public func allJobs(_ r: RunRef) async throws -> [Job] {
+        let repo = try path(r)
+        var out: [Job] = []
+        for page in 1...Self.maxJobPages {
+            let o = try await client.json("GET", "repos/\(repo)/actions/runs/\(r.id)/jobs?filter=all&per_page=100&page=\(page)") as? [String: Any]
+            let list = o?["jobs"] as? [[String: Any]] ?? []
+            out += list.compactMap(Self.job)
+            if list.count < 100 { break }
+        }
+        return out
     }
 }

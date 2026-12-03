@@ -150,6 +150,7 @@ final class ContractTests: XCTestCase {
         "mirror-frame": roundTrip(MirrorFrame.self),
         "ci-runs-doc": roundTrip(MirrorRuns.self),
         "ci-jobs-doc": roundTrip(CIJobsDoc.self),
+        "ci-history-doc": roundTrip(CIHistoryDoc.self),
         "ci-checks-doc": roundTrip(CIChecksDoc.self),
         "ci-state-doc": roundTrip(CIStateDoc.self),
         "ci-rollup": roundTrip(CIRollup.self),
@@ -189,6 +190,7 @@ final class ContractTests: XCTestCase {
         "verify-finding": roundTrip(VerifyFinding.self),
         "verify-finding-patch": roundTrip(VerifyFindingPatch.self),
         "verify-findings-page": roundTrip(VerifyFindingsPage.self),
+        "verify-finding-frame": roundTrip(VerifyFindingFrame.self),
     ]
 
     // Schema file → x-oversire-schema. store.json is 2: QueueLane lost lastStarted and error.

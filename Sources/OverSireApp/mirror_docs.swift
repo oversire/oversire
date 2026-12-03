@@ -17,6 +17,7 @@ final class AppMirrorDocs: MirrorDocSource {
     private let ciJobs: ([String]?) -> [MirrorDoc]
     private let ciChecks: ([String]?) -> [MirrorDoc]
     private let ciState: () -> MirrorDoc
+    private let ciHistory: ([String]?) -> [MirrorDoc]
     // An item that did not change keeps its doc, so a change of one project does not encode all items again.
     private var items: [String: (item: Item, doc: MirrorDoc)] = [:]
     private var activity: [String: MirrorDoc] = [:]
@@ -26,7 +27,8 @@ final class AppMirrorDocs: MirrorDocSource {
          settings: @escaping () -> HomeSettings = { homeSettings(from: currentConfig(), accounts: AccountSummary.list(ENV)) },
          workspaces: @escaping () -> [CatalogWorkspace] = { [] }, repos: @escaping () -> CatalogRepos? = { nil },
          ciJobs: @escaping ([String]?) -> [MirrorDoc] = { _ in [] }, ciChecks: @escaping ([String]?) -> [MirrorDoc] = { _ in [] },
-         ciState: @escaping () -> MirrorDoc = { MirrorDoc(kind: .ciState, id: MirrorCodec.ciStateID, v: MirrorCodec.version, at: Date(), body: .object([:])) }) {
+         ciState: @escaping () -> MirrorDoc = { MirrorDoc(kind: .ciState, id: MirrorCodec.ciStateID, v: MirrorCodec.version, at: Date(), body: .object([:])) },
+         ciHistory: @escaping ([String]?) -> [MirrorDoc] = { _ in [] }) {
         self.store = store
         self.runs = runs
         self.prs = prs
@@ -39,6 +41,7 @@ final class AppMirrorDocs: MirrorDocSource {
         self.ciJobs = ciJobs
         self.ciChecks = ciChecks
         self.ciState = ciState
+        self.ciHistory = ciHistory
     }
 
     func projectDocs(_ keys: [String]?) -> [MirrorDoc] {
@@ -115,6 +118,7 @@ final class AppMirrorDocs: MirrorDocSource {
     func ciJobDocs(_ repos: [String]?) -> [MirrorDoc] { ciJobs(repos) }
     func ciCheckDocs(_ repos: [String]?) -> [MirrorDoc] { ciChecks(repos) }
     func ciStateDoc() -> MirrorDoc { ciState() }
+    func ciHistoryDocs(_ repos: [String]?) -> [MirrorDoc] { ciHistory(repos) }
 
     private static func sorted(_ s: Set<Capability>) -> [Capability] { s.sorted { $0.rawValue < $1.rawValue } }
 }

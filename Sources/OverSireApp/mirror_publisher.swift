@@ -23,6 +23,12 @@ protocol MirrorDocSource {
     func ciJobDocs(_ repos: [String]?) -> [MirrorDoc]
     func ciCheckDocs(_ repos: [String]?) -> [MirrorDoc]
     func ciStateDoc() -> MirrorDoc
+    /// The `ciHistory` docs of the repos. nil: all repos.
+    func ciHistoryDocs(_ repos: [String]?) -> [MirrorDoc]
+}
+
+extension MirrorDocSource {
+    func ciHistoryDocs(_ repos: [String]?) -> [MirrorDoc] { [] }
 }
 
 extension MirrorDoc {
@@ -58,10 +64,11 @@ final class MirrorPublisher {
         var ciJobs = Set<String>(), allCIJobs = false
         var ciChecks = Set<String>(), allCIChecks = false
         var ciState = false
+        var ciHistory = Set<String>(), allCIHistory = false
 
         var isEmpty: Bool {
             !allProjects && projects.isEmpty && !allRuns && runs.isEmpty && !allPRs && prs.isEmpty && !activity && !catalog && !settings
-                && !allCIJobs && ciJobs.isEmpty && !allCIChecks && ciChecks.isEmpty && !ciState
+                && !allCIJobs && ciJobs.isEmpty && !allCIChecks && ciChecks.isEmpty && !ciState && !allCIHistory && ciHistory.isEmpty
         }
 
         mutating func merge(_ o: Pending) {
@@ -74,6 +81,7 @@ final class MirrorPublisher {
             ciJobs.formUnion(o.ciJobs); allCIJobs = allCIJobs || o.allCIJobs
             ciChecks.formUnion(o.ciChecks); allCIChecks = allCIChecks || o.allCIChecks
             ciState = ciState || o.ciState
+            ciHistory.formUnion(o.ciHistory); allCIHistory = allCIHistory || o.allCIHistory
         }
     }
 
@@ -99,6 +107,7 @@ final class MirrorPublisher {
     private let clock: () -> Date
     private let debounce: TimeInterval
     private let withCI: () -> Bool
+    private let withCIHistory: () -> Bool
 
     private var observation: ChangeBus.Observation?
     private var running = false
@@ -115,7 +124,7 @@ final class MirrorPublisher {
 
     init(home: @escaping () async -> DaemonClient?, rehome: @escaping () async -> Void, docs: MirrorDocSource, bus: ChangeBus = .shared,
          appVersion: String, source: String, sourceName: String, clock: @escaping () -> Date = Date.init, debounce: TimeInterval = 2,
-         withCI: @escaping () -> Bool) {
+         withCI: @escaping () -> Bool, withCIHistory: @escaping () -> Bool = { false }) {
         self.home = home
         self.rehome = rehome
         self.docs = docs
@@ -126,6 +135,7 @@ final class MirrorPublisher {
         self.clock = clock
         self.debounce = debounce
         self.withCI = withCI
+        self.withCIHistory = withCIHistory
     }
 
     var isRunning: Bool { running }
@@ -167,6 +177,8 @@ final class MirrorPublisher {
         case .ciChecks:
             if let ids { pending.ciChecks.formUnion(ids) } else { pending.allCIChecks = true }
         case .ciState: pending.ciState = true
+        case .ciHistory:
+            if let ids { pending.ciHistory.formUnion(ids) } else { pending.allCIHistory = true }
         }
         schedule(after: debounce)
     }
@@ -261,8 +273,11 @@ final class MirrorPublisher {
             wanted += docs.ciCheckDocs(nil)
             wanted += [docs.ciStateDoc()]
         }
+        let history = ci && withCIHistory()
+        if history { wanted += docs.ciHistoryDocs(nil) }
         needsAll = true
-        try await send(client, wanted: wanted, inScope: { _ in true }, ready: true)
+        // Without the feature, the docs that home has stay as they are.
+        try await send(client, wanted: wanted, inScope: { $0.kind != .ciHistory || history }, ready: true)
         needsAll = false
     }
 
@@ -316,6 +331,10 @@ final class MirrorPublisher {
                 if p.ciState {
                     wanted.append(docs.ciStateDoc())
                     scopes.append { $0.kind == .ciState }
+                }
+                if withCIHistory(), p.allCIHistory || !p.ciHistory.isEmpty {
+                    wanted += docs.ciHistoryDocs(p.allCIHistory ? nil : Array(p.ciHistory))
+                    scopes.append { e in e.kind == .ciHistory && (p.allCIHistory || p.ciHistory.contains { e.id.hasPrefix($0 + "/") }) }
                 }
             }
             try await send(client, wanted: wanted, inScope: { e in scopes.contains { $0(e) } }, ready: false)

@@ -55,6 +55,16 @@ protocol CIDetailReading: Sendable {
     func failures(_ repo: String, runId: String, jobs: [Job]) async -> [Failure]
     func rawLog(_ repo: String, jobId: String) async -> String?
     func checks(_ repo: String, sha: String) async -> [CICheck]?
+    /// One page (100 runs, newest first) of the runs created from the UTC day of `since` to the UTC day of `until`.
+    /// `more` is true when the page is full. nil on a client, or when the call fails.
+    func history(_ repo: String, since: Date, until: Date?, page: Int) async -> (runs: [Run], more: Bool)?
+    /// The jobs of all attempts of a run. nil on a client, or when the call fails.
+    func allJobs(_ repo: String, runId: String) async -> [Job]?
+}
+
+extension CIDetailReading {
+    func history(_ repo: String, since: Date, until: Date?, page: Int) async -> (runs: [Run], more: Bool)? { nil }
+    func allJobs(_ repo: String, runId: String) async -> [Job]? { nil }
 }
 
 /// CI and pull request calls for repos named "owner/name". A failed list call sets lastFetchError.
@@ -134,6 +144,24 @@ struct RepoClient {
     func jobs(_ repo: String, runId: String) async -> [Job]? {
         if Self.home != nil { return await readHome("jobs", ["repo": .string(repo), "runId": .string(runId)], as: [Job].self) }
         return try? await Result(awaiting: { let c = try ci(repo); return try await c.jobs(Self.runRef(c, repo, id: runId)) }).get()
+    }
+
+    func history(_ repo: String, since: Date, until: Date?, page: Int) async -> (runs: [Run], more: Bool)? {
+        // Only a provider that reads by date and gives all attempts (GitHub Actions) has a history.
+        guard Self.home == nil, let c = try? ci(repo), c is any AllAttemptJobs else { return nil }
+        let size = RunQuery.pageSize
+        let q = RunQuery(repo: Self.repoRef(c, repo), limit: size, since: since, until: until, page: page)
+        guard let runs = try? await c.runs(q) else { return nil }
+        return (runs, runs.count >= size)
+    }
+
+    func allJobs(_ repo: String, runId: String) async -> [Job]? {
+        guard Self.home == nil else { return nil }
+        return try? await Result(awaiting: {
+            let c = try ci(repo)
+            guard let a = c as? any AllAttemptJobs else { return try await c.jobs(Self.runRef(c, repo, id: runId)) }
+            return try await a.allJobs(Self.runRef(c, repo, id: runId))
+        }).get()
     }
 
     func failures(_ repo: String, runId: String, jobs: [Job]) async -> [Failure] {

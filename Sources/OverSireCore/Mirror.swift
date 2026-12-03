@@ -6,6 +6,8 @@ public enum MirrorKind: String, Codable, Hashable, Sendable, CaseIterable {
     case project, item, runs, prs, activity, settings, catalog
     /// The CI docs (ci.json). A daemon without `mirror-ci` refuses them.
     case ciJobs, ciChecks, ciState
+    /// The runs and jobs of one repo and UTC day, kept 35 days. A daemon without `ci-history` refuses them.
+    case ciHistory
 }
 
 /// One doc of the feed. The source sets no `hash` and no `seq`: the daemon sets them.
@@ -278,6 +280,10 @@ public enum MirrorCodec {
     public static let ciStateID = "home"
     public static func ciJobsID(repo: String, run: String, attempt: Int) -> String { "\(repo)/\(run)/\(attempt)" }
     public static func ciChecksID(repo: String, sha: String) -> String { "\(repo)/\(sha)" }
+    /// `day` is `yyyy-mm-dd` (UTC). A part above 0 is a split of a large day.
+    public static func ciHistoryID(repo: String, day: String, part: Int = 0) -> String {
+        part > 0 ? "\(repo)/\(day)/\(part)" : "\(repo)/\(day)"
+    }
     public static func itemID(project: String, item: String) -> String { "\(project)/\(item)" }
 
     /// The store key of an item doc id: the text before the last "/".
