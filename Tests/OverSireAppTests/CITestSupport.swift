@@ -1,5 +1,6 @@
 import Foundation
 import OverSireCore
+import OverSireTestKit
 @testable import OverSireApp
 
 /// A CI reader with canned answers. It counts the calls.
@@ -81,5 +82,5 @@ extension Run {
 /// Waits until `cond` is true, for at most two seconds.
 @MainActor
 func settle(_ cond: @MainActor () -> Bool) async {
-    for _ in 0..<200 where !cond() { try? await Task.sleep(nanoseconds: 10_000_000) }
+    _ = await Wait.until(timeout: .seconds(2)) { cond() }
 }

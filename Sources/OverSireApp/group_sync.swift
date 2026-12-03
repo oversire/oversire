@@ -26,7 +26,7 @@ final class GroupSync {
     private var group: Group?
     // True when the group came after the first read of the daemons. Before it, nil does not mean solo.
     private var loaded = false
-    private var runtimes: [String: [ProviderID]] = [:]
+    private(set) var runtimes: [String: [ProviderID]] = [:]
     /// The base of the /go/ links of each daemon with the feature links.
     private var webs: [String: URL] = [:]
     private var reading: Set<String> = []

@@ -52,11 +52,13 @@ final class CIOpsTests: XCTestCase {
         func advance(_ s: TimeInterval) { clock.update { $0 = $0.addingTimeInterval(s) } }
 
         func rows(count: Int) async -> [EventDraft] {
-            for _ in 0..<200 {
-                let r = await outlet.rows
-                if r.count >= count { return r }
-                try? await Task.sleep(nanoseconds: 5_000_000)
-            }
+            _ = await Wait.until(timeout: .seconds(1)) { await outlet.rows.count >= count }
+            return await outlet.rows
+        }
+
+        /// The rows after each send of the desk has ended.
+        func settledRows() async -> [EventDraft] {
+            await desk.settled()
             return await outlet.rows
         }
     }
@@ -234,7 +236,7 @@ final class CIOpsTests: XCTestCase {
         XCTAssertTrue(r.noop)
         XCTAssertEqual(r.summary, "Run 1 waits for no deployment that you can approve.")
         XCTAssertEqual(rig.fake.vendorCalls, 0)
-        let rows = await rig.rows(count: 1)
+        let rows = await rig.settledRows()
         XCTAssertEqual(rows.count, 0)
     }
 
@@ -362,8 +364,7 @@ final class CIOpsTests: XCTestCase {
         rig.fake.put(FakeCI.run(id: "1", status: "completed", conclusion: "cancelled", attempt: 1))
         let noop = try await rig.ops.cancel(repo: "fake/app", run: "1", by: agent)
         XCTAssertTrue(noop.noop)
-        try await Task.sleep(nanoseconds: 50_000_000)
-        let after = await rig.outlet.rows
+        let after = await rig.settledRows()
         XCTAssertEqual(after.count, 1)
     }
 }

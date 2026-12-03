@@ -34,6 +34,8 @@ final class MachineHub {
     var keepSessions: (String) -> Void = { MACHINES.sessions = $0; saveConfig() }
     /// The links changed: the sources and the question channels start again.
     var onLinks: () -> Void = {}
+    /// The wait of a direct work order between two reads. Tests replace it.
+    var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     /// The sessions of the account changed, or its daemon came or went.
     var onSessions: (AccountID) -> Void = { _ in }
 
@@ -143,7 +145,8 @@ final class MachineHub {
         let p = pushes[l.machine] ?? MachineRuntime.Pushes()
         pushes[l.machine] = p
         let c = l.client(http: http)
-        let rt = l.local ? LocalMachineRuntime(machine: l.machine, client: c, pushes: p) : MachineRuntime(machine: l.machine, client: c, pushes: p)
+        let rt = l.local ? LocalMachineRuntime(machine: l.machine, client: c, pushes: p, pause: pause)
+            : MachineRuntime(machine: l.machine, client: c, pushes: p, pause: pause)
         Task { try? await rt.refresh() }
         return rt
     }

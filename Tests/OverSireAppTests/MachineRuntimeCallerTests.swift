@@ -20,6 +20,7 @@ final class MachineRuntimeCallerTests: XCTestCase {
     private func hub(_ d: FakeDaemon, sessions: String? = nil) -> MachineHub {
         let h = MachineHub(local: DaemonClient(base: DaemonClient.loopback, token: nil, http: d), keychain: Keys(), http: d, cache: nil)
         h.config = { MachinesConfig(sessions: sessions) }
+        h.pause = { _ in await Task.yield() }
         return h
     }
 
@@ -82,8 +83,7 @@ final class MachineRuntimeCallerTests: XCTestCase {
             let sync = GroupSync(hub: h, writes: StoreWrites(store: store), desk: desk, http: d)
             h.setHealth("mba", .live)
             sync.apply()
-            _ = await Wait.until(timeout: .seconds(1)) { d.requests.contains { $0.url?.path == "/v1/whoami" } }
-            try await Task.sleep(nanoseconds: 50_000_000)
+            _ = await Wait.until(timeout: .seconds(1)) { sync.runtimes["mba"] != nil }
             XCTAssertEqual(sync.webBase?.absoluteString, want, "features \(features)")
         }
     }
@@ -123,7 +123,7 @@ final class MachineRuntimeCallerTests: XCTestCase {
         h.use([mbp])
         XCTAssertFalse(h.noLocalDaemon)
         h.refresh()
-        _ = await Wait.until(timeout: .seconds(1)) { h.read }
+        _ = await Wait.until(timeout: .seconds(1)) { await h.machines.refreshed }
         h.use([mbp])
         _ = await Wait.until(timeout: .seconds(1)) { h.noLocalDaemon }
         XCTAssertTrue(h.noLocalDaemon)
@@ -136,7 +136,7 @@ final class MachineRuntimeCallerTests: XCTestCase {
         d.online = false
         let h = hub(d)
         h.refresh()
-        _ = await Wait.until(timeout: .seconds(1)) { h.read }
+        _ = await Wait.until(timeout: .seconds(1)) { await h.machines.refreshed }
         h.use([mbp])
         _ = await Wait.until(timeout: .seconds(1)) { h.noLocalDaemon }
         XCTAssertTrue(h.needsDaemon, "this Mac runs the sessions")
