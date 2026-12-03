@@ -400,6 +400,8 @@ struct ReadActions {
         }
     }
 
+    private static func msDate(_ ms: Double) -> JSONValue? { JSONValue(encoding: Date(timeIntervalSince1970: ms / 1000)) }
+
     private var cloudStatus: ActionSpec {
         let link = link
         return ActionSpec(id: "cloud.status", title: "Cloud status", help: "Reads the OverSire Cloud state that the app holds: on or off, the connection, the hub health and devices, "
@@ -416,15 +418,23 @@ struct ReadActions {
                 if let t = d.relay.lastEventAt { o["lastEventAt"] = JSONValue(encoding: t) }
                 if let t = d.relay.lastPoll { o["lastPoll"] = JSONValue(encoding: t) }
                 if let h = d.cloudSetup.state.health {
-                    o["hub"] = .object([
-                        "version": h.version.map(JSONValue.string) ?? .null, "events": .int(h.events), "retentionHours": .int(h.retentionHours),
-                        "rowsWrittenToday": .int(h.rowsWrittenToday),
-                        "lastWebhookAt": h.lastWebhookAt.flatMap { JSONValue(encoding: Date(timeIntervalSince1970: $0 / 1000)) } ?? .null,
-                        "devices": .array(h.devices.map { v in
-                            .object(["name": .string(v.name ?? v.id), "connected": .bool(v.connected), "lag": .int(v.lag),
-                                     "lastSeen": v.lastSeen.flatMap { JSONValue(encoding: Date(timeIntervalSince1970: $0 / 1000)) } ?? .null])
-                        }),
-                    ])
+                    var hub: [String: JSONValue] = [:]
+                    hub["version"] = h.version.map(JSONValue.string) ?? .null
+                    hub["events"] = .int(h.events)
+                    hub["retentionHours"] = .int(h.retentionHours)
+                    hub["rowsWrittenToday"] = .int(h.rowsWrittenToday)
+                    hub["lastWebhookAt"] = h.lastWebhookAt.flatMap(Self.msDate) ?? .null
+                    var devices: [JSONValue] = []
+                    for v in h.devices {
+                        var device: [String: JSONValue] = [:]
+                        device["name"] = .string(v.name ?? v.id)
+                        device["connected"] = .bool(v.connected)
+                        device["lag"] = .int(v.lag)
+                        device["lastSeen"] = v.lastSeen.flatMap(Self.msDate) ?? .null
+                        devices.append(.object(device))
+                    }
+                    hub["devices"] = .array(devices)
+                    o["hub"] = .object(hub)
                 }
                 if d.relay.canRun {
                     let r = CloudAIRecords.load(STORE_WRITES)

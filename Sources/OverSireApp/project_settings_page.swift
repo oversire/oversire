@@ -868,7 +868,9 @@ final class ProjectSettingsPage: Page {
     private func newLabel() {
         AlertConfirm.input("New label in \(project?.title ?? key)", info: "The label is added in \(trackerName) when you save.",
                            placeholder: "Label name", button: "Add", width: 240, in: nil) { [self] name in
-            let color = Self.okabe[((draft.newLabels?.count ?? 0) + (remote?.settings.labels.count ?? 0)) % Self.okabe.count]
+            let drafted: Int = draft.newLabels?.count ?? 0
+            let existing: Int = remote?.settings.labels.count ?? 0
+            let color: String = Self.okabe[(drafted + existing) % Self.okabe.count]
             change { $0.newLabels = ($0.newLabels ?? []) + [LabelDraft(name: name, color: color)] }
         }
     }

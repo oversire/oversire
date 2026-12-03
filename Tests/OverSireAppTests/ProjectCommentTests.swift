@@ -127,7 +127,7 @@ final class ProjectCommentTests: XCTestCase {
 
     private func settle(_ store: ProjectStore) async {
         await until("the reads end") { store.refreshing.isEmpty && !store.commentsPending }
-        try? await Task.sleep(nanoseconds: 30_000_000)
+        await flush()
         await until("the reads still ended") { store.refreshing.isEmpty && !store.commentsPending }
     }
 
@@ -306,7 +306,7 @@ final class ProjectCommentTests: XCTestCase {
         tracker.holdList("b")
         await MainActor.run { store.poll() }
         await until("the read of b waits") { self.tracker.blocked("b") == 1 }
-        try await Task.sleep(nanoseconds: 150_000_000)
+        await flush()
         XCTAssertTrue(tracker.read.isEmpty, "no comment call while a list read holds a key")
         tracker.releaseAll()
         await until("the comments follow") { self.tracker.read.contains("a1") && self.tracker.read.contains("b1") }
@@ -405,7 +405,7 @@ final class ProjectCommentTests: XCTestCase {
         tracker.holdList("p1")
         await MainActor.run { store.refresh([key], force: true) { _ in } }
         await until("the read waits") { self.tracker.blocked("p1") == 1 }
-        try await Task.sleep(nanoseconds: 20_000_000)
+        await flush()
         await MainActor.run { store.refreshForEvents([(workspace: "ws", project: "p1")], comments: [hint(nil)]) { _ in } }
         tracker.releaseList("p1")
         await until("the rerun waits") { self.tracker.blocked("p1") == 1 }
@@ -432,13 +432,18 @@ final class ProjectCommentTests: XCTestCase {
 
     func testOtherMacKeepsTheCommentHint() async throws {
         let store = try await liveStore()
+        let timers = ManualTimers()
+        store.after = timers.after
         store.leads = { false }
         store.otherMacDelay = 0.2
         let before = tracker.listCalls
         await MainActor.run { store.refreshForEvents([(workspace: "ws", project: "p1")], comments: [hint("i2")]) { _ in } }
-        try await Task.sleep(nanoseconds: 50_000_000)
+        await flush()
         XCTAssertEqual(tracker.listCalls, before, "no read at once")
-        await until("the read after the delay names i2") { self.tracker.read == ["i2"] }
+        await until("the read after the delay names i2") {
+            timers.fireAll()
+            return self.tracker.read == ["i2"]
+        }
         await settle(store)
         XCTAssertEqual(tracker.read, ["i2"])
     }
@@ -529,7 +534,7 @@ final class ProjectCommentTests: XCTestCase {
         await MainActor.run { store.releaseStuckReads() }
         XCTAssertFalse(store.commentsPending, "the stuck read stops")
         tracker.releaseComments()
-        try await Task.sleep(nanoseconds: 100_000_000)
+        await flush()
         XCTAssertTrue(comments(store).isEmpty, "the late answer of a stopped read is ignored")
         XCTAssertEqual(store.snapshots[key]?.items.first?.commentsDue, true)
         await settle(store)

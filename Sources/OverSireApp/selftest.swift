@@ -6,11 +6,44 @@ import OverSireSync
 import GitHubKit
 
 
-// Runnable check: `oversire --selftest` exercises the report math without a UI.
-func runSelfTest() {
-    func check(_ cond: Bool, _ msg: String) {
-        if !cond { FileHandle.standardError.write(("SELFTEST FAIL: " + msg + "\n").data(using: .utf8)!); exit(1) }
-    }
+private func check(_ cond: Bool, _ msg: String) {
+    if !cond { FileHandle.standardError.write(("SELFTEST FAIL: " + msg + "\n").data(using: .utf8)!); exit(1) }
+}
+
+private func testRun(_ branch: String, _ status: String) -> Run {
+    Run(id: "1", name: "ci", displayTitle: "t", status: status, conclusion: nil,
+        headBranch: branch, headSha: "s", event: "push", url: "u/\(branch)",
+        updatedAt: "", createdAt: "", startedAt: nil, number: 1,
+        workflowName: "ci", actorLogin: nil)
+}
+
+private func runAt(_ created: String, _ status: String = "completed") -> Run {
+    Run(id: "1", name: "ci", displayTitle: "t", status: status, conclusion: nil,
+        headBranch: "main", headSha: "s", event: "push", url: "u",
+        updatedAt: created, createdAt: created, startedAt: nil, number: 1,
+        workflowName: "ci", actorLogin: nil)
+}
+
+private let wsUUID = "11111111-2222-3333-4444-555555555555"
+private func projectItem(_ id: String, status: String?, fields: [String: String] = [:], assignees: [String] = [],
+                 author: String? = "bea", comments: Int = 0, last: Comment? = nil) -> Item {
+    Item(id: id, key: "ENG-\(id)", title: "Item \(id)", url: "https://app.plane.so/acme/browse/ENG-\(id)/",
+                statusOptionId: status, fields: fields, assignees: assignees, labels: [], author: author,
+                updatedBy: author, updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+                activityAt: Date(timeIntervalSince1970: 1_700_000_000), commentCount: comments, lastComment: last,
+                mentionsMe: false)
+}
+private let todoOpt = StatusOption(id: "s1", name: "Todo", color: "#888888", group: "unstarted")
+private let doingOpt = StatusOption(id: "s2", name: "In progress", color: "#F59E0B", group: "started")
+private func summary(_ ws: String, _ id: String, _ title: String) -> ProjectSummary {
+    ProjectSummary(ref: ProjectRef(workspace: ws, id: id), identifier: "ENG", title: title, url: "", closed: false)
+}
+private func projectSnap(_ items: [Item], me: String? = "ada") -> ProjectSnapshot {
+    ProjectSnapshot(summary: summary("acme", wsUUID, "Board"), statusOptions: [todoOpt, doingOpt],
+                    items: items, fetchedAt: Date(timeIntervalSince1970: 1_700_000_040), me: me)
+}
+
+private func selfTestReport() -> (insights: Int, chars: Int) {
     func rec(_ wf: String, _ concl: String, _ dur: Double, _ branch: String = "main", ago: Double) -> DeployRecord {
         let iso = isoFmt.string(from: Date().addingTimeInterval(-ago))
         return DeployRecord(repo: "o/r", workflow: wf, title: "t", branch: branch, event: "push",
@@ -41,14 +74,11 @@ func runSelfTest() {
     check(ins.contains { $0.contains("failure source") }, "failure insight present")
     let md = buildAIReport(this: tw, last: computeWindow(lastR), insights: ins, thisRecs: thisR)
     check(md.contains("Weekly Deploy Report") && md.contains("Failed runs"), "markdown")
+    return (ins.count, md.count)
+}
 
+private func selfTestRunsIcon() {
     // The visibility rule the icon AND the poll cadence both depend on.
-    func run(_ branch: String, _ status: String) -> Run {
-        Run(id: "1", name: "ci", displayTitle: "t", status: status, conclusion: nil,
-            headBranch: branch, headSha: "s", event: "push", url: "u/\(branch)",
-            updatedAt: "", createdAt: "", startedAt: nil, number: 1,
-            workflowName: "ci", actorLogin: nil)
-    }
     let bad = Run(id: "2", name: "ci", displayTitle: "t", status: "completed",
                   conclusion: "failure", headBranch: "main", headSha: "s", event: "push", url: "u/selftest-ignore",
                   updatedAt: "", createdAt: "", startedAt: nil, number: 2, workflowName: "ci", actorLogin: nil, attempt: 1)
@@ -56,8 +86,8 @@ func runSelfTest() {
     let icon = MenuIconState(runs: [("o/r", [bad])], waitingAgents: 1, unread: 0, unreadDot: false)
     check(Route(path: "agents") == .work(.worktrees) && Route(path: "mine") == .work(.items), "old paths open the Work tabs")
     check(icon.color == C_FAILURE && icon.badge == "xmark.circle.fill" && icon.dot && icon.label.contains("1 session waits"), "icon: red cross, dot for a waiting session")
-    check(!MenuIconState(runs: [("o/r", [run("main", "in_progress")])], waitingAgents: 0, unread: 3, unreadDot: false).dot, "icon: no dot when unread dot is off")
-    check(MenuIconState(runs: [("o/r", [run("main", "in_progress")])], waitingAgents: 0, unread: 3, unreadDot: true).active, "icon: active while a run is in progress")
+    check(!MenuIconState(runs: [("o/r", [testRun("main", "in_progress")])], waitingAgents: 0, unread: 3, unreadDot: false).dot, "icon: no dot when unread dot is off")
+    check(MenuIconState(runs: [("o/r", [testRun("main", "in_progress")])], waitingAgents: 0, unread: 3, unreadDot: true).active, "icon: active while a run is in progress")
     IGNORED.set([bad], ignored: true)
     check(overallStatus([("o/r", [bad])]).color == C_SUCCESS, "ignored failure does not turn the icon red")
     var again = bad; again.attempt = 2
@@ -80,6 +110,9 @@ func runSelfTest() {
     check(Tone(bad).word == "Ignored" && failingRuns([("o/r", [bad])]).isEmpty, "an ignored failure shows as ignored and does not count")
     IGNORED.set([bad], ignored: false)
     check(Badge("main", maxChars: 15).subviews.compactMap { $0 as? NSTextField }.first?.stringValue == "main", "short branch is not cut")
+}
+
+private func selfTestRunLists() {
     check(Badge("dependabot/npm/lodash-4.17", maxChars: 15).subviews.compactMap { $0 as? NSTextField }.first?.stringValue == "dependa\u{2026}sh-4.17", "long branch keeps both ends")
     func dispatch(_ wf: String, _ sha: String) -> Run {
         Run(id: "3", name: wf, displayTitle: "t", status: "completed", conclusion: "success",
@@ -93,21 +126,21 @@ func runSelfTest() {
     }
     let order = byLastActivity([done("old", "2026-10-01T10:00:00Z", "2026-10-01T12:00:00Z"),
                                 done("new", "2026-10-01T11:00:00Z", "2026-10-01T11:30:00Z"),
-                                run("main", "in_progress")])
+                                testRun("main", "in_progress")])
     check(order.map { $0.workflowName ?? "" } == ["ci", "old", "new"], "recent first sorts by completion time, active on top")
     let latest = latestPerWorkflow([dispatch("Deploy", "s2"), dispatch("Deploy", "s1"), dispatch("Build", "s1")])
     check(latest.map(\.headSha) == ["s2", "s1"], "one row per workflow keeps the newest run")
-    let branches = [run("dependabot/x", "completed"), run("main", "completed")]
+    let branches = [testRun("dependabot/x", "completed"), testRun("main", "completed")]
     check(latestPerWorkflow(branches).count == 2, "per branch keeps one run on each branch")
     check(latestPerWorkflow(branches, acrossBranches: true).map(\.headBranch) == ["dependabot/x"], "across branches keeps only the newest run")
     let chipJob = Job(id: "1", name: "release-linux-amd64", status: "completed", conclusion: "success", url: nil,
                          startedAt: nil, completedAt: nil, runnerName: nil, steps: nil)
     check((JobChip(job: chipJob, notes: [], maxW: 400).subviews.first as? NSTextField)?.stringValue == "release\u{2026}x-amd64",
           "long job names keep both ends")
-    let liveRun = run("main", "in_progress")
+    let liveRun = testRun("main", "in_progress")
     check(RunsPage.matches(.running, run: liveRun, linked: false) && !RunsPage.matches(.failed, run: liveRun, linked: false), "running filter")
     check(RunsPage.matches(.linked, run: liveRun, linked: true) && !RunsPage.matches(.unlinked, run: liveRun, linked: true), "linked filter")
-    let g = [("o/r", [run("feature-x", "in_progress"), run("main", "completed")])]
+    let g = [("o/r", [testRun("feature-x", "in_progress"), testRun("main", "completed")])]
     FILTER_DEFAULT_BRANCHES = false
     check(hasActive(visibleGrouped(g)), "unfiltered: feature-branch run is active")
     FILTER_DEFAULT_BRANCHES = true
@@ -121,13 +154,9 @@ func runSelfTest() {
     let stuckIcon = MenuIconState(runs: stuckOnly, waitingAgents: 0, unread: 0, unreadDot: false)
     check(!stuckIcon.active && stuckIcon.dot && stuckIcon.label.contains("1 run stuck"), "icon: a stuck run does not pulse")
     check(!hasActive(visibleGrouped(stuckOnly)), "stuck run must not force the fast poll")
+}
 
-    func runAt(_ created: String, _ status: String = "completed") -> Run {
-        Run(id: "1", name: "ci", displayTitle: "t", status: status, conclusion: nil,
-            headBranch: "main", headSha: "s", event: "push", url: "u",
-            updatedAt: created, createdAt: created, startedAt: nil, number: 1,
-            workflowName: "ci", actorLogin: nil)
-    }
+private func selfTestRunMerge() {
     let unsorted = [("o/old", [runAt("2026-01-01T00:00:00Z")]),
                     ("o/none", []),
                     ("o/new", [runAt("2026-03-01T00:00:00Z")]),
@@ -153,7 +182,9 @@ func runSelfTest() {
     bar.detectTransitions([("o/a", [runURL("a2", "completed")])], partial: true)
     check(bar.prevStatuses["b1"] == "completed", "partial transitions keep other repos")
     check(bar.prevStatuses["a2"] == "completed" && bar.prevStatuses["a1"] == nil, "partial transitions replace refreshed repo")
+}
 
+private func selfTestCloudMisc() {
     check(CloudSetup.normalize("cloud.example.dev/") == "https://cloud.example.dev", "cloud URL gets https")
     check(CloudSetup.normalize("http://x.dev") == nil, "cloud URL must be https")
     check(CloudSetup.normalize("  ") == nil, "empty cloud URL")
@@ -179,25 +210,9 @@ func runSelfTest() {
           "unhooked repos")
     REPO_COLORS = ["o/a": 3, "o/b": 0]
     check(repoColor("o/a") == REPO_PALETTE[3], "repo color keeps its slot")
+}
 
-    let wsUUID = "11111111-2222-3333-4444-555555555555"
-    func projectItem(_ id: String, status: String?, fields: [String: String] = [:], assignees: [String] = [],
-                     author: String? = "bea", comments: Int = 0, last: Comment? = nil) -> Item {
-        Item(id: id, key: "ENG-\(id)", title: "Item \(id)", url: "https://app.plane.so/acme/browse/ENG-\(id)/",
-                    statusOptionId: status, fields: fields, assignees: assignees, labels: [], author: author,
-                    updatedBy: author, updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
-                    activityAt: Date(timeIntervalSince1970: 1_700_000_000), commentCount: comments, lastComment: last,
-                    mentionsMe: false)
-    }
-    let todoOpt = StatusOption(id: "s1", name: "Todo", color: "#888888", group: "unstarted")
-    let doingOpt = StatusOption(id: "s2", name: "In progress", color: "#F59E0B", group: "started")
-    func summary(_ ws: String, _ id: String, _ title: String) -> ProjectSummary {
-        ProjectSummary(ref: ProjectRef(workspace: ws, id: id), identifier: "ENG", title: title, url: "", closed: false)
-    }
-    func projectSnap(_ items: [Item], me: String? = "ada") -> ProjectSnapshot {
-        ProjectSnapshot(summary: summary("acme", wsUUID, "Board"), statusOptions: [todoOpt, doingOpt],
-                        items: items, fetchedAt: Date(timeIntervalSince1970: 1_700_000_040), me: me)
-    }
+private func selfTestWorkOrder() {
     // My items: In progress first, then priority, then a session that needs you, then the newest activity.
     do {
         let snap = projectSnap([])
@@ -231,6 +246,9 @@ func runSelfTest() {
         check(shape == ["In progress: High=ENG-6 Low=ENG-3", "Not started: Urgent=ENG-4 No priority=ENG-1", "Done: =ENG-5,ENG-2"],
               "sub-items order: \(shape)")
     }
+}
+
+private func selfTestProjectDiff() {
     check(ProjectStore.diff(nil, projectSnap([projectItem("a", status: "s1")])).isEmpty, "first snapshot is quiet")
     let before = projectSnap([projectItem("a", status: "s1", fields: ["Priority": "Low"], assignees: ["ada"])])
     let comment = Comment(id: "c1", author: "grace", createdAt: Date(timeIntervalSince1970: 1_700_000_050), url: "https://example/c1")
@@ -258,7 +276,9 @@ func runSelfTest() {
                                     items: [projectItem("a", status: "s9", fields: ["Priority": "Low"], assignees: ["ada"])],
                                     fetchedAt: Date())
     check(ProjectStore.diff(before, closeSnap).contains { $0.1 == .closed }, "done state closes")
+}
 
+private func selfTestNotifier() {
     var notes: [Notice] = []
     var withdrawn: [String] = []
     let notifier = ProjectNotifier(post: { notes.append($0) }, withdraw: { withdrawn.append($0) })
@@ -310,7 +330,9 @@ func runSelfTest() {
     notifier.handle([("a", .field(name: "Priority", from: "Low", to: "High"))], in: mine, settings: fields)
     notifier.handle([("a", .field(name: "Priority", from: "High", to: "Low"))], in: mine, settings: fields)
     check(notes.count == 5 && withdrawn == ["project:a"], "a change that goes back withdraws \(withdrawn)")
+}
 
+private func selfTestRelayPlan() {
     func relayEvent(_ json: String) -> CloudSignal? {
         try! JSONDecoder().decode(CloudEvent.self, from: Data(json.utf8)).signal(at: Date())
     }
@@ -335,7 +357,9 @@ func runSelfTest() {
     let oldConfig = #"{"repos":["o/r"],"pollInterval":30}"#.data(using: .utf8)!
     let decoded = try? JSONDecoder().decode(AppConfig.self, from: oldConfig)
     check(decoded?.projects == nil && decoded?.repos == ["o/r"], "old config without projects decodes")
+}
 
+private func selfTestProjectsConfig() {
     // Projects: order, fold, filter.
     let oldProjects = try? JSONDecoder().decode(ProjectsConfig.self, from: Data(#"{"picked":["a/1"],"pollMinutes":5}"#.utf8))
     check(oldProjects?.order == [] && oldProjects?.folded == [] && oldProjects?.capture == CaptureConfig()
@@ -379,7 +403,9 @@ func runSelfTest() {
     check(cap.shortcutLabel == "⇧⌘K", "shortcut label \(cap.shortcutLabel)")
     cap.modifiers = 0
     check(cap.shortcutLabel == "None" && !cap.hasShortcut, "cleared shortcut")
+}
 
+private func selfTestAgentIndex() {
     // Agent index, prompt template.
     do {
         func agent(_ card: String, _ pane: String, _ phase: AgentSession.Phase, _ at: TimeInterval, _ name: AgentName = .claude,
@@ -435,6 +461,9 @@ func runSelfTest() {
         f2.record(before: ["A-1": ask], after: ["A-1": back])
         check(f2.events.map(\.text) == ["Got input, works again", "Needs input: Pick one", "Session works"], "feed transitions \(f2.events.map(\.text))")
     }
+}
+
+private func selfTestRuntimeConfig() {
     func term(_ h: String, _ title: String, _ pane: String, orphaned: Bool = false) -> RuntimeSession {
         RuntimeSession(ref: SessionRef(workspace: WorkspaceRef(account: AccountID(provider: .daemon, id: "mba"), id: "c"), id: h),
                        title: title, paneKey: pane, orphaned: orphaned)
@@ -498,7 +527,9 @@ func runSelfTest() {
         check(d.runtime.startAgents == ["claude", "codex", "opencode", "pi", "copilot", "cursor", "gemini", "gemini-work"],
               "start menu agents \(d.runtime.startAgents)")
     } else { check(false, "runtime config decode") }
+}
 
+private func selfTestRoutes() {
     // Routes: every route survives a round trip through its URL and its path.
     for r in Route.samples {
         check(Route(url: r.url) == r, "route url round trip: \(r.path)")
@@ -518,7 +549,9 @@ func runSelfTest() {
     check(Route(url: URL(string: "oversire://settings/writeback")!) == .settings(.projects, tab: .linking, anchor: "writeback"), "the old Write back link opens Linking")
     check(Route(url: URL(string: "oversire://settings/queue")!) == .settings(.agents, anchor: "queue"), "the old Queue link opens Agents and queue")
     check(Route(url: URL(string: "cateye://item/FRITZ-17")!) == .item("FRITZ-17", .overview), "old cateye links still open")
+}
 
+private func selfTestAccounts() {
     // Accounts from the old settings. Only Keychain key names, never tokens.
     do {
         let fixture = #"""
@@ -554,7 +587,9 @@ func runSelfTest() {
         let t0 = Date()
         check((try? r.runSync("/bin/sleep", ["5"], timeout: 0.3))?.ok == false && Date().timeIntervalSince(t0) < 3, "process runner timeout")
     }
+}
 
+private func selfTestMigration() {
     // LegacyMigration: copy the config folder, Keychain entries and defaults one time.
     do {
         final class MemVault: SecretVault {
@@ -594,7 +629,9 @@ func runSelfTest() {
     check(router.current == .runs(.all) && !router.canGoForward, "forward returns")
     router.back(); router.go(.work(.worktrees))
     check(!router.canGoForward, "a new page clears forward")
+}
 
+private func selfTestLinking() {
     // Workstream linking: branches and SHAs → item key, or unlinked.
     do {
         func wr(_ branch: String, sha: String = "0000", title: String = "t") -> Run {
@@ -655,7 +692,9 @@ func runSelfTest() {
         ]).map(\.key)
         check(got == ["new ask", "old ask", "check", "loose", "watched", "review", "mention"], "needs-you rank: \(got)")
     }
+}
 
+private func selfTestQueue() {
     // Queue: only the first entry with no hold starts, only with a free slot, and only when its condition holds.
     do {
         var lane = QueueLane(project: "ws/p", identifier: "FRITZ")
@@ -691,7 +730,9 @@ func runSelfTest() {
         lane.entries.removeAll()
         check(lane.pick(state: state, world: world()).entry == nil, "queue: empty lane")
     }
+}
 
+private func selfTestSessionStatus() {
     // Session status: the read order of the session states, the out of date rule, the blocked heuristics.
     do {
         // The read order of the session states: one case for each row of the table.
@@ -734,7 +775,9 @@ func runSelfTest() {
         check(sp?.done == ["Added the session tab"] && sp?.questions.count == 1 && sp?.markdown.contains("**Open questions**") == true, "session summary parse")
         check(SessionNotes.parse(#"{"done":[],"files":[],"questions":[]}"#) == nil, "empty summary is nil")
     }
+}
 
+private func selfTestSummaries() {
     // Item summary: parse, stale check, linked keys.
     do {
         let h = ItemSummary.hash("body")
@@ -784,7 +827,9 @@ func runSelfTest() {
         check(EnhanceResult.parse("no result yet {\"other\":1}") == nil, "enhance: no verdict, no result")
         check(r?.description(keeping: "fix it") == "## Goal\n\n## Original note\n\nfix it", "enhance: original note")
     }
+}
 
+private func selfTestBlock() {
     // OverSire block: replace between the markers, keep the text around it.
     do {
         let body = "<p>Author text</p><ul><li>a</li></ul>"
@@ -860,7 +905,9 @@ func runSelfTest() {
                                                                               branch: "fritz-1", parent: "FRITZ-0"))
         check(bound.contains("- Worktree: `.wt/fritz-1` on mbp") && bound.contains("- Review in: FRITZ-0"), "block: binding lines")
     }
+}
 
+private func selfTestSnapStatus() {
     // Snap basket: render a fixture basket and check the ticket. No screen access.
     do {
         let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 400, pixelsHigh: 300, bitsPerSample: 8, samplesPerPixel: 4,
@@ -895,7 +942,9 @@ func runSelfTest() {
         check(of(nil, state: nil, agent: AgentSession(phase: .starting, since: t))?.text == "Starting…", "status: the runtime phase")
         check(of(nil, state: nil, agent: nil) == nil, "status: no session")
     }
+}
 
+private func selfTestSessionPrompts() {
     // New session: the shortcut and the prompt templates.
     check(SessionConfig().shortcutLabel == "⌃⌥⌘N", "session: shortcut label \(SessionConfig().shortcutLabel)")
     let intakeValues = ["text": "Fix it", "key": "K-1", "item": "i1", "intake": "n1", "workspace": "w", "project": "K"]
@@ -924,7 +973,31 @@ func runSelfTest() {
     }
     let filesPrompt = SessionPrompt.files(SessionPrompt.filesDefault, text: "Look", paths: ["/tmp/oversire/x/a.png"])
     check(filesPrompt == "Look\n\nAttached files:\n/tmp/oversire/x/a.png", "session: files prompt \(filesPrompt)")
-
-    print("SELFTEST OK — \(ins.count) insights, report \(md.count) chars")
 }
 
+// Runnable check: `oversire --selftest` exercises the report math without a UI.
+func runSelfTest() {
+    let report = selfTestReport()
+    selfTestRunsIcon()
+    selfTestRunLists()
+    selfTestRunMerge()
+    selfTestCloudMisc()
+    selfTestWorkOrder()
+    selfTestProjectDiff()
+    selfTestNotifier()
+    selfTestRelayPlan()
+    selfTestProjectsConfig()
+    selfTestAgentIndex()
+    selfTestRuntimeConfig()
+    selfTestRoutes()
+    selfTestAccounts()
+    selfTestMigration()
+    selfTestLinking()
+    selfTestQueue()
+    selfTestSessionStatus()
+    selfTestSummaries()
+    selfTestBlock()
+    selfTestSnapStatus()
+    selfTestSessionPrompts()
+    print("SELFTEST OK — \(report.insights) insights, report \(report.chars) chars")
+}

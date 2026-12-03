@@ -129,7 +129,7 @@ final class AgentBinderChatTests: XCTestCase {
             while read -r line; do
               case "$line" in
                 *Hi*) echo '{"type":"assistant","text":"turn"}'; echo '{"type":"result","subtype":"success","text":""}' ;;
-                *) echo '{"type":"assistant","text":"1, 2","delta":true}'; sleep 30 ;;
+                *) echo '{"type":"assistant","text":"1, 2","delta":true}'; read -r _; exit 0 ;;
               esac
             done
             """#)

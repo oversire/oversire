@@ -2,6 +2,47 @@
 set -e
 cd "$(dirname "$0")"
 echo "Building OverSire..."
+# CONFIG=debug builds the host arch in the "swift test" folder. It never installs.
+# BUILD_ONLY=1 compiles the release binaries, prints their paths and stops.
+# PREBUILT="<bin> ..." packages ready binaries and skips the compile.
+# WMO=1 turns whole-module optimization on for release. It is off by default, to save build time.
+CONFIG="${CONFIG:-release}"
+if [ "$CONFIG" = debug ]; then
+  if [ -n "$ARCHS" ] || [ -n "$BUILD_ONLY" ] || [ -n "$PREBUILT" ]; then
+    echo "CONFIG=debug does not work with ARCHS, BUILD_ONLY or PREBUILT." >&2
+    exit 2
+  fi
+  NO_RESTART=1
+elif [ "$CONFIG" != release ]; then
+  echo "CONFIG must be release or debug." >&2
+  exit 2
+fi
+if [ -n "$PREBUILT" ] && [ -n "$BUILD_ONLY" ]; then
+  echo "PREBUILT does not work with BUILD_ONLY." >&2
+  exit 2
+fi
+# ARCHS="arm64 x86_64" builds a universal binary. The default is this Mac's arch.
+BINS=()
+if [ -n "$PREBUILT" ]; then
+  for bin in $PREBUILT; do
+    [ -f "$bin" ] || { echo "PREBUILT file not found: $bin" >&2; exit 1; }
+    BINS+=("$bin")
+  done
+elif [ "$CONFIG" = debug ]; then
+  swift build --product oversire
+  BINS+=("$(swift build --show-bin-path)/oversire")
+else
+  WMO_FLAG=(-Xswiftc -no-whole-module-optimization)
+  [ "$WMO" = 1 ] && WMO_FLAG=()
+  for arch in ${ARCHS:-$(uname -m)}; do
+    swift build -c release --triple "$arch-apple-macosx13.0" -Xswiftc -Osize "${WMO_FLAG[@]}" --product oversire
+    BINS+=(".build/$arch-apple-macosx/release/oversire")
+  done
+  if [ -n "$BUILD_ONLY" ]; then
+    printf '%s\n' "${BINS[@]}"
+    exit 0
+  fi
+fi
 # Remember where the running or installed copy lives, so the restart opens it.
 RUNNING_APP="$(ps -axo comm= | sed -n 's#^\(.*\.app\)/Contents/MacOS/oversire$#\1#p' | head -1)"
 if [ -z "$RUNNING_APP" ]; then
@@ -17,20 +58,16 @@ if [ -n "$VERSION" ]; then
 else
   plutil -replace CFBundleShortVersionString -string "$(plutil -extract CFBundleShortVersionString raw Info.plist)-dev" OverSire.app/Contents/Info.plist
 fi
-# ARCHS="arm64 x86_64" builds a universal binary. The default is this Mac's arch.
-BINS=()
-for arch in ${ARCHS:-$(uname -m)}; do
-  swift build -c release --triple "$arch-apple-macosx13.0" -Xswiftc -Osize --product oversire
-  BINS+=(".build/$arch-apple-macosx/release/oversire")
-done
 lipo -create "${BINS[@]}" -output OverSire.app/Contents/MacOS/oversire
+# Artifacts lose the exec bit.
+chmod +x OverSire.app/Contents/MacOS/oversire
 # brand/AppIcon.icns comes from brand/AppIcon.svg. Run brand/make.sh to make it again.
 mkdir -p OverSire.app/Contents/Resources
 cp brand/AppIcon.icns OverSire.app/Contents/Resources/AppIcon.icns
 # Markdown rendering: markdown-it and highlight.js. See assets/markdown/README.md.
 rm -rf OverSire.app/Contents/Resources/markdown
 cp -R assets/markdown OverSire.app/Contents/Resources/markdown
-strip OverSire.app/Contents/MacOS/oversire
+[ "$CONFIG" = debug ] || strip OverSire.app/Contents/MacOS/oversire
 # A real identity keeps Keychain "Always Allow" valid across rebuilds. Ad-hoc ("-") is the fallback.
 IDENTITY="${CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)}"
 echo "Signing with: ${IDENTITY:-ad-hoc}"

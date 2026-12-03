@@ -21,6 +21,7 @@ final class EventDesk: @unchecked Sendable {
     static let viewEvery: TimeInterval = 600
 
     private let outlet: any EventOutlet
+    private let sends = Sends()
     private var ci: [String: CIEvents] = [:]
     private var prs: [String: ChangeEvents] = [:]
     private var viewed: [String: Date] = [:]
@@ -269,7 +270,30 @@ final class EventDesk: @unchecked Sendable {
 
     private func send(_ drafts: [EventDraft]) {
         guard !drafts.isEmpty else { return }
-        Task { [outlet] in await outlet.append(drafts) }
+        sends.start { [outlet] in await outlet.append(drafts) }
+    }
+
+    /// Returns when each send in flight has ended. For tests.
+    func settled() async { await sends.settled() }
+}
+
+/// The sends of a desk that run now.
+private final class Sends: @unchecked Sendable {
+    private let lock = NSLock()
+    private var running: [UUID: Task<Void, Never>] = [:]
+
+    func start(_ body: @escaping @Sendable () async -> Void) {
+        let id = UUID()
+        lock.withLock {
+            running[id] = Task { [self] in
+                await body()
+                lock.withLock { running[id] = nil }
+            }
+        }
+    }
+
+    func settled() async {
+        while let task = lock.withLock({ running.values.first }) { await task.value }
     }
 }
 

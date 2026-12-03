@@ -1111,229 +1111,269 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
                     steps += Array(repeating: {}, count: n * 2)
                     continue
                 }
-                steps.append {
-                    if !p.hasPrefix("press:") { self.glance?.orderOut(nil); self.glance = nil }
-                    if p.hasPrefix("press:") {
-                        let spec = p.dropFirst(6).split(separator: "@", maxSplits: 1).map(String.init)
-                        if let root = (self.glance ?? QueuePage.openSheet ?? w.window)?.contentView, !UIShots.press(spec[0], scope: spec.count > 1 ? spec[1] : nil, in: root) {
-                            print("UISHOTS no button \(p)")
-                        }
-                    } else if p.hasPrefix("sidebar:") {
-                        if !w.sidebar.reopen(title: String(p.dropFirst(8))) { print("UISHOTS no sidebar entry \(p)") }
-                    } else if p.hasPrefix("segment:") {
-                        // segment:<label>: picks the segment with that label in the first segmented control that has it.
-                        let label = String(p.dropFirst(8))
-                        if let root = w.window?.contentView, let seg = root.descendant({ s in
-                            guard let s = s as? NSSegmentedControl else { return false }
-                            return (0..<s.segmentCount).contains { s.label(forSegment: $0) == label }
-                        }) as? NSSegmentedControl, let i = (0..<seg.segmentCount).first(where: { seg.label(forSegment: $0) == label }) {
-                            seg.selectedSegment = i
-                            _ = seg.sendAction(seg.action, to: seg.target)
-                        } else { print("UISHOTS no segment \(p)") }
-                    } else if p.hasPrefix("toggle:") {
-                        let name = String(p.dropFirst(7))
-                        if let root = w.window?.contentView, let sw = root.descendant({ ($0 as? NSSwitch)?.accessibilityLabel() == name }) as? NSSwitch {
-                            sw.performClick(nil)
-                        } else { print("UISHOTS no switch \(p)") }
-                    } else if p.hasPrefix("type:") {
-                        // type:<label>=<text>, or type:<label>=<text>*<n> for the text n times.
-                        let spec = p.dropFirst(5).split(separator: "=", maxSplits: 1).map(String.init)
-                        var text = spec.count > 1 ? spec[1] : ""
-                        if let star = text.lastIndex(of: "*"), let n = Int(text[text.index(after: star)...]) { text = String(repeating: String(text[..<star]), count: n) }
-                        if let root = w.window?.contentView,
-                           let f = root.descendant({ ($0 as? NSTextField)?.accessibilityLabel() == spec[0] && ($0 as? NSTextField)?.isEditable == true }) as? NSTextField {
-                            f.stringValue = text
-                            f.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: f))
-                        } else { print("UISHOTS no field \(p)") }
-                    } else if p == "end" {
-                        w.page?.scroll.toEnd()
-                    } else if p.hasPrefix("down:"), let root = w.window?.contentView {
-                        // down:<points>: each tall scroll view (the page, a settings pane) shows its content from that offset.
-                        let to = Double(p.dropFirst(5)) ?? 600
-                        func walk(_ v: NSView) {
-                            if let s = v as? NSScrollView, s.bounds.height > 300, let doc = s.documentView {
-                                let y = min(to, max(0, doc.frame.height - s.contentView.bounds.height))
-                                s.contentView.scroll(to: NSPoint(x: 0, y: y))
-                                s.reflectScrolledClipView(s.contentView)
-                            }
-                            v.subviews.forEach(walk)
-                        }
-                        walk(root)
-                    } else if p.hasPrefix("glance:") {
-                        GlanceVC.tab = GlanceVC.Tab.allCases.first { $0.title.lowercased() == p.dropFirst(7) } ?? .now
-                        let g = NSWindow(contentRect: NSRect(origin: NSPoint(x: 1360, y: 200), size: GlanceVC.size), styleMask: [.borderless], backing: .buffered, defer: false)
-                        g.contentViewController = GlanceVC(data: self) { print("UISHOTS glance open \($0.path)"); w.router.go($0) }
-                        g.orderFrontRegardless()
-                        self.glance = g
-                    } else if p.hasPrefix("explain:"), let root = w.window?.contentView {
-                        // explain:loading, explain:result or explain:error, at the first run row, else at the window center.
-                        let row = root.descendant { ($0 as? Row)?.menuItems != nil && ($0.accessibilityLabel() ?? "").contains("#") } ?? root
-                        ExplainPopover.sample(at: row, phase: UIShots.explainPhase(String(p.dropFirst(8))))
-                    } else if p.hasPrefix("hover:"), let root = w.window?.contentView {
-                        // hover:<text>: the summary of the first status pill whose label has the text.
-                        let text = String(p.dropFirst(6))
-                        if let pill = root.descendant({ ($0 as? StatusPill).map { text.isEmpty || $0.status.label.contains(text) } ?? false }) as? StatusPill {
-                            pill.hover?.show()
-                        } else { print("UISHOTS no status pill \(p)") }
-                    } else if p.hasPrefix("reveal:"), let root = w.window?.contentView {
-                        // reveal:<text>: the hover buttons of each row whose label has the text.
-                        let text = String(p.dropFirst(7))
-                        var rows: [Row] = []
-                        func walk(_ v: NSView) {
-                            if let r = v as? Row, r.accessibilityLabel()?.contains(text) == true { rows.append(r) }
-                            v.subviews.forEach(walk)
-                        }
-                        walk(root)
-                        if rows.isEmpty { print("UISHOTS no row \(p)") }
-                        rows.forEach { $0.reveal() }
-                    } else if p.hasPrefix("scroll:"), let root = w.window?.contentView {
-                        // scroll:<text>: the first row whose label has the text goes to the top.
-                        let text = String(p.dropFirst(7))
-                        if let row = root.descendant({ ($0 as? Row)?.accessibilityLabel()?.contains(text) == true }),
-                           let clip = row.enclosingScrollView?.contentView {
-                            clip.scroll(to: NSPoint(x: 0, y: clip.convert(row.bounds, from: row).minY - 60))
-                            row.enclosingScrollView?.reflectScrolledClipView(clip)
-                        } else { print("UISHOTS no row \(p)") }
-                    } else if p.hasPrefix("snap:") {
-                        self.snapPanel?.close()
-                        self.snapPanel = UIShots.snapSample(String(p.dropFirst(5)), shooting: w)
-                    } else if p.hasPrefix("basket:") {
-                        self.basketPanel?.orderOut(nil)
-                        self.basketPanel = UIShots.basketSample(String(p.dropFirst(7)), shooting: w)
-                        if p == "basket:send", let panel = self.basketPanel { self.shootMenu(of: panel, name: "\(theme.rawValue)-basket-send-menu") }
-                    } else if p.hasPrefix("session:") {
-                        self.sessionWindow?.orderOut(nil)
-                        self.sessionWindow = UIShots.sessionSample(String(p.dropFirst(8)), shooting: w)
-                        if p == "session:agentmenu", let root = self.sessionWindow?.contentView,
-                           let chip = root.descendant({ $0.accessibilityLabel()?.hasPrefix("Agent ") == true }) {
-                            let menu = NSMenu()
-                            AgentMenu.build(into: menu, picked: "claude-max", standard: "claude") { _ in }
-                            self.shootMenu(menu, under: chip, name: "\(theme.rawValue)-agentmenu")
-                        }
-                    } else if p.hasPrefix("startmenu:"), let found = self.projectStore.item(key: String(p.dropFirst(10))),
-                              let more = w.window?.contentView.flatMap({ $0.descendant { $0.accessibilityLabel() == "Start in Orca with" } }) {
-                        // startmenu:<KEY>: the agent list of the item page split button.
-                        self.shootMenu(SessionStartMenu(self).agents(found.item, snap: found.snap, at: more), under: more, name: "\(theme.rawValue)-startmenu")
-                    } else if p.hasPrefix("resize:") {
-                        // resize:<w>x<h>: a window resize between two shots.
-                        let v = p.dropFirst(7).split(separator: "x").compactMap { Double($0) }
-                        if v.count == 2, let f = w.window?.frame { w.window?.setFrame(NSRect(x: f.minX, y: f.minY, width: v[0], height: v[1]), display: true) }
-                    } else if p == "reload" {
-                        // reload: a config change, as after a save.
-                        self.bus.post(.config())
-                    } else if p == "pill" {
-                        // pill: an update waits while the person scrolls.
-                        w.gate.begin(.scroll)
-                        w.gate.submit {}
-                    } else if p.hasPrefix("live:") {
-                        // live:on, connecting, error or off: the connection line of the sidebar. "on" shows a burst just now.
-                        let state: LiveSync.State
-                        switch p.dropFirst(5) {
-                        case "on": state = .live
-                        case "connecting": state = .connecting
-                        case "error": state = .error("The hub did not answer.")
-                        default: state = .off
-                        }
-                        w.sidebar.live.set(LiveLineModel(state: state, lastBurst: state == .live ? Date() : nil, pollEvery: POLL_NORMAL,
-                                                         liveFeeds: UIShots.bigtimer == nil ? 0 : self.relay.liveFeedCount))
-                    } else if p == "popover" || p == "popover:offline" {
-                        // popover:offline: the footer of a Mac with no network path (OVERSIRE-431).
-                        if p == "popover:offline" { NetworkPath.shared.update(satisfied: false) } else if NetworkPath.shared.offlineSince != nil {
-                            NetworkPath.shared.update(satisfied: true)
-                        }
-                        self.glance = self.popoverSample()
-                    } else if p == "newitem" {
-                        // newitem: the New item sheet with the Worktree row (OVERSIRE-586).
-                        self.glance = self.newItemSample()
-                    } else if p == "groom:sheet", let win = w.window, let snap = self.projectStore.snapshot("TREBI") {
-                        let labels = Set(snap.items.flatMap(\.labels)).sorted()
-                        GroomSheet(agent: self.groomAgent, projectKey: snap.summary.ref.storeKey, identifier: snap.summary.identifier, labels: labels).present(over: win)
-                    } else if p == "menuicon" {
-                        self.glance = UIShots.menuIconSample()
-                    } else if p == "kit" {
-                        self.glance = UIShots.kitSample()
-                    } else if p.hasPrefix("chat:") {
-                        self.glance = UIShots.chatSample(String(p.dropFirst(5)))
-                    } else if p.hasPrefix("stream:") {
-                        self.glance = UIShots.streamSample(String(p.dropFirst(7)))
-                    } else if p.hasPrefix("questions:") {
-                        self.glance = UIShots.questionsSample(String(p.dropFirst(10)))
-                    } else if p.hasPrefix("palette:") {
-                        CommandPalette.show(over: w, query: String(p.dropFirst("palette:".count)))
-                    } else if p.hasPrefix("assistant:") {
-                        self.assistantState(String(p.dropFirst(10)), in: w)
-                    } else if p.hasPrefix("runbooks:") {
-                        self.runbooksState(String(p.dropFirst(9)), in: w)
-                    } else if p.hasPrefix("runbook:") {
-                        // runbook:working, history, rounds, gate, paused, needs or lane: a run of Full on OVERSIRE-349 in that state.
-                        // runbook:needs: Home with three run cards. runbook:lane: the queue lanes with a working run.
-                        let scene = String(p.dropFirst(8))
-                        if let k = self.runbookSample(scene) {
-                            w.router.go(scene == "needs" ? .home : scene == "lane" ? .work(.lanes) : .item(k, .runbook))
-                        } else { print("UISHOTS no runbook sample \(p)") }
-                    } else if p.hasPrefix("journey:") {
-                        // journey:full, folded, noai (Status recap) or timeline, real, tip-mark, tip-bar, tip-cut: uishots_journey.swift.
-                        self.journeyState(String(p.dropFirst(8)), in: w)
-                    } else if p.hasPrefix("review:") {
-                        // review:list, changes, max, max-nofiles, split, wrap, plan, submit, approve, merge, conflict, stale, stale-list or empty: the samples of uishots_review.swift.
-                        self.reviewState(String(p.dropFirst(7)), in: w)
-                    } else if p.hasPrefix("run:") || p.hasPrefix("planner:") || UIShots.refreshScenes.contains(p) {
-                        // run:log-failed, planner:failed, planner:stale, intake:description-failed, work:plane-down or runs:gh-error:
-                        // a part that did not load (OVERSIRE-462, uishots_refresh.swift).
-                        self.refreshState(p, in: w)
-                    } else if p.hasPrefix("close-guard:") {
-                        // close-guard:<KEY>: the item page with the dialog of a close with 3 open sub-items (OVERSIRE-396).
-                        let k = String(p.dropFirst(12)).uppercased()
-                        w.router.go(.item(k, .overview))
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                            AlertConfirm.show(CloseGuard.spec(key: k, state: "Done", open: 3), in: w.window)
-                        }
-                    } else if p.hasPrefix("trail:") {
-                        self.trailState(String(p.dropFirst(6)), in: w)
-                    } else if p == "epicpicker" {
-                        // epicpicker: the picker of the epic chip on the open item page.
-                        if let page = w.page as? ItemPage { page.showEpicPicker() } else { print("UISHOTS no item page \(p)") }
-                    } else if p == "epic-steps" || p == "epic-steps-question" {
-                        self.epicStepsState(p, in: w)
-                    } else if p == "newepic", let snap = self.projectStore.snapshot("OVERSIRE") {
-                        NewEpicSheet.present(over: w.window, snap: snap, data: self)
-                    } else if p.hasPrefix("project-plan") {
-                        self.planState(p, in: w)
-                    } else if p.hasPrefix("projectreview:") {
-                        // projectreview:pr or local: Project settings › Review, with the setting seeded in memory.
-                        var l = PROJECTS_CFG.local("OVERSIRE")
-                        l.review.mode = p.hasSuffix("local") ? .local : .pr
-                        l.review.bases = ["oversire": "main", "cli": "dev"]
-                        PROJECTS_CFG.setLocal("OVERSIRE", l)
-                        w.router.go(.projectSettings("OVERSIRE", .review))
-                    } else if p.hasPrefix("clicks:") {
-                        self.clicksScene(String(p.dropFirst(7)), in: w)
-                    } else if p.hasPrefix("link:") {
-                        self.linkScene(String(p.dropFirst(5)), theme: theme.rawValue, in: w)
-                    } else if UIShots.settingsClientScenes.contains(p) {
-                        self.settingsClientScene(p, in: w)
-                    } else if UIShots.vendorScenes.contains(p) {
-                        self.vendorsScene(p, in: w)
-                    } else if UIShots.clientScenes.contains(p) {
-                        self.clientScene(p, in: w)
-                    } else if MachinesSnapshot.scenes.contains(p) {
-                        UIShots.machines(p, in: w)
-                    } else if let r = Route(path: p) {
-                        w.router.go(r)
-                    } else {
-                        print("UISHOTS bad path \(p)")
-                    }
-                }
+                steps.append { self.shootStep(p, theme: theme, in: w) }
                 // The chat views and the Markdown web views need time.
                 if p.hasPrefix("assistant:") { steps += Array(repeating: {}, count: 4) }
                 if p == "runbooks:assistant" { steps += Array(repeating: {}, count: 8) }
                 if UIShots.stream != nil, p.hasPrefix("chat:") || p.hasPrefix("stream:") { steps += Array(repeating: {}, count: 6) }
                 steps.append { self.capture(w, name: "\(theme.rawValue)-" + p.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "-")) }
-                steps.append { w.gate.end(.scroll); w.gate.flushNow(); CommandPalette.dismiss(); ExplainPopover.dismiss(); EpicPicker.dismiss(); HoverSummary.dismiss(); self.snapPanel?.close(); self.snapPanel = nil; MachineSheets.open?.dismiss(); GroomSheet.open?.close(); if p.hasPrefix("close-guard:") || p == "machines-mode-confirm", let s = w.window?.attachedSheet { w.window?.endSheet(s) }; if p.hasPrefix("machines-") { MODE = .full; ClientMode.supported = false; KEPT_ACCOUNTS = []; if !UIShots.clientScenes.contains(p) { self.clientLink = UIShots.clientSeed } }; if UIShots.clientScenes.contains(p) { self.clientLink = UIShots.clientSeed; if self.clientLink == nil { self.actions.forward = nil; self.actions.linkState = { nil } }; MachinesController.shared.link = { nil } }; if UIShots.settingsClientScenes.contains(p) || p == "vendors:client" { MODE = .full; KEPT_ACCOUNTS = []; ClientSettings.shared.reset(); self.clientLink = UIShots.clientSeed }; if p.hasPrefix("clicks:") { self.endClicks() }; self.basketPanel?.orderOut(nil); self.basketPanel = nil
-                    self.sessionWindow?.orderOut(nil); self.sessionWindow = nil }
+                steps.append { self.shootReset(p, in: w) }
             }
         }
         run(steps, 0)
+    }
+
+    private func shootStep(_ p: String, theme: Theme, in w: AppWindow) {
+        if !p.hasPrefix("press:") { self.glance?.orderOut(nil); self.glance = nil }
+        if p.hasPrefix("press:") {
+            let spec = p.dropFirst(6).split(separator: "@", maxSplits: 1).map(String.init)
+            if let root = (self.glance ?? QueuePage.openSheet ?? w.window)?.contentView, !UIShots.press(spec[0], scope: spec.count > 1 ? spec[1] : nil, in: root) {
+                print("UISHOTS no button \(p)")
+            }
+        } else if p.hasPrefix("sidebar:") {
+            if !w.sidebar.reopen(title: String(p.dropFirst(8))) { print("UISHOTS no sidebar entry \(p)") }
+        } else if p.hasPrefix("segment:") {
+            // segment:<label>: picks the segment with that label in the first segmented control that has it.
+            let label = String(p.dropFirst(8))
+            if let root = w.window?.contentView, let seg = root.descendant({ s in
+                guard let s = s as? NSSegmentedControl else { return false }
+                return (0..<s.segmentCount).contains { s.label(forSegment: $0) == label }
+            }) as? NSSegmentedControl, let i = (0..<seg.segmentCount).first(where: { seg.label(forSegment: $0) == label }) {
+                seg.selectedSegment = i
+                _ = seg.sendAction(seg.action, to: seg.target)
+            } else { print("UISHOTS no segment \(p)") }
+        } else if p.hasPrefix("toggle:") {
+            let name = String(p.dropFirst(7))
+            if let root = w.window?.contentView, let sw = root.descendant({ ($0 as? NSSwitch)?.accessibilityLabel() == name }) as? NSSwitch {
+                sw.performClick(nil)
+            } else { print("UISHOTS no switch \(p)") }
+        } else if p.hasPrefix("type:") {
+            // type:<label>=<text>, or type:<label>=<text>*<n> for the text n times.
+            let spec = p.dropFirst(5).split(separator: "=", maxSplits: 1).map(String.init)
+            var text = spec.count > 1 ? spec[1] : ""
+            if let star = text.lastIndex(of: "*"), let n = Int(text[text.index(after: star)...]) { text = String(repeating: String(text[..<star]), count: n) }
+            if let root = w.window?.contentView,
+               let f = root.descendant({ ($0 as? NSTextField)?.accessibilityLabel() == spec[0] && ($0 as? NSTextField)?.isEditable == true }) as? NSTextField {
+                f.stringValue = text
+                f.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: f))
+            } else { print("UISHOTS no field \(p)") }
+        } else if p == "end" {
+            w.page?.scroll.toEnd()
+        } else if p.hasPrefix("down:"), let root = w.window?.contentView {
+            // down:<points>: each tall scroll view (the page, a settings pane) shows its content from that offset.
+            let to = Double(p.dropFirst(5)) ?? 600
+            func walk(_ v: NSView) {
+                if let s = v as? NSScrollView, s.bounds.height > 300, let doc = s.documentView {
+                    let y = min(to, max(0, doc.frame.height - s.contentView.bounds.height))
+                    s.contentView.scroll(to: NSPoint(x: 0, y: y))
+                    s.reflectScrolledClipView(s.contentView)
+                }
+                v.subviews.forEach(walk)
+            }
+            walk(root)
+        } else if p.hasPrefix("glance:") {
+            GlanceVC.tab = GlanceVC.Tab.allCases.first { $0.title.lowercased() == p.dropFirst(7) } ?? .now
+            let g = NSWindow(contentRect: NSRect(origin: NSPoint(x: 1360, y: 200), size: GlanceVC.size), styleMask: [.borderless], backing: .buffered, defer: false)
+            g.contentViewController = GlanceVC(data: self) { print("UISHOTS glance open \($0.path)"); w.router.go($0) }
+            g.orderFrontRegardless()
+            self.glance = g
+        } else if p.hasPrefix("explain:"), let root = w.window?.contentView {
+            // explain:loading, explain:result or explain:error, at the first run row, else at the window center.
+            let row = root.descendant { ($0 as? Row)?.menuItems != nil && ($0.accessibilityLabel() ?? "").contains("#") } ?? root
+            ExplainPopover.sample(at: row, phase: UIShots.explainPhase(String(p.dropFirst(8))))
+        } else if p.hasPrefix("hover:"), let root = w.window?.contentView {
+            // hover:<text>: the summary of the first status pill whose label has the text.
+            let text = String(p.dropFirst(6))
+            if let pill = root.descendant({ ($0 as? StatusPill).map { text.isEmpty || $0.status.label.contains(text) } ?? false }) as? StatusPill {
+                pill.hover?.show()
+            } else { print("UISHOTS no status pill \(p)") }
+        } else if p.hasPrefix("reveal:"), let root = w.window?.contentView {
+            // reveal:<text>: the hover buttons of each row whose label has the text.
+            let text = String(p.dropFirst(7))
+            var rows: [Row] = []
+            func walk(_ v: NSView) {
+                if let r = v as? Row, r.accessibilityLabel()?.contains(text) == true { rows.append(r) }
+                v.subviews.forEach(walk)
+            }
+            walk(root)
+            if rows.isEmpty { print("UISHOTS no row \(p)") }
+            rows.forEach { $0.reveal() }
+        } else if p.hasPrefix("scroll:"), let root = w.window?.contentView {
+            // scroll:<text>: the first row whose label has the text goes to the top.
+            let text = String(p.dropFirst(7))
+            if let row = root.descendant({ ($0 as? Row)?.accessibilityLabel()?.contains(text) == true }),
+               let clip = row.enclosingScrollView?.contentView {
+                clip.scroll(to: NSPoint(x: 0, y: clip.convert(row.bounds, from: row).minY - 60))
+                row.enclosingScrollView?.reflectScrolledClipView(clip)
+            } else { print("UISHOTS no row \(p)") }
+        } else if p.hasPrefix("snap:") {
+            self.snapPanel?.close()
+            self.snapPanel = UIShots.snapSample(String(p.dropFirst(5)), shooting: w)
+        } else if p.hasPrefix("basket:") {
+            self.basketPanel?.orderOut(nil)
+            self.basketPanel = UIShots.basketSample(String(p.dropFirst(7)), shooting: w)
+            if p == "basket:send", let panel = self.basketPanel { self.shootMenu(of: panel, name: "\(theme.rawValue)-basket-send-menu") }
+        } else if p.hasPrefix("session:") {
+            self.sessionWindow?.orderOut(nil)
+            self.sessionWindow = UIShots.sessionSample(String(p.dropFirst(8)), shooting: w)
+            if p == "session:agentmenu", let root = self.sessionWindow?.contentView,
+               let chip = root.descendant({ $0.accessibilityLabel()?.hasPrefix("Agent ") == true }) {
+                let menu = NSMenu()
+                AgentMenu.build(into: menu, picked: "claude-max", standard: "claude") { _ in }
+                self.shootMenu(menu, under: chip, name: "\(theme.rawValue)-agentmenu")
+            }
+        } else if p.hasPrefix("startmenu:"), let found = self.projectStore.item(key: String(p.dropFirst(10))),
+                  let more = w.window?.contentView.flatMap({ $0.descendant { $0.accessibilityLabel() == "Start in Orca with" } }) {
+            // startmenu:<KEY>: the agent list of the item page split button.
+            self.shootMenu(SessionStartMenu(self).agents(found.item, snap: found.snap, at: more), under: more, name: "\(theme.rawValue)-startmenu")
+        } else if p.hasPrefix("resize:") {
+            // resize:<w>x<h>: a window resize between two shots.
+            let v = p.dropFirst(7).split(separator: "x").compactMap { Double($0) }
+            if v.count == 2, let f = w.window?.frame { w.window?.setFrame(NSRect(x: f.minX, y: f.minY, width: v[0], height: v[1]), display: true) }
+        } else if p == "reload" {
+            // reload: a config change, as after a save.
+            self.bus.post(.config())
+        } else if p == "pill" {
+            // pill: an update waits while the person scrolls.
+            w.gate.begin(.scroll)
+            w.gate.submit {}
+        } else if p.hasPrefix("live:") {
+            // live:on, connecting, error or off: the connection line of the sidebar. "on" shows a burst just now.
+            let state: LiveSync.State
+            switch p.dropFirst(5) {
+            case "on": state = .live
+            case "connecting": state = .connecting
+            case "error": state = .error("The hub did not answer.")
+            default: state = .off
+            }
+            w.sidebar.live.set(LiveLineModel(state: state, lastBurst: state == .live ? Date() : nil, pollEvery: POLL_NORMAL,
+                                             liveFeeds: UIShots.bigtimer == nil ? 0 : self.relay.liveFeedCount))
+        } else if p == "popover" || p == "popover:offline" {
+            // popover:offline: the footer of a Mac with no network path (OVERSIRE-431).
+            if p == "popover:offline" { NetworkPath.shared.update(satisfied: false) } else if NetworkPath.shared.offlineSince != nil {
+                NetworkPath.shared.update(satisfied: true)
+            }
+            self.glance = self.popoverSample()
+        } else if p == "newitem" {
+            // newitem: the New item sheet with the Worktree row (OVERSIRE-586).
+            self.glance = self.newItemSample()
+        } else if p == "groom:sheet", let win = w.window, let snap = self.projectStore.snapshot("TREBI") {
+            let labels = Set(snap.items.flatMap(\.labels)).sorted()
+            GroomSheet(agent: self.groomAgent, projectKey: snap.summary.ref.storeKey, identifier: snap.summary.identifier, labels: labels).present(over: win)
+        } else if p == "menuicon" {
+            self.glance = UIShots.menuIconSample()
+        } else if p == "kit" {
+            self.glance = UIShots.kitSample()
+        } else if p.hasPrefix("chat:") {
+            self.glance = UIShots.chatSample(String(p.dropFirst(5)))
+        } else if p.hasPrefix("stream:") {
+            self.glance = UIShots.streamSample(String(p.dropFirst(7)))
+        } else if p.hasPrefix("questions:") {
+            self.glance = UIShots.questionsSample(String(p.dropFirst(10)))
+        } else if p.hasPrefix("palette:") {
+            CommandPalette.show(over: w, query: String(p.dropFirst("palette:".count)))
+        } else if p.hasPrefix("assistant:") {
+            self.assistantState(String(p.dropFirst(10)), in: w)
+        } else if p.hasPrefix("runbooks:") {
+            self.runbooksState(String(p.dropFirst(9)), in: w)
+        } else if p.hasPrefix("runbook:") {
+            // runbook:working, history, rounds, gate, paused, needs or lane: a run of Full on OVERSIRE-349 in that state.
+            // runbook:needs: Home with three run cards. runbook:lane: the queue lanes with a working run.
+            let scene = String(p.dropFirst(8))
+            if let k = self.runbookSample(scene) {
+                w.router.go(scene == "needs" ? .home : scene == "lane" ? .work(.lanes) : .item(k, .runbook))
+            } else { print("UISHOTS no runbook sample \(p)") }
+        } else if p.hasPrefix("journey:") {
+            // journey:full, folded, noai (Status recap) or timeline, real, tip-mark, tip-bar, tip-cut: uishots_journey.swift.
+            self.journeyState(String(p.dropFirst(8)), in: w)
+        } else if p.hasPrefix("review:") {
+            // review:list, changes, max, max-nofiles, split, wrap, plan, submit, approve, merge, conflict, stale, stale-list or empty: the samples of uishots_review.swift.
+            self.reviewState(String(p.dropFirst(7)), in: w)
+        } else if p.hasPrefix("run:") || p.hasPrefix("planner:") || UIShots.refreshScenes.contains(p) {
+            // run:log-failed, planner:failed, planner:stale, intake:description-failed, work:plane-down or runs:gh-error:
+            // a part that did not load (OVERSIRE-462, uishots_refresh.swift).
+            self.refreshState(p, in: w)
+        } else if p.hasPrefix("close-guard:") {
+            // close-guard:<KEY>: the item page with the dialog of a close with 3 open sub-items (OVERSIRE-396).
+            let k = String(p.dropFirst(12)).uppercased()
+            w.router.go(.item(k, .overview))
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+                AlertConfirm.show(CloseGuard.spec(key: k, state: "Done", open: 3), in: w.window)
+            }
+        } else if p.hasPrefix("trail:") {
+            self.trailState(String(p.dropFirst(6)), in: w)
+        } else if p == "epicpicker" {
+            // epicpicker: the picker of the epic chip on the open item page.
+            if let page = w.page as? ItemPage { page.showEpicPicker() } else { print("UISHOTS no item page \(p)") }
+        } else if p == "epic-steps" || p == "epic-steps-question" {
+            self.epicStepsState(p, in: w)
+        } else if p == "newepic", let snap = self.projectStore.snapshot("OVERSIRE") {
+            NewEpicSheet.present(over: w.window, snap: snap, data: self)
+        } else if p.hasPrefix("project-plan") {
+            self.planState(p, in: w)
+        } else if p.hasPrefix("projectreview:") {
+            // projectreview:pr or local: Project settings › Review, with the setting seeded in memory.
+            var l = PROJECTS_CFG.local("OVERSIRE")
+            l.review.mode = p.hasSuffix("local") ? .local : .pr
+            l.review.bases = ["oversire": "main", "cli": "dev"]
+            PROJECTS_CFG.setLocal("OVERSIRE", l)
+            w.router.go(.projectSettings("OVERSIRE", .review))
+        } else if p.hasPrefix("clicks:") {
+            self.clicksScene(String(p.dropFirst(7)), in: w)
+        } else if p.hasPrefix("link:") {
+            self.linkScene(String(p.dropFirst(5)), theme: theme.rawValue, in: w)
+        } else if UIShots.settingsClientScenes.contains(p) {
+            self.settingsClientScene(p, in: w)
+        } else if UIShots.vendorScenes.contains(p) {
+            self.vendorsScene(p, in: w)
+        } else if UIShots.clientScenes.contains(p) {
+            self.clientScene(p, in: w)
+        } else if MachinesSnapshot.scenes.contains(p) {
+            UIShots.machines(p, in: w)
+        } else if let r = Route(path: p) {
+            w.router.go(r)
+        } else {
+            print("UISHOTS bad path \(p)")
+        }
+    }
+
+    private func shootReset(_ p: String, in w: AppWindow) {
+        w.gate.end(.scroll)
+        w.gate.flushNow()
+        CommandPalette.dismiss()
+        ExplainPopover.dismiss()
+        EpicPicker.dismiss()
+        HoverSummary.dismiss()
+        snapPanel?.close()
+        snapPanel = nil
+        MachineSheets.open?.dismiss()
+        GroomSheet.open?.close()
+        if p.hasPrefix("close-guard:") || p == "machines-mode-confirm", let s = w.window?.attachedSheet { w.window?.endSheet(s) }
+        if p.hasPrefix("machines-") {
+            MODE = .full
+            ClientMode.supported = false
+            KEPT_ACCOUNTS = []
+            if !UIShots.clientScenes.contains(p) { clientLink = UIShots.clientSeed }
+        }
+        if UIShots.clientScenes.contains(p) {
+            clientLink = UIShots.clientSeed
+            if clientLink == nil {
+                actions.forward = nil
+                actions.linkState = { nil }
+            }
+            MachinesController.shared.link = { nil }
+        }
+        if UIShots.settingsClientScenes.contains(p) || p == "vendors:client" {
+            MODE = .full
+            KEPT_ACCOUNTS = []
+            ClientSettings.shared.reset()
+            clientLink = UIShots.clientSeed
+        }
+        if p.hasPrefix("clicks:") { endClicks() }
+        basketPanel?.orderOut(nil)
+        basketPanel = nil
+        sessionWindow?.orderOut(nil)
+        sessionWindow = nil
     }
 
     private func run(_ steps: [() -> Void], _ i: Int) {

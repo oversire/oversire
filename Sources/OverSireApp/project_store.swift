@@ -175,6 +175,14 @@ final class ProjectStore {
     /// True on the Mac that leads the automations. The other Mac refreshes later on cloud events.
     var leads: () -> Bool = { true }
     var now: () -> Date = Date.init
+    /// Runs the block on the main queue after `seconds`. `wall` counts the time of a sleep. Tests replace it.
+    var after: (TimeInterval, Bool, @escaping () -> Void) -> Void = { seconds, wall, block in
+        if wall {
+            DispatchQueue.main.asyncAfter(wallDeadline: .now() + seconds, execute: block)
+        } else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: block)
+        }
+    }
     /// A forced refresh of a key during its refresh runs once more after it. The callers wait for that run.
     private var again: [String: [(Bool) -> Void]] = [:]
     private var againUser: Set<String> = []
@@ -400,7 +408,7 @@ final class ProjectStore {
         let name = p.map { ENV.trackerName($0.ref.account) } ?? "the tracker"
         APP_LOG.write(LogEntry(level: .warn, area: .sync, job: "\(name) poll", subject: p?.identifier ?? key, host: ws,
                                message: "The read after a write failed. Try \(state.next + 1) of \(writeRetryWaits.count) in \(Int(wait)) s."))
-        DispatchQueue.main.asyncAfter(wallDeadline: .now() + wait) { [weak self] in
+        after(wait, true) { [weak self] in
             guard let self, self.writeRetry[key]?.plan == plan, self.errors[key] != nil else { return }
             self.refresh([key], force: true, priority: state.lane) { [weak self] _ in self?.retryWriteRefresh(key, plan: plan) }
         }
@@ -468,7 +476,7 @@ final class ProjectStore {
             await MainActor.run { self.finishRead(key, by: id, r) }
         }
         reads[key] = Read(run: id, lane: lane, force: force, started: now(), task: task, resume: resume)
-        DispatchQueue.main.asyncAfter(wallDeadline: .now() + maxRead + 1) { [weak self] in self?.releaseStuckReads() }
+        after(maxRead + 1, true) { [weak self] in self?.releaseStuckReads() }
         return true
     }
 
@@ -643,7 +651,7 @@ final class ProjectStore {
                 }
             }
             commentRun = (id, key, now(), task)
-            DispatchQueue.main.asyncAfter(wallDeadline: .now() + maxRead + 1) { [weak self] in self?.releaseStuckReads() }
+            after(maxRead + 1, true) { [weak self] in self?.releaseStuckReads() }
             return
         }
     }
@@ -713,7 +721,7 @@ final class ProjectStore {
         if waiting.values.contains(where: { $0.contains(key) }) { return }
         if waiting[at] != nil { waiting[at]?.insert(key); return }
         waiting[at] = [key]
-        DispatchQueue.main.asyncAfter(wallDeadline: .now() + max(0, at.timeIntervalSince(now()))) { [weak self] in
+        after(max(0, at.timeIntervalSince(now())), true) { [weak self] in
             guard let self, let keys = self.waiting.removeValue(forKey: at) else { return }
             self.refresh(Array(keys), force: false) { _ in }
         }
@@ -1491,7 +1499,7 @@ final class ProjectStore {
         guard let first = due.min() else { return }
         if let at = expiryAt, at <= first { return }
         expiryAt = first
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(0.01, first.timeIntervalSince(now()))) { [weak self] in
+        after(max(0.01, first.timeIntervalSince(now())), false) { [weak self] in
             guard let self, self.expiryAt == first else { return }
             self.expiryAt = nil
             self.expireLocalWrites()

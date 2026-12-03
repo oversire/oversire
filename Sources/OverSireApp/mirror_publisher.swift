@@ -247,12 +247,20 @@ final class MirrorPublisher {
         let ci = withCI()
         let index = try await client.mirrorIndex(withCI: ci)
         epoch = index.epoch
-        known = Dictionary(index.docs.map { (Self.key($0.kind, $0.id), Entry(kind: $0.kind, id: $0.id, hash: $0.hash)) },
-                           uniquingKeysWith: { a, _ in a })
+        let pairs: [(String, Entry)] = index.docs.map { (Self.key($0.kind, $0.id), Entry(kind: $0.kind, id: $0.id, hash: $0.hash)) }
+        known = Dictionary(pairs, uniquingKeysWith: { a, _ in a })
         base = client.base
         pending = Pending()
-        var wanted = docs.projectDocs(nil) + docs.runDocs(nil) + docs.prDocs(nil) + docs.activityDocs(since: cutoff()) + [docs.catalogDoc(), docs.settingsDoc()]
-        if ci { wanted += docs.ciJobDocs(nil) + docs.ciCheckDocs(nil) + [docs.ciStateDoc()] }
+        var wanted: [MirrorDoc] = docs.projectDocs(nil)
+        wanted += docs.runDocs(nil)
+        wanted += docs.prDocs(nil)
+        wanted += docs.activityDocs(since: cutoff())
+        wanted += [docs.catalogDoc(), docs.settingsDoc()]
+        if ci {
+            wanted += docs.ciJobDocs(nil)
+            wanted += docs.ciCheckDocs(nil)
+            wanted += [docs.ciStateDoc()]
+        }
         needsAll = true
         try await send(client, wanted: wanted, inScope: { _ in true }, ready: true)
         needsAll = false

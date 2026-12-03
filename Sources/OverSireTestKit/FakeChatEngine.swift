@@ -8,6 +8,8 @@ public final class FakeChatEngine: ChatEngine, @unchecked Sendable {
     public enum Step: Sendable {
         case event(ChatEvent)
         case wait(Duration)
+        /// Runs the closure and goes on when it returns.
+        case until(@Sendable () async -> Void)
         case fail(AIError)
     }
 
@@ -49,6 +51,7 @@ public final class FakeChatEngine: ChatEngine, @unchecked Sendable {
                     case .event(let e): out.yield(e)
                     case .wait(let d):
                         do { try await Task.sleep(for: d) } catch { break }
+                    case .until(let gate): await gate()
                     case .fail(let e):
                         out.finish(throwing: e)
                         return

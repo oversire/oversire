@@ -1,11 +1,9 @@
 name: CI
 
-# Builds and tests each pull request and each push to a branch other than main.
-# The release workflow builds main.
+# Builds and tests each pull request. The release workflow builds main.
 on:
   pull_request:
-  push:
-    branches-ignore: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,6 +15,7 @@ concurrency:
 jobs:
   test:
     runs-on: macos-15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,14 +23,59 @@ jobs:
       # The pinned packages need Swift 6.2 or later.
       - name: Select Xcode 26
         run: sudo xcode-select -s /Applications/Xcode_26.0.app
-      - name: Build
-        run: swift build
+      - name: SwiftPM cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/repositories
+            ~/Library/Caches/org.swift.swiftpm
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-
       - name: Test
-        run: swift test
+        shell: bash
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tee "$RUNNER_TEMP/test.log"
+      # Report only. This step never fails the job.
+      - name: Slow tests
+        if: always()
+        shell: bash
+        run: |
+          grep -E "^Test Case .* passed \(" "$RUNNER_TEMP/test.log" 2>/dev/null |
+            sed -E 's/^(Test Case .*) passed \(([0-9.]+) seconds\)\.?$/\2 \1/' |
+            awk '$1 > 0.3' | sort -rn | head -30 || true
+          exit 0
+
+  selftest:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The pinned packages need Swift 6.2 or later.
+      - name: Select Xcode 26
+        run: sudo xcode-select -s /Applications/Xcode_26.0.app
+      - name: SwiftPM cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            .build/repositories
+            ~/Library/Caches/org.swift.swiftpm
+          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-
       - name: Selftest
         run: |
-          NO_RESTART=1 CODESIGN_IDENTITY=- ./build.sh
+          CONFIG=debug NO_RESTART=1 CODESIGN_IDENTITY=- ./build.sh
           ./OverSire.app/Contents/MacOS/oversire --selftest
+
+  layers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Layer rules
         run: |
           # Only OverSireApp may import AppKit.

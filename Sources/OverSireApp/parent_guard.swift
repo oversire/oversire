@@ -20,7 +20,7 @@ final class ParentGuard {
     static let markLife: TimeInterval = 30 * 86400
 
     private(set) var memory = Memory()
-    private var inFlight: Set<String> = []
+    private(set) var inFlight: Set<String> = []
     private let path: String?
     private let store: ProjectStore
     /// False when another app owns the automations (AutomationOwner).

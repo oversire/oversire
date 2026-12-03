@@ -227,9 +227,15 @@ final class LiveSync {
         watchFeed = interest.map { poller in
             CIWatchFeed(poller: poller, tracked: { REPOS }, leads: { [weak self] in self?.group?.owner.leads == true })
         }
-        let merger = EventMerger(polling: polling, cloud: cloud, others: (fallback.map { [$0] } ?? []) + daemons + feeds + (interest.map { [$0] } ?? []), onCloudHealth: { h in
+        var others: [any EventSource] = []
+        if let fallback { others.append(fallback) }
+        others += daemons as [any EventSource]
+        others += feeds as [any EventSource]
+        if let interest { others.append(interest) }
+        let onCloudHealth: @Sendable (SourceHealth) -> Void = { h in
             DispatchQueue.main.async { [weak self] in if self?.generation == gen { self?.cloudHealth(h) } }
-        })
+        }
+        let merger = EventMerger(polling: polling, cloud: cloud, others: others, onCloudHealth: onCloudHealth)
         self.polling = polling
         self.fallback = fallback
         self.cloud = cloud

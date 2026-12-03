@@ -47,14 +47,22 @@ final class ParentGuardTests: XCTestCase {
         }
     }
 
+    /// Waits until no write is in flight. A reopen sets the flag before `poll` returns.
+    private func waitForNoWrite() async {
+        let g = guardian!
+        let idle = await Wait.until(timeout: .seconds(2)) { await MainActor.run { g.inFlight.isEmpty } }
+        XCTAssertTrue(idle, "a write is still in flight")
+    }
+
     private func state(_ ref: ItemRef) async throws -> String? { try await fake.detail(ref).item.statusOptionId }
 
     /// The state after the async write, or the old state after 1 s.
     private func settled(_ ref: ItemRef, from old: String?) async throws -> String? {
-        for _ in 0..<50 {
+        let end = ContinuousClock.now + .seconds(1)
+        while ContinuousClock.now < end {
             let s = try await state(ref)
             if s != old, try await !fake.detail(ref).comments.isEmpty { return s }
-            try await Task.sleep(nanoseconds: 20_000_000)
+            try await Task.sleep(for: .milliseconds(2))
         }
         return try await state(ref)
     }
@@ -98,7 +106,7 @@ final class ParentGuardTests: XCTestCase {
         try await poll("s-done")
         _ = try await settled(parent, from: "s-done")
         try await poll("s-done")
-        try await Task.sleep(nanoseconds: 200_000_000)
+        await waitForNoWrite()
         let s = try await state(parent)
         XCTAssertEqual(s, "s-done", "one reopen for each close")
         let n = try await fake.detail(parent).comments.count
@@ -117,7 +125,7 @@ final class ParentGuardTests: XCTestCase {
     func testNoWriteWithoutTheLease() async throws {
         guardian.mayAct = { false }
         try await poll("s-done")
-        try await Task.sleep(nanoseconds: 200_000_000)
+        await waitForNoWrite()
         let s = try await state(parent)
         XCTAssertEqual(s, "s-done")
     }
@@ -125,7 +133,7 @@ final class ParentGuardTests: XCTestCase {
     func testNoWriteWhenOff() async throws {
         guardian.enabled = { false }
         try await poll("s-done")
-        try await Task.sleep(nanoseconds: 200_000_000)
+        await waitForNoWrite()
         let s = try await state(parent)
         XCTAssertEqual(s, "s-done")
     }
@@ -133,7 +141,7 @@ final class ParentGuardTests: XCTestCase {
     func testOldCloseIsSkipped() async throws {
         guardian.now = { Date().addingTimeInterval(8 * 86400) }
         try await poll("s-done")
-        try await Task.sleep(nanoseconds: 200_000_000)
+        await waitForNoWrite()
         let s = try await state(parent)
         XCTAssertEqual(s, "s-done")
     }

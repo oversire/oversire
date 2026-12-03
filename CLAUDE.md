@@ -1,0 +1,22 @@
+# CLAUDE.md
+
+Rules for coding agents in this repository. Also read CONTRIBUTING.md and the CLAUDE.md of the workspace root.
+
+## Build and test
+
+- Use `swift test --filter <TestTarget>` while you work, for example `OverSireAppTests` or `TrackerPlaneTests`. A test class name is faster.
+- Run the full `swift test` one time, before the handoff.
+- Do not run `swift build` before `swift test`. `swift test` builds the code that it needs.
+- Do not use `swift test --parallel`.
+- For the selftest and `--uishots`, use the debug bundle: `CONFIG=debug NO_RESTART=1 ./build.sh`, then `OverSire.app/Contents/MacOS/oversire --selftest`. Markdown views need the bundle.
+- Use the release build (`NO_RESTART=1 ./build.sh`) only to install the app or to examine a problem of the release build.
+- Release builds do not use whole-module optimization. `WMO=1 ./build.sh` turns it on.
+
+## Tests
+
+- Do not wait for a timeout to show that nothing occurs. Wait for a signal, or drain the work, then examine the result. For example, `EventDesk.settled()`.
+- Inject time. Use the `now` closures, the `after` timer of `ProjectStore` (`ManualTimers` in the tests) or the `pause` of `MachineHub`.
+- Do not use `Task.sleep` or `DispatchQueue.asyncAfter` with a real delay in a test.
+- Use `Wait.until` to wait for a condition. Do not write a new poll loop.
+- A fake script must stop when its stdin closes. Do not use a long `sleep` in a fake script.
+- Keep each test below 0.3 s. The CI step "Slow tests" lists the slow tests.

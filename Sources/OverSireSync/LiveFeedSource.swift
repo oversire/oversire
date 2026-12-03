@@ -51,11 +51,13 @@ public actor LiveFeedSource: EventSource {
     private var fatal: ProviderError?
     private var reader: Task<Void, Error>?
     private var pullTask: Task<Void, Never>?
-    private var pulling = false
+    private(set) var pulling = false
     private var pullAgain = false
-    private var pullFailed = false
+    private(set) var pullFailed = false
     private var forceResync = false
     private(set) var lastEventID: String?
+    /// The count of signals that the source has handled. Tests wait on it.
+    private(set) var handledSignals = 0
 
     /// `onResync` runs when the feed has a gap: a `resync` signal, or an expired cursor.
     /// While `isOnline` is false, no connect runs: call `wake()` when the path comes back.
@@ -223,6 +225,7 @@ public actor LiveFeedSource: EventSource {
 
     private func handle(_ s: LiveSignal) {
         guard !Task.isCancelled else { return }
+        defer { handledSignals += 1 }
         lastSignal = elapsed()
         lastEventID = s.id ?? lastEventID
         if !signalSeen {

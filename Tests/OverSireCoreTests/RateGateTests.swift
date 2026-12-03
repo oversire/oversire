@@ -1,5 +1,5 @@
 import XCTest
-import OverSireCore
+@testable import OverSireCore
 import OverSireTestKit
 
 /// A test clock for RateGate: a sleep moves the time at once.
@@ -33,6 +33,18 @@ final class Budget: @unchecked Sendable {
 }
 
 final class RateGateTests: XCTestCase {
+    /// Waits until `n` callers wait for a slot.
+    private func parked(_ gate: RateGate, _ n: Int, file: StaticString = #filePath, line: UInt = #line) async {
+        if await Wait.until(timeout: .seconds(2), { await gate.waiting == n }) { return }
+        XCTFail("expected \(n) waiting callers", file: file, line: line)
+    }
+
+    /// Waits until `n` callers have entered.
+    private func ended(_ order: Order, _ n: Int, file: StaticString = #filePath, line: UInt = #line) async {
+        if await Wait.until(timeout: .seconds(2), { await order.list.count == n }) { return }
+        XCTFail("expected \(n) entered callers", file: file, line: line)
+    }
+
     func testBudgetSpacesTheCalls() async throws {
         let c = GateClock()
         let gate = RateGate(perMinute: { 6 }, concurrent: 10, clock: c.clock)
@@ -65,7 +77,7 @@ final class RateGateTests: XCTestCase {
         try await gate.enter()
         try await gate.enter()
         let third = Task { try await gate.enter() }
-        try await Task.sleep(nanoseconds: 50_000_000)
+        await parked(gate, 1)
         let waits = expectation(description: "third enters")
         Task {
             _ = try await third.value
@@ -109,16 +121,16 @@ final class RateGateTests: XCTestCase {
         let gate = RateGate(perMinute: { 1000 }, concurrent: 1, clock: GateClock().clock)
         let order = Order()
         try await gate.enter(priority: .background)
-        for (name, p) in [("bg1", CallPriority.background), ("bg2", .background), ("user", .user)] {
+        for (n, (name, p)) in [("bg1", CallPriority.background), ("bg2", .background), ("user", .user)].enumerated() {
             Task {
                 try await gate.enter(priority: p)
                 await order.add(name)
             }
-            try await Task.sleep(nanoseconds: 30_000_000)
+            await parked(gate, n + 1)
         }
-        for _ in 0..<3 {
+        for n in 1...3 {
             await gate.leave()
-            try await Task.sleep(nanoseconds: 30_000_000)
+            await ended(order, n)
         }
         let seen = await order.list
         XCTAssertEqual(seen, ["user", "bg1", "bg2"])
@@ -143,12 +155,12 @@ final class RateGateTests: XCTestCase {
         }
         await c.waitForSleepers(2)
         c.advance(10)
-        try await Task.sleep(nanoseconds: 50_000_000)
+        await c.waitForSleepers(1)
+        await ended(order, 1)
         var seen = await order.list
         XCTAssertEqual(seen, ["user"], "the user call takes the token")
-        await c.waitForSleepers(1)
         c.advance(10)
-        try await Task.sleep(nanoseconds: 50_000_000)
+        await ended(order, 2)
         seen = await order.list
         XCTAssertEqual(seen, ["user", "bg"])
     }
@@ -161,7 +173,7 @@ final class RateGateTests: XCTestCase {
             try await gate.enter(priority: .background)
             await order.add("bg2")
         }
-        try await Task.sleep(nanoseconds: 50_000_000)
+        await parked(gate, 1)
         var seen = await order.list
         XCTAssertEqual(seen, [], "the second background call waits")
         try await gate.enter(priority: .user)
@@ -187,13 +199,13 @@ final class RateGateTests: XCTestCase {
         let gate = RateGate(perMinute: { 1000 }, concurrent: 1, clock: GateClock().clock)
         try await gate.enter(priority: .background)
         let user = Task { try await gate.enter(priority: .user) }
-        try await Task.sleep(nanoseconds: 30_000_000)
+        await parked(gate, 1)
         let order = Order()
         let bg = Task {
             try await gate.enter(priority: .background)
             await order.add("bg")
         }
-        try await Task.sleep(nanoseconds: 30_000_000)
+        await parked(gate, 2)
         user.cancel()
         do {
             _ = try await user.value

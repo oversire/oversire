@@ -58,13 +58,16 @@ final class ReviewFileTreeTests: XCTestCase {
         let last = many.last!.id
         desk.file = last
         p.refresh()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.2))
-        w.layoutIfNeeded()
         func find(_ v: NSView) -> TreeRow? {
             if let r = v as? TreeRow, r.identifier?.rawValue == FilePanel.rowID(last) { return r }
             for s in v.subviews { if let f = find(s) { return f } }
             return nil
         }
+        let end = Date().addingTimeInterval(2)
+        repeat {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
+            w.layoutIfNeeded()
+        } while !(find(p.card)?.selected == true && p.card.scroll.contentView.bounds.origin.y > 100) && Date() < end
         let row = find(p.card)
         XCTAssertNotNil(row)
         XCTAssertEqual(row?.selected, true)

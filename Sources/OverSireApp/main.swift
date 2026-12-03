@@ -1430,7 +1430,10 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                 if run.status == "completed" && (old == "in_progress" || old == "queued") {
                     log.info("Transition: \(wf) on \(run.headBranch) → \(run.conclusion ?? "unknown") (was \(old ?? "new"))")
                     let link = workstreams.link(runId: run.id)
-                    let watched = link.flatMap { workstreams.stream($0.key)?.agent }.map { $0.phase == .working || $0.phase == .waiting } ?? false
+                    var watched = false
+                    if let key = link?.key, let agent = workstreams.stream(key)?.agent {
+                        watched = agent.phase == .working || agent.phase == .waiting
+                    }
                     if MODE == .full, ciAssist.shouldRetry(repo: repo, run, watched: watched) {
                         log.info("Flaky: re-running \(wf) on \(run.headBranch) once before the alert")
                         rerun(repo: repo, runs: [run], failedOnly: true)

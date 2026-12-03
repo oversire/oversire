@@ -32,7 +32,7 @@ final class LiveTerminalCardTests: XCTestCase {
 
     /// The focus observer runs on the next turn of the main queue.
     private func settle() async {
-        for _ in 0..<5 { await Task.yield(); RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        for _ in 0..<5 { await Task.yield(); RunLoop.main.run(mode: .default, before: Date()) }
     }
 
     func testFocusTakesTheSizeAndLeavingGivesItBack() async {

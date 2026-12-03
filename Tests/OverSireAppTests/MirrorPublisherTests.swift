@@ -453,6 +453,10 @@ final class MirrorPublisherTests: XCTestCase {
         p.start()
         try await p.flush()
         t.freezeList()
+        let timers = ManualTimers()
+        let clock = WallClock()
+        store.after = timers.after
+        store.now = { clock.now }
         store.madeKeep = 0.4
         var id = ""
         make(store, key) { r in if case .success(let m) = r { id = m.ref.id } }
@@ -460,7 +464,9 @@ final class MirrorPublisherTests: XCTestCase {
         try await p.flush()
         let sent = h.puts.flatMap(\.docs).filter { $0.id == "\(key)/\(id)" }
         XCTAssertEqual(sent.map { $0.deleted ?? false }, [false], "the stub goes out")
+        clock.advance(1)
         await until("the tombstone goes out", timeout: .seconds(4)) {
+            timers.fireAll()
             try? await p.flush()
             return h.puts.flatMap(\.docs).contains { $0.id == "\(key)/\(id)" && $0.deleted == true }
         }
