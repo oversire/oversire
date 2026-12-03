@@ -69,7 +69,7 @@ extension UIShots {
                           VerifyRepoSettings(repo: "oversire/cli", pushCheck: .warn, jobs: [], runOn: "mini")],
                workflows: ["oversire/oversire": [CIWorkflow(id: "1", name: "CI"), CIWorkflow(id: "2", name: "Release")],
                            "oversire/cli": [CIWorkflow(id: "3", name: "ci"), CIWorkflow(id: "4", name: "release")]],
-               history: ["oversire/oversire": history])
+               history: ["oversire/oversire": history], features: [TestMapsView.attestFeature])
         return b
     }
 }

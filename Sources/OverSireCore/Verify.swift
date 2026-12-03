@@ -41,7 +41,10 @@ public struct VerifyRun: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var key: String
     public var repo: String
+    /// The folder of the command on the machine that runs it.
     public var dir: String?
+    /// The folder of the command from the repo root. Absent for the root.
+    public var path: String?
     public var command: String?
     /// The first words that name the tool, for example `go test`.
     public var tool: String
@@ -67,7 +70,7 @@ public struct VerifyRun: Codable, Hashable, Sendable, Identifiable {
     /// The tests that a test map selected.
     public var selection: VerifySelection?
 
-    public init(id: String, key: String, repo: String, dir: String? = nil, command: String? = nil, tool: String,
+    public init(id: String, key: String, repo: String, dir: String? = nil, path: String? = nil, command: String? = nil, tool: String,
                 tree: String? = nil, head: String? = nil, clean: Bool? = nil, full: Bool, machine: String, requester: String,
                 session: String? = nil, item: String? = nil, state: VerifyRunState, queuedAt: Date, startedAt: Date? = nil,
                 endedAt: Date? = nil, durationMs: Int? = nil, exit: Int? = nil, failedTests: [String]? = nil,
@@ -77,6 +80,7 @@ public struct VerifyRun: Codable, Hashable, Sendable, Identifiable {
         self.key = key
         self.repo = repo
         self.dir = dir
+        self.path = path
         self.command = command
         self.tool = tool
         self.tree = tree
@@ -294,10 +298,11 @@ public struct VerifyRemote: Codable, Hashable, Sendable {
     }
 }
 
-/// A CI job that the local commands cover.
+/// A CI job that the local commands cover. The job `*` with a workflow is all jobs of the workflow.
 public struct VerifyJobCover: Codable, Hashable, Sendable {
     public var workflow: String?
     public var job: String
+    /// Each entry is `[<path>:]<command line>`. An empty list: one full pass of the repo on the tree covers the job.
     public var commands: [String]
 
     public init(workflow: String? = nil, job: String, commands: [String]) {
