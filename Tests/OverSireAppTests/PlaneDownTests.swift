@@ -36,8 +36,8 @@ final class PlaneDownTests: XCTestCase {
 
     private func trackAndWait(_ want: (PagePart) -> Bool) async throws {
         data.projectStore.track([summary], live: [])
-        _ = await Wait.until(timeout: .seconds(3)) { want(data.projectStore.plane) }
-        XCTAssertTrue(want(data.projectStore.plane), "the state did not come")
+        let ok = await Wait.until(timeout: .seconds(3)) { want(data.projectStore.plane) && !data.projectsLoading }
+        XCTAssertTrue(ok, "the state did not come")
     }
 
     func testThePlanePartHasNoRetryPlan() async throws {
