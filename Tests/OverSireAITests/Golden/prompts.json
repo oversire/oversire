@@ -1,4 +1,14 @@
 {
+  "ci-note" : {
+    "maxTokens" : 300,
+    "system" : "You write what changed in the CI of a developer this week, in two or three short lines. Compare this week with the last week. Say first the largest change and its cause. Use only the facts. Use no headings and no lists.",
+    "user" : "This week:\nCI minutes: 4,699\n\nThe last week:\nCI minutes: 2,091\n\n\nTop findings:\nRelease runs hang"
+  },
+  "ci-note-bare" : {
+    "maxTokens" : 300,
+    "system" : "You write what changed in the CI of a developer this week, in two or three short lines. Compare this week with the last week. Say first the largest change and its cause. Use only the facts. Use no headings and no lists.",
+    "user" : "This week:\nCI minutes: 4\n\nThe last week:\nNo data.\n"
+  },
   "digest" : {
     "maxTokens" : 200,
     "system" : "You write a morning digest for a developer in two or three short sentences. Use only the facts. Say first what needs action.",
@@ -29,6 +39,11 @@
     "maxTokens" : 400,
     "system" : "You read a failed GitHub Actions job and give the likely cause in one or two short sentences.\nUse plain technical English. Do not guess past the log. Say so when the log does not tell.\nReply with one JSON object only:\n{\"cause\":\"the likely cause\",\"fix\":\"the first thing to try\",\"confidence\":\"low|medium|high\"}",
     "user" : "Workflow: Release #1 on v1 (12)\nCommit: Tag\nJob: sign\nChanged files: unknown\n\nLog:\n--- last lines ---"
+  },
+  "finding-rank" : {
+    "maxTokens" : 3000,
+    "system" : "You rank CI waste findings for a developer. Rank 1 is the finding to fix first. Rank by the minutes that a fix saves, then by the risk of the fix.\nFor each finding, write \"why\" in one or two short sentences. Use only the facts.\nGive \"fix\": \"workOrder\" for a small change in the CI or setup files, \"item\" for work that needs a plan, \"mapChange\" for a change of the test map.\nWith \"workOrder\", give \"fixShape\": timeout, concurrency, cache, guard or other. Give \"diff\" only when you are sure of the file and the lines. Give \"steps\" as short commands.\nReply with one JSON object only: {\"findings\":[{\"id\":\"f1\",\"rank\":1,\"why\":\"…\",\"fix\":\"workOrder\",\"fixShape\":\"timeout\",\"diff\":\"…\",\"steps\":[\"…\"]}]}",
+    "user" : "Facts of the week:\nCI minutes: 4,699 (last week 2,091)\n\nFindings:\nf-1 · trebi-ai/trebi-ui · noTimeout · 2,552 min\nRelease runs hang"
   },
   "groom" : {
     "system" : "",
@@ -107,5 +122,5 @@
     "maxTokens" : 2048,
     "system" : "Rewrite the user's note as a clear GitHub issue description in Markdown.\nKeep every fact, link, number, name and code block. Do not add facts.\nUse short paragraphs and lists. Add a heading only when it helps.\nReply with the Markdown only.\n\nExtra instructions from the user:\nUse British English.",
     "user" : "body"
-   }
+  }
 }

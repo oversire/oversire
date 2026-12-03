@@ -365,6 +365,8 @@ final class UserBubble: NSView {
             switch p {
             case .text(let t): text += t
             case .image(let blob, _, _, _): chips.append(BlobThumb(blob, ctx: ctx))
+            case .file(_, let name, let mime, _) where mime == "text/markdown" && name.hasPrefix("finding-"):
+                chips.append(Chiplet("◆ Finding \(name.dropFirst(8).dropLast(3))", color: Palette.fg))
             case .file(_, let name, _, let bytes):
                 chips.append(Chiplet("\(name) \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))", symbol: "doc"))
             case .mention(_, let label): chips.append(Chiplet(label ?? "Item", symbol: "smallcircle.filled.circle", color: AI_COLOR))

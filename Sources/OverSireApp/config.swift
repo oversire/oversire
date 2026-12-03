@@ -815,6 +815,8 @@ struct RuntimeConfig: Codable, Equatable {
     var runbooks: [Runbook] = []
     /// The note of the Plan and Ship split (OVERSIRE-373). Settings › Runbooks shows it until the user closes it.
     var runbookNote: String?
+    /// The Fix runbook went into the saved runbooks one time (OVERSIRE-640).
+    var fixRunbookAdded = true
 
     init() { runbooks = defaultRunbooks }
 
@@ -834,8 +836,10 @@ struct RuntimeConfig: Codable, Equatable {
         runbookNote = try c.decodeIfPresent(String.self, forKey: .runbookNote)
         if let saved = try c.decodeIfPresent([Runbook].self, forKey: .runbooks) {
             let m = Self.migrate(saved, defaults: defaultRunbooks)
-            runbooks = m.books
             if let n = m.note { runbookNote = n }
+            let f = Self.addFix(m.books, defaults: defaultRunbooks, added: try c.decodeIfPresent(Bool.self, forKey: .fixRunbookAdded) ?? false)
+            runbooks = f.books
+            fixRunbookAdded = f.added
         } else {
             runbooks = defaultRunbooks
         }

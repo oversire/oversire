@@ -6,14 +6,18 @@ enum InsightsFindings {
     /// The states of the Open chip: all findings that are not fixed or ignored.
     static let active: Set<VerifyFindingState> = [.new, .open, .inProgress]
 
-    /// The findings of the filter, the highest severity and the most minutes first. Nil: the Open chip.
+    /// The findings of the filter. With AI ranks: by rank, then by cost. Else the highest severity and the most minutes first.
+    /// Nil: the Open chip.
     static func shown(_ findings: [VerifyFinding], filter: VerifyFindingState?) -> [VerifyFinding] {
-        let rank: [VerifySeverity: Int] = [.high: 0, .medium: 1, .low: 2]
-        return findings.filter { f in filter.map { f.state == $0 } ?? active.contains(f.state) }
-            .sorted { a, b in
-                let (ra, rb) = (rank[a.severity] ?? 3, rank[b.severity] ?? 3)
-                return ra != rb ? ra < rb : (a.minutes30d ?? 0, b.id) > (b.minutes30d ?? 0, a.id)
-            }
+        let sev: [VerifySeverity: Int] = [.high: 0, .medium: 1, .low: 2]
+        let list = findings.filter { f in filter.map { f.state == $0 } ?? active.contains(f.state) }
+        let ranked = list.contains { $0.rank != nil }
+        return list.sorted { a, b in
+            if ranked, a.rank != b.rank { return (a.rank ?? .max) < (b.rank ?? .max) }
+            let (ra, rb) = (sev[a.severity] ?? 3, sev[b.severity] ?? 3)
+            if !ranked, ra != rb { return ra < rb }
+            return (a.minutes30d ?? 0, b.id) > (b.minutes30d ?? 0, a.id)
+        }
     }
 
     /// "trebi-ai / trebi-ui · 2,552 min".
@@ -25,6 +29,7 @@ enum InsightsFindings {
     }
 
     static func rows(findings: [VerifyFinding], counts: [VerifyFindingState: Int], filter: VerifyFindingState?, focus: String?, cursor: String?,
+                     actions: @escaping (VerifyFinding) -> NSView? = { _ in nil }, actionsPrint: Int = 0,
                      go: @escaping (Route) -> Void, pick: @escaping (VerifyFindingState?) -> Void) -> [PageRow] {
         let list = shown(findings, filter: filter)
         let open = active.reduce(0) { $0 + (counts[$1] ?? 0) }
@@ -41,10 +46,10 @@ enum InsightsFindings {
         let shown = lines.isEmpty ? [empty] : lines
         if let focus, let f = findings.first(where: { $0.id == focus }) {
             // The list at the left and the detail at the right, as in the approved preview.
-            rows.append(PageRow("split", shown.map(\.id), shown.map(\.hash), f) {
+            rows.append(PageRow("split", shown.map(\.id), shown.map(\.hash), f, actionsPrint) {
                 let card = ListCard()
                 card.apply(shown)
-                let d = detail(f)
+                let d = detail(f, actions: actions(f))
                 let split = NSStackView(h: [card, d], spacing: 14, align: .top)
                 NSLayoutConstraint.activate([
                     card.widthAnchor.constraint(equalTo: d.widthAnchor, multiplier: 5.0 / 6.0),
@@ -84,7 +89,7 @@ enum InsightsFindings {
 
     static let actionsID = "finding.actions"
 
-    static func detail(_ f: VerifyFinding) -> NSView {
+    static func detail(_ f: VerifyFinding, actions: NSView? = nil) -> NSView {
         let sev = VerifyLook.severity(f.severity), st = VerifyLook.state(f)
         let title = NSTextField.text(f.title, size: 15, weight: .semibold, lines: 2)
         title.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -120,15 +125,81 @@ enum InsightsFindings {
         wrap.setContentHuggingPriority(.init(1), for: .horizontal)
         c.add(line)
         if let reason = f.reason, f.state == .ignored { c.add(FactList([("Reason", reason)], nameWidth: 120)) }
-        // T8 adds the buttons: fix in a session, ask the assistant, make an item, copy the prompt, ignore.
-        let actions = NSStackView(h: [], spacing: 8)
-        actions.identifier = NSUserInterfaceItemIdentifier(actionsID)
-        actions.setAccessibilityIdentifier(actionsID)
-        c.add(actions)
+        ai(f).forEach(c.add)
+        let row = actions ?? {
+            let empty = NSStackView(h: [], spacing: 8)
+            empty.identifier = NSUserInterfaceItemIdentifier(actionsID)
+            empty.setAccessibilityIdentifier(actionsID)
+            return empty
+        }()
+        c.add(row)
         c.add(NSTextField.text("Esc goes back to the list.", size: 11.5, color: Palette.dim))
         c.setAccessibilityElement(true)
         c.setAccessibilityRole(.group)
         c.setAccessibilityLabel("\(sev.word) severity finding: \(f.title)")
         return c
+    }
+
+    /// "Why, from the AI", the proposed diff and the steps.
+    static func ai(_ f: VerifyFinding) -> [NSView] {
+        var out: [NSView] = []
+        if let why = f.why {
+            let t = NSTextField.text("", size: 12.5, lines: 0)
+            let a = NSMutableAttributedString(string: "Why, from the AI: ", attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .semibold),
+                                                                                    .foregroundColor: Palette.fg])
+            a.append(NSAttributedString(string: why, attributes: [.font: NSFont.systemFont(ofSize: 12.5), .foregroundColor: Palette.fg]))
+            t.attributedStringValue = a
+            t.setAccessibilityLabel("Why, from the AI: \(why)")
+            t.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+            out.append(t)
+        }
+        if let d = f.diff, !d.isEmpty { out.append(diffBlock(d)) }
+        if let steps = f.steps, !steps.isEmpty {
+            let lines = steps.enumerated().map { i, s in
+                let l = NSTextField.text("\(i + 1). \(s)", size: 12, lines: 0)
+                l.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+                return l as NSView
+            }
+            let list = NSStackView(v: lines, spacing: 3)
+            list.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 0)
+            list.setAccessibilityElement(true)
+            list.setAccessibilityRole(.list)
+            list.setAccessibilityLabel("Steps")
+            out.append(list)
+        }
+        return out
+    }
+
+    /// The diff in mono text: + lines in the ok color with the + mark, - lines in the bad color, the file names dim (also a first line with no mark).
+    static func diffBlock(_ d: String) -> NSView {
+        let text = NSMutableAttributedString()
+        let font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+        for (i, line) in d.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+            let color: NSColor
+            let header = i == 0 && !line.isEmpty && !" +-".contains(line.first!)
+            if header || line.hasPrefix("+++") || line.hasPrefix("---") || line.hasPrefix("@@") { color = Palette.mut }
+            else if line.hasPrefix("+") { color = Palette.ok }
+            else if line.hasPrefix("-") { color = Palette.bad }
+            else { color = Palette.fg }
+            text.append(NSAttributedString(string: (i > 0 ? "\n" : "") + line, attributes: [.font: font, .foregroundColor: color]))
+        }
+        let label = NSTextField.text("", size: 11.5, lines: 0)
+        label.attributedStringValue = text
+        label.isSelectable = true
+        label.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        let box = Box(fill: Palette.raise, border: Palette.line, radius: 6)
+        box.addSubview(label)
+        label.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            label.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 10), label.trailingAnchor.constraint(lessThanOrEqualTo: box.trailingAnchor, constant: -10),
+            label.topAnchor.constraint(equalTo: box.topAnchor, constant: 8), label.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -8),
+        ])
+        let title = NSTextField.text("Proposed change, not checked", size: 11.5, color: Palette.mut)
+        let col = NSStackView(v: [title, box], spacing: 4)
+        box.widthAnchor.constraint(equalTo: col.widthAnchor).isActive = true
+        col.setAccessibilityElement(true)
+        col.setAccessibilityRole(.group)
+        col.setAccessibilityLabel("Proposed change, not checked: \(d)")
+        return col
     }
 }

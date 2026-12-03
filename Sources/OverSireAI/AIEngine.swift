@@ -49,6 +49,8 @@ public struct AITaskKind: RawRepresentable, Hashable, Sendable, Codable, Express
     public static let status: AITaskKind = "status"
     public static let recap: AITaskKind = "recap"
     public static let testMap: AITaskKind = "testMap"
+    public static let findingRank: AITaskKind = "findingRank"
+    public static let ciNote: AITaskKind = "ciNote"
     /// The system prompt of the assistant chat. Not a job: ChatEngine runs it.
     public static let assistant: AITaskKind = "assistant"
 }

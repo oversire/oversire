@@ -206,6 +206,8 @@ final class ContractTests: XCTestCase {
         "verify-finding-patch": roundTrip(VerifyFindingPatch.self),
         "verify-findings-page": roundTrip(VerifyFindingsPage.self),
         "verify-finding-frame": roundTrip(VerifyFindingFrame.self),
+        "verify-findings-ai": roundTrip(VerifyFindingsAI.self),
+        "verify-note": roundTrip(VerifyNote.self),
         "ci-stats": roundTrip(CIStats.self),
         "verify-stats": roundTrip(VerifyStats.self),
     ]
@@ -221,6 +223,7 @@ final class ContractTests: XCTestCase {
         "event.json": 1, "event-kinds.json": 1, "app-call.json": 1, "mirror.json": 1, "ci.json": 1,
         "link.json": 1,
         "verify-run.json": 1, "test-map.json": 1, "verify-finding.json": 1, "ci-stats.json": 1, "verify-stats.json": 1,
+        "verify-findings-ai.json": 1,
     ]
 
     static func roundTrip<T: Codable>(_: T.Type) -> @Sendable (Data) throws -> Data {
@@ -403,5 +406,24 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(load.byHour.count, 24)
         XCTAssertEqual(load.counts.requests, 412)
         XCTAssertEqual(load.waits.memoryPressure, .normal)
+    }
+
+    func testVerifyFindingsAIFixturesDecode() throws {
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let dir = Self.root.appendingPathComponent("fixtures")
+        let ai = try dec.decode(VerifyFindingsAI.self, from: Data(contentsOf: dir.appendingPathComponent("verify-findings-ai/week.json")))
+        XCTAssertEqual(ai.week, "2026-W50")
+        XCTAssertEqual(ai.findings.map(\.rank), [1, 2])
+        XCTAssertEqual(ai.findings.first?.fixShape, .timeout)
+        XCTAssertNil(ai.findings.last?.fixShape)
+        XCTAssertEqual(ai.note?.period.until, ISO8601DateFormatter().date(from: "2026-12-07T00:00:00Z"))
+        let note = try dec.decode(VerifyNote.self, from: Data(contentsOf: dir.appendingPathComponent("verify-note/week.json")))
+        XCTAssertEqual(note.lines.count, 2)
+        let f = try dec.decode(VerifyFinding.self, from: Data(contentsOf: dir.appendingPathComponent("verify-finding/ranked-in-progress.json")))
+        XCTAssertEqual(f.state, .inProgress)
+        XCTAssertEqual(f.session, "s_91c2")
+        XCTAssertEqual(f.steps?.count, 2)
+        XCTAssertEqual(VerifyFindingsAI.week(of: ISO8601DateFormatter().date(from: "2026-12-07T09:05:00Z")!), "2026-W50")
     }
 }

@@ -16,10 +16,18 @@ protocol InsightsData: AnyObject {
     func stats(days: Int, org: String?) async -> (ci: CIStats?, load: VerifyStats?, error: String?)
     /// The user opened the finding. A new finding goes to Open one time.
     func open(_ id: String)
+    /// The "What changed" note of the weekly AI job.
+    var note: VerifyNote? { get }
+    /// True on the Mac that runs automations: it may run the weekly AI job now.
+    var mayRank: Bool { get }
+    func rankAgain()
 }
 
 extension InsightsData {
     var newCount: Int { counts[.new] ?? 0 }
+    var note: VerifyNote? { nil }
+    var mayRank: Bool { false }
+    func rankAgain() {}
 
     /// The runs that wait longer than `limit` at `now`.
     func waits(now: Date, limit: TimeInterval = VerifyBook.longWait) -> Int {
@@ -47,6 +55,9 @@ final class VerifyBook: InsightsData {
     private(set) var findings: [VerifyFinding] = []
     private(set) var runs: [VerifyRun] = []
     private(set) var available: Set<String> = []
+    private(set) var note: VerifyNote?
+    /// The weekly AI job. main sets it.
+    var rank: FindingsAIJob?
 
     init(client: @escaping () async -> DaemonClient? = { nil }, clock: @escaping () -> Date = Date.init, bus: ChangeBus = .shared) {
         self.client = client
@@ -69,9 +80,11 @@ final class VerifyBook: InsightsData {
         let features = Set(info.features ?? [])
         let page = features.contains(DaemonInfo.verifyFindings) ? try? await c.findings(states: [], org: nil) : nil
         let list = features.contains(DaemonInfo.verify) ? try? await c.verifyRuns(open: false) : nil
+        let note = features.contains(DaemonInfo.verifyFindingsAI) ? try? await c.verifyNote() : nil
         await MainActor.run {
             available = features
             if let page { findings = page.findings }
+            if let note { self.note = note }
             if let list { runs = Self.trim(list) }
             post()
         }
@@ -126,6 +139,13 @@ final class VerifyBook: InsightsData {
         return (ci, load, failure)
     }
 
+    var mayRank: Bool { MainActor.assumeIsolated { rank?.mayAct() ?? false } && available.contains(DaemonInfo.verifyFindingsAI) }
+
+    func rankAgain() {
+        guard let rank else { return }
+        Task { @MainActor in await rank.runNow() }
+    }
+
     func open(_ id: String) { Task { await openNow(id) } }
 
     /// Moves a new finding to Open. A second call for the same id does nothing.
@@ -145,7 +165,8 @@ final class VerifyBook: InsightsData {
     }
 
     /// For tests and `--uishots`.
-    func set(findings: [VerifyFinding], runs: [VerifyRun], available: Set<String>) {
+    func set(findings: [VerifyFinding], runs: [VerifyRun], available: Set<String>, note: VerifyNote? = nil) {
+        self.note = note ?? self.note
         self.findings = findings
         self.runs = Self.trim(runs)
         self.available = available

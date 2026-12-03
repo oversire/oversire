@@ -1,10 +1,12 @@
 import OverSireCore
 
-/// The two runbooks of a new config, Plan and Ship (OVERSIRE-373), and their prompts. The user can edit them.
-/// Each runbook ends at the review gate: the agent runs `oversire review ready`, and the user reviews in Work › Review.
+/// The runbooks of a new config, Plan and Ship (OVERSIRE-373) and Fix (OVERSIRE-640), and their prompts. The user can edit them.
+/// Plan and Ship end at the review gate: the agent runs `oversire review ready`, and the user reviews in Work › Review.
 extension Runbook {
     static let planID = "plan"
     static let shipID = "ship"
+    /// The runbook of "Fix in a session" on a CI finding.
+    static let fixID = "fix"
     static let strongAgent = "claude-max"
     /// The ids before OVERSIRE-373. A config or a queue entry that names one gets the new runbook.
     static let aliases = ["full": shipID, "small": shipID, "plan-only": planID]
@@ -34,9 +36,24 @@ extension Runbook {
             + "When there are no gaps, run \(codeReady), then {done} --verdict pass. Else run {done} --verdict gaps. Give --note \"<one line>\" to {done}."
         static let fixes = "Read the last review comment on {key}. Fix each gap in {group}. Make sure that the tests pass. Commit. "
             + "Do not merge: hand off for review. Run \(codeReady), then {done} --verdict done --note \"<one line>\"."
+
+        static let verify = "`oversire verify -- <the test command of the repo>`"
+        static let fixChange = "Fix the CI finding of {key} ({url}) in worktree group {group}. Read {key}: it has the finding, the evidence and the steps. "
+            + "Make the smallest change. Change only the CI or setup files of the finding. Run \(verify) until it passes. "
+            + "Commit with an \"Item: {key}\" line. Then run {done} --verdict done --note \"<one line>\"."
+        static let fixReview = "Read {key} and the finding in it. Check the change in {group} against the finding (round {round}). Notes so far: {notes}. "
+            + "The change must stop the waste of the evidence and change only the CI or setup files. Run \(verify). "
+            + "Post one comment on {key} with the gaps. When there are no gaps, run {done} --verdict pass. Else run {done} --verdict gaps. "
+            + "Give --note \"<one line>\" to {done}."
+        static let fixFixes = "Read the last review comment on {key}. Fix each gap in {group}. Run \(verify) until it passes. "
+            + "Commit with an \"Item: {key}\" line. Then run {done} --verdict done --note \"<one line>\"."
+        static let fixHandOff = "Hand off by the Review line in {key}. With PR review: push the branch and open a PR with `gh pr create`, "
+            + "then post the PR url on {key}. With review in OverSire: run \(codeReady). Do not merge. "
+            + "Then run {done} --verdict done --note \"<one line>\"."
     }
 
-    /// Plan and Ship. A step of claude-max uses `base` when the config has no claude-max agent.
+    /// Plan, Ship and Fix. A step of claude-max uses `base` when the config has no claude-max agent.
+    /// The step ids are unique over all defaults: `RuntimeConfig.migrate` maps them by id.
     static func defaults(agents: Set<String>, base: String) -> [Runbook] {
         let strong = agents.contains(strongAgent) ? strongAgent : base
         return [
@@ -50,12 +67,18 @@ extension Runbook {
                 RunbookStep(id: "review", name: "Review Implementation", agent: strong, prompt: Prompt.review, review: .init(fix: "fixes")),
                 RunbookStep(id: "fixes", name: "Implement Fixes", agent: strong, prompt: Prompt.fixes),
             ]),
+            Runbook(id: fixID, name: "Fix", steps: [
+                RunbookStep(id: "fix-change", name: "Change", agent: base, prompt: Prompt.fixChange),
+                RunbookStep(id: "fix-review", name: "Review Change", agent: strong, prompt: Prompt.fixReview, review: .init(fix: "fix-fixes")),
+                RunbookStep(id: "fix-fixes", name: "Fix Gaps", agent: base, prompt: Prompt.fixFixes),
+                RunbookStep(id: "fix-hand-off", name: "Hand Off", agent: base, prompt: Prompt.fixHandOff),
+            ]),
         ]
     }
 
     /// Plan, a gate, then Ship, as one runbook. The sample of `--uishots` and of the tests: one run with all steps.
     static func planAndShip(_ rt: RuntimeConfig) -> Runbook {
-        let books = rt.defaultRunbooks
+        let books = rt.defaultRunbooks.filter { [planID, shipID].contains($0.id) }
         var steps = books.flatMap(\.steps)
         if let i = steps.firstIndex(where: { $0.id == "implement" }) { steps[i].pauseBefore = true }
         return Runbook(id: "plan-ship", name: "Plan and Ship", steps: steps)
@@ -81,6 +104,14 @@ extension RuntimeConfig {
     /// An old id (full, small, plan-only) finds its new runbook when the config has no runbook of that id.
     func runbook(_ id: String) -> Runbook? {
         runbooks.first { $0.id == id } ?? Runbook.aliases[id].flatMap { new in runbooks.first { $0.id == new } }
+    }
+
+    /// Adds the Fix runbook one time to a saved config. A user who deletes it does not get it again.
+    static func addFix(_ books: [Runbook], defaults: [Runbook], added: Bool) -> (books: [Runbook], added: Bool) {
+        guard !added, !books.contains(where: { $0.id == Runbook.fixID }), let fix = defaults.first(where: { $0.id == Runbook.fixID }) else {
+            return (books, true)
+        }
+        return (books + [fix], true)
     }
 
     /// The split of OVERSIRE-373. Full becomes Ship from its implement step on, Plan only becomes Plan.

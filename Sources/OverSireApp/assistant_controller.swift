@@ -21,6 +21,8 @@ struct AssistantAttachment: Equatable {
         case image(Data)
         case file(name: String, data: Data)
         case mention(SubjectRef, key: String)
+        /// A CI finding: a Markdown file and a mention of its repo.
+        case finding(VerifyFinding)
     }
     let id = UUID()
     let kind: Kind
@@ -222,7 +224,15 @@ final class AssistantController {
         }
     }
 
-    private func parts(_ text: String, _ attachments: [AssistantAttachment]) async -> [AssistantPart] {
+    /// The repo of a finding mention. Nil when no code host has the repo.
+    var repoRef: (String) -> RepoRef? = { REPO_CLIENT.changeHost($0)?.ref }
+
+    /// The file of a finding attachment.
+    static func findingFile(_ f: VerifyFinding) -> (name: String, data: Data) {
+        ("finding-\(f.id).md", Data(FindingText.markdown(f).utf8))
+    }
+
+    func parts(_ text: String, _ attachments: [AssistantAttachment]) async -> [AssistantPart] {
         var out: [AssistantPart] = text.isEmpty ? [] : [.text(text)]
         for a in attachments {
             switch a.kind {
@@ -236,6 +246,11 @@ final class AssistantController {
                 out.append(.file(blob: blob, name: name, mime: mime, bytes: d.count))
             case .mention(let ref, let key):
                 out.append(.mention(ref, label: key))
+            case .finding(let f):
+                let file = Self.findingFile(f)
+                guard let blob = try? await loop.store.put(blob: file.data) else { continue }
+                out.append(.file(blob: blob, name: file.name, mime: "text/markdown", bytes: file.data.count))
+                if let ref = repoRef(f.repo) { out.append(.mention(.repo(ref), label: f.repo)) }
             }
         }
         return out

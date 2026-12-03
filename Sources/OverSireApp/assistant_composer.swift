@@ -176,6 +176,11 @@ final class AssistantComposer: NSView, NSTextViewDelegate {
                 let size = ByteCountFormatter.string(fromByteCount: Int64(d.count), countStyle: .file)
                 x.setAccessibilityLabel("Remove \(name)")
                 items.append(NSStackView(h: [Chiplet("\(name) \(size)", symbol: "doc"), x], spacing: 0))
+            case .finding(let f):
+                x.setAccessibilityLabel("Remove the finding")
+                let chip = Chiplet(FindingText.chip(f), color: Palette.fg, fill: Palette.raise)
+                chip.setAccessibilityLabel(FindingText.chip(f))
+                items.append(NSStackView(h: [chip, x], spacing: 0))
             case .mention(_, let key):
                 x.setAccessibilityLabel("Remove \(key)")
                 items.append(NSStackView(h: [Chiplet(key, symbol: "smallcircle.filled.circle", color: AI_COLOR,
