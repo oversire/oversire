@@ -48,7 +48,9 @@ final class NoticeCenter {
 
     /// Removes the delivered notices of an item that the user opened or read.
     func clear(itemId: String?, key: String?) {
-        let names = [itemId.map { ["project:" + $0, "agent:" + $0] }, key.map { ["agent:" + $0, "runbook:" + $0] }].compactMap { $0 }.flatMap { $0 }
+        var names: [String] = []
+        if let itemId { names += ["project:" + itemId, "agent:" + itemId] }
+        if let key { names += ["agent:" + key, "runbook:" + key] }
         guard !names.isEmpty else { return }
         center.removeDelivered(names + names.map { NoticeRoute.failedPrefix + $0 })
     }

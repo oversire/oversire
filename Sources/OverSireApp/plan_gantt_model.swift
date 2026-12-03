@@ -126,8 +126,9 @@ struct PlanGanttModel: Equatable {
             let done = members.filter { graph.nodes[$0]?.state == .done }.count
             let late = (f.lateBy ?? 0) > 0 ? f.lateBy : nil
             let x0 = x(f.start)
-            let tail = (f.end.map { text($0 - 1) } ?? "") + (late.map { (f.end == nil ? "" : " · ") + "▲ \($0)d late" } ?? "")
-            let due = e.targetDate.map { x(PlanGraph.day($0, from: today, calendar: calendar) + 1) }
+            var tail: String = f.end.map { text($0 - 1) } ?? ""
+            if let late { tail += (f.end == nil ? "" : " · ") + "▲ \(late)d late" }
+            let due: CGFloat? = e.targetDate.map { x(PlanGraph.day($0, from: today, calendar: calendar) + 1) }
             let isFolded = folded.contains(e.id)
             rows.append(Row(kind: .epic(Epic(id: e.id, done: done, total: members.count, planned: e.state == .planned, folded: isFolded,
                                              dueX: due, late: late, text: tail)),
@@ -145,7 +146,8 @@ struct PlanGanttModel: Equatable {
         }
 
         var arrows: [Arrow] = []
-        let byKey = Dictionary(rows.compactMap { r in r.key.map { ($0, r) } }, uniquingKeysWith: { a, _ in a })
+        let keyed: [(String, Row)] = rows.compactMap { r in r.key.map { ($0, r) } }
+        let byKey = Dictionary(keyed, uniquingKeysWith: { a, _ in a })
         for e in graph.edges {
             guard let a = byKey[e.from], let b = byKey[e.to], let ab = a.barRect, let bb = b.barRect,
                   case .item(let ai) = a.kind, case .item(let bi) = b.kind else { continue }
