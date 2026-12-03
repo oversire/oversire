@@ -1003,8 +1003,7 @@ struct SidebarModel {
 
     func lines() -> [SidebarLine] {
         let store = data.projectStore
-        let runs = data.grouped.flatMap { $0.1 }
-        let running = runs.filter { $0.status != "completed" }.count
+        let running = activeRuns(data.grouped).count
         let failing = failingRuns(data.grouped).count
         let agents = data.agentIndex.agents.values
         let waiting = agents.filter { $0.phase == .waiting }.count

@@ -45,7 +45,7 @@ struct RepoActions {
                 guard let repo = a.string("repo"), let id = a.string("runId"), let job = a.string("jobId") else { return .notAllowed("Give the repo, the run id and the job id.") }
                 return await write { try await ci.rerunJob(repo: repo, run: id, job: job, by: a.caller.actor) }
             },
-            ActionSpec(id: "run.ignore", title: "Ignore failure", help: "Hides a failed run from the status light, or shows it again.", kind: .change,
+            ActionSpec(id: "run.ignore", title: "Ignore run", help: "Hides a failed or stuck run from the status light, or shows it again.", kind: .change,
                        input: ActionSpec.args(["repo": Self.repo, "runId": Self.runId, "on": ("boolean", "False shows the run again. Default true.")], required: ["repo", "runId"])) { a in
                 await link.run { d, done in
                     guard let repo = a.string("repo"), let r = d.grouped.first(where: { $0.0 == repo })?.1.first(where: { $0.id == a.string("runId") }) else {
@@ -53,7 +53,8 @@ struct RepoActions {
                     }
                     let on = a.bool("on") ?? true
                     d.setIgnored([r], ignored: on)
-                    done(.ok(summary: on ? "OverSire ignores the failure of run \(r.id)." : "Run \(r.id) counts again."))
+                    let what = r.status == "completed" ? "the failure of run" : "the stuck run"
+                    done(.ok(summary: on ? "OverSire ignores \(what) \(r.id)." : "Run \(r.id) counts again."))
                 }
             },
             ActionSpec(id: "run.log", title: "Job log", help: "Reads the log of a job. Long logs give their last part.", kind: .read,

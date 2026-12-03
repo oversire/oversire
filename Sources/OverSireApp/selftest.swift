@@ -114,6 +114,13 @@ func runSelfTest() {
     check(visibleGrouped(g)[0].1.count == 1, "filtered: only default-branch rows visible")
     check(!hasActive(visibleGrouped(g)), "filtered: hidden run must not force the fast poll")
     FILTER_DEFAULT_BRANCHES = false
+    let longAgo = isoFmt.string(from: Date().addingTimeInterval(-3 * 3600))
+    let stuckOnly = [("o/r", [Run(id: "9", name: "ci", displayTitle: "t", status: "queued", conclusion: nil, headBranch: "main", headSha: "s",
+                                  event: "push", url: "u/selftest-stuck", updatedAt: longAgo, createdAt: longAgo, startedAt: nil, number: 9,
+                                  workflowName: "ci", actorLogin: nil)])]
+    let stuckIcon = MenuIconState(runs: stuckOnly, waitingAgents: 0, unread: 0, unreadDot: false)
+    check(!stuckIcon.active && stuckIcon.dot && stuckIcon.label.contains("1 run stuck"), "icon: a stuck run does not pulse")
+    check(!hasActive(visibleGrouped(stuckOnly)), "stuck run must not force the fast poll")
 
     func runAt(_ created: String, _ status: String = "completed") -> Run {
         Run(id: "1", name: "ci", displayTitle: "t", status: status, conclusion: nil,

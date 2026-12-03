@@ -59,6 +59,7 @@ struct Tone {
     static let bad = Tone(symbol: "xmark.circle.fill", color: Palette.bad, word: "Failed")
     static let running = Tone(symbol: "circle.dashed", color: Palette.run, word: "Running", spins: true)
     static let queued = Tone(symbol: "clock", color: Palette.dim, word: "Queued")
+    static let stuck = Tone(symbol: "clock.badge.exclamationmark", color: Palette.warn, word: "Stuck")
     static let waiting = Tone(symbol: "exclamationmark.bubble.fill", color: Palette.warn, word: "Needs input")
     static let working = Tone(symbol: "bolt.circle.fill", color: Palette.run, word: "Working")
     static let done = Tone(symbol: "checkmark.seal.fill", color: Palette.ok, word: "Done")

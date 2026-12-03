@@ -379,7 +379,7 @@ final class NeedsYouCard: NSObject {
 
 // One row of Needs you: one item, or one run or PR with no item. Home, its badge and the menu bar list them.
 struct NeedsYou: Equatable {
-    enum Kind: Int { case question, permission, gate, needsInput, blocked, stepEnded, roundLimit, usageLimit, stuck, notFinished, openSubItems, done, runFailed, review,
+    enum Kind: Int { case question, permission, gate, needsInput, blocked, stepEnded, roundLimit, usageLimit, stuck, notFinished, openSubItems, done, runFailed, runsStuck, review,
                      mention }
 
     // The chips over the list.
@@ -390,7 +390,7 @@ struct NeedsYou: Equatable {
             switch self {
             case .all: return true
             case .blocked: return [.question, .permission, .gate, .needsInput, .blocked, .stepEnded, .roundLimit].contains(k)
-            case .stuck: return k == .stuck || k == .usageLimit
+            case .stuck: return k == .stuck || k == .usageLimit || k == .runsStuck
             case .notFinished: return k == .notFinished || k == .openSubItems
             }
         }
@@ -429,12 +429,13 @@ struct NeedsYou: Equatable {
     var act: Act?
     var watched = false   // a session works on the failed run
     var more: [Act] = []  // the buttons after the action
+    var detail: String? = nil   // the second line of a panel row
 
     /// The id holds the time, so a new event of the same item shows again after a snooze.
     var id: String { "\(kind)|\(key)|\(Int(at.timeIntervalSince1970))" }
 
     /// Changes when the row must update.
-    var rowHash: Int { PageRow.hash([id, reason, String(describing: route), act.map { String(describing: $0) }, watched, String(describing: more)]) }
+    var rowHash: Int { PageRow.hash([id, reason, detail, String(describing: route), act.map { String(describing: $0) }, watched, String(describing: more)]) }
 
     var tone: Tone {
         switch kind {
@@ -451,6 +452,7 @@ struct NeedsYou: Equatable {
         case .openSubItems: return Tone(symbol: "exclamationmark.triangle.fill", color: Palette.bad, word: "Done with open sub-items")
         case .done: return Tone(StatusReply.State.done)
         case .runFailed: return .bad
+        case .runsStuck: return .stuck
         case .review: return Tone(symbol: "eye.circle.fill", color: Palette.acc, word: "Review")
         case .mention: return Tone(symbol: "at.circle.fill", color: Palette.acc, word: "Mention")
         }
@@ -499,6 +501,28 @@ struct NeedsYou: Equatable {
                                 at: i.activityAt, route: .item(i.key, .overview), act: .closeSubItems(i.key))
             }
         }
+    }
+
+    /// One row for all stuck runs of the repos, or nil when none is stuck. A click opens the Runs list.
+    static func runsStuck(_ list: [(repo: String, stuck: StuckRun)], now: Date) -> NeedsYou? {
+        guard let oldest = list.map(\.stuck.since).min(), let newest = list.map(\.stuck.since).max() else { return nil }
+        func short(_ repo: String) -> String { repo.split(separator: "/").last.map(String.init) ?? repo }
+        let repos = Set(list.map(\.repo))
+        var groups: [(repo: String, workflow: String, numbers: [Int])] = []
+        for (repo, s) in list {
+            let wf = s.run.workflowName ?? s.run.name
+            if let i = groups.firstIndex(where: { $0.repo == repo && $0.workflow == wf }) {
+                if !groups[i].numbers.contains(s.run.number) { groups[i].numbers.append(s.run.number) }
+            } else {
+                groups.append((repo, wf, [s.run.number]))
+            }
+        }
+        let first = groups[0]
+        var detail = "\(short(first.repo)) · \(first.workflow) " + first.numbers.map { "#\($0)" }.joined(separator: ", ")
+            + " · " + queuedText(now.timeIntervalSince(oldest))
+        if groups.count > 1 { detail += " · \(groups.count - 1) more" }
+        return NeedsYou(kind: .runsStuck, key: repos.count == 1 ? short(first.repo) : "\(repos.count) repos",
+                        reason: list.count == 1 ? "1 run is stuck" : "\(list.count) runs are stuck", at: newest, route: .runs(.all), detail: detail)
     }
 
     /// The steps of a Blocked on you status in a few words: the step, "2 manual checks", "3 steps for you".
@@ -591,6 +615,7 @@ struct NeedsYou: Equatable {
         }
         out += checks(data.statusJob.pending)
         out += openSubItems(Array(data.projectStore.snapshots.values), now: now)
+        out += runsStuck(stuckRuns(visibleGrouped(data.grouped), now: now), now: now).map { [$0] } ?? []
         let ws = data.workstreams
         for (repo, r) in failingRuns(data.grouped) where counts(r, repo: repo, prs: data.prGrouped) {
             let link = ws.link(runId: r.id)

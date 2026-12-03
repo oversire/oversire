@@ -959,6 +959,25 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         return g
     }
 
+    // OVERSIRE_UISHOTS_STUCK=1: the repo trebi-ai/trebi-ui (else the first repo by name) gets two runs that a newer run replaced, queued for 15 h.
+    static func stuck(_ g: [(String, [Run])]) -> [(String, [Run])] {
+        var g = g
+        guard let i = g.firstIndex(where: { $0.0 == "trebi-ai/trebi-ui" }) ?? g.indices.min(by: { g[$0].0 < g[$1].0 }) else { return g }
+        let repo = g[i].0
+        let now = Date()
+        func at(_ h: Double) -> String { isoFmt.string(from: now.addingTimeInterval(-h * 3600)) }
+        func run(_ id: String, _ n: Int, _ status: String, _ conclusion: String?, created: String, updated: String) -> Run {
+            Run(id: id, name: "release", displayTitle: "Release \(n)", status: status, conclusion: conclusion, headBranch: "main", headSha: "4be1d07a2c19",
+                event: "push", url: "https://github.com/\(repo)/actions/runs/\(id)", updatedAt: updated, createdAt: created, startedAt: created,
+                number: n, workflowName: "release", actorLogin: "flarco", attempt: 1)
+        }
+        let stuck = [run("46932712312", 136, "completed", "success", created: at(15.2), updated: at(15.1)),
+                     run("46932433787", 135, "queued", nil, created: at(15.25), updated: at(15.25)),
+                     run("46930263764", 134, "queued", nil, created: at(15.5), updated: at(15.5))]
+        g[i].1 = stuck + g[i].1.filter { $0.workflowName != "release" }
+        return g
+    }
+
     func refresh(force: Bool, completion: (() -> Void)?) {
         if UIShots.loading {
             _ = busy.begin("Refreshing runs and pull requests: \(REPOS.count) repos")
@@ -970,6 +989,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             let (found, prs) = await GHActionsBar.fetch(repos, prs: true)
             var runs = found.map { ($0.0, $0.1 ?? []) }
             if ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_RUNNING"] == "1" { runs = UIShots.running(runs) }
+            if ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_STUCK"] == "1" { runs = UIShots.stuck(runs) }
             DispatchQueue.main.async {
                 self.grouped = runs; self.prGrouped = prs
                 if let fx = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_FIXTURES"], let d = FileManager.default.contents(atPath: fx + "/prs.json"),
@@ -1672,14 +1692,15 @@ extension UIShots {
         return g
     }
 
-    // The menu bar icon at 4x: no problem, a problem, and a problem on a failed run.
+    // The menu bar icon at 4x: no problem, a problem, a problem on a failed run, and stuck runs (the dot, no pulse).
     static func menuIconSample() -> NSWindow {
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let g = NSWindow(contentRect: NSRect(x: 1360, y: 200, width: 420, height: 150), styleMask: [.borderless], backing: .buffered, defer: false)
+        let g = NSWindow(contentRect: NSRect(x: 1360, y: 200, width: 560, height: 150), styleMask: [.borderless], backing: .buffered, defer: false)
         let bg = Box(fill: dark ? NSColor(white: 0.17, alpha: 1) : NSColor(white: 0.92, alpha: 1), border: nil, radius: 0)
-        let cells = [("No problem", C_SUCCESS, "checkmark", false), ("Problem open", C_SUCCESS, "checkmark", true), ("Failed run and problem", C_FAILURE, "xmark", true)]
-            .map { title, color, badge, mark -> NSView in
-                let img = NSImageView(image: statusBadgedIcon(loadGHIcon(), color: color, badge: badge, problem: mark))
+        let cells = [("No problem", C_SUCCESS, "checkmark", false, false), ("Problem open", C_SUCCESS, "checkmark", true, false),
+                     ("Failed run and problem", C_FAILURE, "xmark", true, false), ("Stuck runs", C_SUCCESS, "checkmark", false, true)]
+            .map { title, color, badge, mark, dot -> NSView in
+                let img = NSImageView(image: statusBadgedIcon(loadGHIcon(), color: color, badge: badge, dot: dot, problem: mark))
                 img.imageScaling = .scaleProportionallyUpOrDown
                 img.widthAnchor.constraint(equalToConstant: 72).isActive = true
                 img.heightAnchor.constraint(equalToConstant: 72).isActive = true

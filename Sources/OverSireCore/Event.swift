@@ -226,6 +226,7 @@ extension Event {
         public static let ciCancelled: Kind = "ci.cancelled"
         public static let ciDispatched: Kind = "ci.dispatched"
         public static let ciApproved: Kind = "ci.approved"
+        public static let ciStuck: Kind = "ci.stuck"
         public static let prOpened: Kind = "pr.opened"
         public static let prUpdated: Kind = "pr.updated"
         public static let prMerged: Kind = "pr.merged"

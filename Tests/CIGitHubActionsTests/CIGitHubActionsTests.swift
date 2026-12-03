@@ -149,6 +149,37 @@ final class CIGitHubActionsTests: XCTestCase {
         XCTAssertTrue(again.events.isEmpty, "no repeats")
     }
 
+    private func page(_ status: String, created: String) -> String {
+        #"{"workflow_runs":[{"id":78,"name":"release","status":""# + status + #"","head_branch":"main","run_attempt":1,"run_number":5,"created_at":""#
+            + created + #"","updated_at":""# + created + #""}]}"#
+    }
+
+    func testPollIsNotBusyForStuckRuns() async throws {
+        let path = "repos/acme/app/actions/runs?per_page=20"
+        gh.on("GET", path, answer("200 OK", page("queued", created: "2026-10-16T10:00:00Z"), etag: "\"e1\""))
+        let stuck = try await ci.poll(since: nil)
+        XCTAssertFalse(stuck.busy)
+        gh.on("GET", path, answer("200 OK", page("in_progress", created: "2026-10-16T10:00:00Z"), etag: "\"e2\""))
+        let live = try await ci.poll(since: nil)
+        XCTAssertTrue(live.busy)
+    }
+
+    func testPollNotBusyAfter304WhenStuck() async throws {
+        let path = "repos/acme/app/actions/runs?per_page=20"
+        let recent = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-600))
+        gh.on("GET", path, answer("200 OK", page("queued", created: recent), etag: "\"e1\""))
+        let first = try await ci.poll(since: nil)
+        XCTAssertTrue(first.busy, "a queued run of 10 min is not stuck")
+        gh.on("GET", path, answer("304 Not Modified", "", etag: "\"e1\""))
+        let quiet = try await ci.poll(since: first.cursor)
+        XCTAssertTrue(quiet.busy)
+        var marks = try XCTUnwrap(first.cursor.decoded(as: [String: ETagMark].self))
+        marks["acme/app"]?.busyUntil = Date().addingTimeInterval(-1)
+        let late = try await ci.poll(since: try Cursor(encoding: marks))
+        XCTAssertFalse(late.busy, "the queued run is stuck now")
+        XCTAssertEqual(try late.cursor.decoded(as: [String: ETagMark].self)?["acme/app"]?.busy, false)
+    }
+
     func testPollCommitSendsETag() async throws {
         let path = "repos/acme/app/actions/runs?head_sha=abc&per_page=20"
         let body = #"{"workflow_runs":["# + Self.runJSON + "]}"

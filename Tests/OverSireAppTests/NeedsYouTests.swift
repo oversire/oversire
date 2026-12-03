@@ -39,12 +39,31 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertEqual(rows.filter { $0.kind == .needsInput }.map(\.key), ["A-2"], "an overseen session gives no row until it has a question")
     }
 
+    @MainActor
+    func testStuckRunsGiveOneRow() {
+        func run(_ n: Int, _ status: String, _ created: String, _ updated: String? = nil) -> Run {
+            Run(id: "\(n)id", name: "release", displayTitle: "t", status: status, conclusion: status == "completed" ? "success" : nil, headBranch: "main",
+                headSha: "s", event: "push", url: "https://github.com/trebi-ai/trebi-ui/actions/runs/\(n)", updatedAt: updated ?? created, createdAt: created,
+                startedAt: nil, number: n, workflowName: "release", actorLogin: "a", attempt: 1)
+        }
+        let d = TestAppData()
+        d.grouped = [("trebi-ai/trebi-ui", [run(136, "completed", "2026-12-02T17:17:00Z", "2026-12-02T17:24:00Z"),
+                                            run(135, "queued", "2026-12-02T17:13:00Z"), run(134, "queued", "2026-12-02T16:58:00Z")])]
+        let rows = NeedsYou.collect(d, now: parseISO("2026-12-03T08:10:00Z")!, runs: []).filter { $0.kind == .runsStuck }
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows[0].reason, "2 runs are stuck")
+        XCTAssertEqual(rows[0].detail, "trebi-ui · release #134, #135 · queued 15 h")
+        XCTAssertEqual(rows[0].key, "trebi-ui")
+        XCTAssertEqual(rows[0].route, .runs(.all))
+        XCTAssertNil(NeedsYou.runsStuck([], now: Date()))
+    }
+
     func testFilters() {
-        let kinds: [NeedsYou.Kind] = [.needsInput, .blocked, .usageLimit, .stuck, .notFinished, .openSubItems, .done, .runFailed, .review, .mention]
+        let kinds: [NeedsYou.Kind] = [.needsInput, .blocked, .usageLimit, .stuck, .notFinished, .openSubItems, .done, .runFailed, .runsStuck, .review, .mention]
         func of(_ f: NeedsYou.Filter) -> [NeedsYou.Kind] { kinds.filter(f.has) }
         XCTAssertEqual(of(.all), kinds)
         XCTAssertEqual(of(.blocked), [.needsInput, .blocked])
-        XCTAssertEqual(of(.stuck), [.usageLimit, .stuck])
+        XCTAssertEqual(of(.stuck), [.usageLimit, .stuck, .runsStuck])
         XCTAssertEqual(of(.notFinished), [.notFinished, .openSubItems])
         XCTAssertEqual(NeedsYou.Filter.allCases.map(\.title), ["All", "Blocked", "Stuck", "Not finished"])
     }

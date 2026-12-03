@@ -29,6 +29,48 @@ final class ProviderEventsTests: XCTestCase {
         XCTAssertEqual(EventCatalog.repo.problems(rerun[0]), [])
     }
 
+    private func wf(_ number: Int, _ status: String, created: String, updated: String? = nil) -> Run {
+        Run(id: "\(number)id", name: "release", displayTitle: "t", status: status, conclusion: status == "completed" ? "success" : nil, headBranch: "main",
+            headSha: "4be1d07a2c19ff", event: "push", url: "https://github.com/trebi-ai/trebi-ui/actions/runs/\(number)", updatedAt: updated ?? created,
+            createdAt: created, startedAt: nil, number: number, workflowName: "release", actorLogin: "a", attempt: 1)
+    }
+
+    func testStuckRunWritesOneRow() {
+        var m = CIEvents(source: "gha", provider: "github")
+        let at = parseISO("2026-12-02T17:30:00Z")!
+        let runs = [wf(136, "completed", created: "2026-12-02T17:17:00Z", updated: "2026-12-02T17:24:00Z"),
+                    wf(135, "queued", created: "2026-12-02T17:13:00Z"), wf(134, "queued", created: "2026-12-02T16:58:00Z")]
+        let rows = m.drafts(repo: "trebi-ai/trebi-ui", runs: runs, machine: "mbp", now: at, item: { _ in nil }).filter { $0.kind == .ciStuck }
+        XCTAssertEqual(rows.map(\.id), ["gha:134id:1:stuck", "gha:135id:1:stuck"])
+        XCTAssertEqual(rows[0].actorType, .system)
+        XCTAssertEqual(rows[0].actor, "stuck-runs")
+        XCTAssertEqual(rows[0].payload?["reason"], .string("superseded"))
+        XCTAssertEqual(rows[0].payload?["newerRun"], .int(136))
+        XCTAssertEqual(rows[0].summary, "trebi-ui release #134 is stuck: a newer run finished")
+        for d in rows { XCTAssertEqual(EventCatalog.repo.problems(d), [], d.id) }
+        let again = m.drafts(repo: "trebi-ai/trebi-ui", runs: runs, machine: "mbp", now: at, item: { _ in nil })
+        XCTAssertTrue(again.filter { $0.kind == .ciStuck }.isEmpty, "one row for each run attempt")
+    }
+
+    func testQueuedTooLongRow() {
+        var m = CIEvents(source: "gha", provider: "github")
+        let at = parseISO("2026-12-02T18:30:00Z")!
+        let rows = m.drafts(repo: "trebi-ai/trebi-ui", runs: [wf(7, "queued", created: "2026-12-02T17:00:00Z")], machine: "mbp", now: at, item: { _ in nil })
+        let stuck = rows.filter { $0.kind == .ciStuck }
+        XCTAssertEqual(stuck.count, 1)
+        XCTAssertEqual(stuck[0].payload?["reason"], .string("queued-too-long"))
+        XCTAssertNil(stuck[0].payload?["newerRun"])
+        XCTAssertEqual(stuck[0].summary, "trebi-ui release #7 is stuck: queued 1 h")
+        XCTAssertEqual(EventCatalog.repo.problems(stuck[0]), [])
+    }
+
+    func testQueuedUnderOneHourWritesNoStuckRow() {
+        var m = CIEvents(source: "gha", provider: "github")
+        let at = parseISO("2026-12-02T17:30:00Z")!
+        let rows = m.drafts(repo: "trebi-ai/trebi-ui", runs: [wf(7, "queued", created: "2026-12-02T17:00:00Z")], machine: "mbp", now: at, item: { _ in nil })
+        XCTAssertEqual(rows.map(\.kind), [.ciQueued])
+    }
+
     func testActedIds() {
         let m = CIEvents(source: "gha", provider: "github")
         let r = run("completed", "failure", attempt: 2)
