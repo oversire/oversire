@@ -62,6 +62,27 @@ final class AssistantToolsTests: XCTestCase {
         XCTAssertEqual(d["prs"]?.array?.count, 0)
     }
 
+    func testSearchGatherLeavesOutASlowSource() async {
+        let fast = Search.Source(group: "items", name: "plane/a") { [["key": .string("A-1")]] }
+        let slow = Search.Source(group: "prs", name: "github/b") { try await Task.sleep(for: .seconds(5)); return [["url": .string("u")]] }
+        let start = Date()
+        let r = await Search.gather([fast, slow, fast], wait: .milliseconds(200))
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1)
+        XCTAssertEqual(r.rows.map(\.count), [1, 0, 1])
+        XCTAssertEqual(r.slow.map(\.0.name), ["github/b"])
+        XCTAssertEqual(r.slow.map(\.reason), ["timeout"])
+    }
+
+    func testSearchGatherNamesAFailedSource() async {
+        struct Boom: Error {}
+        let ok = Search.Source(group: "items", name: "plane/a") { [["key": .string("A-1")]] }
+        let bad = Search.Source(group: "prs", name: "github/b") { throw Boom() }
+        let r = await Search.gather([bad, ok], wait: .seconds(2))
+        XCTAssertEqual(r.rows.map(\.count), [0, 1])
+        XCTAssertEqual(r.slow.map(\.0.name), ["github/b"])
+        XCTAssertEqual(r.slow.map(\.reason), ["error"])
+    }
+
     func testSearchNeedsAQuery() async {
         let r = await TestAppData().actions.run("search.all", ActionArgs(.object(["query": .string(" ")])))
         XCTAssertEqual(r, .notAllowed("The query is empty."))

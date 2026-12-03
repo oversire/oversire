@@ -28,6 +28,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     var refreshInFlight = false { didSet { trackRefresh() } }
     private var refreshToken: BusyTracker.Token?
     var pendingCompletion: (() -> Void)?
+    /// Keeps App Nap off, so the CLI and the daemon get answers at once.
+    private var napGuard: NSObjectProtocol?
     var lastPRRefresh = Date.distantPast
     var grouped: [(String, [Run])] = []
     var prGrouped: [(String, [ChangeRequest])] = []
@@ -330,6 +332,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     var pendingPartial: (repos: Set<String>, prs: Bool, runs: [(String, String)], dones: [(Bool) -> Void])?
 
     func applicationDidFinishLaunching(_ note: Notification) {
+        napGuard = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "OverSire answers the CLI and the daemon at all times.")
         log.info("OverSire launching — repos: \(REPOS.count), poll: \(POLL_NORMAL)s/\(POLL_ACTIVE)s")
         if LegacyMigration().run() { log.info("migrated the Cat Eye data") }
         loadConfig()

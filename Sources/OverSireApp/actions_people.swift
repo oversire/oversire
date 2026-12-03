@@ -52,27 +52,101 @@ struct Search {
     /// The identifier of the one project to search for items. Nil: all projects.
     let project: String?
 
-    func run() async -> ActionResult {
-        let local = await link.main(Local()) { d, done in done(self.local(d)) }
-        var items = local.items
-        for (account, projects) in local.trackers {
-            guard let t = await MainActor.run(body: { ENV.provider(account) }) as? any ItemSearching,
-                  let found = try? await t.search(query, in: projects, limit: limit) else { continue }
-            for i in found where !items.contains(where: { $0["key"]?.string == i.key }) {
-                items.append(["key": .string(i.key), "title": .string(i.title)])
+    /// The longest wait for one source. A slow source does not hold the call.
+    var wait: Duration = .seconds(8)
+
+    /// One remote search: all projects of a tracker account, or one code host owner.
+    struct Source: Sendable {
+        let group: String
+        let name: String
+        let fetch: @Sendable () async throws -> [[String: JSONValue]]
+    }
+
+    private enum Outcome: Sendable {
+        case rows([[String: JSONValue]]), timeout, error
+    }
+
+    /// Runs the sources at the same time. The rows come in source order. A source that fails or
+    /// is not done after `wait` gives no rows and is named in `slow`.
+    static func gather(_ sources: [Source], wait: Duration) async -> (rows: [[[String: JSONValue]]], slow: [(Source, reason: String)]) {
+        let outcomes = await withTaskGroup(of: (Int, Outcome).self) { group in
+            for (i, s) in sources.enumerated() {
+                group.addTask { (i, await race(s, wait: wait)) }
+            }
+            var all = [Outcome](repeating: .error, count: sources.count)
+            for await (i, o) in group { all[i] = o }
+            return all
+        }
+        var rows: [[[String: JSONValue]]] = []
+        var slow: [(Source, reason: String)] = []
+        for (s, o) in zip(sources, outcomes) {
+            switch o {
+            case .rows(let r): rows.append(r)
+            case .timeout: rows.append([]); slow.append((s, "timeout"))
+            case .error: rows.append([]); slow.append((s, "error"))
             }
         }
-        var prs = local.prs
+        return (rows, slow)
+    }
+
+    /// The fetch races a timer. The timer cancels the fetch, which stops its I/O.
+    private static func race(_ s: Source, wait: Duration) async -> Outcome {
+        await withTaskGroup(of: Outcome.self) { group in
+            group.addTask {
+                do { return .rows(try await s.fetch()) } catch { return .error }
+            }
+            group.addTask {
+                try? await Task.sleep(for: wait)
+                return .timeout
+            }
+            let first = await group.next() ?? .error
+            group.cancelAll()
+            return first
+        }
+    }
+
+    func run() async -> ActionResult {
+        let local = await link.main(Local()) { d, done in done(self.local(d)) }
+        let (query, limit) = (self.query, self.limit)
+        var sources: [Source] = []
+        for (account, projects) in local.trackers {
+            guard let t = await MainActor.run(body: { ENV.provider(account) }) as? any ItemSearching else { continue }
+            sources.append(Source(group: "items", name: "\(account.provider.rawValue)/\(account.id)") {
+                try await t.search(query, in: projects, limit: limit).map { ["key": .string($0.key), "title": .string($0.title)] }
+            })
+        }
         for owner in local.owners {
-            guard let h = await MainActor.run(body: { REPO_CLIENT.accounts.codeHost(owner: owner) }) as? any ChangeSearching,
-                  let found = try? await h.search(query, limit: limit) else { continue }
-            for p in found where !prs.contains(where: { $0["url"]?.string == p.url }) {
-                prs.append(["number": .int(p.number), "title": .string(p.title), "state": .string(p.state), "url": .string(p.url)])
+            guard let h = await MainActor.run(body: { REPO_CLIENT.accounts.codeHost(owner: owner) }) as? any ChangeSearching else { continue }
+            sources.append(Source(group: "prs", name: "\(h.id.rawValue)/\(owner)") {
+                try await h.search(query, limit: limit).map {
+                    ["number": .int($0.number), "title": .string($0.title), "state": .string($0.state), "url": .string($0.url)]
+                }
+            })
+        }
+        let (rows, slow) = await Search.gather(sources, wait: wait)
+        var items = local.items
+        var prs = local.prs
+        for (s, found) in zip(sources, rows) {
+            if s.group == "items" {
+                for i in found where !items.contains(where: { $0["key"]?.string == i["key"]?.string }) { items.append(i) }
+            } else {
+                for p in found where !prs.contains(where: { $0["url"]?.string == p["url"]?.string }) { prs.append(p) }
             }
         }
         let groups: [String: [[String: JSONValue]]] = ["items": Array(items.prefix(limit)), "prs": Array(prs.prefix(limit)), "runs": local.runs, "sessions": local.sessions]
         let n = groups.values.map(\.count).reduce(0, +)
-        return .ok(summary: "\(n) result\(n == 1 ? "" : "s") for \"\(query)\".", data: .object(groups.mapValues { .array($0.map(JSONValue.object)) }))
+        var data = groups.mapValues { JSONValue.array($0.map(JSONValue.object)) }
+        var summary = "\(n) result\(n == 1 ? "" : "s") for \"\(query)\"."
+        if !slow.isEmpty {
+            data["slow"] = .array(slow.map { .object(["group": .string($0.0.group), "source": .string($0.0.name), "reason": .string($0.reason)]) })
+            func named(_ reason: String) -> String {
+                slow.filter { $0.reason == reason }.map { "\($0.0.name) (\($0.0.group))" }.joined(separator: ", ")
+            }
+            let seconds = wait.components.seconds
+            if !named("timeout").isEmpty { summary += " No answer in \(seconds) s from: \(named("timeout"))." }
+            if !named("error").isEmpty { summary += " Failed: \(named("error"))." }
+        }
+        return .ok(summary: summary, data: .object(data))
     }
 
     struct Local {
