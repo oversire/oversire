@@ -217,8 +217,13 @@ public struct HarnessHooks: Codable, Hashable, Sendable {
 public struct HookSettings: Codable, Hashable, Sendable {
     /// The hooks refuse gh and glab CI polls and name the oversire ci command.
     public var ciRedirect: Bool
+    /// The hooks refuse test commands and name the oversire verify command. Nil: an old daemon.
+    public var verifyRedirect: Bool?
 
-    public init(ciRedirect: Bool) { self.ciRedirect = ciRedirect }
+    public init(ciRedirect: Bool, verifyRedirect: Bool? = nil) {
+        self.ciRedirect = ciRedirect
+        self.verifyRedirect = verifyRedirect
+    }
 }
 
 /// GET /v1/whoami on a daemon.
@@ -246,7 +251,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public var home: MachineName?
     public var device: String?              // set only on a call with a credential
     public var update: DaemonUpdate?
-    public var features: [String]?          // launch-env, agent-secrets, app-calls, mirror, member-calls, mirror-ci, ci, ci-redirect, links
+    public var features: [String]?          // launch-env, agent-secrets, app-calls, mirror, member-calls, mirror-ci, ci, ci-redirect, verify, links
     public var listen: Listen
 
     public static let launchEnv = "launch-env"
@@ -257,6 +262,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let mirrorCI = "mirror-ci"
     public static let ci = "ci"
     public static let ciRedirect = "ci-redirect"
+    public static let verify = "verify"
     public static let links = "links"
 
     public func has(_ feature: String) -> Bool { features?.contains(feature) ?? false }

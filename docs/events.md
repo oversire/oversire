@@ -44,12 +44,12 @@ An `epic.*` row has the epic as its `parent_item`. The key of the epic is `Epic.
 | Domain | Kinds |
 |---|---|
 | agent | `session.started`, `session.ended`, `session.claimed`, `turn.started`, `turn.ended`, `turn.interrupted`, `wait.started`, `wait.ended`, `context.compacted`, `subagent.ended`, `review.ready`, `groom.applied`, `groom.undone`, `sweep.applied`, `worker.started`, `worker.answered`, `worker.nudged`, `worker.escalated`, `worker.done` |
-| human | `prompt.submitted`*, `question.answered`, `review.submitted`, `review.approved`, `review.viewed`, `review.unviewed`, `item.shipped`, `plan.started`, `item.state_changed`, `item.areas_set`, `item.viewed`, `item.favorited`, `item.unfavorited`, `project.settings_changed`, `link.opened` |
+| human | `verify.finding.changed`, `verify.map.changed`, `prompt.submitted`*, `question.answered`, `review.submitted`, `review.approved`, `review.viewed`, `review.unviewed`, `item.shipped`, `plan.started`, `item.state_changed`, `item.areas_set`, `item.viewed`, `item.favorited`, `item.unfavorited`, `project.settings_changed`, `link.opened` |
 | git | `worktree.added`, `worktree.removed`, `git.commit`, `git.rebase`, `git.reset`, `git.merge`, `git.push` |
-| ci | `ci.queued`, `ci.started`, `ci.completed`, `ci.rerun`, `ci.cancelled`, `ci.dispatched`, `ci.approved`, `ci.stuck` |
+| ci | `ci.queued`, `ci.started`, `ci.completed`, `ci.rerun`, `ci.cancelled`, `ci.dispatched`, `ci.approved`, `ci.stuck`, `verify.run.ended`, `verify.status.posted` |
 | codehost | `pr.opened`, `pr.updated`, `pr.merged`, `pr.closed`, `release.published` |
 | tracker | `item.created`, `item.updated`, `comment.created`, `item.link_added`, `item.attachment_added`, `intake.created`, `intake.accepted`, `intake.declined`, `intake.snoozed`, `intake.duplicated`, `intake.deleted`, `intake.updated`, `epic.created`, `epic.item_added`, `epic.item_removed`, `epic.closed`, `epic.updated`, `vendor.call` |
-| system | `queue.picked`, `queue.held`, `runbook.step_started`, `runbook.step_ended`, `job.ran`, `automation.ran`, `vendor.installed`, `vendor.removed`, `item.state_changed` (actor `parent-guard`, payload `reason: open-sub-items`) |
+| system | `verify.finding.opened`, `queue.picked`, `queue.held`, `runbook.step_started`, `runbook.step_ended`, `job.ran`, `automation.ran`, `vendor.installed`, `vendor.removed`, `item.state_changed` (actor `parent-guard`, payload `reason: open-sub-items`) |
 
 A reader keeps a row of a kind that it does not know.
 
@@ -58,6 +58,8 @@ The row `review.ready` has `mode` and the list `prs` (repo, number, url, state) 
 A merge with `oversire review merge` from an agent session writes `git.merge` and `item.shipped` with `actorType: agent`, the actor of the session, `onBehalf` the user and `via: cli`.
 
 The CI writes of the app (`ci.rerun`, `ci.cancel`, `ci.dispatch`, `ci.approve`) go through `CIOps`. A rerun by an agent names the agent in the `ci.rerun` row of the next poll. `ci.cancelled`, `ci.dispatched` and `ci.approved` rows are written at once. The `ci.dispatched` payload has the input keys, never the values. A command from another machine of the group has `via` `cli@<machine>`.
+
+Verify writes rows with `via` `verify`. `verify.run.ended` has one row for each run that executed. The counts `shared` and `cached` in its payload tell how many requests the run answered. A cached answer writes no row. `verify.status.posted` has one row for each commit status that the daemon posts. `verify.finding.opened` is a system row of a detector. `verify.finding.changed` has the old and the new state of a finding, for each action of a human, an agent or a detector. `verify.map.changed` has one row for each change of a test map. Its id has the revision, or the action and a time when the revision stays the same.
 
 The CI poll of the app writes `ci.stuck` once for each run attempt that waits more than 1 h, or that a newer run of the same workflow and branch passed. The actor is `stuck-runs` (type system).
 
@@ -88,6 +90,7 @@ When the home moves to another daemon, the new home copies all rows of the old h
 - `payload` and a private `summary` stay on the home daemon. Only `summary` of a row that is not private goes to the cloud, the AI recap or another client.
 - The AI recap gets the kinds and the summaries. It gets no payload, and `(private)` in place of a private summary.
 - A provider row holds no token and no body text. It holds ids, states and a short title.
+- A `verify.*` row holds no command line and no test output. The summary names the tool, for example `go test`, never the arguments.
 
 ## Retention
 

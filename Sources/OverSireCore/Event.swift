@@ -263,6 +263,11 @@ extension Event {
         public static let vendorCall: Kind = "vendor.call"
         public static let vendorInstalled: Kind = "vendor.installed"
         public static let vendorRemoved: Kind = "vendor.removed"
+        public static let verifyRunEnded: Kind = "verify.run.ended"
+        public static let verifyStatusPosted: Kind = "verify.status.posted"
+        public static let verifyFindingOpened: Kind = "verify.finding.opened"
+        public static let verifyFindingChanged: Kind = "verify.finding.changed"
+        public static let verifyMapChanged: Kind = "verify.map.changed"
     }
 
     /// The answer of GET /v1/items/{key}/events (event.json EventPage).
