@@ -78,6 +78,11 @@ final class AgentIndexPollTests: XCTestCase {
         XCTAssertTrue(cond(), file: file, line: line)
     }
 
+    /// Runs the main queue and the tasks on it for a number of passes.
+    private func spin(_ passes: Int = 30) {
+        for _ in 0..<passes { RunLoop.main.run(mode: .default, before: Date()) }
+    }
+
     private func settle(calls: Int, file: StaticString = #filePath, line: UInt = #line) {
         waitUntil({ rt.workspacesCalls == calls && !index.polling }, file: file, line: line)
     }
@@ -98,14 +103,16 @@ final class AgentIndexPollTests: XCTestCase {
         XCTAssertEqual(rt.workspacesCalls, 1)
         Task { await latch.release() }
         settle(calls: 2)
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        spin()
         XCTAssertEqual(rt.workspacesCalls, 2)
     }
 
     func testHintFromAnotherThreadPolls() {
         let other = AccountID(provider: "fake-runtime", id: "other")
-        DispatchQueue.global().async { [index] in index!.hint(account: other) }
-        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+        let other_ = DispatchQueue(label: "hint")
+        other_.async { [index] in index!.hint(account: other) }
+        other_.sync {}
+        spin()
         XCTAssertEqual(rt.workspacesCalls, 0, "a hint of another account does nothing")
         DispatchQueue.global().async { [index, rt] in index!.hint(account: rt!.account) }
         settle(calls: 1)
@@ -162,7 +169,7 @@ final class AgentIndexPollTests: XCTestCase {
         XCTAssertEqual(index.agent("ABC-1")?.phase, .done)
         for _ in 0..<3 {
             sched.advance(by: 15)
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            spin()
             XCTAssertEqual(rt.workspacesCalls, 4, "all done: no poll before 60 s")
         }
         sched.advance(by: 15)

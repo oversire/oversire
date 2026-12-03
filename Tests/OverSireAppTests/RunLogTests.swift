@@ -120,7 +120,7 @@ final class RunLogTests: XCTestCase {
         let before = raw.calls
         for _ in 0..<5 {
             p.viewDidAppear()
-            try await Task.sleep(nanoseconds: 30_000_000)
+            await p.logRead(job("904")).settled()
         }
         await p.logRead(job("904")).settled()
         XCTAssertEqual(raw.calls, before)

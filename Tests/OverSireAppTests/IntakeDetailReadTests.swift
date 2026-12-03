@@ -46,7 +46,7 @@ final class IntakeDetailReadTests: XCTestCase {
         XCTAssertEqual(fake.intakeDetailReads, 1)
         for _ in 0..<3 {
             page.reload()
-            try await Task.sleep(nanoseconds: 30_000_000)
+            await page.read(item, pk: pk).settled()
         }
         await page.read(item, pk: pk).settled()
         XCTAssertEqual(fake.intakeDetailReads, 1, "one failure gives one read, not a loop")
