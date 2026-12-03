@@ -43,6 +43,7 @@ protocol AppData: AnyObject {
     var projectCatalog: ProjectCatalog { get }
     var agentCatalog: AgentCatalog { get }
     var agentSecrets: AgentSecrets { get }
+    var testMaps: TestMapBook { get }
     /// The machines of the agents and the home of the secrets.
     var agentPlaces: AgentPlaces { get }
     /// Nil in tests: only the app writes logs.

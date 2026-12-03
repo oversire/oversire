@@ -54,6 +54,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         return c
     }()
     lazy var agentSecrets = AgentSecrets(device: "app-uishots") { .failure(.homeOffline("mini")) }
+    lazy var testMaps = UIShots.testMapBook()
     var agentPlaces = AgentPlaces(this: "mbp", home: "mini", homeOnline: true, machines: [
         AgentPlace(name: "mbp"), AgentPlace(name: "mba", sessions: true), AgentPlace(name: "mini", home: true),
     ])
