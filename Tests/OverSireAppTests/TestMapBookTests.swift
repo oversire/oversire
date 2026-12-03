@@ -189,6 +189,43 @@ final class TestMapBookTests: XCTestCase {
         XCTAssertEqual(b.view("oversire/cli")?.map.revision, 5)
     }
 
+    private func find<T: NSView>(_ v: NSView, _ match: (T) -> Bool = { _ in true }) -> T? {
+        if let t = v as? T, match(t) { return t }
+        for s in v.subviews { if let f: T = find(s, match) { return f } }
+        return nil
+    }
+
+    /// Before push and the CI boxes turn on only when home has the feature verify-attest.
+    func testTheVerifyCardNeedsTheAttestFeature() throws {
+        for attest in [false, true] {
+            let http = RecordedHTTP()
+            http.on("GET", base + "/v1/whoami", 200, info(["verify", "test-maps"] + (attest ? [TestMapsView.attestFeature] : [])))
+            http.on("GET", base + "/v1/test-maps?repo=oversire/cli", 200, #"{"maps":[]}"#)
+            http.on("GET", base + "/v1/verify/settings?repo=oversire/cli", 200,
+                    #"{"repo":"oversire/cli","pushCheck":"warn","jobs":[{"workflow":"CI","job":"*","commands":[]}]}"#)
+            http.on("GET", base + "/v1/ci/workflows?repo=oversire/cli", 404, "")
+            let b = book(http)
+            load(b, ["oversire/cli"])
+            let v = TestMapsView(book: b, project: "OVERSIRE", repos: ["oversire/cli"], reload: {})
+            let body = NSStackView()
+            v.build(body)
+            let push: Segmented? = find(body) { $0.accessibilityLabel() == "Before push" }
+            let box: CheckBox? = find(body) { $0.title == "oversire/cli · CI" }
+            XCTAssertEqual(push?.isEnabled, attest)
+            XCTAssertEqual(box?.isEnabled, attest)
+            XCTAssertEqual(box?.isOn, true)
+            guard attest, let box else { continue }
+            box.onFlip?(true)
+            let deadline = Date().addingTimeInterval(1)
+            while !http.requests.contains(where: { $0.httpMethod == "PUT" }) && Date() < deadline {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+            let put = try XCTUnwrap(http.requests.first { $0.httpMethod == "PUT" })
+            let sent = try JSONDecoder().decode(VerifyRepoSettings.self, from: try XCTUnwrap(put.httpBody))
+            XCTAssertEqual(sent.jobs, [VerifyJobCover(workflow: "CI", job: "*", commands: [])])
+        }
+    }
+
     func testDiffCountsTheChanges() {
         let old = [TestMapSuite(id: "ai:.", kind: .ai, root: ".", units: [TestMapUnit(name: "api", globs: ["api/**"])],
                                 rules: [TestMapRule(glob: "docs/**", target: .none)])]

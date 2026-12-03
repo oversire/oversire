@@ -222,8 +222,9 @@ final class TestMapBook {
 
     /// Uishots: a fixed home and its maps.
     func seed(home: String, views: [TestMapView], settings: [VerifyRepoSettings], workflows: [String: [CIWorkflow]] = [:],
-              history: [String: [TestMapRevision]] = [:]) {
+              history: [String: [TestMapRevision]] = [:], features: Set<String> = []) {
         state = .ready(home)
+        homeFeatures = features
         failedAt = .distantFuture
         for v in views { self.views[v.map.repo] = v; loaded.insert(v.map.repo) }
         for s in settings { self.settings[s.repo] = s; loaded.insert(s.repo) }
