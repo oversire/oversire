@@ -33,6 +33,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         actions.linkState = { box.value }
         NotificationCenter.default.post(name: AppActionCatalog.availabilityChanged, object: nil)
     }
+    /// `seedInsights` puts the sample findings, Verify runs and stats here.
+    var insights: InsightsData = VERIFY
     let projectStore: ProjectStore
     let writes = StoreWrites(store: LocalStore(dir: URL(fileURLWithPath: UIShots.tmp + "/store")))
     lazy var agentIndex = AgentIndex(writes: writes)
@@ -1084,6 +1086,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         seedDescription()
         seedWorktrees()
         seedEpics()
+        seedInsights()
         // OVERSIRE_UISHOTS_FAVORITES=FRITZ-17,FRITZ-12: these items are favorites.
         if let f = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_FAVORITES"] { FAVORITES.seed(f.split(separator: ",").map(String.init)) }
         Self.seedReviews()
@@ -1158,6 +1161,10 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
                 f.stringValue = text
                 f.delegate?.controlTextDidChange?(Notification(name: NSControl.textDidChangeNotification, object: f))
             } else { print("UISHOTS no field \(p)") }
+        } else if p.hasPrefix("key:") {
+            // key:down, key:up, key:return or key:escape: the key goes to the page, as from its key monitor.
+            let codes: [String: UInt16] = ["down": 125, "up": 126, "return": 36, "escape": 53]
+            if let code = codes[String(p.dropFirst(4))], let page = w.page as? InsightsPage, page.key(code) {} else { print("UISHOTS no key \(p)") }
         } else if p == "end" {
             w.page?.scroll.toEnd()
         } else if p.hasPrefix("down:"), let root = w.window?.contentView {
@@ -1733,15 +1740,16 @@ extension UIShots {
         return g
     }
 
-    // The menu bar icon at 4x: no problem, a problem, a problem on a failed run, and stuck runs (the dot, no pulse).
+    // The menu bar icon at 4x: no problem, a problem, a problem on a failed run, stuck runs (the dot, no pulse) and Verify waits.
     static func menuIconSample() -> NSWindow {
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let g = NSWindow(contentRect: NSRect(x: 1360, y: 200, width: 560, height: 150), styleMask: [.borderless], backing: .buffered, defer: false)
+        let g = NSWindow(contentRect: NSRect(x: 1360, y: 200, width: 700, height: 150), styleMask: [.borderless], backing: .buffered, defer: false)
         let bg = Box(fill: dark ? NSColor(white: 0.17, alpha: 1) : NSColor(white: 0.92, alpha: 1), border: nil, radius: 0)
-        let cells = [("No problem", C_SUCCESS, "checkmark", false, false), ("Problem open", C_SUCCESS, "checkmark", true, false),
-                     ("Failed run and problem", C_FAILURE, "xmark", true, false), ("Stuck runs", C_SUCCESS, "checkmark", false, true)]
-            .map { title, color, badge, mark, dot -> NSView in
-                let img = NSImageView(image: statusBadgedIcon(loadGHIcon(), color: color, badge: badge, dot: dot, problem: mark))
+        let cells = [("No problem", C_SUCCESS, "checkmark", false, false, false), ("Problem open", C_SUCCESS, "checkmark", true, false, false),
+                     ("Failed run and problem", C_FAILURE, "xmark", true, false, false), ("Stuck runs", C_SUCCESS, "checkmark", false, true, false),
+                     ("Tests wait", C_SUCCESS, "checkmark", false, false, true)]
+            .map { title, color, badge, mark, dot, wait -> NSView in
+                let img = NSImageView(image: statusBadgedIcon(loadGHIcon(), color: color, badge: badge, dot: dot, problem: mark, wait: wait))
                 img.imageScaling = .scaleProportionallyUpOrDown
                 img.widthAnchor.constraint(equalToConstant: 72).isActive = true
                 img.heightAnchor.constraint(equalToConstant: 72).isActive = true

@@ -22,6 +22,15 @@ final class GroupJoinTests: XCTestCase {
         XCTAssertEqual(r.current, "implement")
     }
 
+    func testParsesVerifyFindingFrame() throws {
+        let frame = String(decoding: try contractFixture("verify-finding-frame", "new"), as: UTF8.self)
+        guard case .verifyFinding(let f)? = DaemonFrame.parse(frame) else { return XCTFail("no verifyFinding frame") }
+        XCTAssertEqual(f.state, .new)
+        let run = String(decoding: try contractFixture("verify-frame", "run"), as: UTF8.self)
+        guard case .verifyRun(let r)? = DaemonFrame.parse(run) else { return XCTFail("no verify frame") }
+        XCTAssertFalse(r.id.isEmpty)
+    }
+
     func testMirrorFrameParses() throws {
         let frame = String(decoding: try contractFixture("mirror-frame", "frame"), as: UTF8.self)
         guard case .mirror(let m)? = DaemonFrame.parse(frame) else { return XCTFail("no mirror frame") }

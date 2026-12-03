@@ -250,6 +250,37 @@ public final class DaemonClient: Sendable {
 
     public func runbookRun(_ id: RunbookRunID) async throws -> RunbookRun { try await get("/v1/runbook-runs/\(Self.escape(id.rawValue))") }
 
+    // MARK: Insights (member routes, ci-stats.json, verify-stats.json, verify-run.json, verify-finding.json)
+
+    /// The CI stats of the home. Days is 7 or 30.
+    public func ciStats(days: Int, org: String?) async throws -> CIStats {
+        try await get("/v1/ci/stats" + Self.query(["days": String(days), "org": org]))
+    }
+
+    /// The Verify stats of the ledger of this daemon.
+    public func verifyStats(days: Int, org: String?) async throws -> VerifyStats {
+        try await get("/v1/verify/stats" + Self.query(["days": String(days), "org": org]))
+    }
+
+    /// Open gives the queued and running runs. Else the newest 50 runs.
+    public func verifyRuns(open: Bool) async throws -> [VerifyRun] {
+        guard open else { return (try await get("/v1/verify/runs?limit=50") as VerifyRunsPage).runs }
+        let queued: VerifyRunsPage = try await get("/v1/verify/runs?state=queued")
+        let running: VerifyRunsPage = try await get("/v1/verify/runs?state=running")
+        return running.runs + queued.runs
+    }
+
+    public func findings(states: [VerifyFindingState], org: String?) async throws -> VerifyFindingsPage {
+        let state = states.isEmpty ? nil : states.map(\.rawValue).joined(separator: ",")
+        return try await get("/v1/verify/findings" + Self.query(["state": state, "org": org, "limit": "200"]))
+    }
+
+    public func finding(_ id: String) async throws -> VerifyFinding { try await get("/v1/verify/findings/\(Self.escape(id))") }
+
+    public func setFindingState(_ id: String, _ change: VerifyFindingPatch) async throws -> VerifyFinding {
+        try await post("/v1/verify/findings/\(Self.escape(id))/state?by=human", change)
+    }
+
     public func act(_ a: RunbookAction, on id: RunbookRunID) async throws -> RunbookRun {
         try await post("/v1/runbook-runs/\(Self.escape(id.rawValue))/\(a.rawValue)", [String: String]())
     }

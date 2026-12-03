@@ -66,6 +66,10 @@ public enum DaemonFrame: Hashable, Sendable {
     case openRoute(OpenRoute)
     /// A test map changed on the home daemon.
     case testMap(TestMapFrame)
+    /// A Verify finding of the home daemon changed.
+    case verifyFinding(VerifyFinding)
+    /// A Verify run of the daemon changed. The frame type is "verify".
+    case verifyRun(VerifyRun)
 
     /// nil for a frame of another type.
     public static func parse(_ text: String) -> DaemonFrame? {
@@ -95,6 +99,8 @@ public enum DaemonFrame: Hashable, Sendable {
         case "mirror": return (try? DaemonClient.decode(data) as MirrorFrame).map(DaemonFrame.mirror)
         case "testMap": return (try? DaemonClient.decode(data) as TestMapFrame).map(DaemonFrame.testMap)
         case "openRoute": return (try? DaemonClient.decode(data) as OpenRouteFrame).map { .openRoute($0.open) }
+        case "verifyFinding": return (try? DaemonClient.decode(data) as VerifyFindingFrame).map { .verifyFinding($0.finding) }
+        case "verify": return (try? DaemonClient.decode(data) as VerifyFrame).map { .verifyRun($0.run) }
         default: return nil
         }
     }

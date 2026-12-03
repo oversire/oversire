@@ -66,6 +66,8 @@ protocol AppData: AnyObject {
     var clientName: String { get }
     /// The items and repos that a client holds.
     var clientCounts: (items: Int, repos: Int) { get }
+    /// The findings, the Verify runs and the stats of the home.
+    var insights: InsightsData { get }
 }
 
 extension AppData {
@@ -73,6 +75,7 @@ extension AppData {
     var clientLink: ClientLink? { nil }
     var clientName: String { "home" }
     var clientCounts: (items: Int, repos: Int) { (0, 0) }
+    var insights: InsightsData { VERIFY }
     func has(_ c: Capability) -> Bool { ENV.has(c) }
 
     /// The problems for the marks. Empty when the Logs settings turn the mark off.
@@ -1028,7 +1031,7 @@ struct SidebarModel {
             e(.work(.items), "Work", "person.crop.circle", badge: mine, alert: waiting, tone: Palette.warn, what: "need input"),
             e(.runs(.all), "Runs", "play.circle", badge: running, alert: failing, tone: Palette.bad, what: "failing"),
             e(.prs, "Pull requests", "arrow.triangle.pull", badge: prs),
-            e(.insights, "Insights", "chart.bar"),
+            e(.insights(.overview), "Insights", "chart.bar", alert: data.insights.newCount, tone: Palette.warn, what: "new findings"),
         ]
         // Intake needs a tracker with intake.
         if data.has(.intake) { out.insert(e(.intake(nil), "Intake", "tray.and.arrow.down", badge: intake, alert: intake, tone: Palette.intake, what: "wait for triage"), at: 2) }

@@ -90,6 +90,8 @@ final class TestAppData: AppData {
         done(true)
     }
     var assistant: AssistantController? { nil }
+    lazy var verify = VerifyBook(bus: bus)
+    var insights: InsightsData { verify }
 
     init(trackers: TrackerDirectory? = nil) {
         self.trackers = trackers

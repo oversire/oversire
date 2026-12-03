@@ -206,6 +206,8 @@ final class ContractTests: XCTestCase {
         "verify-finding-patch": roundTrip(VerifyFindingPatch.self),
         "verify-findings-page": roundTrip(VerifyFindingsPage.self),
         "verify-finding-frame": roundTrip(VerifyFindingFrame.self),
+        "ci-stats": roundTrip(CIStats.self),
+        "verify-stats": roundTrip(VerifyStats.self),
     ]
 
     // Schema file → x-oversire-schema. store.json is 2: QueueLane lost lastStarted and error.
@@ -218,7 +220,7 @@ final class ContractTests: XCTestCase {
         "assistant.json": 1, "session-stream.json": 1, "groom.json": 1, "runbook.json": 1, "review.json": 1,
         "event.json": 1, "event-kinds.json": 1, "app-call.json": 1, "mirror.json": 1, "ci.json": 1,
         "link.json": 1,
-        "verify-run.json": 1, "test-map.json": 1, "verify-finding.json": 1,
+        "verify-run.json": 1, "test-map.json": 1, "verify-finding.json": 1, "ci-stats.json": 1, "verify-stats.json": 1,
     ]
 
     static func roundTrip<T: Codable>(_: T.Type) -> @Sendable (Data) throws -> Data {
@@ -383,5 +385,23 @@ final class ContractTests: XCTestCase {
             if !special.contains(name) { XCTAssertEqual("\(e.kind.rawValue).json", name) }
         }
         XCTAssertFalse(catalog.problems(EventDraft(id: "x:1", at: Date(), kind: "made.up", actorType: .human, actor: "a", via: "cli", summary: "")).isEmpty)
+    }
+
+    func testCIStatsFixturesDecode() throws {
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let dir = Self.root.appendingPathComponent("fixtures")
+        let week = try dec.decode(CIStats.self, from: Data(contentsOf: dir.appendingPathComponent("ci-stats/seven-days.json")))
+        XCTAssertEqual(week.days, 7)
+        XCTAssertEqual(week.current.runs, 323)
+        XCTAssertEqual(week.daily.count, 7)
+        XCTAssertEqual(week.runnerWait.topRepo, "trebi-ai/trebi")
+        let empty = try dec.decode(CIStats.self, from: Data(contentsOf: dir.appendingPathComponent("ci-stats/empty.json")))
+        XCTAssertEqual(empty.org, "oversire")
+        XCTAssertNil(empty.rerunTop)
+        let load = try dec.decode(VerifyStats.self, from: Data(contentsOf: dir.appendingPathComponent("verify-stats/seven-days.json")))
+        XCTAssertEqual(load.byHour.count, 24)
+        XCTAssertEqual(load.counts.requests, 412)
+        XCTAssertEqual(load.waits.memoryPressure, .normal)
     }
 }
