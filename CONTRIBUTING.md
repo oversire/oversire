@@ -37,13 +37,13 @@ This repo is the full app under the MIT license. The paid cloud (the webhook rel
 ## Submitting changes
 
 1. Fork the repo and create a branch.
-2. Make your change and verify it builds (`./build.sh`), passes `swift test` and `OverSire.app/Contents/MacOS/oversire --selftest`, and runs.
+2. Make your change and verify it builds (`./build.sh`), passes `swift test` and `OverSire.app/Contents/MacOS/oversire --selftest`, and runs. `CONFIG=debug ./build.sh` makes a faster debug bundle for the selftest.
 3. Update the README if behaviour or configuration changed.
 4. Open a pull request with a clear description of what and why.
 
 ## Releases
 
-Each push to `main` by the owner starts `.github/workflows/release.yml`. The workflow builds a universal binary, signs it with the Developer ID, notarizes it, and publishes `OverSire.zip` to a new GitHub release. The tag is the last tag with the patch number plus one. For a minor or major release, set the higher version in `Info.plist`.
+Each push to `main` by the owner starts `.github/workflows/release.yml`. The tests, the arm64 build and the x86_64 build run as parallel jobs. Then the workflow makes a universal binary, signs it with the Developer ID, notarizes it, and publishes `OverSire.zip` to a new GitHub release. The tag is the last tag with the patch number plus one. For a minor or major release, set the higher version in `Info.plist`.
 
 The signing secrets are in the `release` environment, which accepts the `main` branch only. Workflows from other people and from forks cannot use them.
 
