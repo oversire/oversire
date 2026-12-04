@@ -268,4 +268,51 @@ final class ConfigReloadTests: XCTestCase {
         XCTAssertEqual(RELAY.workerURL, before)
         XCTAssertTrue(app.calls.contains { $0.hasPrefix("notice: Restart OverSire to use the relay") })
     }
+
+    private func reloadFile(_ text: String, ours: String) -> (disk: Disk, file: ConfigFile, ours: Data) {
+        let disk = Disk()
+        let file = disk.file()
+        let bytes = Data(text.utf8)
+        disk.data = bytes
+        file.noteRead(bytes)
+        let config = try! JSONDecoder().decode(AppConfig.self, from: bytes)
+        ConfigReload.apply(config, app: app, desk: desk, mode: .full, bus: bus, file: file)
+        return (disk, file, Data(ours.utf8))
+    }
+
+    private func object(_ d: Data?) -> [String: Any] {
+        (try? JSONSerialization.jsonObject(with: d ?? Data())) as? [String: Any] ?? [:]
+    }
+
+    func testRestartPartSurvivesSave() {
+        let r = reloadFile(#"{"repos":[],"mode":"client"}"#, ours: #"{"repos":["a/b"]}"#)
+        XCTAssertEqual(MODE, .full)
+        XCTAssertNotNil(r.file.save(r.ours))
+        let out = object(r.disk.data)
+        XCTAssertEqual(out["mode"] as? String, "client")
+        XCTAssertEqual(out["repos"] as? [String], ["a/b"], "the other keys are the app's")
+        XCTAssertEqual(MODE, .full)
+    }
+
+    func testMachineSwitchAndRelaySurviveSave() {
+        let enabled = !MACHINES.enabled
+        let r = reloadFile(#"{"repos":[],"machines":{"enabled":\#(enabled)},"relay":{"enabled":true,"workerURL":"https://x.test","deviceID":"d"}}"#,
+                           ours: #"{"repos":[],"machines":{"muted":["m"]}}"#)
+        XCTAssertNotNil(r.file.save(r.ours))
+        let out = object(r.disk.data)
+        let machines = out["machines"] as? [String: Any]
+        XCTAssertEqual(machines?["enabled"] as? Bool, enabled)
+        XCTAssertEqual(machines?["muted"] as? [String], ["m"])
+        XCTAssertEqual((out["relay"] as? [String: Any])?["workerURL"] as? String, "https://x.test")
+    }
+
+    func testFileChangeBackEndsThePending() {
+        let r = reloadFile(#"{"repos":[],"mode":"client"}"#, ours: #"{"repos":[]}"#)
+        let back = Data(#"{"repos":[]}"#.utf8)
+        r.disk.data = back
+        r.file.noteRead(back)
+        ConfigReload.apply(try! JSONDecoder().decode(AppConfig.self, from: back), app: app, desk: desk, mode: .full, bus: bus, file: r.file)
+        XCTAssertNotNil(r.file.save(r.ours))
+        XCTAssertNil(object(r.disk.data)["mode"])
+    }
 }

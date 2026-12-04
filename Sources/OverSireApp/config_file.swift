@@ -17,6 +17,7 @@ final class ConfigFile: @unchecked Sendable {
     private let lock = NSLock()
     private var _last: Data?
     private var _broken: String?
+    private var _pending: [ConfigMerge.Override] = []
 
     init(path: String,
          read: @escaping (String) -> Data? = { FileManager.default.contents(atPath: $0) },
@@ -31,6 +32,13 @@ final class ConfigFile: @unchecked Sendable {
     var broken: String? { lock.withLock { _broken } }
 
     func noteRead(_ data: Data) { lock.withLock { _last = data } }
+
+    /// Keeps the values that `file` has at `paths` in each later save, in place of the values in memory.
+    /// A part that needs a restart uses this, so that the value survives until the next start.
+    /// An empty list ends it.
+    func setPending(_ paths: [[String]], from file: Data?) {
+        lock.withLock { _pending = ConfigMerge.overrides(paths, from: file) }
+    }
 
     func markBroken(_ reason: String?) { lock.withLock { _broken = reason } }
 
@@ -52,6 +60,7 @@ final class ConfigFile: @unchecked Sendable {
                 guard let m = ConfigMerge.merged(base: _last, ours: ours, theirs: theirs) else { return nil }
                 out = ConfigSave(data: m.data, took: m.took)
             }
+            if !_pending.isEmpty, let data = ConfigMerge.apply(_pending, to: out.data) { out.data = data }
             do { try write(out.data, path) } catch { return nil }
             _last = out.data
             return out
@@ -103,6 +112,33 @@ enum ConfigMerge {
         return (out, took)
     }
 
+    typealias Override = (path: [String], value: Any?)
+
+    /// The values of `paths` in `data`. A missing value is nil: the key is removed again.
+    static func overrides(_ paths: [[String]], from data: Data?) -> [Override] {
+        let root = data.flatMap(object) ?? [:]
+        return paths.map { path in
+            var node: Any? = root
+            for key in path { node = (node as? [String: Any])?[key] }
+            return (path, node)
+        }
+    }
+
+    /// `data` with each override set. Nil when `data` is not a JSON object.
+    static func apply(_ items: [Override], to data: Data) -> Data? {
+        guard var root = object(data) else { return nil }
+        for item in items { set(&root, item.path[...], item.value) }
+        return try? JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
+    }
+
+    private static func set(_ node: inout [String: Any], _ path: ArraySlice<String>, _ value: Any?) {
+        guard let key = path.first else { return }
+        if path.count == 1 { node[key] = value; return }
+        var child = node[key] as? [String: Any] ?? [:]
+        set(&child, path.dropFirst(), value)
+        node[key] = child.isEmpty ? nil : child
+    }
+
     private static func object(_ data: Data) -> [String: Any]? {
         (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     }
@@ -119,4 +155,16 @@ enum ConfigMerge {
 /// A part of `config.json` that a reload can change.
 enum ConfigPart: Hashable {
     case shared(SettingsSection), polling, general, notifications, tabs, logs, ai, accounts, machines, relay, mode, email, autoUpdate
+}
+
+extension ConfigPart {
+    /// The key in config.json of a part that a running app does not reload. nil for the other parts.
+    var restartPath: [String]? {
+        switch self {
+        case .mode: return ["mode"]
+        case .relay: return ["relay"]
+        case .machines: return ["machines", "enabled"]
+        default: return nil
+        }
+    }
 }

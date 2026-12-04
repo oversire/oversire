@@ -194,13 +194,17 @@ protocol ConfigApplying: AnyObject {
 
 enum ConfigReload {
     /// Sets the safe globals from a config that another process wrote, runs the follow-up, and writes one `settings.reloaded` row.
-    /// A part that needs a restart (mode, relay, machine switch) keeps its value and gives a notice.
+    /// A part that needs a restart (mode, relay, machine switch) keeps its value in memory and gives a notice.
+    /// The file keeps the value of the other process in later saves, for the next start.
     @MainActor @discardableResult
-    static func apply(_ new: AppConfig, app: ConfigApplying?, desk: EventDesk, mode: AppMode = MODE, bus: ChangeBus = .shared) -> ConfigDiff {
+    static func apply(_ new: AppConfig, app: ConfigApplying?, desk: EventDesk, mode: AppMode = MODE, bus: ChangeBus = .shared,
+                       file: ConfigFile = .shared) -> ConfigDiff {
         var effective = new
         if mode == .client { ClientSettings.shared.overlay(&effective) }
         let diff = ConfigDiff(old: currentConfig(), new: effective)
         let restart = adoptLive(new, mode: mode)
+        // The file keeps these values in the next saves. They apply at the next start.
+        file.setPending(restart.compactMap(\.restartPath), from: file.last)
         guard !diff.isEmpty else { return diff }
         let live = diff.parts.subtracting(restart)
         if let app {
