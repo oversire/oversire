@@ -104,10 +104,12 @@ public final class FakeCodeHost: ChangeOpening, @unchecked Sendable {
             case .close: state = "CLOSED"
             default: state = o.state
             }
-            changeList[c.repo]![at] = ChangeRequest(number: o.number, title: o.title, state: state, author: o.author, headRefName: o.headRefName,
-                                                     baseRefName: o.baseRefName, url: o.url, createdAt: o.createdAt, updatedAt: o.updatedAt,
-                                                     reviewDecision: a == .approve(nil) ? "APPROVED" : o.reviewDecision, additions: o.additions,
-                                                     deletions: o.deletions, isDraft: o.isDraft, labels: o.labels, body: o.body, mine: o.mine)
+            var n = ChangeRequest(number: o.number, title: o.title, state: state, author: o.author, headRefName: o.headRefName,
+                                  baseRefName: o.baseRefName, url: o.url, createdAt: o.createdAt, updatedAt: o.updatedAt,
+                                  reviewDecision: a == .approve(nil) ? "APPROVED" : o.reviewDecision, additions: o.additions,
+                                  deletions: o.deletions, isDraft: o.isDraft, labels: o.labels, body: o.body, mine: o.mine)
+            n.headSha = o.headSha
+            changeList[c.repo]![at] = n
             base.emit(.change, a.description, .change(c), title: o.title)
         }
     }
