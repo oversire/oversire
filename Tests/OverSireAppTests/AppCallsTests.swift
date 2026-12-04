@@ -77,6 +77,26 @@ final class AppCallsTests: XCTestCase {
         XCTAssertEqual(AppCalls.excluded["runbook.markDone"], "copy of `step done`")
     }
 
+    // OVERSIRE-668
+    func testSessionAndQuestionActions() async {
+        for id in ["question.list", "question.answer", "question.dismiss", "session.reveal", "session.history", "session.tail",
+                   "status.approve", "status.ask", "status.hold", "status.markBlocked", "status.snooze"] {
+            XCTAssertTrue(AppCalls.allowed.contains(id), id)
+            XCTAssertFalse(AppCalls.humanOnly.contains(id), id)
+        }
+        for id in ["session.start", "session.send"] {
+            XCTAssertTrue(AppCalls.humanOnly.contains(id), id)
+            XCTAssertFalse(AppCalls.allowed.contains(id), id)
+        }
+        XCTAssertNil(AppCalls.excluded["session.start"])
+        let posted = Posted()
+        let spec = ActionSpec(id: "session.send", title: "Send", help: "", kind: .outward) { _ in .ok(summary: "ran") }
+        let calls = AppCalls(catalog: ActionList([spec]), humanOnly: ["session.send"]) { await posted.add($0) }
+        await calls.handle(AppCall(id: "a", action: "session.send", args: .object([:]), agent: "claude s1"))
+        let r = await posted.results
+        XCTAssertEqual(r.first?.status, .notAllowed)
+    }
+
     func testAllowsItemReads() {
         for id in ["item.get", "item.list", "item.history", "item.markdown"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
     }
@@ -86,7 +106,20 @@ final class AppCallsTests: XCTestCase {
                    "item.reopen", "item.create", "item.bindWorktree", "item.relate", "item.link", "item.attach", "project.statuses", "project.labels", "project.people", "search.all",
                    "item.setLabels", "item.setAreas", "project.addLabel", "project.refresh", "intake.create", "people.list", "activity.list"]
         for id in ids { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
-        for id in ["item.closeSubItems", "intake.delete", "pr.merge"] { XCTAssertFalse(AppCalls.allowed.contains(id), id) }
+        for id in ["item.closeSubItems", "intake.delete"] { XCTAssertFalse(AppCalls.allowed.contains(id), id) }
+    }
+
+    // OVERSIRE-660
+    func testPRActionsAreGuarded() {
+        for id in ["pr.list", "pr.get"] {
+            XCTAssertTrue(AppCalls.allowed.contains(id), id)
+            XCTAssertFalse(AppCalls.guarded.contains(id), id)
+        }
+        for id in ["pr.approve", "pr.requestChanges", "pr.comment", "pr.merge", "pr.close", "pr.deleteBranch"] {
+            XCTAssertTrue(AppCalls.allowed.contains(id), id)
+            XCTAssertTrue(AppCalls.guarded.contains(id), id)
+            XCTAssertNil(AppCalls.excluded[id], id)
+        }
     }
 
     func testAllowsIntakeActions() {
@@ -94,6 +127,20 @@ final class AppCallsTests: XCTestCase {
             XCTAssertTrue(AppCalls.allowed.contains(id), id)
         }
         XCTAssertFalse(AppCalls.allowed.contains("intake.delete"))
+    }
+
+    // OVERSIRE-663
+    func testMiscActionsAreDecided() {
+        for id in ["work.context", "item.favorite", "intake.triageAll", "people.get", "project.updateSettings", "insights.summary", "cloud.status", "groom.undo"] {
+            XCTAssertTrue(AppCalls.allowed.contains(id), id)
+            XCTAssertFalse(AppCalls.humanOnly.contains(id), id)
+            XCTAssertNil(AppCalls.excluded[id], id)
+        }
+        for id in ["item.markRead", "intake.delete", "item.closeSubItems"] {
+            XCTAssertTrue(AppCalls.humanOnly.contains(id), id)
+            XCTAssertFalse(AppCalls.allowed.contains(id), id)
+            XCTAssertNil(AppCalls.excluded[id], id)
+        }
     }
 
     func testRunsPeopleAndActivityLists() async throws {
@@ -199,14 +246,14 @@ final class AppCallsTests: XCTestCase {
 
     func testRefusesOtherAction() async {
         let posted = Posted()
-        let spec = ActionSpec(id: "pr.merge", title: "Merge", help: "", kind: .outward) { a in
+        let spec = ActionSpec(id: "item.closeSubItems", title: "Close", help: "", kind: .change) { a in
             await posted.saw(a.caller)
-            return .ok(summary: "merged")
+            return .ok(summary: "closed")
         }
         let calls = AppCalls(catalog: ActionList([spec])) { await posted.add($0) }
-        await calls.handle(AppCall(id: "c2", action: "pr.merge", agent: "codex"))
+        await calls.handle(AppCall(id: "c2", action: "item.closeSubItems", agent: "codex"))
         let r = await posted.results
-        XCTAssertEqual(r, [AppCallResult(id: "c2", status: .notAllowed, summary: "The app does not run pr.merge from the CLI.")])
+        XCTAssertEqual(r, [AppCallResult(id: "c2", status: .notAllowed, summary: "The app does not run item.closeSubItems from the CLI.")])
         let ran = await posted.callers
         XCTAssertEqual(ran, [])
     }

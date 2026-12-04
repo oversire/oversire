@@ -20,23 +20,28 @@ final class AppCalls: @unchecked Sendable {
         "vendor.list", "vendor.run", "vendor.skill", "vendor.install", "vendor.remove",
         "item.setLabels", "item.setAreas", "project.addLabel", "project.refresh", "intake.create", "intake.list", "intake.accept", "intake.decline", "intake.snooze", "intake.merge", "intake.edit", "people.list", "activity.list",
         // F-SES sessions and questions
+        "question.list", "question.answer", "question.dismiss", "session.reveal", "session.history", "session.tail",
+        "status.approve", "status.ask", "status.hold", "status.markBlocked", "status.snooze",
         // F-RB runbooks
-        "runbook.list", "runbook.get", "runbook.validate", "runbook.status", "runbook.create", "runbook.update", "runbook.setDefault", "runbook.undo",
+        "runbook.list","runbook.get", "runbook.validate", "runbook.status", "runbook.create", "runbook.update", "runbook.setDefault", "runbook.undo",
         "runbook.approve", "runbook.pause", "runbook.resume", "runbook.retry", "runbook.skip",
         // F-RT runtimes, workspaces and worktrees
         // F-Q queue and planner
         "queue.list", "queue.add", "queue.remove", "queue.move", "plan.list", "plan.accept", "plan.dismiss",
         // F-PR pull requests
+        "pr.list", "pr.get", "pr.approve", "pr.requestChanges", "pr.comment", "pr.merge", "pr.close", "pr.deleteBranch",
         // F-CI CI, verify and test maps
         // F-MAC machines and group
         // F-MISC project, item, people, insights, groom, intake and daemon
+        "work.context", "item.favorite", "intake.triageAll", "people.get", "project.updateSettings", "insights.summary", "cloud.status", "groom.undo",
     ]
 
     /// Run from the CLI only when no agent runs the call (`call.agent == nil`).
     static let humanOnly: Set<String> = [
         // F-SES sessions and questions
+        "session.start", "session.send",
         // F-RB runbooks
-        "runbook.delete", "runbook.start", "runbook.stop",
+        "runbook.delete","runbook.start", "runbook.stop",
         // F-RT runtimes, workspaces and worktrees
         "worktree.remove",
         // F-Q queue and planner
@@ -45,12 +50,14 @@ final class AppCalls: @unchecked Sendable {
         // F-CI CI, verify and test maps
         // F-MAC machines and group
         // F-MISC project, item, people, insights, groom, intake and daemon
+        "item.markRead", "intake.delete", "item.closeSubItems",
     ]
 
     /// The `.outward` ids of `allowed`. An agent right guards each one. An `.outward` id without a right goes in `humanOnly`.
     static let guarded: Set<String> = [
         "ci.dispatch", "ci.approve",
         // F-PR pull requests
+        "pr.approve", "pr.requestChanges", "pr.comment", "pr.merge", "pr.close", "pr.deleteBranch",
     ]
 
     /// An action with no command, and the reason. A "gap: <family>" reason names a command that a family sub-item adds. That item moves the id out of this list.
@@ -65,7 +72,6 @@ final class AppCalls: @unchecked Sendable {
         "project.catalogRefresh": "UI only: it fills the project pickers of a client",
         "repo.catalogRefresh": "UI only: it fills the repo pickers of a client",
         "groom.apply": "UI only: its input is the lines of the Groom review page. Agents use `item` commands and `ticket applied groom`",
-        "item.closeSubItems": "copy of `item done KEY --sub-items`",
         "run.explain": "copy of `ci explain`",
         "run.list": "copy of `ci ls`",
         "run.get": "copy of `ci show`",
@@ -83,31 +89,10 @@ final class AppCalls: @unchecked Sendable {
         "runbook.markDone": "copy of `step done`",
         "session.list": "copy of `session ls`",
         // F-SES sessions and questions
-        "question.list": "gap: F-SES",
-        "question.answer": "gap: F-SES",
-        "question.dismiss": "gap: F-SES",
-        "session.start": "gap: F-SES",
-        "session.send": "gap: F-SES",
-        "session.reveal": "gap: F-SES",
-        "session.history": "gap: F-SES",
-        "session.tail": "gap: F-SES",
-        "status.approve": "gap: F-SES",
-        "status.ask": "gap: F-SES",
-        "status.hold": "gap: F-SES",
-        "status.markBlocked": "gap: F-SES",
-        "status.snooze": "gap: F-SES",
         // F-RB runbooks
         // F-RT runtimes, workspaces and worktrees
         // F-Q queue and planner
         // F-PR pull requests
-        "pr.list": "gap: F-PR",
-        "pr.get": "gap: F-PR",
-        "pr.approve": "gap: F-PR",
-        "pr.requestChanges": "gap: F-PR",
-        "pr.comment": "gap: F-PR",
-        "pr.merge": "gap: F-PR",
-        "pr.close": "gap: F-PR",
-        "pr.deleteBranch": "gap: F-PR",
         // F-CI CI, verify and test maps
         "run.ignore": "gap: F-CI",
         "finding.fix": "gap: F-CI",
@@ -119,16 +104,6 @@ final class AppCalls: @unchecked Sendable {
         "order.start": "gap: F-MAC",
         "question.answerRemote": "gap: F-MAC",
         // F-MISC project, item, people, insights, groom, intake and daemon
-        "groom.undo": "gap: F-MISC",
-        "intake.triageAll": "gap: F-MISC",
-        "intake.delete": "gap: F-MISC",
-        "item.favorite": "gap: F-MISC",
-        "item.markRead": "gap: F-MISC",
-        "people.get": "gap: F-MISC",
-        "project.updateSettings": "gap: F-MISC",
-        "work.context": "gap: F-MISC",
-        "insights.summary": "gap: F-MISC",
-        "cloud.status": "gap: F-MISC",
     ]
 
     private let catalog: any ActionCatalog
