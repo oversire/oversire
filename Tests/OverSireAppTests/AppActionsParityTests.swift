@@ -30,6 +30,11 @@ final class AppActionsParityTests: XCTestCase {
         for (id, reason) in AppCalls.excluded { XCTAssertFalse(reason.trimmingCharacters(in: .whitespaces).isEmpty, id) }
     }
 
+    /// S9 of OVERSIRE-652: each action has a command or a real reason.
+    func testNoGapsLeft() {
+        XCTAssertEqual(AppCalls.excluded.filter { $0.value.hasPrefix("gap:") }.keys.sorted(), [])
+    }
+
     func testOutwardNeedsAGuard() {
         let kinds = Self.kinds
         for id in AppCalls.allowed where kinds[id] == .outward { XCTAssertTrue(AppCalls.guarded.contains(id), "\(id) is outward: guard it or make it humanOnly") }

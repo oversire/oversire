@@ -64,7 +64,7 @@ final class AppCalls: @unchecked Sendable {
         "pr.approve", "pr.requestChanges", "pr.comment", "pr.merge", "pr.close", "pr.deleteBranch",
     ]
 
-    /// An action with no command, and the reason. A "gap: <family>" reason names a command that a family sub-item adds. That item moves the id out of this list.
+    /// An action with no command, and the reason: UI only, member only, a copy of a command, or not safe without a confirm.
     static let excluded: [String: String] = [
         // existing
         "app.refresh": "member only: a client app asks the home app for a mirror",
