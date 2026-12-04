@@ -77,6 +77,21 @@ final class AppCallsTests: XCTestCase {
         XCTAssertEqual(AppCalls.excluded["runbook.markDone"], "copy of `step done`")
     }
 
+    // OVERSIRE-662
+    func testMachineActionsDecided() {
+        for id in ["machine.sessions", "session.read", "order.get", "question.answerRemote"] {
+            XCTAssertTrue(AppCalls.allowed.contains(id), id)
+            XCTAssertFalse(AppCalls.humanOnly.contains(id), id)
+            XCTAssertFalse(AppCalls.guarded.contains(id), id)
+            XCTAssertNil(AppCalls.excluded[id], id)
+        }
+        for id in ["session.ask", "order.start"] {
+            XCTAssertTrue(AppCalls.humanOnly.contains(id), id)
+            XCTAssertFalse(AppCalls.allowed.contains(id), id)
+            XCTAssertNil(AppCalls.excluded[id], id)
+        }
+    }
+
     // OVERSIRE-668
     func testSessionAndQuestionActions() async {
         for id in ["question.list", "question.answer", "question.dismiss", "session.reveal", "session.history", "session.tail",
@@ -173,6 +188,23 @@ final class AppCallsTests: XCTestCase {
         for id in ["ci.rerun", "ci.rerunJob", "ci.cancel", "ci.dispatch", "ci.approve"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
     }
 
+    // OVERSIRE-661
+    func testRunIgnoreAllowedAndFindingFixHumanOnly() async {
+        XCTAssertTrue(AppCalls.allowed.contains("run.ignore"))
+        XCTAssertFalse(AppCalls.guarded.contains("run.ignore"))
+        XCTAssertTrue(AppCalls.humanOnly.contains("finding.fix"))
+        XCTAssertFalse(AppCalls.allowed.contains("finding.fix"))
+        for id in ["run.ignore", "finding.fix"] { XCTAssertNil(AppCalls.excluded[id], id) }
+        let posted = Posted()
+        let spec = ActionSpec(id: "finding.fix", title: "Fix", help: "", kind: .outward) { _ in .ok(summary: "made") }
+        let calls = AppCalls(catalog: ActionList([spec])) { await posted.add($0) }
+        await calls.handle(AppCall(id: "h", action: "finding.fix", args: .object(["id": .string("vf_1")])))
+        await calls.handle(AppCall(id: "a", action: "finding.fix", args: .object(["id": .string("vf_1")]), agent: "claude s1"))
+        let r = await posted.results
+        XCTAssertEqual(r.map(\.status), [.ok, .notAllowed])
+        XCTAssertEqual(r.last?.summary, "An agent cannot run finding.fix. Ask the user to run it.")
+    }
+
     // OVERSIRE-659
     func testQueueAndPlanIds() async {
         for id in ["queue.list", "queue.add", "queue.remove", "queue.move", "plan.list", "plan.accept", "plan.dismiss"] {
@@ -246,14 +278,14 @@ final class AppCallsTests: XCTestCase {
 
     func testRefusesOtherAction() async {
         let posted = Posted()
-        let spec = ActionSpec(id: "item.closeSubItems", title: "Close", help: "", kind: .change) { a in
+        let spec = ActionSpec(id: "page.navigate", title: "Close", help: "", kind: .change) { a in
             await posted.saw(a.caller)
             return .ok(summary: "closed")
         }
         let calls = AppCalls(catalog: ActionList([spec])) { await posted.add($0) }
-        await calls.handle(AppCall(id: "c2", action: "item.closeSubItems", agent: "codex"))
+        await calls.handle(AppCall(id: "c2", action: "page.navigate", agent: "codex"))
         let r = await posted.results
-        XCTAssertEqual(r, [AppCallResult(id: "c2", status: .notAllowed, summary: "The app does not run item.closeSubItems from the CLI.")])
+        XCTAssertEqual(r, [AppCallResult(id: "c2", status: .notAllowed, summary: "The app does not run page.navigate from the CLI.")])
         let ran = await posted.callers
         XCTAssertEqual(ran, [])
     }

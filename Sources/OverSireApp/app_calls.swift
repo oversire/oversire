@@ -31,7 +31,9 @@ final class AppCalls: @unchecked Sendable {
         // F-PR pull requests
         "pr.list", "pr.get", "pr.approve", "pr.requestChanges", "pr.comment", "pr.merge", "pr.close", "pr.deleteBranch",
         // F-CI CI, verify and test maps
+        "run.ignore",
         // F-MAC machines and group
+        "machine.sessions", "session.read", "order.get", "question.answerRemote",
         // F-MISC project, item, people, insights, groom, intake and daemon
         "work.context", "item.favorite", "intake.triageAll", "people.get", "project.updateSettings", "insights.summary", "cloud.status", "groom.undo",
     ]
@@ -48,7 +50,9 @@ final class AppCalls: @unchecked Sendable {
         "queue.start", "queue.setSlots",
         // F-PR pull requests
         // F-CI CI, verify and test maps
+        "finding.fix",
         // F-MAC machines and group
+        "session.ask", "order.start",
         // F-MISC project, item, people, insights, groom, intake and daemon
         "item.markRead", "intake.delete", "item.closeSubItems",
     ]
@@ -94,15 +98,7 @@ final class AppCalls: @unchecked Sendable {
         // F-Q queue and planner
         // F-PR pull requests
         // F-CI CI, verify and test maps
-        "run.ignore": "gap: F-CI",
-        "finding.fix": "gap: F-CI",
         // F-MAC machines and group
-        "machine.sessions": "gap: F-MAC",
-        "session.read": "gap: F-MAC",
-        "order.get": "gap: F-MAC",
-        "session.ask": "gap: F-MAC",
-        "order.start": "gap: F-MAC",
-        "question.answerRemote": "gap: F-MAC",
         // F-MISC project, item, people, insights, groom, intake and daemon
     ]
 
