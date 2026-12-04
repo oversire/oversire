@@ -21,8 +21,11 @@ final class AppCalls: @unchecked Sendable {
         "item.setLabels", "item.setAreas", "project.addLabel", "project.refresh", "intake.create", "intake.list", "intake.accept", "intake.decline", "intake.snooze", "intake.merge", "intake.edit", "people.list", "activity.list",
         // F-SES sessions and questions
         // F-RB runbooks
+        "runbook.list", "runbook.get", "runbook.validate", "runbook.status", "runbook.create", "runbook.update", "runbook.setDefault", "runbook.undo",
+        "runbook.approve", "runbook.pause", "runbook.resume", "runbook.retry", "runbook.skip",
         // F-RT runtimes, workspaces and worktrees
         // F-Q queue and planner
+        "queue.list", "queue.add", "queue.remove", "queue.move", "plan.list", "plan.accept", "plan.dismiss",
         // F-PR pull requests
         // F-CI CI, verify and test maps
         // F-MAC machines and group
@@ -33,8 +36,11 @@ final class AppCalls: @unchecked Sendable {
     static let humanOnly: Set<String> = [
         // F-SES sessions and questions
         // F-RB runbooks
+        "runbook.delete", "runbook.start", "runbook.stop",
         // F-RT runtimes, workspaces and worktrees
+        "worktree.remove",
         // F-Q queue and planner
+        "queue.start", "queue.setSlots",
         // F-PR pull requests
         // F-CI CI, verify and test maps
         // F-MAC machines and group
@@ -91,33 +97,8 @@ final class AppCalls: @unchecked Sendable {
         "status.markBlocked": "gap: F-SES",
         "status.snooze": "gap: F-SES",
         // F-RB runbooks
-        "runbook.list": "gap: F-RB",
-        "runbook.get": "gap: F-RB",
-        "runbook.validate": "gap: F-RB",
-        "runbook.status": "gap: F-RB",
-        "runbook.create": "gap: F-RB",
-        "runbook.update": "gap: F-RB",
-        "runbook.setDefault": "gap: F-RB",
-        "runbook.undo": "gap: F-RB",
-        "runbook.delete": "gap: F-RB",
-        "runbook.start": "gap: F-RB",
-        "runbook.stop": "gap: F-RB",
-        "runbook.approve": "gap: F-RB",
-        "runbook.pause": "gap: F-RB",
-        "runbook.resume": "gap: F-RB",
-        "runbook.retry": "gap: F-RB",
-        "runbook.skip": "gap: F-RB",
         // F-RT runtimes, workspaces and worktrees
-        "worktree.remove": "gap: F-RT",
         // F-Q queue and planner
-        "queue.list": "gap: F-Q",
-        "queue.add": "gap: F-Q",
-        "queue.remove": "gap: F-Q",
-        "queue.move": "gap: F-Q",
-        "queue.start": "gap: F-Q",
-        "queue.setSlots": "gap: F-Q",
-        "plan.accept": "gap: F-Q",
-        "plan.dismiss": "gap: F-Q",
         // F-PR pull requests
         "pr.list": "gap: F-PR",
         "pr.get": "gap: F-PR",

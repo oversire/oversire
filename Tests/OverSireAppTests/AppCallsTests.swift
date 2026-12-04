@@ -45,6 +45,21 @@ final class AppCallsTests: XCTestCase {
         XCTAssertEqual(r.last?.summary, "An agent cannot run queue.start. Ask the user to run it.")
     }
 
+    // OVERSIRE-657
+    func testWorktreeRemoveIsHumanOnly() async {
+        XCTAssertTrue(AppCalls.humanOnly.contains("worktree.remove"))
+        XCTAssertFalse(AppCalls.allowed.contains("worktree.remove"))
+        XCTAssertNil(AppCalls.excluded["worktree.remove"])
+        let posted = Posted()
+        let spec = ActionSpec(id: "worktree.remove", title: "Remove", help: "", kind: .outward) { _ in .ok(summary: "removed") }
+        let calls = AppCalls(catalog: ActionList([spec])) { await posted.add($0) }
+        await calls.handle(AppCall(id: "h", action: "worktree.remove", args: .object(["key": .string("OVERSIRE-1")])))
+        await calls.handle(AppCall(id: "a", action: "worktree.remove", args: .object(["key": .string("OVERSIRE-1")]), agent: "claude s1"))
+        let r = await posted.results
+        XCTAssertEqual(r.map(\.status), [.ok, .notAllowed])
+        XCTAssertEqual(r.last?.summary, "An agent cannot run worktree.remove. Ask the user to run it.")
+    }
+
     func testAllowsItemReads() {
         for id in ["item.get", "item.list", "item.history", "item.markdown"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
     }
