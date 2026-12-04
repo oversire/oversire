@@ -17,10 +17,13 @@ public enum VerifyPushCheck: String, Codable, Hashable, Sendable, CaseIterable {
 public struct VerifyToolchain: Codable, Hashable, Sendable {
     public var name: String
     public var version: String
+    /// `mise`, `go.mod`, `go.work` or `.xcode-version` when a file of the repo pins the version.
+    public var source: String?
 
-    public init(name: String, version: String) {
+    public init(name: String, version: String, source: String? = nil) {
         self.name = name
         self.version = version
+        self.source = source
     }
 }
 
