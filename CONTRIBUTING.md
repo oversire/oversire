@@ -13,6 +13,8 @@ open OverSire.app
 
 Requires macOS 13+ and Xcode Command Line Tools (`xcode-select --install`).
 
+CI uses the Xcode of `.xcode-version` (26.0.1). Use the same Xcode.
+
 The build signs with the first "Developer ID Application" identity in your keychain. If there is none, it uses an ad-hoc signature. With an ad-hoc signature, the Keychain asks again for the saved secrets after each rebuild. To select an identity, set `CODESIGN_IDENTITY`:
 
 ```bash
