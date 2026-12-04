@@ -60,6 +60,23 @@ final class AppCallsTests: XCTestCase {
         XCTAssertEqual(r.last?.summary, "An agent cannot run worktree.remove. Ask the user to run it.")
     }
 
+    // OVERSIRE-654
+    func testRunbookActionsDecided() {
+        let human = ["runbook.delete", "runbook.start", "runbook.stop"]
+        let any = ["runbook.list", "runbook.get", "runbook.validate", "runbook.status", "runbook.create", "runbook.update", "runbook.setDefault",
+                   "runbook.undo", "runbook.approve", "runbook.pause", "runbook.resume", "runbook.retry", "runbook.skip"]
+        for id in human {
+            XCTAssertTrue(AppCalls.humanOnly.contains(id), id)
+            XCTAssertFalse(AppCalls.allowed.contains(id), id)
+        }
+        for id in any {
+            XCTAssertTrue(AppCalls.allowed.contains(id), id)
+            XCTAssertFalse(AppCalls.guarded.contains(id), id)
+        }
+        for id in human + any { XCTAssertNil(AppCalls.excluded[id], id) }
+        XCTAssertEqual(AppCalls.excluded["runbook.markDone"], "copy of `step done`")
+    }
+
     func testAllowsItemReads() {
         for id in ["item.get", "item.list", "item.history", "item.markdown"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
     }
@@ -107,6 +124,26 @@ final class AppCallsTests: XCTestCase {
 
     func testAllowsCIActions() {
         for id in ["ci.rerun", "ci.rerunJob", "ci.cancel", "ci.dispatch", "ci.approve"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
+    }
+
+    // OVERSIRE-659
+    func testQueueAndPlanIds() async {
+        for id in ["queue.list", "queue.add", "queue.remove", "queue.move", "plan.list", "plan.accept", "plan.dismiss"] {
+            XCTAssertTrue(AppCalls.allowed.contains(id), id)
+            XCTAssertNil(AppCalls.excluded[id], id)
+        }
+        for id in ["queue.start", "queue.setSlots"] {
+            XCTAssertTrue(AppCalls.humanOnly.contains(id), id)
+            XCTAssertFalse(AppCalls.allowed.contains(id), id)
+            XCTAssertNil(AppCalls.excluded[id], id)
+        }
+        let posted = Posted()
+        let spec = ActionSpec(id: "queue.setSlots", title: "Slots", help: "", kind: .settings) { _ in .ok(summary: "ran") }
+        let calls = AppCalls(catalog: ActionList([spec])) { await posted.add($0) }
+        await calls.handle(AppCall(id: "a", action: "queue.setSlots", args: .object([:]), agent: "claude s1"))
+        let r = await posted.results
+        XCTAssertEqual(r.map(\.status), [.notAllowed])
+        XCTAssertEqual(r.last?.summary, "An agent cannot run queue.setSlots. Ask the user to run it.")
     }
 
     func testRemoteCLIActor() {
