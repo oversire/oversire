@@ -227,7 +227,7 @@ public struct ChangeEvents: Sendable {
         }
     }
 
-    /// The row of a PR write of the app: pr.opened, pr.updated or pr.merged. The id is the id of the poll row of the same change,
+    /// The row of a PR write of the app: pr.opened, pr.updated, pr.merged or pr.closed. The id is the id of the poll row of the same change,
     /// so the later poll row is a repeat. `c` is the PR after the write.
     public func acted(_ kind: Event.Kind, repo: String, _ c: ChangeRequest, actor: EventActor, machine: String, now: Date = Date(),
                       item: String?) -> EventDraft {
@@ -243,6 +243,9 @@ public struct ChangeEvents: Sendable {
         case .prMerged:
             verb = "merged"
             summary = "#\(c.number) merged" + (c.mergeSha.map { " as \($0.prefix(7))" } ?? "")
+        case .prClosed:
+            verb = "closed"
+            summary = "#\(c.number) closed"
         default:
             verb = kind.rawValue
             summary = "#\(c.number) \(c.title)"

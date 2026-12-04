@@ -3,28 +3,116 @@ import OverSireCore
 import OverSireAssistant
 
 // The `oversire` commands that the app runs (app-call.json). The local daemon sends each call on its WebSocket.
-// The app runs only the actions of `allowed`, with no confirm. The event rows name the agent as the actor.
-// Some of them leave the Mac (ci.dispatch, ci.approve). The agent rights of CIOps guard them.
+// The app runs only the actions of `allowed` and `humanOnly`, with no confirm. The event rows name the agent as the actor.
+// Some of them leave the Mac (ci.dispatch, ci.approve). The agent rights of CIOps guard them (see `guarded`).
+// Each action of the catalog has one decision: `allowed`, `humanOnly` or `excluded` (AppActionsParityTests).
+// Each family sub-item of OVERSIRE-652 edits only its own block in the three sets. Keep one comment line for each block.
 final class AppCalls: @unchecked Sendable {
+    /// Run from the CLI by a human or an agent.
     static let allowed: Set<String> = [
+        // existing
         "item.get", "item.list", "item.history", "item.markdown", "item.setEpic", "epic.list", "epic.show", "epic.plan", "epic.create", "epic.update", "epic.close", "epic.addItems", "epic.removeItems",
-        "project.northStar", "project.setNorthStar", "project.review", "project.setReview", "review.openPR", "review.mergePR",
+        "project.northStar", "project.setNorthStar", "project.review", "project.setReview", "project.links", "project.setLinks", "review.openPR", "review.mergePR",
         "item.setStatus", "item.setPriority", "item.update", "item.edit", "item.comment", "item.assignMe", "item.assign", "item.start", "item.reopen",
         "item.create", "item.bindWorktree", "item.relate", "item.link", "item.attach", "project.statuses", "project.labels", "project.people", "search.all",
         "ci.log", "ci.jobs", "ci.workflows", "ci.refresh", "ci.explain",
         "ci.rerun", "ci.rerunJob", "ci.cancel", "ci.dispatch", "ci.approve",
         "vendor.list", "vendor.run", "vendor.skill", "vendor.install", "vendor.remove",
         "item.setLabels", "item.setAreas", "project.addLabel", "project.refresh", "intake.create", "intake.list", "intake.accept", "intake.decline", "intake.snooze", "intake.merge", "intake.edit", "people.list", "activity.list",
+        // F-SES sessions and questions
+        "question.list", "question.answer", "question.dismiss", "session.reveal", "session.history", "session.tail",
+        "status.approve", "status.ask", "status.hold", "status.markBlocked", "status.snooze",
+        // F-RB runbooks
+        "runbook.list","runbook.get", "runbook.validate", "runbook.status", "runbook.create", "runbook.update", "runbook.setDefault", "runbook.undo",
+        "runbook.approve", "runbook.pause", "runbook.resume", "runbook.retry", "runbook.skip",
+        // F-RT runtimes, workspaces and worktrees
+        // F-Q queue and planner
+        "queue.list", "queue.add", "queue.remove", "queue.move", "plan.list", "plan.accept", "plan.dismiss",
+        // F-PR pull requests
+        "pr.list", "pr.get", "pr.approve", "pr.requestChanges", "pr.comment", "pr.merge", "pr.close", "pr.deleteBranch",
+        // F-CI CI, verify and test maps
+        "run.ignore",
+        // F-MAC machines and group
+        "machine.sessions", "session.read", "order.get", "question.answerRemote",
+        // F-MISC project, item, people, insights, groom, intake and daemon
+        "work.context", "item.favorite", "intake.triageAll", "people.get", "project.updateSettings", "insights.summary", "cloud.status", "groom.undo",
+    ]
+
+    /// Run from the CLI only when no agent runs the call (`call.agent == nil`).
+    static let humanOnly: Set<String> = [
+        // F-SES sessions and questions
+        "session.start", "session.send",
+        // F-RB runbooks
+        "runbook.delete","runbook.start", "runbook.stop",
+        // F-RT runtimes, workspaces and worktrees
+        "worktree.remove",
+        // F-Q queue and planner
+        "queue.start", "queue.setSlots",
+        // F-PR pull requests
+        // F-CI CI, verify and test maps
+        "finding.fix",
+        // F-MAC machines and group
+        "session.ask", "order.start",
+        // F-MISC project, item, people, insights, groom, intake and daemon
+        "item.markRead", "intake.delete", "item.closeSubItems",
+    ]
+
+    /// The `.outward` ids of `allowed`. An agent right guards each one. An `.outward` id without a right goes in `humanOnly`.
+    static let guarded: Set<String> = [
+        "ci.dispatch", "ci.approve",
+        // F-PR pull requests
+        "pr.approve", "pr.requestChanges", "pr.comment", "pr.merge", "pr.close", "pr.deleteBranch",
+    ]
+
+    /// An action with no command, and the reason: UI only, member only, a copy of a command, or not safe without a confirm.
+    static let excluded: [String: String] = [
+        // existing
+        "app.refresh": "member only: a client app asks the home app for a mirror",
+        "mirror.read": "member only: a client app reads the mirror of the home app",
+        "settings.patch": "member only: a client app sends its settings to the home app",
+        "machine.mode": "UI only: it restarts the app and refuses all callers but the user",
+        "page.navigate": "UI only: it moves the page of the window (`oversire open` opens a page)",
+        "page.current": "UI only: it reads the page of the window (`oversire open` opens a page)",
+        "project.catalogRefresh": "UI only: it fills the project pickers of a client",
+        "repo.catalogRefresh": "UI only: it fills the repo pickers of a client",
+        "groom.apply": "UI only: its input is the lines of the Groom review page. Agents use `item` commands and `ticket applied groom`",
+        "run.explain": "copy of `ci explain`",
+        "run.list": "copy of `ci ls`",
+        "run.get": "copy of `ci show`",
+        "run.log": "copy of `ci logs`",
+        "run.rerun": "copy of `ci rerun`",
+        "run.rerunJob": "copy of `ci rerun --job`",
+        "run.cancel": "copy of `ci cancel`",
+        "finding.list": "copy of `verify findings`",
+        "finding.get": "copy of `verify findings show`",
+        "finding.ignore": "copy of `verify findings ignore`",
+        "machine.list": "copy of `group show`",
+        "machine.installHooks": "copy of `hooks install`",
+        "machine.remove": "copy of `group remove`",
+        "machine.setHome": "copy of `group home`",
+        "runbook.markDone": "copy of `step done`",
+        "session.list": "copy of `session ls`",
+        // F-SES sessions and questions
+        // F-RB runbooks
+        // F-RT runtimes, workspaces and worktrees
+        // F-Q queue and planner
+        // F-PR pull requests
+        // F-CI CI, verify and test maps
+        // F-MAC machines and group
+        // F-MISC project, item, people, insights, groom, intake and daemon
     ]
 
     private let catalog: any ActionCatalog
     private let vendor: VendorCalls?
+    private let humanOnlyIds: Set<String>
     private let post: @Sendable (AppCallResult) async throws -> Void
 
     /// `post` sends the result to the daemon that sent the call. `vendor` runs the vendor CLI calls. Not in the catalog.
-    init(catalog: any ActionCatalog, vendor: VendorCalls? = nil, post: @escaping @Sendable (AppCallResult) async throws -> Void) {
+    /// `humanOnly` is a test hook. The app uses `AppCalls.humanOnly`.
+    init(catalog: any ActionCatalog, vendor: VendorCalls? = nil, humanOnly: Set<String> = AppCalls.humanOnly, post: @escaping @Sendable (AppCallResult) async throws -> Void) {
         self.catalog = catalog
         self.vendor = vendor
+        humanOnlyIds = humanOnly
         self.post = post
     }
 
@@ -35,8 +123,11 @@ final class AppCalls: @unchecked Sendable {
     }
 
     func run(_ call: AppCall) async -> AppCallResult {
-        guard Self.allowed.contains(call.action) else {
+        guard Self.allowed.contains(call.action) || humanOnlyIds.contains(call.action) else {
             return AppCallResult(id: call.id, status: .notAllowed, summary: "The app does not run \(call.action) from the CLI.")
+        }
+        if call.agent != nil, humanOnlyIds.contains(call.action) {
+            return AppCallResult(id: call.id, status: .notAllowed, summary: "An agent cannot run \(call.action). Ask the user to run it.")
         }
         if VendorCalls.actions.contains(call.action) {
             guard let vendor else { return AppCallResult(id: call.id, status: .notAllowed, summary: "The app does not run \(call.action) from the CLI.") }

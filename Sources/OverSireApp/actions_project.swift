@@ -183,6 +183,58 @@ struct ProjectActions {
                     done(.ok(summary: r.line, data: data))
                 }
             },
+            ActionSpec(id: "project.links", title: "Project links",
+                       help: "Gives the Links card of a project: the GitHub links, the workspace folder and the branch template. Give `project`, or `key` and `dirs` (folders) to find the project. "
+                           + "Returns {project, github, root, branchTemplate, missing}. missing lists the repos of the workspace folder that no link covers.",
+                       kind: .read,
+                       input: ActionSpec.args(["project": ("string", "The project identifier. Optional."), "key": ("string", "An item key, for example OVERSIRE-12."),
+                                               "dirs": ("array", "Folders of the caller. The workspace folder that holds one of them picks the project.")])) { a in
+                await link.run { d, done in
+                    guard let p = ProjectMatch.forReview(project: a.string("project"), key: a.string("key"), dirs: a.list("dirs"), config: PROJECTS_CFG,
+                                                         projects: d.projectStore.tracked) else {
+                        let at = a.string("project") ?? a.list("dirs").first ?? a.string("key") ?? "here"
+                        done(.failed("No project matches \(at). Pass --project.")); return
+                    }
+                    let r = PROJECTS_CFG.links(of: p)
+                    guard let data = try? JSONValue.encoded(r) else { done(.failed("The links did not encode.")); return }
+                    done(.ok(summary: r.line, data: data))
+                }
+            },
+            ActionSpec(id: "project.setLinks", title: "Set the project links",
+                       help: "Changes the Links card of a project. A missing arg stays as it is. Returns the new links, as project.links does.",
+                       kind: .change,
+                       input: ActionSpec.args(["project": EpicActions.project, "add": ("array", "GitHub links to add: an org or owner/repo."),
+                                               "remove": ("array", "GitHub links to remove."), "set": ("array", "Replaces all GitHub links. Not with add or remove."),
+                                               "root": ("string", "The workspace folder, an absolute path. An empty string clears it."),
+                                               "branchTemplate": ("string", "The branch name template. An empty string clears it.")], required: ["project"])) { a in
+                await link.run { d, done in
+                    guard let p = d.projectStore.snapshot(a.string("project") ?? "")?.summary else {
+                        done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
+                    }
+                    var change = LinksChange()
+                    change.add = a.list("add")
+                    change.remove = a.list("remove")
+                    if a["set"] != nil { change.set = a.list("set") }
+                    if let r = a.string("root") { change.root = .some(r.isEmpty ? nil : r) }
+                    if let t = a.string("branchTemplate") { change.branchTemplate = .some(t.isEmpty ? nil : t) }
+                    guard !change.isEmpty else { done(.notAllowed("Give a change.")); return }
+                    do {
+                        try change.save(project: p, events: d.projectStore.events, actor: a.caller.actor)
+                    } catch let e as LinksChangeError {
+                        switch e {
+                        case .invalid(let x): done(.failed("\(x) is not an org or owner/repo."))
+                        case .notALink(let x, let have):
+                            done(.notAllowed("\(p.identifier) has no GitHub link \(x). Links: \(have.isEmpty ? "none" : have.joined(separator: ", "))."))
+                        case .setWithAddOrRemove: done(.notAllowed("Give set, or add and remove. Not both."))
+                        case .rootNotAbsolute(let r): done(.failed("The workspace folder \(r) is not an absolute path."))
+                        }
+                        return
+                    } catch { done(.failed(error.localizedDescription)); return }
+                    let r = PROJECTS_CFG.links(of: p)
+                    guard let data = try? JSONValue.encoded(r) else { done(.failed("The links did not encode.")); return }
+                    done(.ok(summary: r.line, data: data))
+                }
+            },
             ActionSpec(id: "project.addLabel", title: "Add label", help: "Makes a label in the tracker project. Returns {id}.", kind: .change,
                        input: ActionSpec.args(["project": EpicActions.project, "name": ("string", "The label name."), "color": ("string", "The color, for example #3B82F6.")],
                                               required: ["project", "name", "color"]),

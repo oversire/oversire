@@ -2,6 +2,8 @@
 
 Rules for coding agents in this repository. Also read CONTRIBUTING.md and the CLAUDE.md of the workspace root.
 
+CLI parity: each `ActionSpec` has one decision in `AppCalls` (`allowed`, `humanOnly` or `excluded` with a reason) and a command in `cli`. See "CLI parity" in the root CLAUDE.md. Run `OVERSIRE_WRITE_CONTRACT=1 swift test --filter AppActionsParityTests` to write `Contract/schema/cli-access.json` again, then copy it to `cli/contract` and `cloud/src/contract`.
+
 ## Build and test
 
 - Use `swift test --filter <TestTarget>` while you work, for example `OverSireAppTests` or `TrackerPlaneTests`. A test class name is faster.

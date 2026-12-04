@@ -319,11 +319,14 @@ struct ReadActions {
     private var queueList: ActionSpec {
         let link = link
         return ActionSpec(id: "queue.list", title: "Queue", help: "Lists the queue lanes: slots, running items, and the entries in order with their start condition and why each waits. "
-                   + "Also the open Planner plan changes. Returns {lanes, plans}.", kind: .read) { _ in
+                   + "Also the open Planner plan changes. `project` keeps one lane and its plan changes. Returns {lanes, plans}.", kind: .read,
+                   input: ActionSpec.args(["project": ItemActions.project])) { a in
             await link.run { d, done in
                 let q = d.queue, ctx = WorkContext(d)
                 let world = q.world(workstreams: d.workstreams)
-                let lanes: [JSONValue] = q.lanes.map { lane in
+                let only = a.string("project").flatMap { $0.isEmpty ? nil : $0.uppercased() }
+                let shown = q.lanes.filter { only == nil || $0.identifier.uppercased() == only }
+                let lanes: [JSONValue] = shown.map { lane in
                     var o: [String: JSONValue] = ["project": .string(lane.identifier), "slots": .int(world.slots(lane)),
                                                   "running": .array(q.running(lane).sorted().map(JSONValue.string))]
                     if let e = q.state(lane.project)?.error { o["error"] = .string(e) }
@@ -338,7 +341,7 @@ struct ReadActions {
                     })
                     return .object(o)
                 }
-                let plans = d.suggestions.openPlans().map { s in JSONValue.object(["id": .string(s.id), "lane": s.lane.map(JSONValue.string) ?? .null]) }
+                let plans = d.suggestions.openPlans().filter { s in only == nil || shown.contains { $0.project == s.lane } }.map { s in JSONValue.object(["id": .string(s.id), "lane": s.lane.map(JSONValue.string) ?? .null]) }
                 done(Self.ok("\(q.count) item\(q.count == 1 ? "" : "s") in \(q.lanes.count) lane\(q.lanes.count == 1 ? "" : "s").",
                              .object(["lanes": .array(lanes), "plans": .array(plans)])))
             }

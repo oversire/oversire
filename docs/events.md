@@ -49,7 +49,7 @@ An `epic.*` row has the epic as its `parent_item`. The key of the epic is `Epic.
 | ci | `ci.queued`, `ci.started`, `ci.completed`, `ci.rerun`, `ci.cancelled`, `ci.dispatched`, `ci.approved`, `ci.stuck`, `verify.run.ended`, `verify.status.posted`, `verify.toolchain.installed` |
 | codehost | `pr.opened`, `pr.updated`, `pr.merged`, `pr.closed`, `release.published` |
 | tracker | `item.created`, `item.updated`, `comment.created`, `item.link_added`, `item.attachment_added`, `intake.created`, `intake.accepted`, `intake.declined`, `intake.snoozed`, `intake.duplicated`, `intake.deleted`, `intake.updated`, `epic.created`, `epic.item_added`, `epic.item_removed`, `epic.closed`, `epic.updated`, `vendor.call` |
-| system | `verify.finding.opened`, `verify.toolchain.installed`, `queue.picked`, `queue.held`, `runbook.step_started`, `runbook.step_ended`, `job.ran`, `automation.ran`, `vendor.installed`, `vendor.removed`, `item.state_changed` (actor `parent-guard`, payload `reason: open-sub-items`) |
+| system | `verify.finding.opened`, `verify.toolchain.installed`, `queue.picked`, `queue.held`, `runbook.step_started`, `runbook.step_ended`, `job.ran`, `automation.ran`, `vendor.installed`, `vendor.removed`, `settings.reloaded`, `item.state_changed` (actor `parent-guard`, payload `reason: open-sub-items`) |
 
 A reader keeps a row of a kind that it does not know.
 

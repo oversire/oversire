@@ -419,9 +419,7 @@ final class ProjectSettingsPage: Page {
 
     @objc private func addLink() {
         guard let f = linkField else { return }
-        let g = f.stringValue.trimmingCharacters(in: .whitespaces).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        let parts = g.split(separator: "/")
-        guard !g.isEmpty, parts.count <= 2, !g.contains(" ") else { note = (.warning, "Type an org, or owner/repo."); reload(); return }
+        guard let g = ProjectLinks.normalize(f.stringValue) else { note = (.warning, "Type an org, or owner/repo."); reload(); return }
         f.stringValue = ""
         guard !local.github.contains(where: { $0.caseInsensitiveCompare(g) == .orderedSame }) else { return }
         editLocal { $0.github.append(g) }

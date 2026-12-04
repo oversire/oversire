@@ -76,7 +76,7 @@ final class ReviewLineTests: XCTestCase {
     func testUnknownLine() {
         let r = ReviewRig(root: nil).review()
         XCTAssertEqual(r.effective, .unknown)
-        XCTAssertEqual(r.line, "- Review: unknown. Set the workspace folder in Project settings › Links.")
+        XCTAssertEqual(r.line, "- Review: unknown. Set the workspace folder in Project settings › Links, or run: oversire project links --root DIR.")
     }
 
     func testManyBasesAndTheDefault() {

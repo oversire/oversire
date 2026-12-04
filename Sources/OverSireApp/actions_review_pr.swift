@@ -67,13 +67,14 @@ struct ReviewPRActions {
                     let ident = f.snap.summary.identifier
                     let local = PROJECTS_CFG.local(ident)
                     let review = f.snap.status(named: "review")
-                    let own = repo.split(separator: "/").first.map(String.init) ?? ""
-                    let tracked = local.github.contains { $0.caseInsensitiveCompare(repo) == .orderedSame || $0.caseInsensitiveCompare(own) == .orderedSame }
+                    let tracked = ProjectLinks.covers(local.github, repo: repo)
                     done(Context(project: ident, itemId: f.item.id, base: folder.flatMap { local.review.bases[$0] }.flatMap { $0.isEmpty ? nil : $0 },
                                  tracked: tracked, reviewOption: review?.id, inReview: review != nil && f.item.statusOptionId == review?.id, review: local.review))
                 }
                 guard let ctx else { return .notAllowed("OverSire has no loaded item \(key).") }
-                guard ctx.tracked else { return .notAllowed("Add \(repo) in Project settings › Links › GitHub.") }
+                guard ctx.tracked else {
+                    return .notAllowed("Add \(repo) in Project settings › Links › GitHub, or run: oversire project links \(ctx.project) --add \(repo)")
+                }
                 guard let h = host(repo) else { return .notAllowed("The code host of \(repo) cannot open pull requests.") }
                 let draft = ChangeDraft(head: branch, base: a.string("base") ?? ctx.base, title: title, body: body)
                 let made: ChangeRequest, fresh: Bool

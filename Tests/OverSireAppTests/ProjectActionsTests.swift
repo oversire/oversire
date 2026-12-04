@@ -126,4 +126,130 @@ final class ProjectActionsTests: XCTestCase {
         XCTAssertEqual(m, .failed("merge is squash, merge or rebase."))
         XCTAssertEqual(PROJECTS_CFG.local("FAKE").review, ProjectReviewSettings())
     }
+
+    // OVERSIRE-653
+    private func setLinks(_ rig: EpicRig, _ args: [String: JSONValue], caller: ActionCaller = .cli(agent: "codex s1")) async -> ActionResult {
+        var a = args
+        a["project"] = .string("FAKE")
+        let spec = ProjectActions(link: ActionLink(rig.d)).specs.first { $0.id == "project.setLinks" }!
+        return await spec.perform(ActionArgs(.object(a), caller: caller))
+    }
+
+    private func strings(_ v: JSONValue?) -> [String]? { v?.array?.compactMap(\.string) }
+
+    func testSetLinksAddsAndWritesEvent() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        let rig = try await EpicRig()
+        let r = await setLinks(rig, ["add": .array([.string(" fake/app/ "), .string("Org")])])
+        guard case .ok(_, let data, _) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(strings(data?["github"]), ["fake/app", "Org"])
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").github, ["fake/app", "Org"])
+        let row = await rig.row(.projectSettingsChanged)
+        XCTAssertEqual(row?.actorType, .agent)
+        XCTAssertEqual(strings(row?.payload?["fields"]), ["github"])
+        XCTAssertEqual(row.map { EventCatalog.repo.problems($0) }, [])
+    }
+
+    func testSetLinksDuplicateNoRow() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        var l = ProjectLocalSettings()
+        l.github = ["Org"]
+        PROJECTS_CFG.setLocal("FAKE", l)
+        let rig = try await EpicRig()
+        let r = await setLinks(rig, ["add": .array([.string("org")])])
+        guard case .ok = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").github, ["Org"])
+        let n = await rig.outlet.rows.filter { $0.kind == .projectSettingsChanged }.count
+        XCTAssertEqual(n, 0)
+    }
+
+    func testSetLinksRemoveUnknownRefuses() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        var l = ProjectLocalSettings()
+        l.github = ["a", "b/c"]
+        PROJECTS_CFG.setLocal("FAKE", l)
+        let rig = try await EpicRig()
+        let r = await setLinks(rig, ["remove": .array([.string("x/y")])])
+        XCTAssertEqual(r, .notAllowed("FAKE has no GitHub link x/y. Links: a, b/c."))
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").github, ["a", "b/c"])
+        let ok = await setLinks(rig, ["remove": .array([.string("B/C")])])
+        guard case .ok = ok else { return XCTFail("\(ok)") }
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").github, ["a"])
+        let set = await setLinks(rig, ["set": .array([.string("z")])])
+        guard case .ok = set else { return XCTFail("\(set)") }
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").github, ["z"])
+        let none = await setLinks(rig, ["set": .array([])])
+        guard case .ok = none else { return XCTFail("\(none)") }
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").github, [])
+        let both = await setLinks(rig, ["set": .array([.string("z")]), "add": .array([.string("y")])])
+        guard case .notAllowed = both else { return XCTFail("\(both)") }
+    }
+
+    func testSetLinksBadLinkSavesNothing() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        let rig = try await EpicRig()
+        let r = await setLinks(rig, ["add": .array([.string("good/one"), .string("a/b/c")]), "branchTemplate": .string("{key}")])
+        XCTAssertEqual(r, .failed("a/b/c is not an org or owner/repo."))
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE"), ProjectLocalSettings())
+        let empty = await setLinks(rig, [:])
+        XCTAssertEqual(empty, .notAllowed("Give a change."))
+        let rel = await setLinks(rig, ["root": .string("rel/dir")])
+        guard case .failed = rel else { return XCTFail("\(rel)") }
+        let n = await rig.outlet.rows.filter { $0.kind == .projectSettingsChanged }.count
+        XCTAssertEqual(n, 0)
+    }
+
+    func testSetLinksRootAndBranch() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        let rig = try await EpicRig()
+        let r = await setLinks(rig, ["root": .string("/w/fake/"), "branchTemplate": .string("{KEY}-{slug}")])
+        guard case .ok(_, let data, _) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(data?["root"]?.string, "/w/fake")
+        XCTAssertEqual(data?["branchTemplate"]?.string, "{KEY}-{slug}")
+        let p = try await rig.summary
+        XCTAssertEqual(PROJECTS_CFG.orcaRoot(p), "/w/fake")
+        XCTAssertEqual(PROJECTS_CFG.orca.roots[p.ref.storeKey], "/w/fake")
+        let row = await rig.row(.projectSettingsChanged)
+        XCTAssertEqual(strings(row?.payload?["fields"])?.sorted(), ["branchTemplate", "orcaRoot"])
+
+        let clear = await setLinks(rig, ["root": .string(""), "branchTemplate": .string("")])
+        guard case .ok(_, let cleared, _) = clear else { return XCTFail("\(clear)") }
+        XCTAssertNil(cleared?["root"]?.string)
+        XCTAssertNil(PROJECTS_CFG.orcaRoot(p))
+        XCTAssertNil(PROJECTS_CFG.local("FAKE").branchTemplate)
+    }
+
+    func testLinksReadGivesMissing() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        var l = ProjectLocalSettings()
+        l.orcaRoot = "/w"
+        l.github = ["fake/app"]
+        PROJECTS_CFG.setLocal("FAKE", l)
+        let rig = try await EpicRig()
+        let p = try await rig.summary
+        let gits = ["/w/app": "fake/app", "/w/lib": "Fake/lib", "/w/other": "x/other"]
+        let files = ReviewFiles(exists: { p in p == "/w" || gits.keys.contains { k in k == p || k + "/.git" == p } },
+                                children: { $0 == "/w" ? ["app", "lib", "other"] : [] }, repo: { gits[$0] ?? "" })
+        let links = PROJECTS_CFG.links(of: p, files: files)
+        XCTAssertEqual(links.missing, ["Fake/lib", "x/other"])
+        XCTAssertEqual(links.root, "/w")
+        XCTAssertEqual(links.github, ["fake/app"])
+        XCTAssertTrue(links.line.hasSuffix("Not linked: Fake/lib, x/other."), links.line)
+
+        _ = await setLinks(rig, ["add": .array([.string("fake")])])
+        XCTAssertEqual(PROJECTS_CFG.links(of: p, files: files).missing, ["x/other"])
+
+        let r = await call(rig, "project.links", ["project": .string("FAKE")])
+        guard case .ok(let summary, let data, _) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(strings(data?["github"]), ["fake/app", "fake"])
+        XCTAssertEqual(summary, "FAKE links: fake/app, fake. Workspace: /w.")
+        let miss = await call(rig, "project.links", ["project": .string("NOPE")])
+        XCTAssertEqual(miss, .failed("No project matches NOPE. Pass --project."))
+    }
 }

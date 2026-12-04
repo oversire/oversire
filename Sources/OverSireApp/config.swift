@@ -88,6 +88,32 @@ struct AgentCIRights: Codable, Equatable {
     }
 }
 
+// What an agent may do with pull requests.
+struct AgentPRRights: Codable, Equatable {
+    var comment = true
+    var review = false          // approve and request changes
+    var merge = false
+    var close = false
+    var deleteBranch = true
+
+    init(comment: Bool = true, review: Bool = false, merge: Bool = false, close: Bool = false, deleteBranch: Bool = true) {
+        self.comment = comment
+        self.review = review
+        self.merge = merge
+        self.close = close
+        self.deleteBranch = deleteBranch
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        comment = try c.decodeIfPresent(Bool.self, forKey: .comment) ?? true
+        review = try c.decodeIfPresent(Bool.self, forKey: .review) ?? false
+        merge = try c.decodeIfPresent(Bool.self, forKey: .merge) ?? false
+        close = try c.decodeIfPresent(Bool.self, forKey: .close) ?? false
+        deleteBranch = try c.decodeIfPresent(Bool.self, forKey: .deleteBranch) ?? true
+    }
+}
+
 // The queue, the AI checks of agents, the intake agent and the write-back to Plane.
 struct AgentsConfig: Codable, Equatable {
     var autoStart = true                // the queue starts the next item when its condition holds
@@ -104,6 +130,7 @@ struct AgentsConfig: Codable, Equatable {
     var writeBack = WriteBackConfig()
     var cleanup = CleanupConfig()
     var ci = AgentCIRights()
+    var pr = AgentPRRights()
 
     /// The user template of Contract/prompts/enhance.md.
     static var defaultIntakePrompt: String { EnhancePrompt.template }
@@ -128,6 +155,7 @@ struct AgentsConfig: Codable, Equatable {
         writeBack = try c.decodeIfPresent(WriteBackConfig.self, forKey: .writeBack) ?? WriteBackConfig()
         cleanup = try c.decodeIfPresent(CleanupConfig.self, forKey: .cleanup) ?? CleanupConfig()
         ci = try c.decodeIfPresent(AgentCIRights.self, forKey: .ci) ?? AgentCIRights()
+        pr = try c.decodeIfPresent(AgentPRRights.self, forKey: .pr) ?? AgentPRRights()
     }
 
     func slots(_ projectKey: String) -> Int { max(1, slots[projectKey] ?? PlannerSettings.defaultSlots) }
@@ -508,7 +536,7 @@ struct ProjectReviewSettings: Codable, Equatable {
 
 /// What Auto sees in the workspace folder of a project.
 enum ReviewModeDetect {
-    static let noRoot = "Set the workspace folder in Project settings › Links."
+    static let noRoot = "Set the workspace folder in Project settings › Links, or run: oversire project links --root DIR."
 
     /// A git folder gives `pr`, a folder with many repos gives `local`, no folder gives nil. `exists` takes a path.
     static func detect(root: String?, exists: (String) -> Bool) -> (mode: ReviewMode?, reason: String) {
@@ -1283,11 +1311,20 @@ func loadConfig(save: Bool = true) {
     guard let data = FileManager.default.contents(atPath: CONFIG_PATH) else { CONFIG_READ = true; return }
     guard let decoded = try? JSONDecoder().decode(AppConfig.self, from: data) else {
         log.error("Cannot decode \(CONFIG_PATH, privacy: .public). OverSire does not save the config.")
+        ConfigFile.shared.markBroken("Cannot decode config.json.")
         return
     }
     CONFIG_READ = true
+    ConfigFile.shared.noteRead(data)
+    ConfigFile.shared.markBroken(nil)
     var c = decoded
     if c.mode == .client { ClientSettings.shared.overlay(&c) }
+    if adoptAll(c) && save { saveConfig() }
+}
+
+/// Sets all globals from a config, at start. Gives true when a migration changed the accounts.
+@discardableResult
+func adoptAll(_ c: AppConfig) -> Bool {
     PICKED_REPOS = c.repos.filter { isValidRepo($0) }
     PICKED_ORGS = c.orgs ?? []
     REPOS = PICKED_REPOS
@@ -1323,8 +1360,53 @@ func loadConfig(save: Bool = true) {
     ENV.load(ACCOUNTS)
     if moved {
         log.notice("Removed the Orca runtime account. The daemon runs Orca now. Sessions run on \(MACHINES.sessions ?? "this Mac", privacy: .public).")
-        if save { saveConfig() }
     }
+    return moved
+}
+
+/// Sets the globals that a running app takes from a changed file. `mode` is the running mode.
+/// Gives the parts that need a restart: the mode, the relay and the machine switch.
+func adoptLive(_ new: AppConfig, mode: AppMode) -> Set<ConfigPart> {
+    var c = new
+    if mode == .client { ClientSettings.shared.overlay(&c) }
+    var restart: Set<ConfigPart> = []
+    if (c.mode ?? .full) != mode { restart.insert(.mode) }
+    if let r = c.relay, !sameJSON(r, RELAY) { restart.insert(.relay) }
+    if let m = c.machines, m.enabled != MACHINES.enabled { restart.insert(.machines) }
+    adoptShared(c)
+    REPOS = PICKED_REPOS
+    POLL_NORMAL = max(5, c.pollInterval ?? 30)
+    POLL_ACTIVE = max(5, c.pollActiveInterval ?? 10)
+    AUTO_UPDATE = c.autoUpdate ?? true
+    if let n = c.notifications { NOTIFICATIONS = n }
+    if let t = c.tabs { TABS = t }
+    if let p = c.projects { PROJECTS_CFG = p }
+    if let a = c.ai { AI_CFG = a }
+    if let g = c.general { GENERAL = g }
+    if let l = c.logs { LOGS_CFG = l }
+    if let m = c.machines {
+        MACHINES.muted = m.muted
+        MACHINES.hooksConsent = m.hooksConsent
+    }
+    MY_EMAIL = c.email
+    if mode == .full {
+        let accounts = c.accountsToLoad()
+        if accounts != ACCOUNTS {
+            ACCOUNTS = accounts
+            AppEnvironment.applyLegacyFields(ACCOUNTS, to: &PROJECTS_CFG)
+            ENV.load(ACCOUNTS)
+            NotificationCenter.default.post(name: AppEnvironment.changed, object: nil)
+        }
+    } else {
+        KEPT_ACCOUNTS = c.accounts ?? []
+    }
+    return restart
+}
+
+func sameJSON<T: Encodable>(_ a: T, _ b: T) -> Bool {
+    let e = JSONEncoder()
+    e.outputFormatting = .sortedKeys
+    return (try? e.encode(a)) == (try? e.encode(b))
 }
 
 /// The config of the globals, as saveConfig writes it. On a client, the accounts are the kept ones.
@@ -1363,6 +1445,9 @@ func adoptShared(_ c: AppConfig) {
 /// Called after each save. The source app sends the settings doc to the mirror then.
 nonisolated(unsafe) var onConfigSaved: () -> Void = {}
 
+/// Called when a save took keys of another process from the file. It adopts them in the running app.
+nonisolated(unsafe) var onConfigMerged: (AppConfig) -> Void = { _ = adoptLive($0, mode: MODE) }
+
 func saveConfig() {
     guard CONFIG_READ else { return }
     try? FileManager.default.createDirectory(atPath: CONFIG_DIR, withIntermediateDirectories: true)
@@ -1379,10 +1464,17 @@ func saveConfig() {
         c = c.clientMerge(file: file ?? c)
         ClientSettings.shared.sync()
     }
-    if let data = try? JSONEncoder().encode(c) {
-        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        if let pretty = try? JSONSerialization.data(withJSONObject: json as Any, options: .prettyPrinted) {
-            try? pretty.write(to: URL(fileURLWithPath: CONFIG_PATH))
+    if let data = try? JSONEncoder().encode(c),
+       let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+       let pretty = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
+        // A client has merged the file already.
+        if let saved = ConfigFile.shared.save(pretty, merge: MODE == .full) {
+            if !saved.took.isEmpty, let merged = try? JSONDecoder().decode(AppConfig.self, from: saved.data) {
+                log.notice("Took the changes of another process: \(saved.took.joined(separator: ", "), privacy: .public).")
+                onConfigMerged(merged)
+            }
+        } else {
+            log.error("OverSire did not save config.json. The file has an error or cannot be written.")
         }
     }
     if MODE == .full { onConfigSaved() }

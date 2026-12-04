@@ -133,6 +133,7 @@ final class ContractTests: XCTestCase {
         "pr-update": roundTrip(PRUpdate.self),
         "pr-update-result": roundTrip(PRUpdateResult.self),
         "project-review": roundTrip(ProjectReview.self),
+        "project-links": roundTrip(ProjectLinks.self),
         "plan-doc": roundTrip(PlanDoc.self),
         "review-event": roundTrip(ReviewEvent.self),
         "event": roundTrip(Event.self),
@@ -223,7 +224,7 @@ final class ContractTests: XCTestCase {
         "event.json": 1, "event-kinds.json": 1, "app-call.json": 1, "mirror.json": 1, "ci.json": 1,
         "link.json": 1,
         "verify-run.json": 1, "test-map.json": 1, "verify-finding.json": 1, "ci-stats.json": 1, "verify-stats.json": 1,
-        "verify-findings-ai.json": 1,
+        "verify-findings-ai.json": 1, "cli-access.json": 1,
     ]
 
     static func roundTrip<T: Codable>(_: T.Type) -> @Sendable (Data) throws -> Data {

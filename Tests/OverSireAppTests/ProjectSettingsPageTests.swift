@@ -238,6 +238,6 @@ final class ProjectSettingsPageTests: XCTestCase {
         let local = texts(reviewPage(.local).view)
         XCTAssertTrue(local.contains { $0.contains("- Review: in OverSire. Land merges locally. No push.") })
         let none = texts(reviewPage(.auto, root: nil).view)
-        XCTAssertTrue(none.contains { $0.contains("- Review: unknown. Set the workspace folder in Project settings › Links.") })
+        XCTAssertTrue(none.contains { $0.contains("- Review: unknown. Set the workspace folder in Project settings › Links, or run: oversire project links --root DIR.") })
     }
 }

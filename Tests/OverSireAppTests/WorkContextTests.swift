@@ -271,6 +271,10 @@ final class WorkContextTests: XCTestCase {
         XCTAssertEqual(lane?["project"] as? String, "SLING")
         XCTAssertEqual((lane?["entries"] as? [[String: Any]])?.first?["key"] as? String, "SLING-3")
         XCTAssertNotNil(o["plans"])
+        (_, o) = await call(d, "queue.list", ["project": .string("sling")])
+        XCTAssertEqual((o["lanes"] as? [Any])?.count, 1)
+        (_, o) = await call(d, "queue.list", ["project": .string("OTHER")])
+        XCTAssertEqual((o["lanes"] as? [Any])?.count, 0)
 
         (s, o) = await call(d, "activity.list", ["limit": .int(5)])
         XCTAssertNotNil(o["entries"] as? [Any])
