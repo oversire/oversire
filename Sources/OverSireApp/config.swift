@@ -88,6 +88,32 @@ struct AgentCIRights: Codable, Equatable {
     }
 }
 
+// What an agent may do with pull requests.
+struct AgentPRRights: Codable, Equatable {
+    var comment = true
+    var review = false          // approve and request changes
+    var merge = false
+    var close = false
+    var deleteBranch = true
+
+    init(comment: Bool = true, review: Bool = false, merge: Bool = false, close: Bool = false, deleteBranch: Bool = true) {
+        self.comment = comment
+        self.review = review
+        self.merge = merge
+        self.close = close
+        self.deleteBranch = deleteBranch
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        comment = try c.decodeIfPresent(Bool.self, forKey: .comment) ?? true
+        review = try c.decodeIfPresent(Bool.self, forKey: .review) ?? false
+        merge = try c.decodeIfPresent(Bool.self, forKey: .merge) ?? false
+        close = try c.decodeIfPresent(Bool.self, forKey: .close) ?? false
+        deleteBranch = try c.decodeIfPresent(Bool.self, forKey: .deleteBranch) ?? true
+    }
+}
+
 // The queue, the AI checks of agents, the intake agent and the write-back to Plane.
 struct AgentsConfig: Codable, Equatable {
     var autoStart = true                // the queue starts the next item when its condition holds
@@ -104,6 +130,7 @@ struct AgentsConfig: Codable, Equatable {
     var writeBack = WriteBackConfig()
     var cleanup = CleanupConfig()
     var ci = AgentCIRights()
+    var pr = AgentPRRights()
 
     /// The user template of Contract/prompts/enhance.md.
     static var defaultIntakePrompt: String { EnhancePrompt.template }
@@ -128,6 +155,7 @@ struct AgentsConfig: Codable, Equatable {
         writeBack = try c.decodeIfPresent(WriteBackConfig.self, forKey: .writeBack) ?? WriteBackConfig()
         cleanup = try c.decodeIfPresent(CleanupConfig.self, forKey: .cleanup) ?? CleanupConfig()
         ci = try c.decodeIfPresent(AgentCIRights.self, forKey: .ci) ?? AgentCIRights()
+        pr = try c.decodeIfPresent(AgentPRRights.self, forKey: .pr) ?? AgentPRRights()
     }
 
     func slots(_ projectKey: String) -> Int { max(1, slots[projectKey] ?? PlannerSettings.defaultSlots) }

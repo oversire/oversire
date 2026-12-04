@@ -17,6 +17,7 @@ extension SettingsPage {
         queue(b)
         worktrees(b)
         ci(b)
+        pullRequests(b)
         intakeAndPlanner(b)
     }
 
@@ -155,6 +156,19 @@ extension SettingsPage {
         b.addFull(section(.agentCI, [
             SwitchRow("Agents can cancel runs", note: "On by default.", on: AGENTS.ci.cancel) { AGENTS.ci.cancel = $0 },
             SwitchRow("Agents can approve deployments", note: "Off by default. An approval lets a run deploy.", on: AGENTS.ci.approve) { AGENTS.ci.approve = $0 },
+            help,
+        ]))
+    }
+
+    private func pullRequests(_ b: NSStackView) {
+        let help = NSStackView(v: [NSTextField.text("An agent can read pull requests. A merge also needs Land merges in the project settings.", size: 12, color: Palette.mut, lines: 2)], spacing: 4)
+        help.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
+        b.addFull(section(.agentPR, [
+            SwitchRow("Agents can comment on pull requests", note: "On by default.", on: AGENTS.pr.comment) { AGENTS.pr.comment = $0 },
+            SwitchRow("Agents can approve and request changes", note: "Off by default. An approval can let a person merge.", on: AGENTS.pr.review) { AGENTS.pr.review = $0 },
+            SwitchRow("Agents can merge pull requests", note: "Off by default.", on: AGENTS.pr.merge) { AGENTS.pr.merge = $0 },
+            SwitchRow("Agents can close pull requests", note: "Off by default.", on: AGENTS.pr.close) { AGENTS.pr.close = $0 },
+            SwitchRow("Agents can delete branches", note: "On by default. Only the branch of a merged or closed pull request.", on: AGENTS.pr.deleteBranch) { AGENTS.pr.deleteBranch = $0 },
             help,
         ]))
     }
