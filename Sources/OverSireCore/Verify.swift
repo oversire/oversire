@@ -225,9 +225,11 @@ public struct VerifyLoad: Codable, Hashable, Sendable {
     public var toolchains: [VerifyToolchain]?
     /// owner/name of the repos that have a slot checkout.
     public var warm: [String]?
+    /// The managers that can install a pinned toolchain here: mise, go.
+    public var installs: [String]?
 
     public init(machine: String, slots: Int, running: Int, queued: Int, takeRemote: Bool,
-                toolchains: [VerifyToolchain]? = nil, warm: [String]? = nil) {
+                toolchains: [VerifyToolchain]? = nil, warm: [String]? = nil, installs: [String]? = nil) {
         self.machine = machine
         self.slots = slots
         self.running = running
@@ -235,6 +237,7 @@ public struct VerifyLoad: Codable, Hashable, Sendable {
         self.takeRemote = takeRemote
         self.toolchains = toolchains
         self.warm = warm
+        self.installs = installs
     }
 }
 
