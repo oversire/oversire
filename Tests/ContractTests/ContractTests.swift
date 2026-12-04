@@ -133,6 +133,7 @@ final class ContractTests: XCTestCase {
         "pr-update": roundTrip(PRUpdate.self),
         "pr-update-result": roundTrip(PRUpdateResult.self),
         "project-review": roundTrip(ProjectReview.self),
+        "project-links": roundTrip(ProjectLinks.self),
         "plan-doc": roundTrip(PlanDoc.self),
         "review-event": roundTrip(ReviewEvent.self),
         "event": roundTrip(Event.self),

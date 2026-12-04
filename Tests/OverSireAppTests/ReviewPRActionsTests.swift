@@ -130,7 +130,7 @@ final class ReviewPRActionsTests: XCTestCase {
     func testUntrackedRepoIsNotAllowed() async throws {
         let r = try await make(github: [])
         let res = await r.call("review.openPR", open())
-        XCTAssertEqual(res, .notAllowed("Add fake/app in Project settings › Links › GitHub."))
+        XCTAssertEqual(res, .notAllowed("Add fake/app in Project settings › Links › GitHub, or run: oversire project links FAKE --add fake/app"))
         XCTAssertEqual(r.host.opened.count, 0)
         let owner = try await make(github: ["Fake"])
         let ok = await owner.call("review.openPR", open())

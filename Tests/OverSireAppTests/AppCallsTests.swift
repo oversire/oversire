@@ -28,6 +28,11 @@ final class AppCallsTests: XCTestCase {
         for id in ["project.review", "project.setReview", "review.openPR", "review.mergePR"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
     }
 
+    // OVERSIRE-653
+    func testProjectLinksAllowed() {
+        for id in ["project.links", "project.setLinks"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
+    }
+
     func testAllowsItemReads() {
         for id in ["item.get", "item.list", "item.history", "item.markdown"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
     }

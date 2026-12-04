@@ -508,7 +508,7 @@ struct ProjectReviewSettings: Codable, Equatable {
 
 /// What Auto sees in the workspace folder of a project.
 enum ReviewModeDetect {
-    static let noRoot = "Set the workspace folder in Project settings › Links."
+    static let noRoot = "Set the workspace folder in Project settings › Links, or run: oversire project links --root DIR."
 
     /// A git folder gives `pr`, a folder with many repos gives `local`, no folder gives nil. `exists` takes a path.
     static func detect(root: String?, exists: (String) -> Bool) -> (mode: ReviewMode?, reason: String) {
