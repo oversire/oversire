@@ -58,6 +58,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     var projectShowAll: Set<String> = []
     var projectQuery = ""
     var lastSyncedWorkspaces: [String] = []
+    var configWatcher: ConfigWatcher?
     var appearanceObs: NSKeyValueObservation?
     let cloudSetup = CloudSetup()
     let catalog = RepoCatalog(path: REPO_CACHE_PATH)
@@ -523,6 +524,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         touchMirror(.catalog, nil)
         syncPlaneWorkspaces()
         onConfigSaved = { [weak self] in self?.touchMirror(.settings, nil) }
+        startConfigWatcher()
         MainActor.assumeIsolated { clientMirror?.start() }
         if MODE == .client { connectClient() }
         if MODE == .full { projectCatalog.refreshIfStale() }
@@ -1766,6 +1768,42 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         popover.behavior = .transient
         popover.contentViewController = nil  // Release settings view if open
         updatePolling()                      // nobody is watching: back to the slow cadence
+    }
+}
+
+extension GHActionsBar: ConfigApplying {
+    /// What a settings section needs after a change, for example the repo list or the poll timer.
+    func applySettings(_ s: SettingsSection) {
+        switch s {
+        case .repos: applyRepoSelection()
+        case .projects: applyProjectSelection()
+        case .ci: refresh(force: true, completion: nil)
+        case .linking, .agents, .aiJobs, .sessions: break
+        }
+    }
+
+    func showRestartNotice(_ text: String) {
+        notify(Notice(id: "config-restart", title: "Restart OverSire", body: text, thread: Notice.appThread, level: .passive))
+    }
+
+    /// Reloads config.json live when another process changes it.
+    func startConfigWatcher() {
+        MainActor.assumeIsolated {
+            let watcher = ConfigWatcher { [weak self] config in
+                guard CONFIG_READ else {
+                    // The file was not valid at start. It is valid now, so load it as at start.
+                    loadConfig()
+                    NotificationCenter.default.post(name: AppEnvironment.changed, object: nil)
+                    return
+                }
+                MainActor.assumeIsolated { _ = ConfigReload.apply(config, app: self, desk: EVENTS) }
+            }
+            configWatcher = watcher
+            onConfigMerged = { [weak self] config in
+                MainActor.assumeIsolated { _ = ConfigReload.apply(config, app: self, desk: EVENTS) }
+            }
+            watcher.start()
+        }
     }
 }
 

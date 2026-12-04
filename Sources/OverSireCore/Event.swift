@@ -258,6 +258,7 @@ extension Event {
         public static let agentChanged: Kind = "agent.changed"
         public static let appModeChanged: Kind = "app.mode_changed"
         public static let settingsChanged: Kind = "settings.changed"
+        public static let settingsReloaded: Kind = "settings.reloaded"
         public static let secretSet: Kind = "secret.set"
         public static let secretResolved: Kind = "secret.resolved"
         public static let vendorCall: Kind = "vendor.call"

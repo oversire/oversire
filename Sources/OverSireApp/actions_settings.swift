@@ -8,15 +8,7 @@ struct SettingsActions {
     let link: ActionLink
     var desk: () -> EventDesk = { EVENTS }
     /// What a section needs after a change, for example the repo list or the poll timer.
-    var after: @MainActor (SettingsSection) -> Void = { s in
-        guard let app = NSApp.delegate as? GHActionsBar else { return }
-        switch s {
-        case .repos: app.applyRepoSelection()
-        case .projects: app.applyProjectSelection()
-        case .ci: app.refresh(force: true, completion: nil)
-        case .linking, .agents, .aiJobs, .sessions: break
-        }
-    }
+    var after: @MainActor (SettingsSection) -> Void = { s in (NSApp.delegate as? GHActionsBar)?.applySettings(s) }
 
     var specs: [ActionSpec] {
         let link = link, desk = desk, after = after
