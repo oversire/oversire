@@ -33,6 +33,18 @@ final class AppCallsTests: XCTestCase {
         for id in ["project.links", "project.setLinks"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
     }
 
+    // OVERSIRE-667
+    func testHumanOnlyRefusesAgent() async {
+        let posted = Posted()
+        let spec = ActionSpec(id: "queue.start", title: "Start", help: "", kind: .outward) { _ in .ok(summary: "ran") }
+        let calls = AppCalls(catalog: ActionList([spec]), humanOnly: ["queue.start"]) { await posted.add($0) }
+        await calls.handle(AppCall(id: "h", action: "queue.start", args: .object([:])))
+        await calls.handle(AppCall(id: "a", action: "queue.start", args: .object([:]), agent: "claude s1"))
+        let r = await posted.results
+        XCTAssertEqual(r.map(\.status), [.ok, .notAllowed])
+        XCTAssertEqual(r.last?.summary, "An agent cannot run queue.start. Ask the user to run it.")
+    }
+
     func testAllowsItemReads() {
         for id in ["item.get", "item.list", "item.history", "item.markdown"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
     }
