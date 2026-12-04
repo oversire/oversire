@@ -2,6 +2,7 @@ import OverSireCore
 import OverSireSync
 import XCTest
 import OverSireAI
+import OverSireAssistant
 @testable import OverSireApp
 
 final class PlannerTests: XCTestCase {
@@ -59,6 +60,31 @@ final class PlannerTests: XCTestCase {
         other.dismiss("s1", by: nil)
         XCTAssertEqual(other.all[0].state, .dismissed)
         XCTAssertNil(other.all[0].edit)
+    }
+
+    // OVERSIRE-659
+    func testPlanListGivesIdsAndLineIndexes() async throws {
+        let d = TestAppData()
+        let empty = await d.actions.run("plan.list", ActionArgs(.object([:])))
+        guard case .ok(let s0, let none, _) = empty else { return XCTFail("\(empty)") }
+        XCTAssertEqual(s0, "0 open plan changes.")
+        XCTAssertEqual(none?["plans"]?.array?.count, 0)
+        d.suggestions.seed(suggestion(draft))
+        let r = await d.actions.run("plan.list", ActionArgs(.object([:])))
+        guard case .ok(let summary, let data, _) = r else { return XCTFail("\(r)") }
+        XCTAssertEqual(summary, "1 open plan change.")
+        let plan = try XCTUnwrap(data?["plans"]?.array?.first)
+        XCTAssertEqual(plan["id"]?.string, "s1")
+        XCTAssertEqual(plan["project"]?.string, "OVERSIRE")
+        let lines = try XCTUnwrap(plan["lines"]?.array)
+        XCTAssertEqual(lines.compactMap { $0["index"]?.int }, [0, 1, 2, 3])
+        XCTAssertEqual(lines.compactMap { $0["kind"]?.string }, ["order", "relation", "area", "area"])
+        XCTAssertEqual(lines[0]["text"]?.string, "Move OVERSIRE-3 to the start.")
+        XCTAssertEqual(lines[1]["text"]?.string, "Add blockedBy OVERSIRE-1 on OVERSIRE-2.")
+        XCTAssertEqual(lines[3]["reason"]?.string, "r3")
+        let drop = await d.actions.run("plan.accept", ActionArgs(.object(["id": .string("s1"), "drop": .array([.int(1)])])))
+        guard case .ok = drop else { return XCTFail("\(drop)") }
+        XCTAssertEqual(d.suggestions.all[0].edit, SuggestionEdit(drop: [1]))
     }
 
     func testBoardModelAppliesThePlan() {

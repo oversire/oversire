@@ -62,11 +62,24 @@ struct QueueActions {
                     done(.ok(summary: "\(snap.summary.identifier) runs \(n) session\(n == 1 ? "" : "s") at a time."))
                 }
             },
+            ActionSpec(id: "plan.list", title: "Plan changes", help: "Lists the open Planner plan changes. Each has an id, its project, and its lines with the index that `drop` of plan.accept takes. "
+                       + "Returns {plans}.", kind: .read) { _ in
+                await link.run { d, done in
+                    let plans = d.suggestions.openPlans().compactMap { s -> JSONValue? in
+                        guard let draft = s.plan else { return nil }
+                        var o: [String: JSONValue] = ["id": .string(s.id), "title": .string(s.title), "lines": .array(Self.lines(draft))]
+                        if case .project(let p) = s.subject { o["project"] = .string(p.key ?? p.id) }
+                        if let x = draft.overlaps { o["overlaps"] = .string(x.phrase) }
+                        return .object(o)
+                    }
+                    done(ReadActions.ok("\(plans.count) open plan change\(plans.count == 1 ? "" : "s").", .object(["plans": .array(plans)])))
+                }
+            },
             ActionSpec(id: "plan.accept", title: "Apply plan", help: "Applies a Planner change. `drop` lists the line indexes to leave out.", kind: .change,
                        input: ActionSpec.args(["id": ("string", "The suggestion id."), "drop": ("array", "Line indexes to leave out.")], required: ["id"])) { a in
                 await link.run { d, done in
                     guard let id = a.string("id"), d.suggestions.openPlans().contains(where: { $0.id == id }) else { done(.notAllowed("No open plan change \(a.string("id") ?? "").")); return }
-                    d.suggestions.accept(id, drop: Set(a.list("drop").compactMap { Int($0) }), by: device())
+                    d.suggestions.accept(id, drop: Set((a["drop"]?.array ?? []).compactMap { $0.int ?? $0.string.flatMap { Int($0) } } + a.list("drop").compactMap { Int($0) }), by: device())
                     done(.ok(summary: "The plan change is applied."))
                 }
             },
@@ -79,5 +92,25 @@ struct QueueActions {
                 }
             },
         ]
+    }
+
+    /// The lines of a plan change, numbered as `PlanDraft.lines` (the indexes of `drop`).
+    static func lines(_ draft: PlanDraft) -> [JSONValue] {
+        draft.lines.enumerated().map { i, line in
+            let (kind, key, text): (String, String, String)
+            switch line {
+            case .order(let l):
+                (kind, key) = ("order", l.item.key)
+                text = l.after.map { "Move \(l.item.key) after \($0.key)." } ?? "Move \(l.item.key) to the start."
+            case .relation(let l):
+                let rel = { (r: ItemRelation) in "\(r.kind.rawValue) \(r.item.key)" }
+                (kind, key) = ("relation", l.item.key)
+                text = ((l.add.map { "Add " + rel($0) } + l.remove.map { "Remove " + rel($0) }).joined(separator: ", ")) + " on \(l.item.key)."
+            case .area(let l):
+                (kind, key) = ("area", l.item.key)
+                text = ((l.add.map { "Add area " + $0 } + l.remove.map { "Remove area " + $0 }).joined(separator: ", ")) + " on \(l.item.key)."
+            }
+            return .object(["index": .int(i), "kind": .string(kind), "key": .string(key), "text": .string(text), "reason": .string(line.reason)])
+        }
     }
 }
