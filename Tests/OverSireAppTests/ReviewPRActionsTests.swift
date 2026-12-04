@@ -89,6 +89,44 @@ final class ReviewPRActionsTests: XCTestCase {
         XCTAssertEqual(r.rig.fake.addedLinks.count, 1, "the link is added once")
     }
 
+    // OVERSIRE-644
+    func testOpenKeepsThePushedHead() async throws {
+        let r = try await make()
+        let res = await r.call("review.openPR", open())
+        guard case .ok(_, let data, _) = res else { return XCTFail("\(res)") }
+        XCTAssertEqual(data?["headSha"]?.string, "abc123", "GitHub answers with head fake2, the push is abc123")
+        let again = await r.call("review.openPR", open(["headSha": .string("def456")]))
+        guard case .ok(_, let next, _) = again else { return XCTFail("\(again)") }
+        XCTAssertEqual(next?["headSha"]?.string, "def456", "the update answer keeps the old head")
+    }
+
+    func testOpenGivesTheMergedPRWithTheSameHead() async throws {
+        let r = try await make()
+        _ = await r.call("review.openPR", open(["headSha": .string("fake2")]))
+        try await r.host.perform(.merge(.merge), on: ChangeRef(repo: r.host.repo, number: 2, url: r.host.repo.url))
+        let links = r.rig.fake.addedLinks.count
+        let res = await r.call("review.openPR", open(["headSha": .string("fake2")]))
+        guard case .ok(let summary, let data, _) = res else { return XCTFail("\(res)") }
+        XCTAssertEqual(summary, "PR #2 of fake/app is merged already.")
+        XCTAssertEqual(data?["number"]?.int, 2)
+        XCTAssertEqual(data?["state"]?.string, "merged")
+        XCTAssertEqual(r.host.opened.count, 1, "no new PR")
+        XCTAssertEqual(r.host.updated.count, 0)
+        XCTAssertEqual(r.rig.fake.addedLinks.count, links, "no new link")
+    }
+
+    func testOpenMakesANewPRAfterAMergedPRWithAnOtherHead() async throws {
+        let r = try await make()
+        _ = await r.call("review.openPR", open(["headSha": .string("fake2")]))
+        try await r.host.perform(.merge(.merge), on: ChangeRef(repo: r.host.repo, number: 2, url: r.host.repo.url))
+        let res = await r.call("review.openPR", open(["headSha": .string("new777")]))
+        guard case .ok(let summary, let data, _) = res else { return XCTFail("\(res)") }
+        XCTAssertTrue(summary.hasPrefix("PR #3 is open"), summary)
+        XCTAssertEqual(data?["state"]?.string, "open")
+        XCTAssertEqual(data?["headSha"]?.string, "new777")
+        XCTAssertEqual(r.host.opened.count, 2)
+    }
+
     func testUntrackedRepoIsNotAllowed() async throws {
         let r = try await make(github: [])
         let res = await r.call("review.openPR", open())
@@ -161,8 +199,8 @@ final class ReviewPRActionsTests: XCTestCase {
 
     func testMergeRefusedWhenTheHeadMoved() async throws {
         let (r, pr) = try await makeWithPR()
-        let res = await r.call("review.mergePR", merge(pr, sha: "zzz999"))
-        XCTAssertEqual(res, .failed("The PR head moved. Run oversire review ready again."))
+        let res = await r.call("review.mergePR", merge(pr, sha: "zzz9999999"))
+        XCTAssertEqual(res, .failed("The PR head moved: GitHub has fake2, the review has zzz9999. Run oversire review ready again."))
         XCTAssertEqual(r.host.performed.count, 0)
     }
 
@@ -170,7 +208,7 @@ final class ReviewPRActionsTests: XCTestCase {
         let (r, pr) = try await makeWithPR()
         _ = await r.call("review.mergePR", merge(pr))
         let again = await r.call("review.mergePR", merge(pr))
-        XCTAssertEqual(again, .failed("The PR head moved. Run oversire review ready again."))
+        XCTAssertEqual(again, .failed("PR #2 of fake/app is merged already."))
         XCTAssertEqual(r.host.performed.count, 1)
     }
 

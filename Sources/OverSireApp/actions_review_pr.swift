@@ -35,11 +35,18 @@ struct ReviewPRActions {
         [open, merge]
     }
 
+    /// Two commits are the same when one is a prefix of the other: a short sha matches its full sha.
+    static func same(_ a: String?, _ b: String) -> Bool {
+        guard let a, !a.isEmpty, !b.isEmpty else { return false }
+        return a.hasPrefix(b) || b.hasPrefix(a)
+    }
+
     private var open: ActionSpec {
         let link = link, host = host
         return ActionSpec(
             id: "review.openPR", title: "Open pull request",
             help: "Opens a ready pull request for a pushed branch, or updates the open one. Links the pull request to the item and sets the item to In review. "
+                + "When the branch has no open PR but a merged one at headSha, returns that PR with the state merged and changes nothing. "
                 + "Returns {repo, folder, number, url, branch, base, headSha, state}.",
             kind: .change,
             input: ActionSpec.args(["key": ("string", "The item key, for example OVERSIRE-12."), "remote": ("string", "The URL of the git remote."),
@@ -71,10 +78,16 @@ struct ReviewPRActions {
                 let draft = ChangeDraft(head: branch, base: a.string("base") ?? ctx.base, title: title, body: body)
                 let made: ChangeRequest, fresh: Bool
                 do {
-                    let found = try await h.host.changes(h.ref, head: branch).first { $0.state.uppercased() == "OPEN" }
-                    if let found {
+                    let all = try await h.host.changes(h.ref, head: branch)
+                    if let found = all.first(where: { $0.state.uppercased() == "OPEN" }) {
                         made = try await h.host.update(h.ref, number: found.number, draft)
                         fresh = false
+                    } else if let done = all.first(where: { $0.state.uppercased() == "MERGED" && Self.same($0.headSha, sha) }) {
+                        // A merge stopped part way: this repo is merged at the pushed commit. A new PR would fail with "Validation Failed".
+                        let pr = ReviewPR(repo: repo, folder: folder, number: done.number, url: done.url, branch: branch, base: done.baseRefName,
+                                          headSha: sha, state: .merged)
+                        guard let data = try? JSONValue.encoded(pr) else { return .failed("The pull request did not encode.") }
+                        return .ok(summary: "PR #\(done.number) of \(repo) is merged already.", data: data)
                     } else {
                         made = try await h.host.open(h.ref, draft)
                         fresh = true
@@ -85,7 +98,7 @@ struct ReviewPRActions {
                     return .failed((error as? ProviderError).map { $0.message } ?? error.localizedDescription)
                 }
                 let pr = ReviewPR(repo: repo, folder: folder, number: made.number, url: made.url, branch: branch, base: made.baseRefName,
-                                  headSha: made.headSha ?? sha, state: .open)
+                                  headSha: sha, state: .open) // GitHub sets the head some seconds after the push: its answer can have the old one.
                 return await link.run { d, done in
                     let store = d.projectStore
                     let actor = a.caller.actor
@@ -147,8 +160,11 @@ struct ReviewPRActions {
                 } catch {
                     return .failed((error as? ProviderError).map { $0.message } ?? error.localizedDescription)
                 }
-                guard current.state.uppercased() == "OPEN", let head = current.headSha, head.hasPrefix(sha) || sha.hasPrefix(head) else {
-                    return .failed("The PR head moved. Run oversire review ready again.")
+                guard current.state.uppercased() != "MERGED" else { return .failed("PR #\(number) of \(repo) is merged already.") }
+                guard current.state.uppercased() == "OPEN" else { return .failed("PR #\(number) of \(repo) is \(current.state.lowercased()).") }
+                guard let head = current.headSha, Self.same(head, sha) else {
+                    let has = current.headSha.map { String($0.prefix(7)) } ?? "no commit"
+                    return .failed("The PR head moved: GitHub has \(has), the review has \(sha.prefix(7)). Run oversire review ready again.")
                 }
                 do {
                     try await h.host.perform(.merge(method), on: ChangeRef(repo: h.ref, number: number, url: URL(string: current.url) ?? h.ref.url))
