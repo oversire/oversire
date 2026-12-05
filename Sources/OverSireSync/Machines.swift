@@ -105,6 +105,8 @@ public enum LocalDaemon: Equatable, Sendable {
 public actor Machines {
     /// An app-only Mac probes loopback only this often, when no daemon answered.
     public static let absentProbe: TimeInterval = 1800
+    /// The timeout of one candidate address of a member.
+    public static let probeTimeout: TimeInterval = 3
 
     public static let defaultName = "OverSire on " + (ProcessInfo.processInfo.hostName.components(separatedBy: ".").first ?? "Mac")
 
@@ -203,15 +205,39 @@ public actor Machines {
             return
         }
         info = nil
-        // No local daemon: the first member that answers gives the group.
+        // No local daemon: all members answer in parallel. The highest group version wins.
         guard let known = group, let token = keychain.get(Self.credentialKey(known.id)) else { publish([]); return }
+        let reached = await walk(known, token: token)
+        var best: Group?
         for m in known.members {
-            guard let link = remoteLink(m, token: token), let g = try? await link.client(http: http).group() else { continue }
-            keep(g)
-            checkedAt = Date()
-            break
+            guard let g = reached[m.machine]?.group, g.version >= (best?.version ?? known.version) else { continue }
+            if best == nil || g.version > best!.version { best = g }
         }
-        publish(group?.members.compactMap { remoteLink($0, token: token) } ?? [])
+        best.map(keep)
+        if !reached.isEmpty { checkedAt = Date() }
+        publish(group?.members.compactMap { remoteLink($0, token: token, base: reached[$0.machine]?.base) } ?? [])
+    }
+
+    private func walk(_ known: Group, token: String) async -> [MachineName: (base: URL, group: Group)] {
+        let http = http
+        return await withTaskGroup(of: (MachineName, (base: URL, group: Group)?).self) { tasks in
+            for m in known.members {
+                tasks.addTask { (m.machine, await Self.reach(m, token: token, group: known.id, http: http)) }
+            }
+            var out: [MachineName: (base: URL, group: Group)] = [:]
+            for await (machine, r) in tasks { out[machine] = r }
+            return out
+        }
+    }
+
+    /// The first address of the member that answers as this member of this group, with the group that it holds.
+    private static func reach(_ m: GroupMember, token: String, group id: String, http: any HTTPTransport) async -> (base: URL, group: Group)? {
+        for url in m.dialURLs {
+            let c = DaemonClient(base: url, token: token, http: http, timeout: probeTimeout)
+            guard let me = try? await c.whoami(), me.machine == m.machine, me.group == id, let g = try? await c.group() else { continue }
+            return (url, g)
+        }
+        return nil
     }
 
     private func shouldProbe() -> Bool {
@@ -249,8 +275,8 @@ public actor Machines {
         MachineLink(machine: machine, base: local.base, token: nil, local: true)
     }
 
-    private func remoteLink(_ m: GroupMember, token: String?) -> MachineLink? {
-        guard let token, let url = m.dialURL else { return nil }
+    private func remoteLink(_ m: GroupMember, token: String?, base: URL? = nil) -> MachineLink? {
+        guard let token, let url = base ?? m.dialURL else { return nil }
         return MachineLink(machine: m.machine.rawValue, base: url, token: token, local: false)
     }
 

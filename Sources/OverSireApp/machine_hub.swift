@@ -109,7 +109,13 @@ final class MachineHub {
 
     /// A {"type":"group"} frame: the roster changed.
     /// `probe`: ask loopback also on an app-only Mac that probed a short time ago.
-    func refresh(probe: Bool = false) { Task { [machines] in await machines.refresh(probe: probe) } }
+    func refresh(probe: Bool = false) {
+        onRefresh()
+        Task { [machines] in await machines.refresh(probe: probe) }
+    }
+
+    /// Each call of `refresh`. Tests count the calls.
+    var onRefresh: () -> Void = {}
 
     /// For tests and `--uishots`: links without a daemon.
     func use(_ links: [MachineLink]) {
@@ -193,6 +199,8 @@ final class MachineHub {
         health[machine] = h
         guard was != (h == .live) else { return }
         if h == .live, let rt = runtime(machine) { Task { try? await rt.refresh() } }
+        // A remote member that went dark can have a new address: read the group again.
+        if h != .live, links.first(where: { $0.machine == machine })?.local == false { refresh() }
         if let rt = runtime(machine) { onSessions(rt.account) }
         NotificationCenter.default.post(name: Self.changed, object: self)
     }

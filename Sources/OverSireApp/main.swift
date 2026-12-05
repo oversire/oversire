@@ -857,7 +857,10 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         // A client fetches nothing through gh. It pulls the mirror of home.
         if MODE == .client {
             MainActor.assumeIsolated { clientMirror?.pull() }
-            if force, actions.available("app.refresh") { Task { _ = await actions.run("app.refresh", ActionArgs()) } }
+            if force {
+                machineHub.refresh()
+                if actions.available("app.refresh") { Task { _ = await actions.run("app.refresh", ActionArgs()) } }
+            }
             completion?()
             return
         }

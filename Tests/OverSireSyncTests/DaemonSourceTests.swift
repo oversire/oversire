@@ -282,13 +282,28 @@ final class DaemonSourceTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: cache.path))
     }
 
+    private func member(_ host: String, _ addrs: [String], machine: String? = nil) -> GroupMember {
+        GroupMember(machine: MachineName(rawValue: machine ?? host), host: host, addrs: addrs, port: 7690, roles: ["serve"], joinedAt: Date())
+    }
+
     func testDialURLPrefersTheTailnetAddress() {
-        func m(_ addrs: [String]) -> GroupMember {
-            GroupMember(machine: "mbp.local", host: "mbp.local", addrs: addrs, port: 7690, roles: ["serve"], joinedAt: Date())
-        }
+        func m(_ addrs: [String]) -> GroupMember { member("mbp.local", addrs, machine: "mbp") }
         XCTAssertEqual(m(["fd7a:115c:a1e0::1", "100.97.81.23"]).dialURL, URL(string: "http://100.97.81.23:7690"))
-        XCTAssertEqual(m(["fd7a:115c:a1e0::1"]).dialURL, URL(string: "http://[fd7a:115c:a1e0::1]:7690"))
-        XCTAssertEqual(m([]).dialURL, URL(string: "http://mbp.local:7690"), "no address: the host name")
+        XCTAssertEqual(m(["fd7a:115c:a1e0::1"]).dialURL, URL(string: "http://mbp:7690"), "the name wins over IPv6")
+        XCTAssertEqual(m([]).dialURL, URL(string: "http://mbp:7690"), "no address: the short name, never .local")
+    }
+
+    func testDialURLsListIPv4ThenTheNameThenIPv6() {
+        let m = member("mbp", ["fd7a:115c:a1e0::1", "100.97.81.23"])
+        XCTAssertEqual(m.dialURLs.map(\.absoluteString), ["http://100.97.81.23:7690", "http://mbp:7690", "http://[fd7a:115c:a1e0::1]:7690"])
+        XCTAssertEqual(member("", [], machine: "mbp.local").dialURLs.map(\.absoluteString), ["http://mbp:7690"], "an empty host uses the machine")
+    }
+
+    func testDialURLsKeepAMagicDNSNameAndDropDuplicates() {
+        XCTAssertEqual(member("mbp.tail2123.ts.net", ["100.97.81.23"]).dialURLs.map(\.absoluteString),
+                       ["http://100.97.81.23:7690", "http://mbp.tail2123.ts.net:7690"])
+        XCTAssertEqual(member("100.97.81.23", ["100.97.81.23"]).dialURLs.map(\.absoluteString), ["http://100.97.81.23:7690"])
+        XCTAssertEqual(member("mbp.local", []).dialURLs.map(\.absoluteString), ["http://mbp:7690"])
     }
 
     func testARosterChangeGivesNewLinks() async throws {
@@ -341,6 +356,80 @@ final class DaemonSourceTests: XCTestCase {
         let info = await m.info
         XCTAssertNil(info)
         try? FileManager.default.removeItem(at: cache)
+    }
+
+    // MARK: App-only walk of the members
+
+    private func staleGroup(version: Int, mbp: String = "100.109.201.2") -> Group {
+        Group(id: "g", name: "My machines", home: "mbp", version: version,
+              members: [member("mbp", [mbp]), member("mini", ["100.1.1.1"])], devices: [])
+    }
+
+    /// An app-only Mac with the group in its cache. `routes` answer by host name.
+    private func appOnly(cached: Group, routes: [String: FakeDaemon]) throws -> (Machines, HostRouter, URL) {
+        let cache = FileManager.default.temporaryDirectory.appendingPathComponent("machines-\(UUID().uuidString).json")
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        try enc.encode(cached).write(to: cache)
+        let router = HostRouter(routes)
+        let keychain = MemoryKeychain()
+        keychain.set(Machines.credentialKey(cached.id), "osd1.app")
+        let offline = FakeDaemon()
+        offline.online = false
+        let m = Machines(local: DaemonClient(base: loopback, token: nil, http: offline), keychain: keychain, http: router, cache: cache)
+        return (m, router, cache)
+    }
+
+    func testAppOnlyMacReachesAStaleMemberByItsName() async throws {
+        let (m, _, cache) = try appOnly(cached: staleGroup(version: 41), routes: [
+            "mbp": FakeDaemon(machine: "mbp", group: staleGroup(version: 42, mbp: "100.97.81.23")),
+            "mini": FakeDaemon(machine: "mini", group: staleGroup(version: 41)),
+        ])
+        defer { try? FileManager.default.removeItem(at: cache) }
+        await m.refresh()
+        let version = await m.group?.version
+        let links = await m.links()
+        XCTAssertEqual(version, 42)
+        XCTAssertEqual(links.first { $0.machine == "mbp" }?.base, URL(string: "http://mbp:7690"))
+        XCTAssertEqual(links.first { $0.machine == "mini" }?.base, URL(string: "http://mini:7690"))
+        let saved: Group = try DaemonClient.decode(try Data(contentsOf: cache))
+        XCTAssertEqual(saved.version, 42)
+    }
+
+    func testAppOnlyMacKeepsTheHighestVersion() async throws {
+        for newest in ["mbp", "mini"] {
+            let (m, _, cache) = try appOnly(cached: staleGroup(version: 40), routes: [
+                "mbp": FakeDaemon(machine: "mbp", group: staleGroup(version: newest == "mbp" ? 42 : 41)),
+                "mini": FakeDaemon(machine: "mini", group: staleGroup(version: newest == "mini" ? 42 : 41)),
+            ])
+            await m.refresh()
+            let version = await m.group?.version
+            XCTAssertEqual(version, 42, "newest on \(newest)")
+            try? FileManager.default.removeItem(at: cache)
+        }
+    }
+
+    func testAppOnlyMacSkipsAnotherDaemonAtTheName() async throws {
+        let (m, _, cache) = try appOnly(cached: staleGroup(version: 41), routes: [
+            "mbp": FakeDaemon(machine: "other", group: staleGroup(version: 42)),
+            "mini": FakeDaemon(machine: "mini", group: staleGroup(version: 41)),
+        ])
+        defer { try? FileManager.default.removeItem(at: cache) }
+        await m.refresh()
+        let version = await m.group?.version
+        let links = await m.links()
+        XCTAssertEqual(version, 41)
+        XCTAssertEqual(links.first { $0.machine == "mbp" }?.base, staleGroup(version: 41).members[0].dialURL)
+    }
+
+    func testAppOnlyMacWithNoAnswerKeepsTheFirstURL() async throws {
+        let g = staleGroup(version: 41)
+        let (m, router, cache) = try appOnly(cached: g, routes: [:])
+        defer { try? FileManager.default.removeItem(at: cache) }
+        await m.refresh()
+        let links = await m.links()
+        XCTAssertEqual(links.map(\.base), g.members.compactMap(\.dialURL))
+        XCTAssertEqual(router.hosts.sorted(), ["100.1.1.1", "100.109.201.2", "mbp", "mini"], "each candidate, one whoami each")
     }
 
     func testAnAppOnlyMacProbesLoopbackEachHalfHour() async {
