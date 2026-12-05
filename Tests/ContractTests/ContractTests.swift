@@ -120,6 +120,8 @@ final class ContractTests: XCTestCase {
         "step-patch": roundTrip(StepPatch.self),
         "reviews-page": roundTrip(ReviewsPage.self),
         "review-detail": roundTrip(ReviewDetail.self),
+        "backfill-request": roundTrip(BackfillRequest.self),
+        "backfill-result": roundTrip(BackfillResult.self),
         "file-diff": roundTrip(FileDiff.self),
         "comment-draft": roundTrip(CommentDraft.self),
         "comment-edit": roundTrip(CommentEdit.self),

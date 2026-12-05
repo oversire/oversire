@@ -123,6 +123,17 @@ The merge is all or none: when one repository fails, the daemon merges none. The
 
 `oversire review merge <KEY>` uses the same engine. The merge order, the all-or-none rule, the rebase and the group removal are the same. The calling agent session names itself in `caller`. The merge check skips that session only. Another working session of the key still stops the merge. The rows `git.merge` and `item.shipped` have `actorType: agent`. OverSire does not set Done for this merge: the agent does. Nothing is pushed.
 
+## After the merge
+
+A local merge keeps its changes in git. The daemon copies no diff. For each repo it saves the range of the merge: the path of the primary checkout, the base, the head of the base before the merge (`from`) and after it (`to`), the commit count, and the mode. A hidden ref `refs/oversire/landed/<key in lower case>/<repo>` points at `to`. The ref keeps the commits, also when the base moves or the branch goes.
+
+- The Changes of a merged review come from `from..to` in the primary checkout. They work after the group is gone. If a commit is gone, the daemon says so, and the counts stay.
+- `GET /v1/reviews?merged=1` lists the merged reviews. `pushed` is true when `to` is on `origin/<base>`. The daemon reads only the last known origin and does no fetch. A read of the detail refreshes the value.
+- A merged review is read only. The daemon refuses a comment, a viewed mark and a submit.
+- The `source` of a range tells how sure it is. `merge`: saved at the merge. `reflog`: found in the reflog of the base. The range is exact. `count`: an estimate from the commit count, checked with `git rev-list`. `none`: no range.
+
+Each daemon backfills its own old merges at start, one time for each record. It reads the `git.merge` rows of the item and the reflogs. It also makes a small merged record for a `git.merge` row with an item and no record, when the row merges the branch `<key>`, `<key>/<slug>` or `<prefix>/<key>`. `oversire review backfill --dry-run` shows what it finds. The rows keep the commit and the base in their id, so the backfill works when the payload is gone after 90 days.
+
 ## Pull request mode
 
 A project reviews its code in one of two modes (OVERSIRE-615). The setting is in Project settings › Review › Code review. It is stored on this Mac, not in the tracker.

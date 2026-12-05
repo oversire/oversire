@@ -137,6 +137,112 @@ public struct ReviewRepo: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// How the daemon knows the landed range: recorded at merge time, found in the reflog (exact), estimated from the commit count, or not known.
+public enum LandedSource: String, Codable, Hashable, Sendable { case merge, reflog, count, none }
+
+/// The commits that a local merge put into the base of one repo. The daemon keeps the range and a hidden ref at `to`.
+public struct LandedRepo: Codable, Hashable, Sendable, Identifiable {
+    public var name: String
+    /// The path of the primary checkout on the machine of the daemon.
+    public var path: String
+    public var base: String
+    public var branch: String?
+    /// The head of the base before the merge. Nil when the source is none.
+    public var from: String?
+    public var to: String
+    public var commits: Int
+    public var files: Int?
+    public var added: Int?
+    public var removed: Int?
+    /// fastForward or rebase.
+    public var mode: String?
+    public var source: LandedSource
+    public var ref: String?
+    /// The https URL of the GitHub origin.
+    public var web: String?
+    /// The new head is on origin/<base>, as the last local check of the daemon saw it.
+    public var pushed: Bool
+    public var reason: String?
+
+    public var id: String { name }
+
+    public init(name: String, path: String, base: String, branch: String? = nil, from: String? = nil, to: String, commits: Int,
+                files: Int? = nil, added: Int? = nil, removed: Int? = nil, mode: String? = nil, source: LandedSource, ref: String? = nil,
+                web: String? = nil, pushed: Bool = false, reason: String? = nil) {
+        self.name = name
+        self.path = path
+        self.base = base
+        self.branch = branch
+        self.from = from
+        self.to = to
+        self.commits = commits
+        self.files = files
+        self.added = added
+        self.removed = removed
+        self.mode = mode
+        self.source = source
+        self.ref = ref
+        self.web = web
+        self.pushed = pushed
+        self.reason = reason
+    }
+
+    /// The range is a guess from the commit count.
+    public var isEstimate: Bool { source == .count }
+
+    /// The range as `from7..to7`. Nil when the range is not known.
+    public var range: String? {
+        guard let from, !from.isEmpty else { return nil }
+        return "\(from.prefix(7))..\(to.prefix(7))"
+    }
+}
+
+/// The body of POST /v1/reviews/backfill.
+public struct BackfillRequest: Codable, Hashable, Sendable {
+    public var key: String?
+    public var dryRun: Bool
+
+    public init(key: String? = nil, dryRun: Bool = false) {
+        self.key = key
+        self.dryRun = dryRun
+    }
+}
+
+/// One merge that the backfill found, or one merged review with no merge found.
+public struct BackfillRow: Codable, Hashable, Sendable {
+    public var key: String
+    public var repo: String?
+    public var source: LandedSource
+    public var from: String?
+    public var to: String?
+    public var commits: Int?
+    public var reason: String?
+
+    public init(key: String, repo: String? = nil, source: LandedSource, from: String? = nil, to: String? = nil, commits: Int? = nil,
+                reason: String? = nil) {
+        self.key = key
+        self.repo = repo
+        self.source = source
+        self.from = from
+        self.to = to
+        self.commits = commits
+        self.reason = reason
+    }
+}
+
+/// The answer of POST /v1/reviews/backfill.
+public struct BackfillResult: Codable, Hashable, Sendable {
+    public var rows: [BackfillRow]
+    public var checked: Int
+    public var skipped: Int
+
+    public init(rows: [BackfillRow] = [], checked: Int = 0, skipped: Int = 0) {
+        self.rows = rows
+        self.checked = checked
+        self.skipped = skipped
+    }
+}
+
 /// One group of a folded parent row.
 public struct ReviewPart: Codable, Hashable, Sendable, Identifiable {
     public var key: String
@@ -193,6 +299,10 @@ public struct ReviewSummary: Codable, Hashable, Sendable, Identifiable {
     public var mode: ReviewMode?
     /// The pull requests of a review in pull request mode.
     public var prs: [ReviewPR]?
+    /// The time of the merge. Only a merged review has it.
+    public var mergedAt: Date?
+    /// The commits that a local merge put into each base.
+    public var landed: [LandedRepo]?
 
     /// Unique across machines and kinds.
     public var id: String { "\(machine)/\(kind.rawValue)/\(key)" }
@@ -200,7 +310,7 @@ public struct ReviewSummary: Codable, Hashable, Sendable, Identifiable {
     public init(key: String, kind: ReviewKind, title: String? = nil, machine: String, state: ReviewState, round: Int = 0, pending: Int = 0,
                 unanswered: Int = 0, root: String, group: String? = nil, repos: [ReviewRepo] = [], subitems: [String] = [],
                 session: ReviewSession? = nil, note: String? = nil, readyAt: Date? = nil, updatedAt: Date, parts: [ReviewPart]? = nil,
-                mode: ReviewMode? = nil, prs: [ReviewPR]? = nil) {
+                mode: ReviewMode? = nil, prs: [ReviewPR]? = nil, mergedAt: Date? = nil, landed: [LandedRepo]? = nil) {
         self.key = key
         self.kind = kind
         self.title = title
@@ -220,6 +330,8 @@ public struct ReviewSummary: Codable, Hashable, Sendable, Identifiable {
         self.parts = parts
         self.mode = mode
         self.prs = prs
+        self.mergedAt = mergedAt
+        self.landed = landed
     }
 
     /// The row holds the groups of sub-items.
