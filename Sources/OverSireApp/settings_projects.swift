@@ -103,6 +103,10 @@ final class ProjectListView: NSStackView {
                 cb.state = all || PROJECTS_CFG.picked.contains(p.ref.storeKey) ? .on : .off
                 cb.identifier = NSUserInterfaceItemIdentifier(p.ref.storeKey)
                 cb.setAccessibilityLabel(p.title)
+                if let h = catalog.holder(of: p, in: PROJECTS_CFG) {
+                    cb.state = .off
+                    cb.toolTip = Self.keyTaken(p, by: h)
+                }
                 d.add(Row([cb, Spacer()], height: 32, inset: 44, label: p.title))
             }
         }
@@ -117,18 +121,40 @@ final class ProjectListView: NSStackView {
         PROJECTS_CFG.picked.removeAll { $0.hasPrefix(slug + "/") }
         if !was { PROJECTS_CFG.allOf.append(slug) }
         save()
+        let skipped = catalog.projects(of: slug).filter { !$0.closed }.compactMap { p in catalog.holder(of: p, in: PROJECTS_CFG).map { Self.keyTaken(p, by: $0) } }
+        if !was, !skipped.isEmpty {
+            AlertConfirm.tell("OverSire did not track \(skipped.count == 1 ? "1 project" : "\(skipped.count) projects") of \(slug)",
+                              info: skipped.joined(separator: "\n\n"), in: window)
+        }
     }
 
     @objc private func toggleProject(_ sender: NSButton) {
         guard let key = sender.identifier?.rawValue else { return }
+        let slug = key.split(separator: "/").first.map(String.init) ?? key
+        if sender.state == .on, let p = catalog.projects(of: slug).first(where: { $0.ref.storeKey == key }),
+           let h = catalog.holder(of: p, in: PROJECTS_CFG) {
+            sender.state = .off
+            AlertConfirm.tell("OverSire cannot track \(p.title)", info: Self.keyTaken(p, by: h), in: window)
+            return
+        }
         PROJECTS_CFG = Self.toggled(PROJECTS_CFG, key: key, on: sender.state == .on, catalog: catalog)
         save()
     }
 
+    /// Why `p` cannot be tracked: `h` holds its key.
+    static func keyTaken(_ p: ProjectSummary, by h: ProjectSummary) -> String {
+        let key = p.identifier.uppercased()
+        return "\(p.title) (\(ENV.trackerName(p.ref.account)) \(p.ref.workspace)) has the key \(key). "
+            + "OverSire tracks \(h.title) (\(ENV.trackerName(h.ref.account)) \(h.ref.workspace)) with that key already. "
+            + "Two tracked projects cannot share a key. Untrack \(h.title), or change the key of one project in its tracker."
+    }
+
     /// The config after a check box change. A project of a workspace that is picked as a whole turns the others to single picks.
+    /// A project whose key another tracked project holds stays off.
     static func toggled(_ cfg: ProjectsConfig, key: String, on: Bool, catalog: ProjectCatalog) -> ProjectsConfig {
         var cfg = cfg
         let slug = key.split(separator: "/").first.map(String.init) ?? key
+        if on, let p = catalog.projects(of: slug).first(where: { $0.ref.storeKey == key }), catalog.holder(of: p, in: cfg) != nil { return cfg }
         if cfg.allOf.contains(slug) {
             cfg.allOf.removeAll { $0 == slug }
             cfg.picked = cfg.picked.filter { !$0.hasPrefix(slug + "/") }

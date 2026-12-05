@@ -67,6 +67,7 @@ final class ProjectCatalog {
     }
 
     // Explicit picks plus every open project of the workspaces picked as a whole.
+    // One project for each key: the first pick wins, then the catalog order. The app finds a project by its key.
     func resolve(_ cfg: ProjectsConfig) -> [ProjectSummary] {
         if let mirrored { return mirrored.projects.map(\.summary) }
         var out: [ProjectSummary] = []
@@ -74,7 +75,18 @@ final class ProjectCatalog {
             let all = cfg.allOf.contains(w)
             out += projects(of: w).filter { !$0.closed && (all || cfg.picked.contains($0.ref.storeKey)) }
         }
-        return cfg.sorted(out)
+        let rank = { (p: ProjectSummary) in cfg.picked.firstIndex(of: p.ref.storeKey) ?? .max }
+        var seen = Set<String>()
+        let unique = out.enumerated()
+            .sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }
+            .filter { seen.insert($0.element.identifier.uppercased()).inserted }
+            .map(\.element)
+        return cfg.sorted(unique)
+    }
+
+    /// The tracked project that holds the key of `p`, when it is another project.
+    func holder(of p: ProjectSummary, in cfg: ProjectsConfig) -> ProjectSummary? {
+        resolve(cfg).first { $0.identifier.uppercased() == p.identifier.uppercased() && $0.ref != p.ref }
     }
 
     func refreshIfStale() { if !isClient, isStale { refreshAll() } }
