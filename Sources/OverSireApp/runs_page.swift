@@ -340,8 +340,11 @@ final class RunsPage: Page {
     /// The filter tab that the page showed last. A breadcrumb goes back to it.
     static private(set) var lastFilter: Route.RunFilter = .all
     private var latestOnly = RunsPage.defaults.object(forKey: RunsPage.latestKey) as? Bool ?? true
-    private var org = RunsPage.defaults.string(forKey: RunsPage.orgKey)
-    private var source = RunsSource(rawValue: RunsPage.defaults.string(forKey: RunsPage.sourceKey) ?? "") ?? .all
+    // Read at each build: a breadcrumb sets the org while a cached page waits.
+    private var org: String? { RunsPage.defaults.string(forKey: RunsPage.orgKey) }
+    private var source: RunsSource { RunsSource(rawValue: RunsPage.defaults.string(forKey: RunsPage.sourceKey) ?? "") ?? .all }
+    /// The org of the last build. A cached page that shows again with another org builds again.
+    private var builtOrg: String? = RunsPage.defaults.string(forKey: RunsPage.orgKey)
     private let more = MoreRows()
     override var buildsLater: Bool { true }
 
@@ -398,14 +401,26 @@ final class RunsPage: Page {
 
     override var watches: DataDomains { [.runs, .agents, .projects, .config, .verify] }
 
+    override func attach() {
+        if org != builtOrg { markStale() }
+        super.attach()
+    }
+
+    override func reload(reason: String) {
+        if isShown { builtOrg = org }
+        super.reload(reason: reason)
+    }
+
     override func sections() -> [PageSection]? {
         let ws = data.workstreams
+        let org = self.org
         RunsPage.lastFilter = filter
         let entries = RunsEntry.entries(grouped: data.grouped, verify: data.insights.runs, latestOnly: latestOnly)
         let orgs = RunsPage.orgs(entries.map(\.repo))
         let inOrg = RunsPage.byOrg(entries, org: org, repo: \.repo)
         let sourceCounts = RunsEntry.sourceCounts(inOrg)
-        let source = (sourceCounts[self.source] ?? 0) > 0 ? self.source : .all
+        let saved = self.source
+        let source = (sourceCounts[saved] ?? 0) > 0 ? saved : .all
         let both = entries.contains { $0.source == .github } && entries.contains { $0.source == .verify }
         let scoped = RunsEntry.filtered(entries, org: org, source: source)
         let filters = Route.RunFilter.allCases
@@ -487,15 +502,38 @@ final class RunsPage: Page {
     }
 
     private func pick(org o: String?) {
-        org = o
         RunsPage.defaults.set(o, forKey: RunsPage.orgKey)
         reload()
     }
 
     private func pick(source s: RunsSource) {
-        source = s
         RunsPage.defaults.set(s.rawValue, forKey: RunsPage.sourceKey)
         reload()
+    }
+}
+
+extension TrailView {
+    /// "Runs › org / repo › title". Runs and the org are links. The title truncates.
+    static func run(repo: String, title: String, go: @escaping (Route) -> Void) -> TrailView {
+        let runs = Chiplet("Runs", symbol: "play.circle", color: Palette.acc) { go(.runs(RunsPage.lastFilter)) }
+        runs.toolTip = "Open the Runs page"
+        let (org, name) = RunsPage.split(repo)
+        var views: [NSView] = []
+        if !org.isEmpty {
+            let chip = Chiplet(org, icon: Glyph("circle.fill", color: repoColor(org), size: 7)) { RunsPage.show(org: org, go: go) }
+            chip.toolTip = "Show the runs of \(org)"
+            chip.setAccessibilityLabel("Runs of \(org)")
+            views.append(chip)
+            views.append(NSTextField.text("/ \(name)", size: 12, color: Palette.dim))
+        } else {
+            views.append(NSTextField.text(name, size: 12, color: Palette.dim))
+        }
+        let repoStack = NSStackView(h: views, spacing: 4)
+        repoStack.toolTip = repo
+        let text = NSTextField.text(title, size: 12, color: Palette.dim)
+        text.toolTip = title
+        text.setContentHuggingPriority(.init(1), for: .horizontal)
+        return TrailView([runs, repoStack, text])
     }
 }
 
@@ -656,13 +694,16 @@ final class RunPage: Page {
     }
 
     override func build(_ col: NSStackView) {
+        let go: (Route) -> Void = { [weak self] in self?.go($0) }
         guard let r = current else {
+            col.addFull(TrailView.run(repo: repo, title: route.title, go: go))
             col.addFull(PageHeader(route.title))
             let c = ListCard()
             c.add(LoadingNote("Loading the run"))
             col.addFull(c)
             return
         }
+        col.addFull(TrailView.run(repo: repo, title: "\(r.workflowName ?? r.name) #\(r.number)", go: go))
         let tone = Tone(r)
         let live = r.status != "completed"
         let link = data.workstreams.link(runId: r.id)
@@ -842,9 +883,4 @@ final class RunPage: Page {
             self.load()
         }
     }
-}
-
-// A stub for the Verify run page. Part B replaces it.
-final class VerifyRunStubPage: Page {
-    override func build(_ col: NSStackView) { col.addFull(PageHeader(route.title)) }
 }

@@ -9,7 +9,9 @@ extension UIShots {
     static let rerunsID = "f-reruns"
 
     func seedInsights() {
-        insights = ShotInsights(now: Date())
+        let shot = ShotInsights(now: Date())
+        insights = shot
+        VerifyRunPage.source = ShotVerifySource(runs: shot.runs)
     }
 
     /// The Fix run of f-progress on BTD-41, at step 2 of 4. Only the f-progress shot sets it.
@@ -126,9 +128,11 @@ final class ShotInsights: InsightsData {
                       answers: VerifyRun.Answers(ran: 1, shared: 0, cached: 3)),
             VerifyRun(id: "v5", key: "k5", repo: "Big-Time-Data/big-timer", command: "xcodebuild test -testPlan Core", tool: "xcodebuild test", full: false,
                       machine: "mini", requester: "human", state: .passed, queuedAt: at(22), startedAt: at(22), endedAt: at(18), durationMs: 220_000),
-            VerifyRun(id: "v6", key: "k6", repo: "oversire/cli", command: "go test ./verify/...", tool: "go test", full: false, machine: "mbp",
-                      requester: "claude", item: "OVERSIRE-638", state: .failed, queuedAt: at(31), startedAt: at(31), endedAt: at(30), durationMs: 38_000,
-                      exit: 1, failedTests: ["TestStatsRouteDaysAndSlots"]),
+            VerifyRun(id: "v6", key: "k6", repo: "oversire/cli", dir: "/Users/fritz/Projects/oversire-workspace/cli/verify", path: "verify",
+                      command: "go test ./verify/...", tool: "go test", head: "7c3d55b1e2f4a6081c9d3e5f7a0b2c4d6e8f1a3b", clean: false,
+                      full: false, machine: "mbp", requester: "claude", session: "work:OVERSIRE-638", item: "OVERSIRE-638", state: .failed, queuedAt: at(31), startedAt: at(30.5),
+                      endedAt: at(29.9), durationMs: 38_000, exit: 1, failedTests: ["TestStatsRouteDaysAndSlots"],
+                      answers: VerifyRun.Answers(ran: 1, shared: 0, cached: 0), toolchains: [VerifyToolchain(name: "go", version: "go1.26.5 darwin/arm64")]),
         ]
     }
 
@@ -216,4 +220,59 @@ final class ShotInsights: InsightsData {
             waits: VerifyStats.Waits(medianSeconds: 18, p90Seconds: 160, over5min: 6, peakQueue: 9, peakAt: day(now, 2), memoryPressure: .normal),
             repos: repos)
     }
+}
+
+/// The runs of the shot data and a fixed log with a failed test.
+final class ShotVerifySource: VerifyRunSource {
+    private let runs: [VerifyRun]
+
+    init(runs: [VerifyRun]) { self.runs = runs }
+
+    func run(_ id: String) async throws -> VerifyRun {
+        guard let r = runs.first(where: { $0.id == id }) else { throw ProviderError.notFound }
+        return r
+    }
+
+    func log(_ id: String, after: Int, wait: TimeInterval) async throws -> VerifyLog {
+        let data = after == 0 ? Self.lines.joined(separator: "\n") + "\n" : ""
+        return VerifyLog(run: id, data: data, next: Self.lines.joined(separator: "\n").utf8.count + 1, done: after != 0)
+    }
+
+    private static let lines = [
+        "=== RUN   TestStatsRouteDays",
+        "--- PASS: TestStatsRouteDays (0.01s)",
+        "=== RUN   TestStatsRouteDaysAndSlots",
+        "    stats_test.go:88: slots = 3, want 4",
+        "    stats_test.go:91: days = [6 5 4], want [6 5 4 3]",
+        "--- FAIL: TestStatsRouteDaysAndSlots (0.02s)",
+        "=== RUN   TestStatsRouteOrg",
+        "--- PASS: TestStatsRouteOrg (0.00s)",
+        "=== RUN   TestLedgerKeepsRuns",
+        "--- PASS: TestLedgerKeepsRuns (0.04s)",
+        "=== RUN   TestLedgerTrimsOldRuns",
+        "--- PASS: TestLedgerTrimsOldRuns (0.03s)",
+        "=== RUN   TestBrokerQueuesWhenFull",
+        "--- PASS: TestBrokerQueuesWhenFull (0.12s)",
+        "=== RUN   TestBrokerSharesAnIdenticalRun",
+        "--- PASS: TestBrokerSharesAnIdenticalRun (0.21s)",
+        "=== RUN   TestBrokerCachesAPass",
+        "--- PASS: TestBrokerCachesAPass (0.09s)",
+        "=== RUN   TestBrokerCancel",
+        "--- PASS: TestBrokerCancel (0.05s)",
+        "=== RUN   TestRemoteLogProxy",
+        "--- PASS: TestRemoteLogProxy (0.31s)",
+        "=== RUN   TestRemoteLogOffline",
+        "--- PASS: TestRemoteLogOffline (0.02s)",
+        "=== RUN   TestLogKeepsTheLast20MB",
+        "--- PASS: TestLogKeepsTheLast20MB (1.80s)",
+        "=== RUN   TestLogWaitStopsAt30s",
+        "--- PASS: TestLogWaitStopsAt30s (0.01s)",
+        "=== RUN   TestFindingsWeeklyJob",
+        "--- PASS: TestFindingsWeeklyJob (0.07s)",
+        "=== RUN   TestToolchainPins",
+        "--- PASS: TestToolchainPins (0.02s)",
+        "FAIL",
+        "FAIL\tgithub.com/oversire/cli/verify\t3.84s",
+        "FAIL",
+    ]
 }

@@ -125,4 +125,22 @@ final class RunLogTests: XCTestCase {
         await p.logRead(job("904")).settled()
         XCTAssertEqual(raw.calls, before)
     }
+
+    func testRunPageHasABreadcrumb() async throws {
+        let p = try await shown("905")
+        let trail = try XCTUnwrap(trails(column(p)).first)
+        XCTAssertEqual(trail.accessibilityLabel(), "Breadcrumb")
+        let all = texts(trail)
+        XCTAssertTrue(all.contains("Runs"))
+        XCTAssertTrue(all.contains("o"))
+    }
+
+    func testTheLoadingRunPageHasABreadcrumb() {
+        let p = RunPage(.run(repo: "o/a", id: "906"), data: TestAppData(), router: Router())
+        let col = NSStackView()
+        p.build(col)
+        XCTAssertTrue(texts(try! XCTUnwrap(trails(col).first)).contains("Runs"))
+    }
+
+    private func trails(_ v: NSView) -> [TrailView] { (v as? TrailView).map { [$0] } ?? v.subviews.flatMap(trails) }
 }

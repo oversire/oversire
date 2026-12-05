@@ -101,6 +101,22 @@ final class PageFocusTests: XCTestCase {
         XCTAssertEqual(router.current, .verifyRun("vr_x"))
     }
 
+    func testCachedRunsPageAppliesTheOrgOfABreadcrumb() {
+        let saved = RunsPage.defaults
+        RunsPage.defaults = UserDefaults(suiteName: "oversire-tests-\(UUID())")!
+        defer { RunsPage.defaults = saved }
+        let data = TestAppData()
+        data.grouped = [("o/a", [Run.sample(1)]), ("p/b", [Run.sample(2)])]
+        let p = shown(RunsPage(.runs(.all), data: data, router: Router()))
+        XCTAssertNotNil(p.scroll.row("o/a#1"))
+        XCTAssertNotNil(p.scroll.row("p/b#2"))
+        p.detach()
+        RunsPage.show(org: "p") { _ in }
+        p.attach()
+        XCTAssertNil(p.scroll.row("o/a#1"))
+        XCTAssertNotNil(p.scroll.row("p/b#2"))
+    }
+
     func testPRsPageRevealsARowInItsList() {
         let data = TestAppData()
         data.prGrouped = [("o/a", (1...20).map(pr))]

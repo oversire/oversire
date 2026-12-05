@@ -261,7 +261,7 @@ enum Route: Equatable {
     // Every route kind once, for the selftest and the palette.
     static let samples: [Route] = [
         .home, .intake(nil), .intake("SLING"), .intakeItem("FRITZ", "i1"), .activity, .work(.items), .work(.epics), .work(.review), .work(.worktrees), .work(.lanes), .runs(.all), .runs(.unlinked),
-        .run(repo: "oversire/oversire", id: "123"), .prs, .insights(.overview), .insights(.ci), .insights(.ci, focus: "oversire/cli"),
+        .run(repo: "oversire/oversire", id: "123"), .verifyRun("v6"), .prs, .insights(.overview), .insights(.ci), .insights(.ci, focus: "oversire/cli"),
         .insights(.load), .insights(.findings), .insights(.findings, focus: UIShots.findingID), .settings(.ai), .settings(.general), .settings(.accounts), .settings(.agents),
         .settings(.projects, tab: .repos), .settings(.agents, anchor: "queue"),
         .project("FRITZ"), .projectSettings("FRITZ", .appearance), .projectSettings("OVERSIRE", .tests), .item("FRITZ-17", .overview), .item("FRITZ-17", .session),
