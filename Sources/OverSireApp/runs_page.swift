@@ -140,7 +140,7 @@ enum RunsFormat {
 // One run in the Runs table: state, run, repo, item, source, start.
 final class RunsRow: TableRow {
     static let layout = ColumnLayout(id: "runs", columns: [
-        TableColumn(id: "state", title: "State", width: 96, min: 70),
+        TableColumn(id: "state", title: "State", width: 118, min: 80),
         TableColumn(id: "run", title: "Run", width: 300, min: 160, flexible: true),
         TableColumn(id: "repo", title: "Repo", width: 170, min: 100),
         TableColumn(id: "item", title: "Item", width: 100, min: 60),
