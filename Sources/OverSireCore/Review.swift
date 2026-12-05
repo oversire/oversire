@@ -338,10 +338,15 @@ public struct ReviewSummary: Codable, Hashable, Sendable, Identifiable {
     public var folded: Bool { !(parts ?? []).isEmpty }
     public func part(_ key: String) -> ReviewPart? { parts?.first { $0.key == key } }
 
-    public var added: Int { repos.reduce(0) { $0 + $1.added } }
-    public var removed: Int { repos.reduce(0) { $0 + $1.removed } }
-    public var fileCount: Int { repos.reduce(0) { $0 + $1.files } }
-    public var commitCount: Int { repos.reduce(0) { $0 + $1.ahead } }
+    /// A merged review counts its landed repos when each one knows its files: the daemon sends no repos when the group is gone.
+    private var landedRepos: [LandedRepo]? {
+        guard let l = landed, !l.isEmpty, l.allSatisfy({ $0.files != nil }) else { return nil }
+        return l
+    }
+    public var added: Int { landedRepos?.reduce(0) { $0 + ($1.added ?? 0) } ?? repos.reduce(0) { $0 + $1.added } }
+    public var removed: Int { landedRepos?.reduce(0) { $0 + ($1.removed ?? 0) } ?? repos.reduce(0) { $0 + $1.removed } }
+    public var fileCount: Int { landedRepos?.reduce(0) { $0 + ($1.files ?? 0) } ?? repos.reduce(0) { $0 + $1.files } }
+    public var commitCount: Int { landedRepos?.reduce(0) { $0 + $1.commits } ?? repos.reduce(0) { $0 + $1.ahead } }
     /// The worst merge mode of the repos.
     public var merge: MergeMode {
         if repos.contains(where: { $0.merge == .conflict }) { return .conflict }

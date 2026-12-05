@@ -105,6 +105,57 @@ final class ReviewChangesTabTests: XCTestCase {
         XCTAssertEqual(ReviewChangesTab.pushMark(landed(pushed: true)).word, "Also on origin/main")
     }
 
+    private func repos(_ n: Int) -> [LandedRepo] {
+        (1...n).map { i in
+            LandedRepo(name: "r\(i)", path: "/src/r\(i)", base: "main", branch: "fritz-21", from: "aaaaaaa\(i)", to: "bbbbbbb\(i)", commits: 1,
+                       mode: "fastForward", source: .reflog, pushed: false)
+        }
+    }
+
+    private func rows(_ v: NSView) -> [Row] { ((v as? Row).map { [$0] } ?? []) + v.subviews.flatMap(rows) }
+
+    func testManyLandedReposAreCompactRows() {
+        let tab = ReviewChangesTab()
+        let card = tab.rows(mergedDesk(repos(8))).first { $0.id == "repos" }!.make()
+        XCTAssertEqual(rows(card).count, 8)
+        XCTAssertEqual(texts(card).filter { $0.hasPrefix("Merged locally") }.count, 1, "one chip for all repos")
+        XCTAssertTrue(texts(card).contains("8 repos · 8 commits"))
+        XCTAssertEqual(buttons(card).filter { $0.title == "Copy links" }.count, 1)
+        XCTAssertFalse(buttons(card).map(\.title).contains("Open in Terminal"), "Terminal needs a picked repo")
+        XCTAssertFalse(texts(card).contains("Local link"), "the rows do not repeat the link box")
+    }
+
+    func testMergedCountsComeFromTheLandedRepos() {
+        var l = repos(3)
+        for i in l.indices { l[i].files = i + 1; l[i].added = 10; l[i].removed = 2 }
+        let s = mergedDesk(l).summary
+        XCTAssertEqual(s.fileCount, 6)
+        XCTAssertEqual(s.commitCount, 3)
+        XCTAssertEqual(s.added, 30)
+        XCTAssertEqual(s.removed, 6)
+        XCTAssertEqual(mergedDesk([]).summary.commitCount, 2, "no landed repos: the repos count")
+    }
+
+    func testLandedRowPicksTheRepo() {
+        let tab = ReviewChangesTab()
+        let desk = mergedDesk(repos(3))
+        var reloads = 0
+        tab.reload = { reloads += 1 }
+        let row = rows(tab.rows(desk).first { $0.id == "repos" }!.make())[1]
+        row.onClick?()
+        XCTAssertEqual(desk.filter.repo, "r2")
+        XCTAssertEqual(reloads, 1)
+        let picked = tab.rows(desk).first { $0.id == "repos" }!.make()
+        XCTAssertTrue(buttons(picked).map(\.title).contains("Copy link"), "the footer acts on the picked repo")
+        rows(picked)[1].onClick?()
+        XCTAssertNil(desk.filter.repo)
+    }
+
+    func testLandedFooterCopiesAllWithNoPick() {
+        XCTAssertEqual(ReviewChangesTab.landedAllButtons(repos(2), machine: "mbp").compactMap { ($0 as? NSButton)?.title }, ["Copy links", "Copy git diff"])
+        XCTAssertEqual(repos(2).compactMap(ReviewChangesTab.gitDiffCommand), ["git -C /src/r1 diff aaaaaaa1..bbbbbbb1", "git -C /src/r2 diff aaaaaaa2..bbbbbbb2"])
+    }
+
     func testMergedCardHasNoMergeButton() {
         let tab = ReviewChangesTab()
         let local = tab.rows(mergedDesk([landed()])).first { $0.id == "repos" }!.make()

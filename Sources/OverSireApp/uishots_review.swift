@@ -20,6 +20,7 @@ extension UIShots {
     /// fold-list, fold-changes, fold-child, fold-off: the review of OVERSIRE-589 with the groups of its sub-items (OVERSIRE-591).
     /// fold-merge and fold-submit: the merge and submit sheets of that review (OVERSIRE-592).
     /// merged-local: the Changes tab of a merged local review, read only. merged-overview: the Landed card of its item.
+    /// merged-many: the Changes tab of a merged review in 4 repos, with one compact row for each repo (OVERSIRE-678).
     /// merged-pr: the Changes tab of a merged pull request review, with the files from GitHub (OVERSIRE-676).
     func reviewState(_ scene: String, in w: AppWindow) {
         if scene.hasPrefix("fold-") { return foldState(scene, in: w) }
@@ -29,8 +30,8 @@ extension UIShots {
             return
         }
         if scene.hasPrefix("merged-") {
-            Self.seedMerged()
-            w.router.go(.item("FRITZ-21", scene == "merged-local" ? .changes : .overview))
+            Self.seedMerged(many: scene == "merged-many")
+            w.router.go(.item("FRITZ-21", scene == "merged-overview" ? .overview : .changes))
             return
         }
         let failed = ["mba": ReviewHealth(read: Date().addingTimeInterval(-3 * 3600), error: "The request timed out.")]
@@ -257,7 +258,8 @@ extension UIShots {
     }
 
     /// FRITZ-21 on mba: a merged local review with a landed range that is not on origin. Its group folder is gone.
-    static func seedMerged() {
+    /// many: 3 more repos landed too.
+    static func seedMerged(many: Bool = false) {
         seedReviews()
         let now = Date()
         func ago(_ m: Double) -> Date { now.addingTimeInterval(-m * 60) }
@@ -266,12 +268,26 @@ extension UIShots {
                                 files: 2, added: 41, removed: 6, mode: "fastForward", source: .merge,
                                 ref: "refs/oversire/landed/fritz-21/oversire", web: "https://github.com/oversire/oversire", pushed: false)
         let repo = ReviewRepo(name: "oversire", branch: "fritz-21", base: "main", ahead: 2, added: 41, removed: 6, files: 2)
+        var all = [landed]
+        if many {
+            for (i, name) in ["cli", "cloud", "agent-binder"].enumerated() {
+                all.append(LandedRepo(name: name, path: "/Users/ada/src/\(name)", base: "main", branch: "fritz-21",
+                                      from: "4f1c2d\(i)e8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d", to: "9a8b7c\(i)d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b", commits: i + 1,
+                                      files: i + 2, added: 12 * (i + 1), removed: 3, mode: "fastForward", source: .merge,
+                                      ref: "refs/oversire/landed/fritz-21/\(name)", web: "https://github.com/oversire/\(name)", pushed: i == 0))
+            }
+        }
         let s = ReviewSummary(key: "FRITZ-21", kind: .code, title: "Show the changes of a merged review", machine: "mba", state: .merged, round: 2,
                               root: "/Users/ada/src/oversire", repos: [repo], note: "Both comments of round 2 are fixed. Tests pass.",
-                              updatedAt: ago(40), mergedAt: ago(40), landed: [landed])
+                              updatedAt: ago(40), mergedAt: ago(40), landed: all)
         let tab = "Sources/OverSireApp/review_landed.swift"
-        let files = [ReviewFile(repo: "oversire", path: tab, status: .added, added: 36, removed: 0),
+        var files = [ReviewFile(repo: "oversire", path: tab, status: .added, added: 36, removed: 0),
                      ReviewFile(repo: "oversire", path: "Sources/OverSireApp/review_changes_tab.swift", status: .modified, added: 5, removed: 6)]
+        if many {
+            files += [ReviewFile(repo: "cli", path: "review/landed.go", status: .modified, added: 12, removed: 3),
+                      ReviewFile(repo: "cloud", path: "src/contract/schema/review.json", status: .modified, added: 20, removed: 1),
+                      ReviewFile(repo: "agent-binder", path: "Sources/AgentBinder/Harness.swift", status: .modified, added: 30, removed: 2)]
+        }
         let comments = [
             ReviewComment(id: "c_00000201", key: "FRITZ-21", round: 1, state: .answered, anchor: .code(repo: "oversire", path: tab, line: 12, side: .new),
                           text: "Say \"estimate\" when the range is a guess.", reply: "The link ends with \" · estimate\".", createdAt: ago(300), answeredAt: ago(120)),

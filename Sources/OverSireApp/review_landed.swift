@@ -85,10 +85,7 @@ extension ReviewChangesTab {
         diff.setAccessibilityLabel("Copy the git diff command of \(l.name)")
         out.append(diff)
         let there = here && FileManager.default.fileExists(atPath: l.path)
-        let term = ActionButton("Open in Terminal", symbol: "terminal", style: .plain) {
-            NSWorkspace.shared.open([URL(fileURLWithPath: l.path)], withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
-                                    configuration: NSWorkspace.OpenConfiguration())
-        }
+        let term = ActionButton("Open in Terminal", symbol: "terminal", style: .plain) { openInTerminal(l.path) }
         term.isEnabled = there
         term.toolTip = !here ? "The folder is on \(machine)" : there ? l.path : "The folder is not there"
         term.setAccessibilityLabel("Open \(l.path) in Terminal")
@@ -102,22 +99,85 @@ extension ReviewChangesTab {
         return out
     }
 
-    /// The card of a merged local review: for each landed repo, its link, its push state and its buttons.
+    /// One line of a landed repo in a card of many repos. A click shows only its files; a second click shows all.
+    private func landedRow(_ l: LandedRepo, desk: ReviewDesk) -> NSView {
+        let s = desk.summary
+        let branch = l.branch.map { "\($0) → \(l.base)" } ?? "→ \(l.base)"
+        let push = Self.pushMark(l)
+        let range = l.range.map { $0 + (l.isEstimate ? " · estimate" : "") } ?? "range not known"
+        let parts: [NSView] = [
+            NSTextField.text(l.name, size: 12.5, weight: .semibold, mono: true),
+            NSTextField.text(branch, size: 12, color: Palette.mut, mono: true),
+            NSTextField.text("·  \(l.commits) commit\(l.commits == 1 ? "" : "s")", size: 12, color: Palette.mut),
+            NSTextField.text(range, size: 11.5, color: Palette.dim, mono: true),
+            Spacer(), push.view(size: 11.5), NSTextField.text(push.word, size: 12, color: push.color),
+        ]
+        let on = desk.filter.repo == l.name
+        let label = "\(l.name), \(branch), \(l.commits) commits, \(range), \(push.word)"
+        let row = Row(parts, height: 28, inset: 8, label: label + (on ? ", files shown" : ", show its files")) { [weak self] in
+            desk.filter.repo = on ? nil : l.name
+            self?.reload()
+        }
+        row.stack.spacing = 8
+        row.toolTip = Self.localLink(l, machine: s.machine)
+        row.menuItems = {
+            var items = [ClosureItem("Copy Local Link") { RowActions.copy(Self.localLink(l, machine: s.machine)) }]
+            if let c = Self.gitDiffCommand(l) { items.append(ClosureItem("Copy Git Diff") { RowActions.copy(c) }) }
+            if desk.local, FileManager.default.fileExists(atPath: l.path) {
+                items.append(ClosureItem("Open in Terminal") { Self.openInTerminal(l.path) })
+            }
+            if let url = Self.compareURL(l) { items.append(ClosureItem("Open on GitHub") { NSWorkspace.shared.open(url) }) }
+            return items
+        }
+        row.restBorder = on ? Palette.acc : nil
+        row.selected = on
+        return row
+    }
+
+    /// The buttons of a card of many repos with no repo picked: each copies one line for each repo.
+    static func landedAllButtons(_ landed: [LandedRepo], machine: String) -> [NSView] {
+        let links = landed.map { localLink($0, machine: machine) }.joined(separator: "\n")
+        let copy = ActionButton("Copy links", symbol: "link", style: .plain) { RowActions.copy(links) }
+        copy.setAccessibilityLabel("Copy the local links of \(landed.count) repos")
+        let commands = landed.compactMap(gitDiffCommand)
+        let diff = ActionButton("Copy git diff", symbol: "doc.on.doc", style: .plain) { RowActions.copy(commands.joined(separator: "\n")) }
+        diff.isEnabled = !commands.isEmpty
+        diff.toolTip = "One command for each repo. Pick a repo to open it in Terminal."
+        diff.setAccessibilityLabel("Copy the git diff commands of \(landed.count) repos")
+        return [copy, diff]
+    }
+
+    static func openInTerminal(_ path: String) {
+        NSWorkspace.shared.open([URL(fileURLWithPath: path)], withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
+                                configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /// The card of a merged local review. One repo shows its link, its push state and its buttons.
+    /// Many repos share one card: one line for each repo, as in an open review, so the file tree keeps its height.
     func landedCard(_ desk: ReviewDesk) -> NSView {
         let s = desk.summary
         let landed = s.landed ?? []
         let card = Card(padding: 12, spacing: 8)
         let when = s.mergedAt.map { " · " + Self.landedDate($0) } ?? ""
         let chipText = "Merged locally\(when) · \(s.machine)"
-        for l in landed {
-            let chip = Chiplet(chipText, icon: ReviewMark("✓", Palette.ok, "Merged").view(size: 11), color: Palette.ok)
-            chip.setAccessibilityLabel("Merged locally\(when), on \(s.machine)")
+        let chip = { () -> NSView in
+            let c = Chiplet(chipText, icon: ReviewMark("✓", Palette.ok, "Merged").view(size: 11), color: Palette.ok)
+            c.setAccessibilityLabel("Merged locally\(when), on \(s.machine)")
+            return c
+        }
+        if landed.count > 1 {
+            let commits = landed.reduce(0) { $0 + $1.commits }
+            card.add(NSStackView(h: [NSTextField.text("\(landed.count) repos · \(commits) commit\(commits == 1 ? "" : "s")", size: 12, color: Palette.mut),
+                                     Spacer(), chip()], spacing: 8))
+            for l in landed { card.add(landedRow(l, desk: desk)) }
+        }
+        for l in landed where landed.count == 1 {
             let branch = l.branch.map { "\($0) → \(l.base)" } ?? "→ \(l.base)"
             let head = NSStackView(h: [
                 NSTextField.text(l.name, size: 12.5, weight: .semibold, mono: true),
                 NSTextField.text(branch, size: 12, color: Palette.mut, mono: true),
                 NSTextField.text("·  \(l.commits) commit\(l.commits == 1 ? "" : "s")", size: 12, color: Palette.mut),
-                Spacer(), chip,
+                Spacer(), chip(),
             ], spacing: 8)
             head.setAccessibilityElement(true)
             head.setAccessibilityLabel("\(l.name), \(branch), \(l.commits) commits, merged locally\(when), on \(s.machine)")
@@ -130,7 +190,6 @@ extension ReviewChangesTab {
             state.setAccessibilityLabel(push.word)
             line += [Spacer(), state]
             card.add(NSStackView(h: line, spacing: 8))
-            if landed.count > 1 { card.add(NSStackView(h: Self.landedButtons(l, machine: s.machine, here: desk.local) + [Spacer()], spacing: 8)) }
         }
         if landed.isEmpty {
             card.add(NSStackView(h: [ReviewMark("✓", Palette.ok, "Merged").view(size: 12), NSTextField.text("Merged\(when) · \(s.machine). The daemon has no range for this merge.", size: 12, color: Palette.mut)], spacing: 6))
@@ -151,7 +210,13 @@ extension ReviewChangesTab {
             foot.append(n)
         }
         foot.append(Spacer())
-        if landed.count == 1, let l = landed.first { foot += Self.landedButtons(l, machine: s.machine, here: desk.local) }
+        if landed.count == 1, let l = landed.first {
+            foot += Self.landedButtons(l, machine: s.machine, here: desk.local)
+        } else if let l = landed.first(where: { $0.name == desk.filter.repo }) {
+            foot += Self.landedButtons(l, machine: s.machine, here: desk.local)
+        } else if landed.count > 1 {
+            foot += Self.landedAllButtons(landed, machine: s.machine)
+        }
         foot.append(ReadAccessory(desk.review.part(id: "review", title: "Review of \(s.key)")))
         card.add(NSStackView(h: foot, spacing: 8))
         return card
