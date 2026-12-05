@@ -113,15 +113,19 @@ class Page: NSViewController {
 
     override func loadView() {
         let v = Box(fill: Palette.bg, border: nil, radius: 0)
+        v.addSubview(scroll.head)
         v.addSubview(scroll)
         v.addSubview(bar)
         NSLayoutConstraint.activate([
             bar.leadingAnchor.constraint(equalTo: v.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: v.trailingAnchor),
             bar.topAnchor.constraint(equalTo: v.safeAreaLayoutGuide.topAnchor),
+            scroll.head.leadingAnchor.constraint(equalTo: v.leadingAnchor),
+            scroll.head.trailingAnchor.constraint(equalTo: v.trailingAnchor),
+            scroll.head.topAnchor.constraint(equalTo: v.safeAreaLayoutGuide.topAnchor),
             scroll.leadingAnchor.constraint(equalTo: v.leadingAnchor),
             scroll.trailingAnchor.constraint(equalTo: v.trailingAnchor),
-            scroll.topAnchor.constraint(equalTo: v.safeAreaLayoutGuide.topAnchor),
+            scroll.topAnchor.constraint(equalTo: scroll.head.bottomAnchor),
             scroll.bottomAnchor.constraint(equalTo: v.bottomAnchor),
         ])
         view = v
@@ -268,7 +272,7 @@ class Page: NSViewController {
     @discardableResult
     func reveal(_ id: String) -> Bool {
         guard let v = scroll.row(id) else { return false }
-        (v.enclosingScrollView ?? scroll).reveal(v)
+        v.enclosingScrollView?.reveal(v)
         v.flash()
         return true
     }

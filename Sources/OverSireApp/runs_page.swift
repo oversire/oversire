@@ -498,7 +498,7 @@ final class RunsPage: Page {
         }
         let table = shown.isEmpty ? nil : RunsRow.layout
         let list = PageRow.list(table == nil ? "list.plain" : "list", rows: rows) { StickyListCard.table(table) }
-        return [PageSection("top", rows: top), PageSection("runs", rows: [list])]
+        return [PageSection("top", pinned: true, rows: top), PageSection("runs", rows: [list])]
     }
 
     private func pick(org o: String?) {

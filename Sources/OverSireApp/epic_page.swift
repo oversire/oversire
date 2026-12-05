@@ -93,7 +93,7 @@ final class EpicPage: Page {
         case .items: rows = [itemsRow(snap, r)]
         case .timeline: rows = [timelineRow(r)]
         }
-        return [PageSection("top", rows: top), PageSection(tab.rawValue, rows: rows)]
+        return [PageSection("top", pinned: true, rows: top), PageSection(tab.rawValue, rows: rows)]
     }
 
     // MARK: Head

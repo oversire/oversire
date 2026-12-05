@@ -337,13 +337,13 @@ final class ProjectPage: Page, PlanHost {
         if shown == .plan {
             let model = PlanModel.build(data: data, snap: snap, controls: plan)
             let controls = plan
-            return [PageSection("top", rows: [header]), PageSection("plan", rows: [
+            return [PageSection("top", pinned: true, rows: [header]), PageSection("plan", rows: [
                 PageRow("plan", hash: model.fingerprint, update: { ($0 as? PlanView)?.show(model) }) { [weak self] in
                     self.map { PlanView(model, controls: controls, host: $0) } ?? NSView()
                 },
             ])]
         }
-        let top = PageSection("top", rows: [header, filters])
+        let top = PageSection("top", pinned: true, rows: [header, filters])
 
         if byEpic { return [top, PageSection("items", rows: [epicTable(snap, items, ws, job)])] }
         let groups = statusGroups(snap, items)

@@ -163,7 +163,7 @@ final class InsightsPage: Page {
                 return NSStackView(h: [strip, Spacer()], spacing: 8)
             },
         ]
-        return [PageSection("top", rows: top), PageSection(tab.rawValue, rows: body(tab, legacy: legacy))]
+        return [PageSection("top", pinned: true, rows: top), PageSection(tab.rawValue, rows: body(tab, legacy: legacy))]
     }
 
     private func body(_ tab: Route.InsightsTab, legacy: Bool) -> [PageRow] {

@@ -916,10 +916,43 @@ final class TermView: Box {
     }
 }
 
+// The pinned rows of a page, above its scroll view. The column has the width and the side insets of the page column.
+final class PageHead: NSView {
+    let column = NSStackView(v: [], spacing: 16)
+    private(set) lazy var reconciler = RowReconciler(column)
+
+    init(maxWidth: CGFloat) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        addSubview(column)
+        let w = column.widthAnchor.constraint(equalTo: widthAnchor)
+        w.priority = .defaultHigh
+        NSLayoutConstraint.activate([
+            column.topAnchor.constraint(equalTo: topAnchor),
+            column.bottomAnchor.constraint(equalTo: bottomAnchor),
+            column.centerXAnchor.constraint(equalTo: centerXAnchor),
+            column.widthAnchor.constraint(lessThanOrEqualToConstant: maxWidth),
+            column.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor),
+            w,
+        ])
+        apply([])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// With no rows, the head has no height. The side insets never change: a full row reads them when it is added.
+    @discardableResult
+    func apply(_ rows: [PageRow]) -> RowReconciler.Result {
+        column.edgeInsets = NSEdgeInsets(top: rows.isEmpty ? 0 : 20, left: 24, bottom: 0, right: 24)
+        return reconciler.apply(rows)
+    }
+}
+
 // The scrolling column of a page. Rebuilds keep the scroll position.
 // A page that fills the height does not scroll. Its last view takes the free height and scrolls on its own.
+// The pinned sections go to `head`, which the page puts above the scroll view.
 final class PageScroll: NSScrollView {
     private(set) var column: NSStackView
+    let head: PageHead
     private let maxWidth: CGFloat
     private var columnConstraints: [NSLayoutConstraint] = []
     private var fill: NSLayoutConstraint!
@@ -927,6 +960,7 @@ final class PageScroll: NSScrollView {
 
     init(maxWidth: CGFloat = 1100) {
         self.maxWidth = maxWidth
+        head = PageHead(maxWidth: maxWidth)
         column = PageScroll.makeColumn()
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
@@ -955,8 +989,10 @@ final class PageScroll: NSScrollView {
         // A page taller than the window scrolls as a whole, so nothing is cut off.
         let atLeastHeight = doc.heightAnchor.constraint(greaterThanOrEqualTo: contentView.heightAnchor)
         atLeastHeight.priority = .init(760)
+        // Below the window size (500): content that cannot shrink scrolls, and the window keeps its height.
+        // Above the fit of the lists (490, 495): a long list takes the free height and scrolls on its own.
         let height = doc.heightAnchor.constraint(equalTo: contentView.heightAnchor)
-        height.priority = .init(755)
+        height.priority = .init(498)
         fillHeight = [atLeastHeight, height]
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -996,6 +1032,7 @@ final class PageScroll: NSScrollView {
     // `fills`: the column fills the visible height, and the view with the lowest vertical hugging takes the free height.
     func rebuild(fills: Bool = false, _ build: (NSStackView) -> Void) {
         reconciler = nil
+        head.apply([])
         let y = contentView.bounds.origin.y
         let inner = PageScroll.kept(in: column).map { ($0.identifier, $0.contentView.bounds.origin.y) }
         let next = PageScroll.makeColumn()
@@ -1041,11 +1078,19 @@ final class PageScroll: NSScrollView {
         // A page with tabs can fill on one tab only.
         column.distribution = fills ? .fill : base.distribution
         column.setHuggingPriority(fills ? .init(1) : base.hugging, for: .vertical)
-        var rows = PageSection.flatten(sections)
+        var rows = PageSection.flatten(sections.filter { !$0.pinned })
         if fills { rows.append(PageRow("rest", hash: 0, full: false) { PageScroll.rest() }) }
         self.fills = fills
         fillHeight.forEach { $0.isActive = fills }
-        return r.apply(rows)
+        let pinned = PageSection.flatten(sections.filter(\.pinned))
+        let top = head.apply(pinned)
+        column.edgeInsets.top = pinned.isEmpty ? 20 : 16
+        var out = r.apply(rows)
+        out.kept += top.kept
+        out.updated += top.updated
+        out.inserted += top.inserted
+        out.removed += top.removed
+        return out
     }
 
     // Takes the free height when the table is short. A view with no height of its own (SidePane) takes it first:
@@ -2481,7 +2526,8 @@ extension PageScroll {
     /// The rows of the page in order. A row that holds a row list gives the rows of the list.
     var rows: [(id: String, view: NSView)] {
         guard let r = reconciler else { return [] }
-        return r.ids.flatMap { id -> [(id: String, view: NSView)] in
+        let top = head.reconciler.ids.compactMap { id in head.reconciler.view(id).map { (id, $0) } }
+        return top + r.ids.flatMap { id -> [(id: String, view: NSView)] in
             guard let v = r.view(id) else { return [] }
             var list: RowList?
             _ = v.descendant { list = $0 as? RowList; return list != nil }
@@ -2492,7 +2538,7 @@ extension PageScroll {
 
     /// The view of a row of the page or of a row list in it.
     func row(_ id: String) -> NSView? {
-        if let v = reconciler?.view(matching: id) { return v }
+        if let v = reconciler?.view(matching: id) ?? head.reconciler.view(matching: id) { return v }
         var found: NSView?
         _ = column.descendant { v in
             found = (v as? RowList)?.reconciler.view(matching: id)

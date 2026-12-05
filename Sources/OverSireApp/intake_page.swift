@@ -125,7 +125,7 @@ final class IntakeListPage: Page {
         }
         let table = shown.isEmpty ? nil : FeedLine.intakeLayout
         let list = PageRow.list(table == nil ? "list.plain" : "list", rows: rows) { StickyListCard.table(table) }
-        return [PageSection("top", rows: top), PageSection("intake", rows: [list])]
+        return [PageSection("top", pinned: true, rows: top), PageSection("intake", rows: [list])]
     }
 
     // MARK: Groom

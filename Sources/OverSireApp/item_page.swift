@@ -244,7 +244,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         case .plan: rows = reviewRows(.plan) { planTab.rows($0) }
         case .changes: rows = reviewRows(.code) { changesTab.rows($0) }
         }
-        return [PageSection("top", rows: top), PageSection(tab.rawValue, rows: rows)]
+        return [PageSection("top", pinned: true, rows: top), PageSection(tab.rawValue, rows: rows)]
     }
 
     // MARK: Review

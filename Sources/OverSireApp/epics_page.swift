@@ -78,7 +78,7 @@ final class EpicsPage: Page {
                 loading ? LoadingNote("Loading the epics") : EmptyNote(text, symbol: "target")
             }]
         }
-        return [PageSection("top", rows: top), PageSection("epics", rows: [PageRow.list("table", rows: rows) { StickyListCard.table(nil) }])]
+        return [PageSection("top", pinned: true, rows: top), PageSection("epics", rows: [PageRow.list("table", rows: rows) { StickyListCard.table(nil) }])]
     }
 
     private func line(_ r: EpicBoard.Row, shortID: String) -> PageRow {

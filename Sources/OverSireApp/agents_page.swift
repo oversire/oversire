@@ -51,7 +51,7 @@ final class AgentsPage: Page {
                 self?.reload()
             }]
         })
-        var out = [PageSection("top", rows: top)]
+        var out = [PageSection("top", pinned: true, rows: top)]
         let hub = data.questions
         let asks = hub.open.filter { $0.question.session.workspace.account.provider == RunnerQuestions.provider }
         if !asks.isEmpty {

@@ -74,10 +74,13 @@ struct PageSection {
     let id: String
     var header: PageRow?
     var rows: [PageRow]
+    /// The rows stay above the scroll view of the page: the title, the actions and the tabs.
+    var pinned = false
 
-    init(_ id: String, header: PageRow? = nil, rows: [PageRow]) {
+    init(_ id: String, header: PageRow? = nil, pinned: Bool = false, rows: [PageRow]) {
         self.id = id
         self.header = header
+        self.pinned = pinned
         self.rows = rows
     }
 

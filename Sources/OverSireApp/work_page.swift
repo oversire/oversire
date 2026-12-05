@@ -159,7 +159,7 @@ final class WorkPage: Page {
             }
         }
         let table = table
-        return [PageSection("top", rows: top), PageSection("items", rows: [PageRow.list("table", rows: rows) { StickyListCard.table(table) }])]
+        return [PageSection("top", pinned: true, rows: top), PageSection("items", rows: [PageRow.list("table", rows: rows) { StickyListCard.table(table) }])]
     }
 
     // The fold state of a section. A change saves the config and builds the page again.

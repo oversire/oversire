@@ -238,7 +238,7 @@ final class ActivityPage: Page {
         }
         let table = shown.isEmpty ? nil : FeedLine.layout
         let list = PageRow.list(table == nil ? "list.plain" : "list", rows: rows) { StickyListCard.table(table) }
-        return [PageSection("top", rows: [header, bar]), PageSection("feed", rows: [list])]
+        return [PageSection("top", pinned: true, rows: [header, bar]), PageSection("feed", rows: [list])]
     }
 
     private func filterBarRow(_ all: [FeedEntry]) -> PageRow {

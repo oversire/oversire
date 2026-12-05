@@ -85,7 +85,7 @@ final class ReviewPage: Page {
             })
             for s in list { rows.append(row(s)) }
         }
-        var out = [PageSection("top", rows: top + book.failureRows())]
+        var out = [PageSection("top", pinned: true, rows: top + book.failureRows())]
         if rows.isEmpty {
             out.append(PageSection("empty", rows: [PageRow("empty", 0) {
                 EmptyNote("Nothing to review. A row shows when an agent hands off a plan, or commits in a worktree group and stops.")
