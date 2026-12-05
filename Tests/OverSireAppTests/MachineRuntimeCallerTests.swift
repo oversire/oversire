@@ -90,6 +90,23 @@ final class MachineRuntimeCallerTests: XCTestCase {
 
     // MARK: MachineHub
 
+    @MainActor
+    func testMachineHubRefreshesWhenARemoteLinkGoesOffline() {
+        let h = hub(FakeDaemon(machine: "mba"))
+        var refreshes = 0
+        h.onRefresh = { refreshes += 1 }
+        h.use([mba, mbp])
+        h.setHealth("mbp", .live)
+        XCTAssertEqual(refreshes, 0, "not live to live: no refresh")
+        h.setHealth("mbp", .failed("down"))
+        XCTAssertEqual(refreshes, 1, "live to not live: one refresh")
+        h.setHealth("mbp", .failed("still down"))
+        XCTAssertEqual(refreshes, 1, "a second report: no more refresh")
+        h.setHealth("mba", .live)
+        h.setHealth("mba", .failed("down"))
+        XCTAssertEqual(refreshes, 1, "the local link needs no refresh")
+    }
+
     func testOneRuntimeForEachMachine() {
         let h = hub(FakeDaemon())
         h.use([mba, mbp])

@@ -455,11 +455,30 @@ public struct GroupMember: Codable, Hashable, Sendable {
         self.version = version
     }
 
-    /// The URL that the other members dial. The daemon listens only on loopback and the tailnet,
-    /// so a tailnet address (IPv4 first) wins over the host name, which can resolve to a LAN address.
-    public var dialURL: URL? {
-        let addr = addrs.first { !$0.contains(":") } ?? addrs.first.map { "[\($0)]" } ?? host
-        return URL(string: "http://\(addr):\(port)")
+    /// The URLs that the other members dial, in order: the IPv4 addresses, the name, then the IPv6 addresses.
+    /// The daemon listens only on loopback and the tailnet, so a tailnet address wins over the name, which can resolve to a LAN address.
+    /// The name is the MagicDNS name or an IP literal of `host`, else its first label. It is never `.local`.
+    public var dialURLs: [URL] {
+        let v4 = addrs.filter { !$0.contains(":") }
+        let v6 = addrs.filter { $0.contains(":") }
+        var seen = Set<String>()
+        return (v4 + [dialName] + v6).filter { !$0.isEmpty }.map { $0.contains(":") ? "[\($0)]" : $0 }
+            .filter { seen.insert($0).inserted }
+            .compactMap { URL(string: "http://\($0):\(port)") }
+    }
+
+    /// The first of `dialURLs`.
+    public var dialURL: URL? { dialURLs.first }
+
+    private var dialName: String {
+        if host.hasSuffix(".ts.net") || Self.isIPLiteral(host) { return host }
+        return String((host.isEmpty ? machine.rawValue : host).prefix { $0 != "." })
+    }
+
+    private static func isIPLiteral(_ s: String) -> Bool {
+        if s.contains(":") { return true }
+        let parts = s.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts.allSatisfy { UInt8($0) != nil }
     }
 }
 
