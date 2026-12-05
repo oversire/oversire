@@ -294,9 +294,11 @@ final class TickerTests: XCTestCase {
         let data = TestAppData()
         let run = Run.sample(1)
         data.grouped = [("o/r", [run])]
-        let a = RunLine.row(repo: "o/r", run: run, data: data, commands: nil) { _ in }
-        let b = RunLine.row(repo: "o/r", run: run, data: data, commands: nil) { _ in }
+        let a = RunsRow.row(.gh(repo: "o/r", run: run), data: data, commands: nil) { _ in }
+        let b = RunsRow.row(.gh(repo: "o/r", run: run), data: data, commands: nil) { _ in }
         XCTAssertEqual(a.hash, b.hash)
+        let v = (try? sampleRun("vr_1", state: .running)).map { RunsEntry.verify($0) }!
+        XCTAssertEqual(RunsRow.row(v, data: data, commands: nil) { _ in }.hash, RunsRow.row(v, data: data, commands: nil) { _ in }.hash)
     }
 }
 

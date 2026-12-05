@@ -75,6 +75,7 @@ enum Route: Equatable {
     case work(WorkTab)
     case runs(RunFilter)
     case run(repo: String, id: String)
+    case verifyRun(String)          // Verify run id, for example vr_1b2c
     case prs
     case insights(InsightsTab, focus: String? = nil) // focus: a repo org/name on CI, a finding id on Findings
     case settings(SettingsPage, tab: SettingsTab? = nil, anchor: String? = nil)
@@ -92,6 +93,7 @@ enum Route: Equatable {
         case .work(let t): return t == .items ? "work" : "work/\(t.rawValue)"
         case .runs(let f): return f == .all ? "runs" : "runs/\(f.rawValue)"
         case .run(let repo, let id): return "run/\(repo)/\(id)"
+        case .verifyRun(let id): return "run/verify/\(id)"
         case .prs: return "prs"
         case .insights(let t, let f):
             return (["insights"] + (t == .overview ? [] : [t.rawValue]) + [f].compactMap { $0 }).joined(separator: "/")
@@ -148,6 +150,7 @@ enum Route: Equatable {
         case "queue", "plan": self = .work(.lanes)
         case "runs": self = .runs(rest.first.flatMap { RunFilter(rawValue: $0.lowercased()) } ?? .all)
         case "run":
+            if rest.count == 2, rest[0].lowercased() == "verify", !rest[1].isEmpty { self = .verifyRun(rest[1]); return }
             guard rest.count == 3, Int(rest[2]) != nil else { return nil }
             self = .run(repo: rest[0] + "/" + rest[1], id: rest[2])
         case "prs": self = .prs
@@ -194,7 +197,7 @@ enum Route: Equatable {
         case .intake, .intakeItem: return "intake"
         case .work: return "work"
         case .runs(let f): return f == .failed ? "runs/failed" : f == .unlinked ? "runs/unlinked" : "runs"
-        case .run: return "runs"
+        case .run, .verifyRun: return "runs"
         case .settings: return "settings"
         case .item(let k, _): return "project/" + (k.split(separator: "-").first.map(String.init) ?? k)
         case .projectSettings(let k, _): return "project/" + k
@@ -227,6 +230,7 @@ enum Route: Equatable {
         case .work: return "Work"
         case .runs: return "Runs"
         case .run(_, let id): return "Run \(id)"
+        case .verifyRun: return "Verify run"
         case .prs: return "Pull requests"
         case .insights: return "Insights"
         case .settings(let p, _, _): return p.title
@@ -241,6 +245,7 @@ enum Route: Equatable {
     var crumbs: [String] {
         switch self {
         case .run(let repo, _): return ["Runs", repo]
+        case .verifyRun: return ["Runs"]
         case .settings: return ["Settings"]
         case .intakeItem(let p, _): return ["Intake", p]
         case .project: return ["Projects"]

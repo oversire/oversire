@@ -22,51 +22,202 @@ final class RepoLabel: NSStackView {
     required init?(coder: NSCoder) { fatalError() }
 }
 
-// One run in a page list: state, workflow and number, repo, branch, item link, time.
-final class RunLine: TableRow {
+// A run of the table: a GitHub run or a Verify run.
+enum RunsSource: String, CaseIterable { case all, github, verify }
+
+enum RunsEntry: Hashable {
+    case gh(repo: String, run: Run)
+    case verify(VerifyRun)
+
+    /// "repo#id" for GitHub, the run id for Verify.
+    var id: String {
+        switch self {
+        case .gh(let repo, let r): return repo + "#" + r.id
+        case .verify(let r): return r.id
+        }
+    }
+
+    var repo: String {
+        switch self {
+        case .gh(let repo, _): return repo
+        case .verify(let r): return r.repo
+        }
+    }
+
+    var source: RunsSource {
+        switch self {
+        case .gh: return .github
+        case .verify: return .verify
+        }
+    }
+
+    var start: Date {
+        switch self {
+        case .gh(_, let r): return r.startDate ?? .distantPast
+        case .verify(let r): return r.startedAt ?? r.queuedAt
+        }
+    }
+
+    var isLive: Bool {
+        switch self {
+        case .gh(_, let r): return r.status != "completed"
+        case .verify(let r): return !r.state.isDone
+        }
+    }
+
+    func linkedKey(_ ws: WorkstreamIndex) -> String? {
+        switch self {
+        case .gh(_, let r): return ws.link(runId: r.id)?.key
+        case .verify(let r): return r.item
+        }
+    }
+
+    /// Both kinds in one list, newest start first.
+    static func entries(grouped: [(String, [Run])], verify: [VerifyRun], latestOnly: Bool) -> [RunsEntry] {
+        var out: [RunsEntry] = []
+        for (repo, runs) in grouped {
+            for r in latestOnly ? latestPerWorkflow(runs, acrossBranches: true) : runs { out.append(.gh(repo: repo, run: r)) }
+        }
+        out += verify.map { .verify($0) }
+        return out.sorted { ($0.start, $1.id) > ($1.start, $0.id) }
+    }
+
+    /// The rows of the org, then of the source. A nil choice or a choice with no rows gives all rows.
+    static func filtered(_ e: [RunsEntry], org: String?, source: RunsSource) -> [RunsEntry] {
+        let inOrg = RunsPage.byOrg(e, org: org, repo: \.repo)
+        guard source != .all, inOrg.contains(where: { $0.source == source }) else { return inOrg }
+        return inOrg.filter { $0.source == source }
+    }
+
+    /// One count for each filter tab.
+    static func counts(_ e: [RunsEntry], ws: WorkstreamIndex) -> [Int] {
+        Route.RunFilter.allCases.map { f in e.filter { RunsPage.matches(f, entry: $0, linked: $0.linkedKey(ws) != nil) }.count }
+    }
+
+    static func sourceCounts(_ e: [RunsEntry]) -> [RunsSource: Int] {
+        [.all: e.count, .github: e.filter { $0.source == .github }.count, .verify: e.filter { $0.source == .verify }.count]
+    }
+}
+
+/// The texts of the Runs table. Time and zone come in as arguments.
+enum RunsFormat {
+    /// "14:38" for today, "Dec 3, 22:14" for another day.
+    static func clock(_ d: Date, now: Date, zone: TimeZone = .current) -> String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = zone
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = zone
+        f.dateFormat = cal.isDate(d, inSameDayAs: now) ? "HH:mm" : "MMM d, HH:mm"
+        return f.string(from: d)
+    }
+
+    /// "9m ago · ran 1m 52s", "2m ago · 2m 10s so far", "3m ago · waiting".
+    static func detail(_ e: RunsEntry, now: Date) -> String {
+        let ago = relativeTime(e.start, now: now)
+        switch e {
+        case .gh(_, let r):
+            if r.status == "completed" { return r.durationText.isEmpty ? ago : "\(ago) · ran \(r.durationText)" }
+            if r.status == "in_progress" { return "\(ago) · \(fmtDuration(now.timeIntervalSince(e.start))) so far" }
+            return "\(ago) · \(r.status == "queued" ? "queued" : "waiting")"
+        case .verify(let r):
+            switch r.state {
+            case .queued: return "\(ago) · waiting"
+            case .running: return "\(ago) · \(fmtDuration(now.timeIntervalSince(e.start))) so far"
+            default: return r.durationMs.map { "\(ago) · ran \(fmtDuration(Double($0) / 1000))" } ?? ago
+            }
+        }
+    }
+
+    static func source(_ e: RunsEntry) -> (title: String, sub: String) {
+        switch e {
+        case .gh(_, let r): return ("GitHub Actions", r.event.replacingOccurrences(of: "_", with: " "))
+        case .verify(let r): return ("Verify", "on \(r.machine)")
+        }
+    }
+}
+
+// One run in the Runs table: state, run, repo, item, source, start.
+final class RunsRow: TableRow {
     static let layout = ColumnLayout(id: "runs", columns: [
-        TableColumn(id: "state", title: "", width: 16, min: 16),
+        TableColumn(id: "state", title: "State", width: 96, min: 70),
         TableColumn(id: "run", title: "Run", width: 300, min: 160, flexible: true),
-        TableColumn(id: "repo", title: "Repo", width: 190, min: 110),
-        TableColumn(id: "item", title: "Item", width: 112, min: 60),
-        TableColumn(id: "when", title: "When", width: 90, min: 50, optional: true),
+        TableColumn(id: "repo", title: "Repo", width: 170, min: 100),
+        TableColumn(id: "item", title: "Item", width: 100, min: 60),
+        TableColumn(id: "source", title: "Source", width: 130, min: 80, optional: true),
+        TableColumn(id: "started", title: "Started", width: 130, min: 90),
     ])
 
-    init(repo: String, run r: Run, data: AppData, commands: RowCommander? = nil, go: @escaping (Route) -> Void) {
-        let tone = Tone(r)
-        let name = repo.split(separator: "/").last.map(String.init) ?? repo
-        let live = r.status != "completed"
-        let total = live ? r.estimatedTotal(history: data.grouped.first { $0.0 == repo }?.1 ?? []) : nil
-        let run: NSView = TwoLine("\(r.workflowName ?? r.name) #\(r.number)", "\(r.headBranch) · \(r.displayTitle)")
-        var cells: [String: NSView] = [
-            "state": Glyph(tone),
-            "repo": RepoLabel(repo),
-            "run": live ? NSStackView(v: [run, RunClock(r, total: total, parts: .bar, inline: true)], spacing: 3) : run,
-        ]
-        if let link = data.workstreams.link(runId: r.id) {
-            cells["item"] = Chiplet(link.key, color: Palette.fg, mono: true) { go(.item(link.key, .overview)) }
-        } else {
-            cells["item"] = NSTextField.text("—", color: Palette.dim)
+    init(_ e: RunsEntry, data: AppData, commands: RowCommander? = nil, go: @escaping (Route) -> Void) {
+        let src = RunsFormat.source(e)
+        let repoCell = RepoLabel(e.repo)
+        repoCell.toolTip = e.repo
+        let started: NSView = {
+            guard e.start != .distantPast else { return NSTextField.text("—", color: Palette.dim) }
+            let sub = RelativeTimeLabel({ e.start }, text: { _ in RunsFormat.detail(e, now: Date()) })
+            return TwoLine(RunsFormat.clock(e.start, now: Date()), subView: sub, titleSize: 12.5)
+        }()
+        var cells: [String: NSView] = ["repo": repoCell, "started": started]
+        cells["source"] = {
+            let t = TwoLine(src.title, src.sub, titleSize: 12.5)
+            t.toolTip = src.title + " · " + src.sub
+            return t
+        }()
+        let label: String, click: () -> Void
+        switch e {
+        case .gh(let repo, let r):
+            let tone = Tone(r)
+            let live = r.status != "completed"
+            let total = live ? r.estimatedTotal(history: data.grouped.first { $0.0 == repo }?.1 ?? []) : nil
+            let title = "\(r.workflowName ?? r.name) #\(r.number)", sub = "\(r.headBranch) · \(r.displayTitle)"
+            let run = TwoLine(title, sub)
+            run.toolTip = title + "\n" + sub
+            cells["state"] = NSStackView(h: [Glyph(tone, size: 13), NSTextField.text(tone.word, size: 12, weight: .medium, color: tone.color)], spacing: 5)
+            cells["run"] = live ? NSStackView(v: [run, RunClock(r, total: total, parts: .bar, inline: true)], spacing: 3) : run
+            if let link = data.workstreams.link(runId: r.id) {
+                cells["item"] = Chiplet(link.key, color: Palette.fg, mono: true) { go(.item(link.key, .overview)) }
+            } else {
+                cells["item"] = NSTextField.text("—", color: Palette.dim)
+            }
+            let name = repo.split(separator: "/").last.map(String.init) ?? repo
+            label = "\(tone.word): \(title), \(name), branch \(r.headBranch), \(src.title), \(RunsFormat.detail(e, now: Date()))"
+            click = { go(.run(repo: repo, id: r.id)) }
+        case .verify(let r):
+            let what = r.command ?? r.tool
+            let sub = [r.item, r.full ? "full suite" : nil].compactMap { $0 }.joined(separator: " · ")
+            let run = TwoLine(what, sub.isEmpty ? nil : sub)
+            run.toolTip = sub.isEmpty ? what : what + "\n" + sub
+            cells["state"] = VerifyLook.label(VerifyLook.run(r))
+            cells["run"] = run
+            if let item = r.item {
+                cells["item"] = Chiplet(item, color: Palette.fg, mono: true) { go(.item(item, .overview)) }
+            } else {
+                cells["item"] = NSTextField.text("—", color: Palette.dim)
+            }
+            label = "Verify \(VerifyLook.run(r).word): \(what), \(RunsPage.split(r.repo).name), on \(r.machine), \(RunsFormat.detail(e, now: Date()))"
+            click = { go(.verifyRun(r.id)) }
         }
-        let when = live ? "running" : relativeTime(r.lastActivity)
-        cells["when"] = live ? RunClock(r, total: total, parts: .times) : RelativeTimeLabel(r.lastActivity)
-        super.init(RunLine.layout, cells: cells, height: 46,
-                   label: "\(tone.word): \(r.workflowName ?? r.name) number \(r.number), \(name), branch \(r.headBranch), \(when)") {
-            go(.run(repo: repo, id: r.id))
+        super.init(RunsRow.layout, cells: cells, height: 46, label: label, onClick: click)
+        if case .gh(let repo, let r) = e {
+            itemActions(url: r.url, key: r.id, tracker: "GitHub")
+            let linked = data.workstreams.link(runId: r.id)?.key
+            commands?.attach(self) { RowMenu.run(repo: repo, run: r, linkedKey: linked, ignored: IGNORED.contains(r), caps: $0) }
         }
-        itemActions(url: r.url, key: r.id, tracker: "GitHub")
-        let linked = data.workstreams.link(runId: r.id)?.key
-        commands?.attach(self) { RowMenu.run(repo: repo, run: r, linkedKey: linked, ignored: IGNORED.contains(r), caps: $0) }
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// The row of a run list. Its hash holds only what the row shows.
-    static func row(repo: String, run r: Run, data: AppData, commands: RowCommander?, go: @escaping (Route) -> Void) -> PageRow {
-        let live = r.status != "completed"
-        let total = live ? r.estimatedTotal(history: data.grouped.first { $0.0 == repo }?.1 ?? []).map { Int($0 / 10) } : nil
-        return PageRow(repo + "#" + r.id, r.status, r.conclusion, r.number, r.workflowName ?? r.name, r.headBranch, r.displayTitle,
-                       r.updatedAt, r.startedAt, total, data.workstreams.link(runId: r.id)?.key, IGNORED.contains(r)) {
-            RunLine(repo: repo, run: r, data: data, commands: commands, go: go)
+    /// The row of the table. Its hash holds only what the row shows.
+    static func row(_ e: RunsEntry, data: AppData, commands: RowCommander?, go: @escaping (Route) -> Void) -> PageRow {
+        switch e {
+        case .gh(let repo, let r):
+            let live = r.status != "completed"
+            let total = live ? r.estimatedTotal(history: data.grouped.first { $0.0 == repo }?.1 ?? []).map { Int($0 / 10) } : nil
+            return PageRow(e.id, r.status, r.conclusion, r.number, r.workflowName ?? r.name, r.headBranch, r.displayTitle, r.event,
+                           r.updatedAt, r.startedAt, total, data.workstreams.link(runId: r.id)?.key, IGNORED.contains(r)) {
+                RunsRow(e, data: data, commands: commands, go: go)
+            }
+        case .verify(let r):
+            return PageRow(e.id, r) { RunsRow(e, data: data, commands: commands, go: go) }
         }
     }
 }
@@ -178,13 +329,19 @@ final class MiniBar: NSView {
     }
 }
 
-// All runs of the tracked repos, with filters. Linked runs show their item.
+// All runs of the tracked repos and the Verify runs of the home, in one table with filters.
 final class RunsPage: Page {
     override var fillsHeight: Bool { true }
     private static let latestKey = "runsLatestOnly"
     private static let orgKey = "runsOrg"
-    private var latestOnly = UserDefaults.standard.object(forKey: RunsPage.latestKey) as? Bool ?? true
-    private var org = UserDefaults.standard.string(forKey: RunsPage.orgKey)
+    private static let sourceKey = "runsSource"
+    /// The settings store of the page. Tests give it a suite.
+    static var defaults: UserDefaults = .standard
+    /// The filter tab that the page showed last. A breadcrumb goes back to it.
+    static private(set) var lastFilter: Route.RunFilter = .all
+    private var latestOnly = RunsPage.defaults.object(forKey: RunsPage.latestKey) as? Bool ?? true
+    private var org = RunsPage.defaults.string(forKey: RunsPage.orgKey)
+    private var source = RunsSource(rawValue: RunsPage.defaults.string(forKey: RunsPage.sourceKey) ?? "") ?? .all
     private let more = MoreRows()
     override var buildsLater: Bool { true }
 
@@ -197,6 +354,20 @@ final class RunsPage: Page {
         case .failed: return r.isFailure && !IGNORED.contains(r)
         case .linked: return linked
         case .unlinked: return !linked
+        }
+    }
+
+    static func matches(_ f: Route.RunFilter, entry e: RunsEntry, linked: Bool) -> Bool {
+        switch e {
+        case .gh(_, let r): return matches(f, run: r, linked: linked)
+        case .verify(let r):
+            switch f {
+            case .all: return true
+            case .running: return r.state == .running || r.state == .queued
+            case .failed: return [.failed, .timedOut, .error].contains(r.state)
+            case .linked: return linked
+            case .unlinked: return !linked
+            }
         }
     }
 
@@ -219,50 +390,71 @@ final class RunsPage: Page {
         return list.filter { split(repo($0)).org == org }
     }
 
+    /// Sets the org filter and opens the table.
+    static func show(org: String?, go: (Route) -> Void) {
+        defaults.set(org, forKey: orgKey)
+        go(.runs(lastFilter))
+    }
+
     override var watches: DataDomains { [.runs, .agents, .projects, .config, .verify] }
 
     override func sections() -> [PageSection]? {
         let ws = data.workstreams
-        var all: [(repo: String, run: Run)] = []
-        for (repo, runs) in data.grouped {
-            for r in latestOnly ? latestPerWorkflow(runs, acrossBranches: true) : runs { all.append((repo, r)) }
-        }
-        all = all.map { ($0, $0.run.activityRank) }.sorted { $0.1 > $1.1 }.map(\.0)
-        let orgs = RunsPage.orgs(all.map(\.repo))
-        let orgAll = all
-        all = RunsPage.byOrg(all, org: org, repo: \.repo)
+        RunsPage.lastFilter = filter
+        let entries = RunsEntry.entries(grouped: data.grouped, verify: data.insights.runs, latestOnly: latestOnly)
+        let orgs = RunsPage.orgs(entries.map(\.repo))
+        let inOrg = RunsPage.byOrg(entries, org: org, repo: \.repo)
+        let sourceCounts = RunsEntry.sourceCounts(inOrg)
+        let source = (sourceCounts[self.source] ?? 0) > 0 ? self.source : .all
+        let both = entries.contains { $0.source == .github } && entries.contains { $0.source == .verify }
+        let scoped = RunsEntry.filtered(entries, org: org, source: source)
         let filters = Route.RunFilter.allCases
-        let counts = filters.map { f in all.filter { RunsPage.matches(f, run: $0.run, linked: ws.link(runId: $0.run.id) != nil) }.count }
-        let repos = data.grouped.count, latest = latestOnly, data = data
+        let counts = RunsEntry.counts(scoped, ws: ws)
+        let sourceNumbers = RunsSource.allCases.map { sourceCounts[$0] ?? 0 }
+        let repos = data.grouped.count, latest = latestOnly, data = data, latestEnabled = source != .verify
         var top: [PageRow] = [
-            PageRow("header", repos, latest) {
+            PageRow("header", repos, latest, latestEnabled) {
                 PageHeader("Runs", updated: { data.lastUpdate }, caption: { "\(repos) repos · updated \($0). A linked run shows its item." },
-                           actions: [ToggleChip("Latest per workflow", on: latest) { [weak self] in
+                           actions: [ToggleChip("Latest per workflow", on: latest, enabled: latestEnabled) { [weak self] in
                                guard let self else { return }
                                self.latestOnly.toggle()
-                               UserDefaults.standard.set(self.latestOnly, forKey: RunsPage.latestKey)
+                               RunsPage.defaults.set(self.latestOnly, forKey: RunsPage.latestKey)
                                self.reload()
                            },
                            ActionButton("Refresh", symbol: "arrow.clockwise") { data.refresh(force: true, completion: nil) }])
             },
-        ] + ClientBanner.rows() + [
-            PageRow("strip", filter.rawValue, counts, full: false) { [weak self, filter] in
-                let strip = TabStrip(filters.map { $0.rawValue.capitalized }, selected: filters.firstIndex(of: filter) ?? 0, counts: counts)
-                strip.onSelect = { i in self?.go(.runs(filters[i])) }
-                return strip
-            },
-        ]
-        if orgs.count >= 2 {
+        ] + ClientBanner.rows()
+        if !entries.contains(where: { $0.source == .github }), entries.contains(where: { $0.source == .verify }), let err = lastFetchError {
+            top.append(PageRow("github-failed", err) {
+                Banner(.bad, title: "GitHub did not give the runs.", body: err,
+                       actions: [ActionButton("Retry", symbol: "arrow.clockwise") { data.refresh(force: true, completion: nil) }])
+            })
+        }
+        top.append(PageRow("strip", filter.rawValue, counts, full: false) { [weak self, filter] in
+            let strip = TabStrip(filters.map { $0.rawValue.capitalized }, selected: filters.firstIndex(of: filter) ?? 0, counts: counts)
+            strip.onSelect = { i in self?.go(.runs(filters[i])) }
+            return strip
+        })
+        if orgs.count >= 2 || both {
             let on = orgs.contains { $0.org == org } ? org : nil
-            let total = orgAll.count
-            top.append(PageRow("orgs", orgs.map { "\($0.org) \($0.count)" }, on, total) { [weak self] in
-                var chips: [NSView] = [NSTextField.text("Org", size: 12, color: Palette.dim),
-                                       ToggleChip("All \(total)", on: on == nil) { self?.pick(org: nil) }]
-                for o in orgs {
-                    let name = o.org.isEmpty ? "No org" : o.org
-                    chips.append(ToggleChip("\(name) \(o.count)", on: on == o.org, icon: Glyph("circle.fill", color: repoColor(o.org), size: 7)) {
-                        self?.pick(org: o.org)
-                    })
+            let total = entries.count
+            top.append(PageRow("filters", orgs.map { "\($0.org) \($0.count)" }, on, total, both, source.rawValue, sourceNumbers) { [weak self] in
+                var chips: [NSView] = []
+                if orgs.count >= 2 {
+                    chips += [NSTextField.text("Org", size: 12, color: Palette.dim), ToggleChip("All \(total)", on: on == nil) { self?.pick(org: nil) }]
+                    for o in orgs {
+                        let name = o.org.isEmpty ? "No org" : o.org
+                        chips.append(ToggleChip("\(name) \(o.count)", on: on == o.org, icon: Glyph("circle.fill", color: repoColor(o.org), size: 7)) {
+                            self?.pick(org: o.org)
+                        })
+                    }
+                }
+                if both {
+                    if !chips.isEmpty { chips.append(Spacer(10)) }
+                    chips.append(NSTextField.text("Source", size: 12, color: Palette.dim))
+                    for (s, title) in [(RunsSource.all, "All"), (.github, "GitHub"), (.verify, "Local verify")] {
+                        chips.append(ToggleChip("\(title) \(sourceCounts[s] ?? 0)", on: source == s) { self?.pick(source: s) })
+                    }
                 }
                 return NSStackView(h: chips + [Spacer()], spacing: 6)
             })
@@ -272,13 +464,13 @@ final class RunsPage: Page {
                 NSTextField.text("A run links to an item by its branch, commit or title. See Settings › Projects and repos › Linking and write-back for the rules.", size: 12, color: Palette.dim, lines: 2)
             })
         }
-        let shown = all.filter { RunsPage.matches(filter, run: $0.run, linked: ws.link(runId: $0.run.id) != nil) }
-        var rows = PageRow.limited(shown, more: more, reload: { [weak self] in self?.reload() }) { [weak self, commands] r in
-            RunLine.row(repo: r.repo, run: r.run, data: data, commands: commands) { self?.go($0) }
+        let shown = scoped.filter { RunsPage.matches(filter, entry: $0, linked: $0.linkedKey(ws) != nil) }
+        var rows = PageRow.limited(shown, more: more, reload: { [weak self] in self?.reload() }) { [weak self, commands] e in
+            RunsRow.row(e, data: data, commands: commands) { self?.go($0) }
         }
         if rows.isEmpty || data.clientLink?.isWaiting == true {
             let loading = data.firstLoad
-            if !loading, shown.isEmpty, all.isEmpty, let err = lastFetchError {
+            if !loading, shown.isEmpty, scoped.isEmpty, let err = lastFetchError {
                 rows = [PageRow("failed", err) {
                     ReadNote("GitHub did not give the runs.", part: .github(error: err) { data.refresh(force: true, completion: nil) })
                 }]
@@ -289,17 +481,20 @@ final class RunsPage: Page {
                 }]
             }
         }
-        let table = shown.isEmpty ? nil : RunLine.layout
+        let table = shown.isEmpty ? nil : RunsRow.layout
         let list = PageRow.list(table == nil ? "list.plain" : "list", rows: rows) { StickyListCard.table(table) }
-        let on = orgs.contains { $0.org == org } ? org : nil
-        let verify = VerifyRunsSection.shown(data.insights.runs, org: on, filter: filter)
-        let local = verify.isEmpty ? [] : [PageSection("verify", rows: VerifyRunsSection.rows(verify, now: Date()))]
-        return [PageSection("top", rows: top)] + local + [PageSection("runs", rows: [list])]
+        return [PageSection("top", rows: top), PageSection("runs", rows: [list])]
     }
 
     private func pick(org o: String?) {
         org = o
-        UserDefaults.standard.set(o, forKey: RunsPage.orgKey)
+        RunsPage.defaults.set(o, forKey: RunsPage.orgKey)
+        reload()
+    }
+
+    private func pick(source s: RunsSource) {
+        source = s
+        RunsPage.defaults.set(s.rawValue, forKey: RunsPage.sourceKey)
         reload()
     }
 }
@@ -649,40 +844,7 @@ final class RunPage: Page {
     }
 }
 
-// The Verify runs of the home: the open runs and the last that ended. A row shows the state only; T7 has no run page for them.
-enum VerifyRunsSection {
-    /// The runs of the org and the filter. Running shows Running and Waits; Failed shows the failed runs.
-    static func shown(_ runs: [VerifyRun], org: String?, filter: Route.RunFilter) -> [VerifyRun] {
-        runs.filter { r in
-            guard org.map({ RunsPage.split(r.repo).org == $0 }) ?? true else { return false }
-            switch filter {
-            case .all: return true
-            case .running: return r.state == .running || r.state == .queued
-            case .failed: return [.failed, .timedOut, .error].contains(r.state)
-            case .linked: return r.item != nil
-            case .unlinked: return r.item == nil
-            }
-        }
-    }
-
-    static func rows(_ runs: [VerifyRun], now: Date) -> [PageRow] {
-        let minute = Int(now.timeIntervalSince1970 / 60)
-        let lines = runs.map { r in PageRow(r.id, r, minute) { line(r, now: now) } }
-        return [PageRow("title", runs.count) { SectionTitle("Local Verify", count: runs.count) }, PageRow.list("list", rows: lines) { ListCard() }]
-    }
-
-    static func line(_ r: VerifyRun, now: Date) -> NSView {
-        let look = VerifyLook.run(r)
-        let state = VerifyLook.label(look)
-        state.widthAnchor.constraint(equalToConstant: 130).isActive = true
-        let what = r.command ?? r.tool
-        let sub = [r.item, r.full ? "full suite" : nil].compactMap { $0 }.joined(separator: " · ")
-        let repo = RepoLabel(r.repo)
-        repo.widthAnchor.constraint(equalToConstant: 190).isActive = true
-        let time = VerifyLook.time(r, now: now)
-        let row = Row([state, repo, TwoLine(what, sub.isEmpty ? nil : sub), Spacer(), NSTextField.text(r.machine, size: 12, color: Palette.mut),
-                       NSTextField.text(time, size: 12, color: Palette.dim)], height: 40,
-                      label: "Verify \(look.word): \(r.repo), \(what), on \(r.machine), \(time)")
-        return row
-    }
+// A stub for the Verify run page. Part B replaces it.
+final class VerifyRunStubPage: Page {
+    override func build(_ col: NSStackView) { col.addFull(PageHeader(route.title)) }
 }

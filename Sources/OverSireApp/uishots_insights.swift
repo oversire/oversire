@@ -114,7 +114,7 @@ final class ShotInsights: InsightsData {
     private static func runs(_ now: Date) -> [VerifyRun] {
         func at(_ min: Double) -> Date { now.addingTimeInterval(-min * 60) }
         return [
-            VerifyRun(id: "v1", key: "k1", repo: "oversire/oversire", command: "swift test --filter OverSireAppTests", tool: "swift test", full: false,
+            VerifyRun(id: "v1", key: "k1", repo: "oversire/oversire", command: "swift test --filter PageReconcileTests/testFiveHundredRowsApplyFast", tool: "swift test", full: false,
                       machine: "mbp", requester: "claude", item: "OVERSIRE-639", state: .running, queuedAt: at(2), startedAt: at(1.5)),
             VerifyRun(id: "v2", key: "k2", repo: "trebi-ai/trebi", command: "go test ./...", tool: "go test", full: true, machine: "mini",
                       requester: "codex", state: .queued, queuedAt: at(3)),

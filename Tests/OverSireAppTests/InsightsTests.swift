@@ -194,24 +194,3 @@ final class InsightsLoadTests: XCTestCase {
         XCTAssertEqual(InsightsLoad.mapText(r).text, "● AI draft, not approved")
     }
 }
-
-final class VerifyRunsSectionTests: XCTestCase {
-    func testStatesHaveShapeAndWord() throws {
-        let states: [VerifyRunState] = [.running, .queued, .passed, .failed, .cancelled]
-        let looks = try states.map { VerifyLook.run(try sampleRun("r", state: $0)) }
-        XCTAssertEqual(looks.map(\.word), ["Running", "Waits", "Passed", "Failed", "Cancelled"])
-        XCTAssertEqual(Set(looks.map(\.shape)).count, looks.count)
-        let now = Date(timeIntervalSince1970: 2_000_000_000)
-        XCTAssertEqual(VerifyLook.time(try sampleRun("q", state: .queued, queuedAt: now.addingTimeInterval(-180)), now: now), "waits 3 min")
-    }
-
-    func testObeysOrgFilterAndRunningFilter() throws {
-        let runs = [try sampleRun("a", state: .running, repo: "oversire/cli"), try sampleRun("b", state: .queued, repo: "oversire/oversire", item: nil),
-                    try sampleRun("c", state: .failed, repo: "trebi-ai/trebi"), try sampleRun("d", state: .passed, repo: "oversire/cli")]
-        XCTAssertEqual(VerifyRunsSection.shown(runs, org: "oversire", filter: .all).map(\.id), ["a", "b", "d"])
-        XCTAssertEqual(VerifyRunsSection.shown(runs, org: nil, filter: .running).map(\.id), ["a", "b"])
-        XCTAssertEqual(VerifyRunsSection.shown(runs, org: nil, filter: .failed).map(\.id), ["c"])
-        XCTAssertEqual(VerifyRunsSection.shown(runs, org: "oversire", filter: .unlinked).map(\.id), ["b"])
-        XCTAssertTrue(VerifyRunsSection.shown(runs, org: "nobody", filter: .all).isEmpty)
-    }
-}

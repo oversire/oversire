@@ -59,6 +59,48 @@ final class PageFocusTests: XCTestCase {
         XCTAssertFalse(p.reveal("o/a#999"))
     }
 
+    private func verifyRun(_ id: String, command: String? = nil) throws -> VerifyRun {
+        var r = try sampleRun(id, state: .failed, repo: "o/a")
+        r.command = command ?? r.command
+        r.startedAt = Date()
+        return r
+    }
+
+    private func texts(_ v: NSView) -> [String] {
+        var out = (v as? NSTextField).map { [$0.stringValue] } ?? []
+        if let tip = v.toolTip { out.append(tip) }
+        return out + v.subviews.flatMap(texts)
+    }
+
+    func testVerifyRowNeverWidensThePage() throws {
+        let data = TestAppData()
+        let long = String(repeating: "swift test --filter Page", count: 13)
+        XCTAssertGreaterThanOrEqual(long.count, 300)
+        data.verify.set(findings: [], runs: [try verifyRun("vr_x", command: long)], available: [])
+        let p = shown(RunsPage(.runs(.all), data: data, router: Router()))
+        p.view.layoutSubtreeIfNeeded()
+        let row = try XCTUnwrap(p.scroll.row("vr_x"))
+        XCTAssertLessThanOrEqual(row.frame.width, p.scroll.contentView.bounds.width)
+        XCTAssertTrue(texts(row).contains(long), "the Run cell has the full command as its tooltip")
+    }
+
+    func testRunsPageRevealsAVerifyRun() throws {
+        let data = TestAppData()
+        data.verify.set(findings: [], runs: [try verifyRun("vr_x")], available: [])
+        let p = shown(RunsPage(.runs(.all), data: data, router: Router()))
+        XCTAssertTrue(p.reveal("vr_x"))
+    }
+
+    func testClickOnVerifyRowOpensItsPage() throws {
+        let data = TestAppData()
+        data.verify.set(findings: [], runs: [try verifyRun("vr_x")], available: [])
+        let router = Router()
+        let p = shown(RunsPage(.runs(.all), data: data, router: router))
+        let row = try XCTUnwrap(p.scroll.row("vr_x"))
+        XCTAssertTrue(row.accessibilityPerformPress())
+        XCTAssertEqual(router.current, .verifyRun("vr_x"))
+    }
+
     func testPRsPageRevealsARowInItsList() {
         let data = TestAppData()
         data.prGrouped = [("o/a", (1...20).map(pr))]
