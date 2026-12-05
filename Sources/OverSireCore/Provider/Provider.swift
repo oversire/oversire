@@ -68,6 +68,8 @@ public struct Capability: RawRepresentable, Hashable, Sendable, Codable, Express
     public static let changeSearch: Capability = "changeSearch"
     public static let collaborators: Capability = "collaborators"
     public static let commitChecks: Capability = "commitChecks"
+    /// The adapter reads the files and the patches of a change (`ChangeFilesReading`).
+    public static let changeFiles: Capability = "changeFiles"
     public static let dispatch: Capability = "dispatch"
     public static let gates: Capability = "gates"
     /// The adapter polls the runs of one commit (`CommitPolling`).

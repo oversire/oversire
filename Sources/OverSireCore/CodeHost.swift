@@ -206,3 +206,31 @@ public protocol CollaboratorListing: CodeHost {
 public protocol CommitChecking: CodeHost {
     func checks(_ r: RepoRef, sha: String) async throws -> [CICheck]
 }
+
+/// One file of a change request, with the unified patch of the file.
+public struct ChangeFile: Codable, Hashable, Sendable {
+    public var path: String
+    public var oldPath: String?
+    public var status: FileStatus
+    public var added: Int
+    public var removed: Int
+    public var binary: Bool
+    /// Nil: the host left out the patch (a binary file or a large file).
+    public var patch: String?
+
+    public init(path: String, oldPath: String? = nil, status: FileStatus, added: Int, removed: Int, binary: Bool = false, patch: String? = nil) {
+        self.path = path
+        self.oldPath = oldPath
+        self.status = status
+        self.added = added
+        self.removed = removed
+        self.binary = binary
+        self.patch = patch
+    }
+}
+
+/// Reads the files and the patches of a change request, also after the merge.
+public protocol ChangeFilesReading: CodeHost {
+    /// All files of the change. Throws `ProviderError.notFound`, `.unauthorized`, `.rateLimited` or `.vendor`.
+    func files(_ c: ChangeRef) async throws -> [ChangeFile]
+}

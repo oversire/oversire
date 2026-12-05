@@ -5,6 +5,7 @@ import OverSireCore
 // A local merge keeps its range: the repo path on the machine of the daemon and `from..to`.
 // The card shows that link, whether the commits are on origin, and the buttons to use it.
 // A glyph and a word say each state, so color is never the only signal.
+// A merged pull request has its own card: the link is the PR on GitHub, and GitHub gives the files.
 
 extension ReviewChangesTab {
     /// `mba:/Users/ada/app @ 829100e..dadb83a`. An estimate adds " · estimate". With no range, only the place.
@@ -51,7 +52,7 @@ extension ReviewChangesTab {
     }
 
     /// The mono box that holds the local link. Select the text to copy a part of it.
-    static func linkBox(_ text: String) -> NSView {
+    static func linkBox(_ text: String, label: String = "Local link") -> NSView {
         let t = NSTextField.text(text, size: 11.5, mono: true)
         t.isSelectable = true
         t.lineBreakMode = .byTruncatingMiddle
@@ -65,7 +66,7 @@ extension ReviewChangesTab {
         ])
         box.setAccessibilityElement(true)
         box.setAccessibilityRole(.staticText)
-        box.setAccessibilityLabel("Local link, " + text)
+        box.setAccessibilityLabel(label + ", " + text)
         return box
     }
 
@@ -151,6 +152,65 @@ extension ReviewChangesTab {
         }
         foot.append(Spacer())
         if landed.count == 1, let l = landed.first { foot += Self.landedButtons(l, machine: s.machine, here: desk.local) }
+        foot.append(ReadAccessory(desk.review.part(id: "review", title: "Review of \(s.key)")))
+        card.add(NSStackView(h: foot, spacing: 8))
+        return card
+    }
+
+    /// "Dec 4, 2026" of the merge, or "" when the date is not known.
+    static func prChipText(_ pr: ReviewPR, mergedAt: Date?) -> String {
+        "Merged on GitHub · PR #\(pr.number)" + (mergedAt.map { " · " + landedDate($0) } ?? "")
+    }
+
+    /// The primary button to the PR, and Copy link.
+    static func prButtons(_ pr: ReviewPR) -> [NSView] {
+        let open = ActionButton("Pull request #\(pr.number) ↗", style: .primary) { URL(string: pr.url).map { NSWorkspace.shared.open($0) } }
+        open.toolTip = pr.url
+        open.setAccessibilityLabel("Open pull request \(pr.number) on GitHub")
+        let copy = ActionButton("Copy link", symbol: "link", style: .plain) { RowActions.copy(pr.url) }
+        copy.setAccessibilityLabel("Copy the link of pull request \(pr.number)")
+        return [open, copy]
+    }
+
+    /// The card of a merged pull request review: for each PR, its chip, its link and its buttons. No Merge button.
+    func prMergedCard(_ desk: ReviewDesk) -> NSView {
+        let s = desk.summary
+        let prs = s.prs ?? []
+        let card = Card(padding: 12, spacing: 8)
+        for pr in prs {
+            let text = Self.prChipText(pr, mergedAt: s.mergedAt)
+            let chip = Chiplet(text, icon: ReviewMark("✓", Palette.ok, "Merged").view(size: 11), color: Palette.ok)
+            chip.setAccessibilityLabel(text)
+            let head = NSStackView(h: [
+                NSTextField.text(pr.repo, size: 12.5, weight: .semibold, mono: true),
+                NSTextField.text("\(pr.branch) → \(pr.base)", size: 12, color: Palette.mut, mono: true),
+                Spacer(), chip,
+            ], spacing: 8)
+            head.setAccessibilityElement(true)
+            head.setAccessibilityLabel("\(pr.repo), \(pr.branch) into \(pr.base), \(text)")
+            card.add(head)
+            card.add(NSStackView(h: [NSTextField.text("Pull request", size: 12, color: Palette.dim), Self.linkBox(pr.url, label: "Pull request link")], spacing: 8))
+            if prs.count > 1 { card.add(NSStackView(h: Self.prButtons(pr) + [Spacer()], spacing: 8)) }
+        }
+        if prs.isEmpty {
+            card.add(NSStackView(h: [ReviewMark("✓", Palette.ok, "Merged").view(size: 12), NSTextField.text("Merged on GitHub. The review has no pull request link.", size: 12, color: Palette.mut)], spacing: 6))
+        }
+        if desk.review.state.didFail {
+            let warn = ReviewMark("▲", Palette.warn, "GitHub does not answer")
+            let text = "The files did not load from GitHub."
+            let note = NSStackView(h: [warn.view(size: 11.5), NSTextField.text(text, size: 12, color: Palette.fg)], spacing: 4)
+            note.setAccessibilityElement(true)
+            note.setAccessibilityLabel(text)
+            card.add(note)
+        }
+        var foot: [NSView] = []
+        if let note = s.note {
+            let n = NSTextField.text("Agent: " + note, size: 12, color: Palette.mut, lines: 2)
+            n.isSelectable = true
+            foot.append(n)
+        }
+        foot.append(Spacer())
+        if prs.count == 1, let pr = prs.first { foot += Self.prButtons(pr) }
         foot.append(ReadAccessory(desk.review.part(id: "review", title: "Review of \(s.key)")))
         card.add(NSStackView(h: foot, spacing: 8))
         return card

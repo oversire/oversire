@@ -482,6 +482,59 @@ public struct FileDiff: Codable, Hashable, Sendable {
         }
         return out
     }
+
+    /// Reads a unified patch, with or without the `---` and `+++` head. It is the inverse of `patch`.
+    /// A nil patch gives `binary`, or `truncated` for a text file.
+    public static func parse(patch: String?, repo: String, path: String, oldPath: String? = nil, status: FileStatus, binary: Bool = false) -> FileDiff {
+        var d = FileDiff(repo: repo, path: path, oldPath: oldPath, status: status, binary: binary, hunks: [])
+        guard let patch else {
+            d.truncated = !binary
+            return d
+        }
+        var hunk: DiffHunk?
+        var old = 0, new = 0
+        func close() {
+            if let h = hunk { d.hunks.append(h) }
+            hunk = nil
+        }
+        for raw in patch.split(separator: "\n", omittingEmptySubsequences: false) {
+            var line = String(raw)
+            if line.hasSuffix("\r") { line.removeLast() }
+            if line.hasPrefix("@@"), let h = Self.hunkHead(line) {
+                close()
+                hunk = h
+                old = h.oldStart
+                new = h.newStart
+                continue
+            }
+            guard var h = hunk else { continue }
+            let open = old < h.oldStart + h.oldLines || new < h.newStart + h.newLines
+            switch line.first {
+            case "+": h.lines.append(DiffLine(kind: .add, new: new, text: String(line.dropFirst()))); new += 1
+            case "-": h.lines.append(DiffLine(kind: .del, old: old, text: String(line.dropFirst()))); old += 1
+            case " ": h.lines.append(DiffLine(kind: .ctx, old: old, new: new, text: String(line.dropFirst()))); old += 1; new += 1
+            case nil where open: h.lines.append(DiffLine(kind: .ctx, old: old, new: new, text: "")); old += 1; new += 1
+            default: break   // "\ No newline at end of file", or the empty end of the text
+            }
+            hunk = h
+        }
+        close()
+        return d
+    }
+
+    /// `@@ -a,b +c,d @@ header`. A count that is not there is 1.
+    private static func hunkHead(_ line: String) -> DiffHunk? {
+        let parts = line.dropFirst(2).split(separator: " ", maxSplits: 3, omittingEmptySubsequences: true)
+        guard parts.count >= 3, parts[0].hasPrefix("-"), parts[1].hasPrefix("+"), parts[2] == "@@" else { return nil }
+        func range(_ s: Substring) -> (Int, Int)? {
+            let n = s.dropFirst().split(separator: ",", omittingEmptySubsequences: false)
+            guard let start = n.first.flatMap({ Int($0) }) else { return nil }
+            if n.count == 1 { return (start, 1) }
+            return n.count == 2 ? Int(n[1]).map { (start, $0) } : nil
+        }
+        guard let o = range(parts[0]), let n = range(parts[1]) else { return nil }
+        return DiffHunk(oldStart: o.0, oldLines: o.1, newStart: n.0, newLines: n.1, header: parts.count > 3 ? String(parts[3]) : "", lines: [])
+    }
 }
 
 /// A line or the lines from...line of a file, or one block of a plan.

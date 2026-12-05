@@ -77,6 +77,7 @@ public enum ProviderConformance {
         (.changeSearch, "ChangeSearching", { $0 is any ChangeSearching }),
         (.collaborators, "CollaboratorListing", { $0 is any CollaboratorListing }),
         (.commitChecks, "CommitChecking", { $0 is any CommitChecking }),
+        (.changeFiles, "ChangeFilesReading", { $0 is any ChangeFilesReading }),
         (.commitPolling, "CommitPolling", { $0 is any CommitPolling }),
         (.epics, "EpicTracking", { $0 is any EpicTracking }),
         (.epicHealth, "EpicUpdating", { $0 is any EpicUpdating }),

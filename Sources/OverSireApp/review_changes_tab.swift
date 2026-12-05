@@ -272,8 +272,7 @@ final class ReviewChangesTab {
 
     private func repos(_ desk: ReviewDesk) -> NSView {
         let s = desk.summary
-        // A merged pull request keeps the pull request buttons below. OVERSIRE-676 adds its own card here.
-        if s.state == .merged, s.mode != .pr { return landedCard(desk) }
+        if s.state == .merged { return s.mode == .pr ? prMergedCard(desk) : landedCard(desk) }
         let card = Card(padding: 12, spacing: 8)
         if s.folded { parts(desk, into: card) }
         for r in s.repos where !s.folded {
@@ -326,8 +325,6 @@ final class ReviewChangesTab {
             foot += (s.prs ?? []).map { pr in
                 ActionButton("Pull request #\(pr.number)", symbol: "arrow.up.right.square", style: .plain) { URL(string: pr.url).map { NSWorkspace.shared.open($0) } }
             }
-        } else if s.state == .merged {
-            // No merge on a merged review.
         } else if s.state == .conflict {
             foot.append(ActionButton("Fix with agent", style: .primary) { [weak self] in
                 ReviewMergeSheet(desk: desk) { self?.reload() }.present(over: self?.window())

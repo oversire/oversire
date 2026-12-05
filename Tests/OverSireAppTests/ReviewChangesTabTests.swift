@@ -126,6 +126,37 @@ final class ReviewChangesTabTests: XCTestCase {
         XCTAssertFalse(buttons(pr).map(\.title).contains("Merge…"), "a merged pull request has no Merge button")
     }
 
+    func testPRMergedCard() {
+        let pr = ReviewPR(repo: "ada/app", folder: "app", number: 7, url: "https://github.com/ada/app/pull/7", branch: "fritz-22", base: "main",
+                          headSha: "abc", state: .merged)
+        let s = ReviewSummary(key: "FRITZ-22", kind: .code, machine: "mba", state: .merged, root: "/src", note: "Done", updatedAt: Date(), mode: .pr,
+                              prs: [pr], mergedAt: Date(timeIntervalSince1970: 1_793_000_000))
+        let desk = ReviewDesk(detail: ReviewDetail(summary: s, files: [ReviewFile(repo: "app", path: "a.go", status: .modified, added: 3, removed: 1)]))
+        let tab = ReviewChangesTab()
+        let v = tab.rows(desk).first { $0.id == "repos" }!.make()
+        let titles = buttons(v).map(\.title)
+        XCTAssertTrue(titles.contains("Pull request #7 ↗"))
+        XCTAssertTrue(titles.contains("Copy link"))
+        XCTAssertEqual(titles.filter { $0.hasPrefix("Pull request") }.count, 1, "the link shows one time")
+        XCTAssertFalse(titles.contains("Merge…"))
+        XCTAssertFalse(titles.contains("Fix with agent"))
+        XCTAssertTrue(texts(v).contains("https://github.com/ada/app/pull/7"))
+        XCTAssertTrue(texts(v).contains("Pull request"))
+        XCTAssertTrue(texts(v).contains(ReviewChangesTab.prChipText(pr, mergedAt: s.mergedAt)))
+        XCTAssertTrue(ReviewChangesTab.prChipText(pr, mergedAt: s.mergedAt).hasPrefix("Merged on GitHub · PR #7 · "))
+        XCTAssertEqual(ReviewChangesTab.prChipText(pr, mergedAt: nil), "Merged on GitHub · PR #7")
+        withExtendedLifetime((tab, desk)) {}
+
+        var open = s
+        open.state = .ready
+        let openDesk = ReviewDesk(detail: ReviewDetail(summary: open))
+        let openTab = ReviewChangesTab()
+        let openCard = openTab.rows(openDesk).first { $0.id == "repos" }!.make()
+        withExtendedLifetime((openTab, openDesk)) {}
+        XCTAssertTrue(buttons(openCard).map(\.title).contains("Pull request #7"), "an open review keeps its old button")
+        XCTAssertFalse(buttons(openCard).map(\.title).contains("Pull request #7 ↗"))
+    }
+
     func testTheLandedCardTellsWhenTheDaemonDoesNotAnswer() {
         let desk = mergedDesk([landed()])
         desk.review.seed(Read(value: desk.detail, at: Date(), error: "down", tries: 1))

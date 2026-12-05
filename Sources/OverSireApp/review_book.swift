@@ -248,10 +248,18 @@ final class ReviewBook {
             d.reviewFold = fold()
             return d
         }
-        guard let src = source(s.machine) else { return nil }
+        let src = source(s.machine)
+        // A merged pull request reads from GitHub, so any Mac shows it with no daemon.
+        guard src != nil || ReviewDesk.isMergedPR(s) else { return nil }
         let d = ReviewDesk(summary: s, source: src, tracker: tracker, bus: bus)
         d.reviewFold = fold()
         d.local = src is LocalMachineRuntime
+        if ReviewDesk.isMergedPR(s) {
+            d.prFiles = { pr in
+                guard let h = REPO_CLIENT.changeFiles(pr.repo), let url = URL(string: pr.url) else { throw ProviderError.unauthorized }
+                return try await h.host.files(ChangeRef(repo: h.ref, number: pr.number, url: url))
+            }
+        }
         d.agent = { key in
             let rt = PROJECTS_CFG.runtime
             guard let command = try? rt.command(for: rt.agent).resolve(name: key, key: key, title: key) else { return nil }

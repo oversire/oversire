@@ -107,6 +107,12 @@ struct RepoClient {
         return (h, Self.repoRef(h, repo))
     }
 
+    /// The code host of a repo, when it can read the files of a change request.
+    func changeFiles(_ repo: String) -> (host: any ChangeFilesReading, ref: RepoRef)? {
+        guard let h = (try? host(repo)) as? any ChangeFilesReading, h.capabilities.contains(.changeFiles) else { return nil }
+        return (h, Self.repoRef(h, repo))
+    }
+
     static func repoRef(_ p: any Provider, _ path: String) -> RepoRef {
         (p as? any RepoAddressing)?.repoRef(path) ?? RepoRef(account: p.account, path: path, url: URL(string: "https://github.com/\(path)")!)
     }

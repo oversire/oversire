@@ -290,10 +290,12 @@ final class ReviewThreads {
         "The review is closed. \(rounds) round\(rounds == 1 ? "" : "s") · \(comments) comment\(comments == 1 ? "" : "s"). Read only."
     }
 
+    static let mergedPRText = "The same files and diff as the PR. Read only."
+
     /// The bar of a merged review: no chip, no Discard and no Submit.
     func readOnlyBar() -> NSView {
         let mark = ReviewMark("✓", Palette.ok, "Merged")
-        let text = Self.readOnlyText(rounds: desk.rounds.count, comments: desk.comments.count)
+        let text = ReviewDesk.isMergedPR(desk.summary) ? Self.mergedPRText : Self.readOnlyText(rounds: desk.rounds.count, comments: desk.comments.count)
         let word = NSTextField.text("Merged", size: 12.5, weight: .semibold, color: Palette.ok)
         let note = NSTextField.text(text, size: 12, color: Palette.mut)
         note.isSelectable = true

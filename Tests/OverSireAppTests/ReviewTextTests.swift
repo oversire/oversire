@@ -44,6 +44,15 @@ final class ReviewTextTests: XCTestCase {
         XCTAssertEqual(ReviewThreads.readOnlyText(rounds: 1, comments: 1), "The review is closed. 1 round · 1 comment. Read only.")
     }
 
+    func testReadOnlyBarOfAMergedPR() {
+        let s = ReviewSummary(key: "FRITZ-22", kind: .code, machine: "mba", state: .merged, root: "/src", updatedAt: Date(), mode: .pr)
+        let desk = ReviewDesk(detail: ReviewDetail(summary: s))
+        let bar = ReviewThreads(desk).reviewBar()
+        func texts(_ v: NSView) -> [String] { ((v as? NSTextField).map { [$0.stringValue] } ?? []) + v.subviews.flatMap(texts) }
+        XCTAssertTrue(texts(bar).contains("Merged"))
+        XCTAssertTrue(texts(bar).contains("The same files and diff as the PR. Read only."))
+    }
+
     func testThePatchOfAFileDiff() {
         let d = FileDiff(repo: "cli", path: "a.go", status: .modified, hunks: [
             DiffHunk(oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, header: "func a()", lines: [

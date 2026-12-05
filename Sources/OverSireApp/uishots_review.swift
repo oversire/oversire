@@ -20,8 +20,14 @@ extension UIShots {
     /// fold-list, fold-changes, fold-child, fold-off: the review of OVERSIRE-589 with the groups of its sub-items (OVERSIRE-591).
     /// fold-merge and fold-submit: the merge and submit sheets of that review (OVERSIRE-592).
     /// merged-local: the Changes tab of a merged local review, read only. merged-overview: the Landed card of its item.
+    /// merged-pr: the Changes tab of a merged pull request review, with the files from GitHub (OVERSIRE-676).
     func reviewState(_ scene: String, in w: AppWindow) {
         if scene.hasPrefix("fold-") { return foldState(scene, in: w) }
+        if scene == "merged-pr" {
+            Self.seedMergedPR()
+            w.router.go(.item("FRITZ-22", .changes))
+            return
+        }
         if scene.hasPrefix("merged-") {
             Self.seedMerged()
             w.router.go(.item("FRITZ-21", scene == "merged-local" ? .changes : .overview))
@@ -291,6 +297,53 @@ extension UIShots {
         page.reviews.append(s)
         REVIEWS.set(REVIEWS.pages.merging(["mba": page]) { $1 })
         REVIEWS.put(ReviewDesk(detail: ReviewDetail(summary: s, files: files, comments: comments, rounds: rounds), diffs: [diff]))
+    }
+
+    /// FRITZ-22 on mba: a merged pull request. The files and the patches come from GitHub, so a seeded desk has no daemon.
+    static func seedMergedPR() {
+        seedReviews()
+        let now = Date()
+        func ago(_ m: Double) -> Date { now.addingTimeInterval(-m * 60) }
+        let pr = ReviewPR(repo: "oversire/oversire", folder: "oversire", number: 7, url: "https://github.com/oversire/oversire/pull/7",
+                          branch: "fritz-22", base: "main", headSha: "dadb83a90e12c4f5a6b7c8d9e0f1a2b3c4d5e6f7", state: .merged)
+        let repo = ReviewRepo(name: "oversire", branch: "fritz-22", base: "main", ahead: 2, added: 142, removed: 5, files: 2)
+        let s = ReviewSummary(key: "FRITZ-22", kind: .code, title: "Show the GitHub diff of a merged pull request", machine: "mba", state: .merged, round: 1,
+                              root: "/Users/ada/src/oversire", repos: [repo], note: "The comment of round 1 is fixed. Tests pass.",
+                              updatedAt: ago(35), mode: .pr, prs: [pr], mergedAt: ago(35))
+        let files = [ReviewFile(repo: "oversire", path: "Sources/OverSireCore/Review.swift", status: .modified, added: 52, removed: 0),
+                     ReviewFile(repo: "oversire", path: "Sources/Providers/CodeHostGitHub/GitHubCodeHost.swift", status: .modified, added: 90, removed: 5)]
+        let comments = [ReviewComment(id: "c_00000301", key: "FRITZ-22", round: 1, state: .answered,
+                                      anchor: .code(repo: "oversire", path: files[0].path, line: 12, side: .new), text: "A nil patch must not look empty.",
+                                      reply: "A nil patch gives truncated, or binary.", createdAt: ago(200), answeredAt: ago(90))]
+        let rounds = [ReviewRound(n: 1, verdict: .requestChanges, count: 1, submittedAt: ago(190), delivery: .sent, deliveredAt: ago(190), answeredAt: ago(90))]
+        let patch = FileDiff(repo: "oversire", path: files[1].path, status: .modified, hunks: [
+            DiffHunk(oldStart: 24, oldLines: 5, newStart: 24, newLines: 8, header: "public final class GitHubCodeHost: ChangeOpening {", lines: [
+                DiffLine(kind: .ctx, old: 24, new: 24, text: "    public let account: AccountID"),
+                DiffLine(kind: .ctx, old: 25, new: 25, text: "    public let repoPaths: [String]"),
+                DiffLine(kind: .del, old: 26, text: "    public var capabilities: Set<Capability> { [.changeActions, .openChange] }"),
+                DiffLine(kind: .add, new: 26, text: "    public var capabilities: Set<Capability> { [.changeActions, .openChange, .changeFiles] }"),
+                DiffLine(kind: .add, new: 27, text: "    public var pollPolicy: PollPolicy { PollPolicy(minInterval: .seconds(15), requestsPerHour: 5000) }"),
+                DiffLine(kind: .add, new: 28, text: ""),
+                DiffLine(kind: .ctx, old: 27, new: 29, text: "    let client: GitHubClient"),
+                DiffLine(kind: .ctx, old: 28, new: 30, text: "    private let lock = NSLock()"),
+            ]),
+        ])
+        let core = FileDiff(repo: "oversire", path: files[0].path, status: .modified, hunks: [
+            DiffHunk(oldStart: 360, oldLines: 3, newStart: 360, newLines: 6, header: "public struct FileDiff: Codable, Hashable, Sendable {", lines: [
+                DiffLine(kind: .ctx, old: 360, new: 360, text: "    /// The diff as a unified patch, as `git diff` writes it."),
+                DiffLine(kind: .add, new: 361, text: "    /// Reads a unified patch, with or without the head. It is the inverse of `patch`."),
+                DiffLine(kind: .add, new: 362, text: "    public static func parse(patch: String?, repo: String, path: String, status: FileStatus) -> FileDiff {"),
+                DiffLine(kind: .add, new: 363, text: "        FileDiff(repo: repo, path: path, status: status, truncated: patch == nil, hunks: [])"),
+                DiffLine(kind: .add, new: 364, text: "    }"),
+                DiffLine(kind: .add, new: 365, text: ""),
+                DiffLine(kind: .ctx, old: 361, new: 366, text: "    public var patch: String {"),
+                DiffLine(kind: .ctx, old: 362, new: 367, text: "        let from = status == .added ? \"/dev/null\" : \"a/\" + (oldPath ?? path)"),
+            ]),
+        ])
+        var page = REVIEWS.pages["mba"] ?? ReviewsPage()
+        page.reviews.append(s)
+        REVIEWS.set(REVIEWS.pages.merging(["mba": page]) { $1 })
+        REVIEWS.put(ReviewDesk(detail: ReviewDetail(summary: s, files: files, comments: comments, rounds: rounds), diffs: [core, patch]))
     }
 
     func foldState(_ scene: String, in w: AppWindow) {

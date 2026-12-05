@@ -253,6 +253,11 @@ public enum CodeHostConformance {
             r.expect(hits.count <= 5, "search gave \(hits.count) changes for limit 5")
             r.expect(!hits.isEmpty, "search for \"\(c.title)\" gave no change")
         }
+        if let cf = h as? any ChangeFilesReading, h.capabilities.contains(.changeFiles),
+           let files = await r.step("files", { try await cf.files(ref) }) {
+            r.expect(files.allSatisfy { !$0.path.isEmpty }, "files of #\(c.number) list a file with no path")
+            r.expect(files.allSatisfy { $0.status != .renamed || $0.oldPath != nil }, "files of #\(c.number) list a rename with no old path")
+        }
         if h.capabilities.contains(.changeActions) {
             _ = await r.step("perform comment", { try await h.perform(.comment("Conformance comment"), on: ref) })
         } else {

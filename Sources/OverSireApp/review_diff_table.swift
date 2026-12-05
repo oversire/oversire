@@ -280,7 +280,7 @@ final class DiffPanel: NSView {
         }
         whole.setAccessibilityLabel("Show the full file")
         whole.toolTip = full ? (desk.wholeFile ? "The diff shows all lines. Click to fold the unchanged lines." : "Show all lines of the file.")
-            : "Update oversire on \(desk.summary.machine) to see the full file."
+            : desk.partialHint(for: "see the full file")
         let desk = desk
         let viewed = CheckBox("Viewed", on: f.viewed, label: "Mark \(f.path) as viewed") { on in Task { _ = await desk.setViewed(f, on) } }
         [wrap, whole, viewed].forEach { $0.setContentCompressionResistancePriority(.required, for: .horizontal) }
@@ -403,8 +403,8 @@ final class DiffTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     private(set) var hovered: (row: Int, column: Int)?
     /// A fold button: open lines of a gap.
     var onWay: (DiffGap, DiffWay) -> Void = { _, _ in }
-    /// The machine of the review, for the hint of an older daemon.
-    private var machine = ""
+    /// Why the diff has no hidden lines: an older daemon, or a patch from GitHub.
+    private var partialHint = ""
     /// The current change: its rows get a bar (OVERSIRE-442).
     var change: Int?
     /// The file and change that the table last scrolled to.
@@ -477,7 +477,7 @@ final class DiffTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         self.file = file
         wrap = desk.wrap
         split = desk.split
-        machine = desk.summary.machine
+        partialHint = desk.partialHint
         if !same || hash != threadHash { threadCells = [:] }
         threadHash = hash
         heights = [:]
@@ -675,7 +675,7 @@ final class DiffTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
             return c
         case .gap(let g):
             let c = (tableView.makeView(withIdentifier: DiffFoldCell.id, owner: nil) as? DiffFoldCell) ?? DiffFoldCell()
-            c.set(g, machine: fold.full ? nil : machine) { [weak self] way in self?.onWay(g, way) }
+            c.set(g, hint: fold.full ? nil : partialHint) { [weak self] way in self?.onWay(g, way) }
             return c
         case .note(let s):
             let c = (tableView.makeView(withIdentifier: DiffNoteCell.id, owner: nil) as? DiffNoteCell) ?? DiffNoteCell()
@@ -1195,17 +1195,17 @@ final class DiffFoldCell: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    /// `machine` is set for a partial diff: the app does not have the hidden lines, and the hint names the machine to update.
-    func set(_ g: DiffGap, machine: String?, open: @escaping (DiffWay) -> Void) {
+    /// `hint` is set for a partial diff: the app does not have the hidden lines, and the hint says why.
+    func set(_ g: DiffGap, hint: String?, open: @escaping (DiffWay) -> Void) {
         header.stringValue = g.header
         header.isHidden = g.header.isEmpty
         count.stringValue = "\(g.hidden) line\(g.hidden == 1 ? "" : "s") hidden"
         count.setAccessibilityLabel([g.header, count.stringValue].filter { !$0.isEmpty }.joined(separator: ", "))
         buttons.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        if let machine {
-            let hint = NSTextField.text("Update oversire on \(machine) to show these lines.", size: 11, color: Palette.dim)
-            hint.setContentCompressionResistancePriority(.required, for: .horizontal)
-            buttons.addArrangedSubview(hint)
+        if let hint {
+            let note = NSTextField.text(hint, size: 11, color: Palette.dim)
+            note.setContentCompressionResistancePriority(.required, for: .horizontal)
+            buttons.addArrangedSubview(note)
             return
         }
         for way in g.ways {

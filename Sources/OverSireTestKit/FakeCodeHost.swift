@@ -2,7 +2,7 @@ import Foundation
 import OverSireCore
 
 /// An in-memory code host with one repo "fake/app" and one open change.
-public final class FakeCodeHost: ChangeOpening, @unchecked Sendable {
+public final class FakeCodeHost: ChangeOpening, ChangeFilesReading, @unchecked Sendable {
     public let base: FakeProvider
     public var id: ProviderID { base.id }
     public var account: AccountID { base.account }
@@ -16,7 +16,7 @@ public final class FakeCodeHost: ChangeOpening, @unchecked Sendable {
     private var openedDrafts: [ChangeDraft] = []
     private var updatedDrafts: [(number: Int, draft: ChangeDraft)] = []
 
-    public init(account: String = "fake", capabilities: Set<Capability> = [.changeActions, .deleteBranch, .openChange]) {
+    public init(account: String = "fake", capabilities: Set<Capability> = [.changeActions, .deleteBranch, .openChange, .changeFiles]) {
         base = FakeProvider(id: "fake-code", account: account, capabilities: capabilities)
         let repo = RepoRef(account: base.account, path: "fake/app", url: URL(string: "https://code.fake/fake/app")!)
         repoList = [Repo(ref: repo, isPrivate: false)]
@@ -37,6 +37,11 @@ public final class FakeCodeHost: ChangeOpening, @unchecked Sendable {
     public var updated: [(number: Int, draft: ChangeDraft)] { base.lockedValue { updatedDrafts } }
     /// The default branch that `defaultBranch` gives.
     public var defaultBranchName = "main"
+    /// The files that `files` gives, by change number.
+    public var changeFiles: [Int: [ChangeFile]] = [
+        1: [ChangeFile(path: "Sources/Fake.swift", status: .modified, added: 3, removed: 1,
+                       patch: "@@ -1,2 +1,4 @@\n let a = 1\n-let b = 2\n+let b = 3\n+let c = 4\n")],
+    ]
 
     public func probe() async throws -> Identity { try await base.probe() }
     public func poll(since: Cursor?) async throws -> EventPage { try await base.poll(since: since) }
@@ -111,6 +116,14 @@ public final class FakeCodeHost: ChangeOpening, @unchecked Sendable {
             n.headSha = o.headSha
             changeList[c.repo]![at] = n
             base.emit(.change, a.description, .change(c), title: o.title)
+        }
+    }
+
+    public func files(_ c: ChangeRef) async throws -> [ChangeFile] {
+        guard capabilities.contains(.changeFiles) else { throw ProviderError.unsupported(.changeFiles) }
+        return try base.locked {
+            guard changeList[c.repo]?.contains(where: { $0.number == c.number }) == true else { throw ProviderError.notFound }
+            return changeFiles[c.number] ?? []
         }
     }
 

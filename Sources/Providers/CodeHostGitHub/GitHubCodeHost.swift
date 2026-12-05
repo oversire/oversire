@@ -3,11 +3,11 @@ import GitHubKit
 import OverSireCore
 
 /// One GitHub owner (a user or an org). `repos` limits the poll. Empty polls nothing.
-public final class GitHubCodeHost: ChangeOpening, ChangeSearching, CollaboratorListing, CommitChecking, RateReporting, @unchecked Sendable {
+public final class GitHubCodeHost: ChangeOpening, ChangeSearching, ChangeFilesReading, CollaboratorListing, CommitChecking, RateReporting, @unchecked Sendable {
     public let id: ProviderID = .github
     public let account: AccountID
     public let repoPaths: [String]
-    public var capabilities: Set<Capability> { [.changeActions, .deleteBranch, .openChange, .changeSearch, .collaborators, .commitChecks] }
+    public var capabilities: Set<Capability> { [.changeActions, .deleteBranch, .openChange, .changeSearch, .collaborators, .commitChecks, .changeFiles] }
     public var pollPolicy: PollPolicy { PollPolicy(minInterval: .seconds(15), requestsPerHour: 5000) }
 
     let client: GitHubClient
@@ -293,6 +293,38 @@ public final class GitHubCodeHost: ChangeOpening, ChangeSearching, CollaboratorL
         case .merge(let m): return ("PUT", pr + "/merge", ["merge_method": m.rawValue])
         case .close: return ("PATCH", pr, ["state": "closed"])
         }
+    }
+
+    // MARK: ChangeFilesReading
+
+    static let filesPerPage = 100
+    /// GitHub gives at most 3000 files for a pull request.
+    static let filesMaxPages = 30
+
+    public func files(_ c: ChangeRef) async throws -> [ChangeFile] {
+        var out: [ChangeFile] = []
+        for page in 1...Self.filesMaxPages {
+            let path = "repos/\(c.repo.path)/pulls/\(c.number)/files?per_page=\(Self.filesPerPage)&page=\(page)"
+            guard let rows = try await client.json("GET", path) as? [[String: Any]] else { throw ProviderError.decoding("no files in the answer") }
+            out += rows.compactMap(Self.changeFile)
+            if rows.count < Self.filesPerPage { break }
+        }
+        return out
+    }
+
+    static func changeFile(_ row: [String: Any]) -> ChangeFile? {
+        guard let path = row["filename"] as? String, !path.isEmpty else { return nil }
+        let added = row["additions"] as? Int ?? 0, removed = row["deletions"] as? Int ?? 0
+        let patch = row["patch"] as? String
+        let status: FileStatus
+        switch row["status"] as? String {
+        case "added", "copied": status = .added
+        case "removed": status = .deleted
+        case "renamed": status = .renamed
+        default: status = .modified
+        }
+        return ChangeFile(path: path, oldPath: status == .renamed ? row["previous_filename"] as? String : nil, status: status,
+                          added: added, removed: removed, binary: patch == nil && added + removed == 0, patch: patch)
     }
 
     // MARK: Search and people

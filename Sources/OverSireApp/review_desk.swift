@@ -90,9 +90,14 @@ final class ReviewDesk {
     /// The read of the review. A failed read keeps the old detail, and tries again by itself.
     private(set) lazy var review = PartReader<ReviewDetail>(
         fetch: { [weak self, source, key, kind] in
-            guard let source else { throw ProviderError.transport("No daemon has this review.") }
             let desk = self
-            let fold = await MainActor.run { desk?.reviewFold ?? .off }
+            let (fold, files, shown) = await MainActor.run { (desk?.reviewFold ?? .off, desk?.prFiles, desk?.summary) }
+            if let files, let shown, ReviewDesk.isMergedPR(shown) {
+                let (detail, diffs) = try await ReviewDesk.mergedPR(shown, source: source, files: files, fold: fold)
+                await MainActor.run { desk?.prDiffs = diffs }
+                return detail
+            }
+            guard let source else { throw ProviderError.transport("No daemon has this review.") }
             return try await source.review(key, kind: kind, fold: kind == .code ? fold : .off)
         },
         onRead: { [unowned self] d in
@@ -106,6 +111,10 @@ final class ReviewDesk {
         now: now, schedule: schedule, changed: { [weak self] in self?.changed() })
     var detail: ReviewDetail? { review.value }
     private var knownChanges: [String] = []
+    /// The files of a merged pull request, from the code host. Set by the book. Nil: the daemon gives the files.
+    var prFiles: ((ReviewPR) async throws -> [ChangeFile])?
+    /// ReviewFile.id → diff, read from the patches of the code host.
+    private var prDiffs: [String: FileDiff] = [:]
     private var diffReads: [String: PartReader<FileDiff>] = [:]   // ReviewFile.id → read
     /// ReviewFile.id → diff.
     var diffs: [String: FileDiff] { diffReads.compactMapValues(\.value) }
@@ -188,6 +197,43 @@ final class ReviewDesk {
         file = detail.files.first?.id
     }
 
+    // MARK: Merged pull request
+
+    /// A merged review in pull request mode. Its group is gone, so GitHub gives the files.
+    static func isMergedPR(_ s: ReviewSummary) -> Bool { s.mode == .pr && s.state == .merged }
+
+    /// Why a diff has no hidden lines: GitHub gives only the patch, and an older daemon gives `-U3` hunks.
+    var partialHint: String { partialHint(for: "show these lines") }
+
+    func partialHint(for what: String) -> String {
+        ReviewDesk.isMergedPR(summary) ? "GitHub gives only the changed lines." : "Update oversire on \(summary.machine) to \(what)."
+    }
+
+    /// The files and the diffs of one pull request. The repo is the folder of the group, else the name of the repo.
+    static func prFiles(_ pr: ReviewPR, _ files: [ChangeFile]) -> [(ReviewFile, FileDiff)] {
+        let repo = pr.folder ?? String(pr.repo.split(separator: "/").last ?? Substring(pr.repo))
+        return files.map { f in
+            let file = ReviewFile(repo: repo, path: f.path, oldPath: f.oldPath, status: f.status, added: f.added, removed: f.removed, binary: f.binary)
+            let diff = FileDiff.parse(patch: f.patch, repo: repo, path: f.path, oldPath: f.oldPath, status: f.status, binary: f.binary)
+            return (file, diff)
+        }
+    }
+
+    /// The detail of a merged pull request review. The comments and the rounds come from the daemon, when it has them.
+    private static func mergedPR(_ s: ReviewSummary, source: (any ReviewSource)?, files read: (ReviewPR) async throws -> [ChangeFile],
+                                 fold: ReviewFold) async throws -> (ReviewDetail, [String: FileDiff]) {
+        let old = try? await source?.review(s.key, kind: .code, fold: fold)
+        var files: [ReviewFile] = []
+        var diffs: [String: FileDiff] = [:]
+        for pr in s.prs ?? [] {
+            for (file, diff) in prFiles(pr, try await read(pr)) {
+                files.append(file)
+                diffs[file.id] = diff
+            }
+        }
+        return (ReviewDetail(summary: s, files: files, comments: old?.comments ?? [], rounds: old?.rounds ?? []), diffs)
+    }
+
     // MARK: What the tab shows
 
     var files: [ReviewFile] { detail?.files ?? [] }
@@ -263,7 +309,12 @@ final class ReviewDesk {
     func diffRead(_ f: ReviewFile) -> PartReader<FileDiff> {
         if let r = diffReads[f.id] { return r }
         let r = PartReader<FileDiff>(
-            fetch: { [source, owner = owner(f)] in
+            fetch: { [weak self, source, owner = owner(f)] in
+                let desk = self
+                if await MainActor.run(body: { desk.map { $0.prFiles != nil && ReviewDesk.isMergedPR($0.summary) } ?? false }) {
+                    guard let d = await MainActor.run(body: { desk?.prDiffs[f.id] }) else { throw ProviderError.notFound }
+                    return d
+                }
                 guard let source else { throw ProviderError.transport("No daemon has this review.") }
                 return try await source.diff(owner, repo: f.repo, path: f.path, full: true)
             },

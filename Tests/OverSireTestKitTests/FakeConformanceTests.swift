@@ -70,10 +70,32 @@ final class FakeConformanceTests: XCTestCase {
         XCTAssertTrue(rt.passed, rt.description)
     }
 
+    func testChangeFilesStep() async throws {
+        let host = FakeCodeHost()
+        let ref = ChangeRef(repo: host.repo, number: 1, url: URL(string: "https://code.fake/fake/app/pull/1")!)
+        let files = try await host.files(ref)
+        XCTAssertEqual(files.map(\.path), ["Sources/Fake.swift"])
+        let r = await CodeHostConformance.run { FakeCodeHost() }
+        XCTAssertTrue(r.passed, r.description)
+
+        let without = FakeCodeHost(capabilities: [.changeActions, .deleteBranch, .openChange])
+        let none = await CodeHostConformance.run { without }
+        XCTAssertTrue(none.passed, none.description)
+        do { _ = try await without.files(ref); XCTFail("no files without the capability") }
+        catch { XCTAssertEqual(error as? ProviderError, .unsupported(.changeFiles)) }
+        let claim = ProviderConformance.capabilities(without)
+        XCTAssertEqual(claim.problems, ["ChangeFilesReading needs the capability changeFiles"])
+
+        let broken = FakeCodeHost()
+        broken.changeFiles[1] = [ChangeFile(path: "", status: .added, added: 1, removed: 0)]
+        let bad = await CodeHostConformance.run { broken }
+        XCTAssertEqual(bad.problems, ["files of #1 list a file with no path"])
+    }
+
     func testBrokenFakesFail() async {
-        let logs = ProviderConformance.capabilities(FakeCodeHost(capabilities: [.changeActions, .deleteBranch, .openChange, .logs]))
+        let logs = ProviderConformance.capabilities(FakeCodeHost(capabilities: [.changeActions, .deleteBranch, .openChange, .changeFiles, .logs]))
         XCTAssertEqual(logs.problems, ["capability logs needs LogReading"])
-        let dispatch = ProviderConformance.capabilities(FakeCodeHost(capabilities: [.changeActions, .deleteBranch, .openChange, .dispatch]))
+        let dispatch = ProviderConformance.capabilities(FakeCodeHost(capabilities: [.changeActions, .deleteBranch, .openChange, .changeFiles, .dispatch]))
         XCTAssertEqual(dispatch.problems, ["capability dispatch needs Dispatching"])
         let mute = ProviderConformance.capabilities(FakeRuntime(capabilities: []))
         XCTAssertEqual(Set(mute.problems), ["SessionIO needs the capability sessionInput", "SessionIO needs the capability sessionTail",

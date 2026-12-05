@@ -178,6 +178,7 @@ Vendor map:
 - `perform(_:on:)` merges, closes or approves a change. Without the `changeActions` capability, throw `.unsupported(.changeActions)`.
 - Open and update (optional): `ChangeOpening` opens a ready change, updates the title, the body and the base, gives the default branch and deletes a branch. Add the capability `.openChange`. Pull request mode needs it (see review.md).
 - Search (optional): `ChangeSearching` finds the changes of the account by text. `CollaboratorListing` gives the people with access to a repo. `CodeHostConformance` checks that each gives a result.
+- Files (optional): `ChangeFilesReading` gives all files of a change with the unified patch of each file (`ChangeFile`). Add the capability `.changeFiles`. The app shows the diff of a merged pull request from it, so no daemon is needed. Give a nil patch for a binary or a large file.
 
 ### CI
 
@@ -213,6 +214,7 @@ A capability is an optional feature. Some capabilities need a second protocol:
 | `.changeSearch` | `ChangeSearching` |
 | `.openChange` | `ChangeOpening` |
 | `.collaborators` | `CollaboratorListing` |
+| `.changeFiles` | `ChangeFilesReading` |
 | `.epics` | `EpicTracking` |
 | `.liveFeed` | `LiveFeeding` |
 
