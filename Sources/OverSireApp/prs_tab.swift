@@ -30,8 +30,8 @@ func prRelativeTime(_ iso: String) -> String {
     return relativeTime(d)
 }
 
-func relativeTime(_ d: Date) -> String {
-    let secs = -d.timeIntervalSinceNow
+func relativeTime(_ d: Date, now: Date = Date()) -> String {
+    let secs = now.timeIntervalSince(d)
     if secs < 60 { return "just now" }
     if secs < 3600 { return "\(Int(secs/60))m ago" }
     if secs < 86400 { return "\(Int(secs/3600))h ago" }

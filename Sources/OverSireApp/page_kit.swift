@@ -869,16 +869,50 @@ final class TermView: Box {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    func set(_ lines: [String], errors: Set<Int> = [], follow: Bool = true) {
+    /// The UTF-16 start of each shown line.
+    private var starts: [Int] = []
+    private static let font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+
+    private func attributed(_ lines: [String], errors: Set<Int>, base: Int) -> (NSAttributedString, [Int]) {
         let s = NSMutableAttributedString()
-        let font = NSFont.monospacedSystemFont(ofSize: 11.5, weight: .regular)
+        var offsets: [Int] = []
         for (i, l) in lines.enumerated() {
             let bad = errors.contains(i)
+            offsets.append(base + s.length)
             s.append(NSAttributedString(string: (bad ? "✖ " : "  ") + l + "\n", attributes: [
-                .font: font, .foregroundColor: bad ? Palette.bad : Palette.termFg]))
+                .font: Self.font, .foregroundColor: bad ? Palette.bad : Palette.termFg]))
         }
+        return (s, offsets)
+    }
+
+    func set(_ lines: [String], errors: Set<Int> = [], follow: Bool = true) {
+        let (s, offsets) = attributed(lines, errors: errors, base: 0)
+        starts = offsets
         text.textStorage?.setAttributedString(s)
-        if follow { text.scrollToEndOfDocument(nil) }
+        if follow {
+            if let c = text.textContainer { text.layoutManager?.ensureLayout(for: c) }
+            text.scrollToEndOfDocument(nil)
+        }
+    }
+
+    /// Adds lines at the end. `errors` holds indexes into `lines`. The view follows only when it was at the end.
+    func append(_ lines: [String], errors: Set<Int> = []) {
+        guard !lines.isEmpty, let storage = text.textStorage else { return }
+        let visible = scroll.documentVisibleRect
+        let atEnd = visible.maxY >= (scroll.documentView?.frame.height ?? 0) - 2
+        let (s, offsets) = attributed(lines, errors: errors, base: storage.length)
+        starts += offsets
+        storage.append(s)
+        if atEnd { text.scrollToEndOfDocument(nil) }
+    }
+
+    /// Selects the line and scrolls to it.
+    func reveal(line: Int) {
+        guard starts.indices.contains(line), let storage = text.textStorage else { return }
+        let end = line + 1 < starts.count ? starts[line + 1] - 1 : storage.length - 1
+        let range = NSRange(location: starts[line], length: max(0, end - starts[line]))
+        text.setSelectedRange(range)
+        text.scrollRangeToVisible(range)
     }
 }
 

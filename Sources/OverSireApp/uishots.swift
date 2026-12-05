@@ -1079,6 +1079,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
 
     private func shoot() {
         UIShots.shooting = true
+        RunsPage.defaults = UserDefaults(suiteName: "oversire-uishots")!
         seedPlanner()
         seedSummaries()
         seedSessions()

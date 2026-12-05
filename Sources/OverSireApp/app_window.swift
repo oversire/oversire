@@ -1074,6 +1074,7 @@ enum PageFactory {
         case .epic: return EpicPage(r, data: data, router: router)
         case .runs: return RunsPage(r, data: data, router: router)
         case .run: return RunPage(r, data: data, router: router)
+        case .verifyRun: return VerifyRunPage(r, data: data, router: router)
         case .settings: return SettingsPage(r, data: data, router: router)
         case .prs: return PRsPage(r, data: data, router: router)
         case .insights: return InsightsPage(r, data: data, router: router)

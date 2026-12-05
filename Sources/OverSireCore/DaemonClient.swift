@@ -270,6 +270,16 @@ public final class DaemonClient: Sendable {
         return running.runs + queued.runs
     }
 
+    public func verifyRun(_ id: String) async throws -> VerifyRun { try await get("/v1/verify/runs/\(Self.escape(id))") }
+
+    /// The log of a run from a byte offset. A `wait` holds the call until new output comes. The daemon caps it at 30 s.
+    public func verifyLog(_ id: String, after: Int, wait: TimeInterval) async throws -> VerifyLog {
+        let secs = max(0, Int(min(wait, 30)))
+        var r = request("/v1/verify/runs/\(Self.escape(id))/log" + Self.query(["after": "\(after)", "wait": "\(secs)s"]))
+        r.timeoutInterval = TimeInterval(secs) + 10
+        return try Self.decode(try await send(r))
+    }
+
     public func findings(states: [VerifyFindingState], org: String?) async throws -> VerifyFindingsPage {
         let state = states.isEmpty ? nil : states.map(\.rawValue).joined(separator: ",")
         return try await get("/v1/verify/findings" + Self.query(["state": state, "org": org, "limit": "200"]))

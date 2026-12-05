@@ -17,6 +17,11 @@ final class PageSectionsTests: XCTestCase {
         page.sections()?.first { $0.id == section }?.rows.first { $0.id == row }
     }
 
+    /// The ids of the rows in the runs table.
+    private func tableIds(_ page: Page) -> [String] {
+        (listRows(page, section: "runs", row: "list")!.make() as! StickyListCard).reconciler.ids
+    }
+
     func testRunsPageChangesOnlyTheChangedRun() {
         let data = TestAppData()
         data.grouped = [("o/a", [Run.sample(1), Run.sample(2)]), ("o/b", [Run.sample(3)])]
@@ -30,11 +35,42 @@ final class PageSectionsTests: XCTestCase {
         XCTAssertFalse(page.watches.contains(.logs))
     }
 
-    func testRunsPageSameDataSameFingerprint() {
+    private var savedDefaults: UserDefaults?
+
+    override func setUp() {
+        savedDefaults = RunsPage.defaults
+        RunsPage.defaults = UserDefaults(suiteName: "oversire-tests-\(UUID())")!
+    }
+
+    override func tearDown() { RunsPage.defaults = savedDefaults ?? .standard }
+
+    func testRunsPageSameDataSameFingerprint() throws {
         let data = TestAppData()
         data.grouped = [("o/a", [Run.sample(1)])]
+        data.verify.set(findings: [], runs: [try sampleRun("vr_1", state: .failed, repo: "o/a"), try sampleRun("vr_2", state: .running)], available: [])
         let page = RunsPage(.runs(.all), data: data, router: Router())
         XCTAssertEqual(PageSection.fingerprint(page.sections()!), PageSection.fingerprint(page.sections()!))
+    }
+
+    func testRunsPageHasOneTableForBothKinds() throws {
+        let data = TestAppData()
+        data.grouped = [("o/a", [Run.sample(1)])]
+        var v = try sampleRun("vr_1", state: .passed, repo: "o/a")
+        v.startedAt = Date()
+        data.verify.set(findings: [], runs: [v], available: [])
+        let page = RunsPage(.runs(.all), data: data, router: Router())
+        let sections = page.sections()!
+        XCTAssertNil(sections.first { $0.id == "verify" })
+        XCTAssertEqual(tableIds(page), ["vr_1", "o/a#1"])
+    }
+
+    func testRunsPageSourceFilterPersists() throws {
+        let data = TestAppData()
+        data.grouped = [("o/a", [Run.sample(1)])]
+        data.verify.set(findings: [], runs: [try sampleRun("vr_1", state: .passed, repo: "o/a")], available: [])
+        RunsPage.defaults.set("verify", forKey: "runsSource")
+        let page = RunsPage(.runs(.all), data: data, router: Router())
+        XCTAssertEqual(tableIds(page), ["vr_1"])
     }
 
     func testPRsPageRowIdsAreRepoAndNumber() {
