@@ -55,11 +55,12 @@ public final class FakeReviewSource: ReviewSource, @unchecked Sendable {
 
     // MARK: ReviewSource
 
-    public func reviews(kind: ReviewKind?, fold: ReviewFold) async throws -> ReviewsPage {
+    public func reviews(kind: ReviewKind?, fold: ReviewFold, merged: Bool) async throws -> ReviewsPage {
         try with {
             try call("reviews")
             lastFold = fold
             var list = order.compactMap { details[$0]?.summary }.filter { kind == nil || $0.kind == kind }
+            if !merged { list.removeAll { $0.state == .merged } }
             let parts = Dictionary(grouping: list.filter { $0.kind == .code && parent(of: $0.key, fold) != nil }) { parent(of: $0.key, fold)! }
             guard !parts.isEmpty else { return ReviewsPage(reviews: list, notPushed: notPushed) }
             list.removeAll { $0.kind == .code && (parent(of: $0.key, fold) != nil || parts[$0.key] != nil) }

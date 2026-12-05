@@ -422,6 +422,9 @@ final class EventDetailCard: Box {
         if let k = e.item, k.uppercased() != pageKey.uppercased() {
             head.append(ActionButton("Open \(k)", style: .ghost) { go(.item(k, .activity)) })
         }
+        if e.kind == .gitMerge, let k = e.item, REVIEWS.review(k, kind: .code) != nil {
+            head.append(ActionButton("View changes", style: .ghost) { go(.item(k, .changes)) })
+        }
         let shown = body != nil ? mode : .payload
         head.append(ActionButton("Copy", symbol: "doc.on.doc", style: .ghost) {
             if shown != .payload, case .text(let t)? = body { RowActions.copy(t) } else { RowActions.copy(JSONTree.pretty(.object(e.payload ?? [:]))) }

@@ -250,7 +250,8 @@ final class FilePanel: NSObject, NSSearchFieldDelegate {
         notViewedChip.set(on: !desk.filter.hideNotViewed, count: inScope.count - seen)
         viewedChip.set(on: !desk.filter.hideViewed, count: seen)
         progress.stringValue = "\(desk.files.filter(\.viewed).count) of \(all) viewed"
-        progress.isHidden = all == 0
+        progress.isHidden = all == 0 || desk.readOnly
+        notViewedChip.superview?.isHidden = desk.readOnly
     }
 
     /// "OVERSIRE-401" → "401". A key with no number stays whole.
@@ -392,11 +393,15 @@ final class FilePanel: NSObject, NSSearchFieldDelegate {
                     if let d = desk.diffs[f.id] { RowActions.copy(d.patch) } else { NSSound.beep() }
                 }
             },
-            .separator(),
-            item(f.viewed ? "Mark as Not Viewed" : "Mark as Viewed", f.viewed ? "eye.slash" : "eye") { [weak desk] in
-                Task { _ = await desk?.setViewed(f, !f.viewed) }
-            },
         ]
+        if !desk.readOnly {
+            out += [
+                .separator(),
+                item(f.viewed ? "Mark as Not Viewed" : "Mark as Viewed", f.viewed ? "eye.slash" : "eye") { [weak desk] in
+                    Task { _ = await desk?.setViewed(f, !f.viewed) }
+                },
+            ]
+        }
         out[4].isEnabled = !f.binary
         if desk.local, FileManager.default.fileExists(atPath: full) {
             let url = URL(fileURLWithPath: full)

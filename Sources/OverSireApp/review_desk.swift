@@ -197,6 +197,9 @@ final class ReviewDesk {
     /// The round that a submit makes.
     var nextRound: Int { summary.round + 1 }
 
+    /// A merged review is closed: no comment, no Viewed mark and no submit.
+    var readOnly: Bool { summary.state == .merged }
+
     /// The review shows the groups of sub-items (OVERSIRE-591).
     var folded: Bool { summary.folded }
 

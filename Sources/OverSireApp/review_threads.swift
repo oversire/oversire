@@ -255,6 +255,7 @@ final class ReviewThreads {
 
     /// The Changes tab bar (OVERSIRE-390): the rounds, the pending batch as a popover, Discard all and Submit.
     func reviewBar() -> NSView {
+        if desk.readOnly { return readOnlyBar() }
         let n = desk.pending.count
         var views = roundChips() + [Spacer()]
         if let e = desk.error { views.append(NSTextField.text("The last change did not save: " + e, size: 12, color: Palette.bad, lines: 2)) }
@@ -281,6 +282,31 @@ final class ReviewThreads {
         bar.setAccessibilityElement(true)
         bar.setAccessibilityRole(.group)
         bar.setAccessibilityLabel("Review, " + text)
+        return bar
+    }
+
+    /// The text of the bar of a merged review.
+    static func readOnlyText(rounds: Int, comments: Int) -> String {
+        "The review is closed. \(rounds) round\(rounds == 1 ? "" : "s") · \(comments) comment\(comments == 1 ? "" : "s"). Read only."
+    }
+
+    /// The bar of a merged review: no chip, no Discard and no Submit.
+    func readOnlyBar() -> NSView {
+        let mark = ReviewMark("✓", Palette.ok, "Merged")
+        let text = Self.readOnlyText(rounds: desk.rounds.count, comments: desk.comments.count)
+        let word = NSTextField.text("Merged", size: 12.5, weight: .semibold, color: Palette.ok)
+        let note = NSTextField.text(text, size: 12, color: Palette.mut)
+        note.isSelectable = true
+        let bar = Box(fill: Palette.panel, border: Palette.line, radius: 8)
+        let s = NSStackView(h: [mark.view(size: 13), word, note, Spacer()], spacing: 8)
+        bar.addSubview(s)
+        NSLayoutConstraint.activate([
+            s.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 12), s.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -12),
+            s.topAnchor.constraint(equalTo: bar.topAnchor, constant: 7), s.bottomAnchor.constraint(equalTo: bar.bottomAnchor, constant: -7),
+        ])
+        bar.setAccessibilityElement(true)
+        bar.setAccessibilityRole(.group)
+        bar.setAccessibilityLabel("Review, merged. " + text)
         return bar
     }
 

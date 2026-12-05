@@ -167,13 +167,13 @@ final class ReviewChangesTab {
         let s = desk.summary
         var out: [PageRow] = []
         let read = desk.review.state
-        if desk.detail == nil, case .failed = read {
+        if desk.detail == nil, case .failed = read, !(desk.readOnly && s.mode != .pr) {
             let part = desk.review.part(id: "review", title: "Review of \(s.key)")
             out.append(PageRow("error", read, desk.review.last.retry(now: Date())) {
                 ReadNote("The daemon on \(s.machine) did not give the review.", part: part)
             })
         }
-        out.append(PageRow("repos", s.repos, s.parts, s.note, s.state, s.group, desk.pending.count, desk.filter.repo, desk.filter.item, read) { [unowned self] in self.repos(desk) })
+        out.append(PageRow("repos", s.repos, s.parts, s.note, s.state, s.group, desk.pending.count, desk.filter.repo, desk.filter.item, read, s.landed, s.mergedAt, desk.local) { [unowned self] in self.repos(desk) })
         if desk.detail == nil {
             guard !read.didFail else { return out }
             out.append(PageRow("loading", desk.loading) {
@@ -272,6 +272,8 @@ final class ReviewChangesTab {
 
     private func repos(_ desk: ReviewDesk) -> NSView {
         let s = desk.summary
+        // A merged pull request keeps the pull request buttons below. OVERSIRE-676 adds its own card here.
+        if s.state == .merged, s.mode != .pr { return landedCard(desk) }
         let card = Card(padding: 12, spacing: 8)
         if s.folded { parts(desk, into: card) }
         for r in s.repos where !s.folded {
@@ -324,6 +326,8 @@ final class ReviewChangesTab {
             foot += (s.prs ?? []).map { pr in
                 ActionButton("Pull request #\(pr.number)", symbol: "arrow.up.right.square", style: .plain) { URL(string: pr.url).map { NSWorkspace.shared.open($0) } }
             }
+        } else if s.state == .merged {
+            // No merge on a merged review.
         } else if s.state == .conflict {
             foot.append(ActionButton("Fix with agent", style: .primary) { [weak self] in
                 ReviewMergeSheet(desk: desk) { self?.reload() }.present(over: self?.window())

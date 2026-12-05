@@ -44,6 +44,7 @@ final class DiffPanel: NSView {
             ruler.trailingAnchor.constraint(equalTo: trailingAnchor), ruler.widthAnchor.constraint(equalToConstant: DiffRuler.width),
             ruler.topAnchor.constraint(equalTo: table.scroll.topAnchor), ruler.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+        table.commentable = !desk.readOnly
         table.onPick = { [weak self] p, shift in self?.pick(p, shift: shift, reload: true) }
         table.onDragPick = { [weak self] p in self?.pick(p, shift: true, reload: false) }
         table.picked = { [weak self] p in
@@ -88,7 +89,9 @@ final class DiffPanel: NSView {
             guard desk.maximized else { return false }
             toggleSize()
         case .nextChange, .previousChange: stepChange(key == .nextChange ? 1 : -1)
-        case .viewedNext: viewedNext()
+        case .viewedNext:
+            guard !desk.readOnly else { return false }
+            viewedNext()
         }
         return true
     }
@@ -344,8 +347,8 @@ final class DiffPanel: NSView {
         let size = desk.maximized
             ? IconButton("arrow.down.right.and.arrow.up.left", label: "Restore", tip: "Restore ⇧⌘M") { [weak self] in self?.toggleSize() }
             : IconButton("arrow.up.left.and.arrow.down.right", label: "Maximize", tip: "Maximize ⇧⌘M") { [weak self] in self?.toggleSize() }
-        var tail: [NSView] = [wrap, whole, mode, viewed]
-        if desk.maximized {
+        var tail: [NSView] = [wrap, whole, mode] + (desk.readOnly ? [] : [viewed])
+        if desk.maximized, !desk.readOnly {
             if desk.allViewed {
                 let done = Chiplet("All viewed", symbol: "checkmark.circle", color: Palette.ok)
                 done.setAccessibilityLabel("All files are viewed")
@@ -384,6 +387,8 @@ final class DiffTable: NSObject, NSTableViewDataSource, NSTableViewDelegate {
     var marks: [DiffPlace: DiffGutter.Mark] = [:]
     var threadView: (DiffPlace) -> NSView? = { _ in nil }
     var onPick: (DiffPlace, Bool) -> Void = { _, _ in }
+    /// False for a merged review: no line takes a comment.
+    var commentable = true
     var onDragPick: (DiffPlace) -> Void = { _ in }
     var dragEnded: () -> Void = {}
     var picked: (DiffPlace) -> Bool = { _ in false }
@@ -889,6 +894,7 @@ final class DiffTableView: NSTableView {
                 return owner.onWay(g, way)
             }
             guard let r = cursor, let p = owner.place(row: r, column: owner.split ? 1 : 0) ?? owner.place(row: r, column: 0) else { return super.keyDown(with: event) }
+            guard owner.commentable else { return super.keyDown(with: event) }
             owner.onPick(p, event.modifierFlags.contains(.shift))
         case 53 where selection != nil:
             selection = nil
@@ -1014,6 +1020,9 @@ final class DiffLineCell: NSView {
     func markFrame(_ column: Int) -> NSRect { marks[column].frame }
     func gutterFrames() -> [NSRect] { gutters.filter { !$0.isHidden }.map(\.frame) }
     func gutterTexts() -> [String] { gutters.filter { !$0.isHidden }.map(\.text) }
+    /// For each shown gutter: it takes a pick.
+    func gutterPicks() -> [Bool] { gutters.filter { !$0.isHidden }.map(\.acceptsFirstResponder) }
+    var plusShown: Bool { !plus.isHidden }
 
     func set(_ t: DiffTable, row: Int) {
         owner = t
@@ -1048,16 +1057,17 @@ final class DiffLineCell: NSView {
             let on = p.map(t.picked) ?? false
             let gm = p.flatMap { t.marks[$0] } ?? .none
             let name = "Comment on \(p?.side == .old ? "old " : "")line \(p?.line ?? 0)"
-            let pick: ((Bool) -> Void)? = p.map { p in { [weak t] shift in t?.onPick(p, shift) } }
+            let pick: ((Bool) -> Void)? = t.commentable ? p.map { p in { [weak t] shift in t?.onPick(p, shift) } } : nil
+            let pickable = t.commentable ? p : nil
             if split {
                 let n = c == 0 ? (l.old ?? l.new) : l.new
-                gutters[2 * c].set(text: n.map(String.init) ?? "", picked: on, mark: gm, name: name, onPick: pick, drag: p.map { dragPick(t, $0) })
+                gutters[2 * c].set(text: n.map(String.init) ?? "", picked: on, mark: gm, name: name, onPick: pick, drag: pickable.map { dragPick(t, $0) })
             } else if l.kind == .del {
-                gutters[0].set(text: l.old.map(String.init) ?? "", picked: on, mark: gm, name: name, onPick: pick, drag: p.map { dragPick(t, $0) })
+                gutters[0].set(text: l.old.map(String.init) ?? "", picked: on, mark: gm, name: name, onPick: pick, drag: pickable.map { dragPick(t, $0) })
                 gutters[1].set(text: "", picked: false, mark: .none, name: "", onPick: nil)
             } else {
                 gutters[0].set(text: l.old.map(String.init) ?? "", picked: false, mark: .none, name: "", onPick: nil)
-                gutters[1].set(text: l.new.map(String.init) ?? "", picked: on, mark: gm, name: name, onPick: pick, drag: p.map { dragPick(t, $0) })
+                gutters[1].set(text: l.new.map(String.init) ?? "", picked: on, mark: gm, name: name, onPick: pick, drag: pickable.map { dragPick(t, $0) })
             }
             let (m, color) = Self.mark(l.kind)
             mark.stringValue = m
@@ -1077,7 +1087,7 @@ final class DiffLineCell: NSView {
             names.append("Line \(p?.line ?? 0), \(word): \(l.text)")
         }
         setAccessibilityLabel(names.joined(separator: "; "))
-        if let h = t.hovered, h.row == row, let p = t.place(row: row, column: h.column) {
+        if t.commentable, let h = t.hovered, h.row == row, let p = t.place(row: row, column: h.column) {
             plus.onPick = { [weak t] shift in t?.onPick(p, shift) }
             plus.column = h.column
             plus.isHidden = false

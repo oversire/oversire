@@ -27,6 +27,23 @@ final class ReviewTextTests: XCTestCase {
         XCTAssertEqual(ReviewDesk(detail: ReviewDetail(summary: bare)).absolutePath(f), "/src/ws/cli/core/a.go")
     }
 
+    func testReadOnlyBar() {
+        let t0 = Date(timeIntervalSince1970: 1_793_000_000)
+        let s = ReviewSummary(key: "FRITZ-21", kind: .code, machine: "mba", state: .merged, round: 2, root: "/src", updatedAt: t0)
+        let anchor = ReviewAnchor.code(repo: "app", path: "a.go", line: 1, side: .new)
+        let comments = (1...3).map { ReviewComment(id: "c\($0)", key: "FRITZ-21", round: 1, state: .answered, anchor: anchor, text: "t", createdAt: t0) }
+        let rounds = (1...2).map { ReviewRound(n: $0, verdict: .requestChanges, count: 1, submittedAt: t0, delivery: .sent) }
+        let desk = ReviewDesk(detail: ReviewDetail(summary: s, comments: comments, rounds: rounds))
+        XCTAssertTrue(desk.readOnly)
+        let bar = ReviewThreads(desk).reviewBar()
+        func texts(_ v: NSView) -> [String] { ((v as? NSTextField).map { [$0.stringValue] } ?? []) + v.subviews.flatMap(texts) }
+        func buttons(_ v: NSView) -> [NSButton] { ((v as? NSButton).map { [$0] } ?? []) + v.subviews.flatMap(buttons) }
+        XCTAssertTrue(texts(bar).contains("Merged"))
+        XCTAssertTrue(texts(bar).contains("The review is closed. 2 rounds · 3 comments. Read only."))
+        XCTAssertTrue(buttons(bar).isEmpty, "no Submit, no Discard")
+        XCTAssertEqual(ReviewThreads.readOnlyText(rounds: 1, comments: 1), "The review is closed. 1 round · 1 comment. Read only.")
+    }
+
     func testThePatchOfAFileDiff() {
         let d = FileDiff(repo: "cli", path: "a.go", status: .modified, hunks: [
             DiffHunk(oldStart: 1, oldLines: 2, newStart: 1, newLines: 2, header: "func a()", lines: [

@@ -19,8 +19,14 @@ extension UIShots {
     /// The file panel (OVERSIRE-386): files (list view), search, filters (one repo, no changed files), pending (the popover) and hover.
     /// fold-list, fold-changes, fold-child, fold-off: the review of OVERSIRE-589 with the groups of its sub-items (OVERSIRE-591).
     /// fold-merge and fold-submit: the merge and submit sheets of that review (OVERSIRE-592).
+    /// merged-local: the Changes tab of a merged local review, read only. merged-overview: the Landed card of its item.
     func reviewState(_ scene: String, in w: AppWindow) {
         if scene.hasPrefix("fold-") { return foldState(scene, in: w) }
+        if scene.hasPrefix("merged-") {
+            Self.seedMerged()
+            w.router.go(.item("FRITZ-21", scene == "merged-local" ? .changes : .overview))
+            return
+        }
         let failed = ["mba": ReviewHealth(read: Date().addingTimeInterval(-3 * 3600), error: "The request timed out.")]
         Self.seedReviews(empty: scene == "empty", health: scene.hasPrefix("stale") ? failed : [:], long: scene == "long" || scene == "old-daemon", full: ["full", "expand", "steps", "ruler", "viewed", "diff-stale"].contains(scene), stale: scene == "viewed")
         guard let code = REVIEWS.review("FRITZ-17", kind: .code).flatMap({ REVIEWS.desk($0) }),
@@ -242,6 +248,49 @@ extension UIShots {
             "mini": ReviewsPage(reviews: [waiting, conflict, older]),
         ], health: health)
         for d in [fritzDesk, planDesk, ReviewDesk(detail: ReviewDetail(summary: conflict)), ReviewDesk(detail: ReviewDetail(summary: older))] { REVIEWS.put(d) }
+    }
+
+    /// FRITZ-21 on mba: a merged local review with a landed range that is not on origin. Its group folder is gone.
+    static func seedMerged() {
+        seedReviews()
+        let now = Date()
+        func ago(_ m: Double) -> Date { now.addingTimeInterval(-m * 60) }
+        let landed = LandedRepo(name: "oversire", path: "/Users/ada/src/oversire", base: "main", branch: "fritz-21",
+                                from: "829100e4b1c0a77d5e0c1f4f2d3b5a6978879aab", to: "dadb83a90e12c4f5a6b7c8d9e0f1a2b3c4d5e6f7", commits: 2,
+                                files: 2, added: 41, removed: 6, mode: "fastForward", source: .merge,
+                                ref: "refs/oversire/landed/fritz-21/oversire", web: "https://github.com/oversire/oversire", pushed: false)
+        let repo = ReviewRepo(name: "oversire", branch: "fritz-21", base: "main", ahead: 2, added: 41, removed: 6, files: 2)
+        let s = ReviewSummary(key: "FRITZ-21", kind: .code, title: "Show the changes of a merged review", machine: "mba", state: .merged, round: 2,
+                              root: "/Users/ada/src/oversire", repos: [repo], note: "Both comments of round 2 are fixed. Tests pass.",
+                              updatedAt: ago(40), mergedAt: ago(40), landed: [landed])
+        let tab = "Sources/OverSireApp/review_landed.swift"
+        let files = [ReviewFile(repo: "oversire", path: tab, status: .added, added: 36, removed: 0),
+                     ReviewFile(repo: "oversire", path: "Sources/OverSireApp/review_changes_tab.swift", status: .modified, added: 5, removed: 6)]
+        let comments = [
+            ReviewComment(id: "c_00000201", key: "FRITZ-21", round: 1, state: .answered, anchor: .code(repo: "oversire", path: tab, line: 12, side: .new),
+                          text: "Say \"estimate\" when the range is a guess.", reply: "The link ends with \" · estimate\".", createdAt: ago(300), answeredAt: ago(120)),
+            ReviewComment(id: "c_00000202", key: "FRITZ-21", round: 2, state: .answered, anchor: .code(repo: "oversire", path: tab, line: 20, side: .new),
+                          text: "Quote a path with a space.", reply: "The command quotes it.", createdAt: ago(110), answeredAt: ago(60)),
+            ReviewComment(id: "c_00000203", key: "FRITZ-21", round: 2, state: .answered, anchor: .code(repo: "oversire", path: tab, line: 28, side: .new),
+                          text: "Name the push state with a glyph.", reply: "Done: ● and ○.", createdAt: ago(108), answeredAt: ago(60)),
+        ]
+        let rounds = [ReviewRound(n: 1, verdict: .requestChanges, count: 1, submittedAt: ago(290), delivery: .sent, deliveredAt: ago(290), answeredAt: ago(120)),
+                      ReviewRound(n: 2, verdict: .requestChanges, count: 2, submittedAt: ago(100), delivery: .sent, deliveredAt: ago(100), answeredAt: ago(60))]
+        let diff = FileDiff(repo: "oversire", path: tab, status: .added, hunks: [
+            DiffHunk(oldStart: 0, oldLines: 0, newStart: 10, newLines: 8, header: "extension ReviewChangesTab {", lines: [
+                DiffLine(kind: .ctx, old: 10, new: 10, text: "    /// `mba:/Users/ada/app @ 829100e..dadb83a`. An estimate adds \" · estimate\"."),
+                DiffLine(kind: .add, new: 11, text: "    static func localLink(_ l: LandedRepo, machine: String) -> String {"),
+                DiffLine(kind: .add, new: 12, text: "        let place = \"\\(machine):\\(l.path)\""),
+                DiffLine(kind: .add, new: 13, text: "        guard let range = l.range else { return place }"),
+                DiffLine(kind: .add, new: 14, text: "        return \"\\(place) @ \\(range)\" + (l.isEstimate ? \" · estimate\" : \"\")"),
+                DiffLine(kind: .add, new: 15, text: "    }"),
+                DiffLine(kind: .ctx, old: 11, new: 16, text: ""),
+            ]),
+        ])
+        var page = REVIEWS.pages["mba"] ?? ReviewsPage()
+        page.reviews.append(s)
+        REVIEWS.set(REVIEWS.pages.merging(["mba": page]) { $1 })
+        REVIEWS.put(ReviewDesk(detail: ReviewDetail(summary: s, files: files, comments: comments, rounds: rounds), diffs: [diff]))
     }
 
     func foldState(_ scene: String, in w: AppWindow) {

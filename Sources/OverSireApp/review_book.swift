@@ -95,10 +95,11 @@ final class ReviewBook {
 
     // MARK: What the page shows
 
+    /// The reviews of all machines, merged ones too. Only the item page reads them.
+    private var all: [ReviewSummary] { pages.keys.sorted().flatMap { pages[$0]!.reviews } }
+
     /// All open reviews of all machines. A merged review does not show.
-    var rows: [ReviewSummary] {
-        pages.keys.sorted().flatMap { pages[$0]!.reviews }.filter { $0.state != .merged }
-    }
+    var rows: [ReviewSummary] { all.filter { $0.state != .merged } }
 
     /// Each group with its rows, oldest first. A group with no rows is left out.
     var groups: [(group: ReviewGroup, rows: [ReviewSummary])] {
@@ -117,10 +118,14 @@ final class ReviewBook {
         pages.keys.sorted().flatMap { m in pages[m]!.notPushed.map { (m, $0) } }
     }
 
-    /// The open review of the key. A code review wins over a plan review of the same key.
+    /// The review of the key. An open row wins over a merged row, and a code review over a plan review.
     func review(_ key: String, kind: ReviewKind? = nil) -> ReviewSummary? {
-        let list = rows.filter { $0.key == key && (kind == nil || $0.kind == kind) }
-        return list.first { $0.kind == .code } ?? list.first
+        let list = all.filter { $0.key == key && (kind == nil || $0.kind == kind) }
+        for open in [true, false] {
+            let part = list.filter { ($0.state != .merged) == open }
+            if let hit = part.first(where: { $0.kind == .code }) ?? part.first { return hit }
+        }
+        return nil
     }
 
     /// The folded row whose parts hold the group of key. Nil for the parent itself.
@@ -215,7 +220,7 @@ final class ReviewBook {
     private func read(_ s: any ReviewSource) async -> Result<ReviewsPage, ProviderError> {
         let t0 = Date()
         let f = await MainActor.run { fold() }
-        let r = await Result<ReviewsPage, ProviderError>(awaiting: { try await s.reviews(kind: nil, fold: f) })
+        let r = await Result<ReviewsPage, ProviderError>(awaiting: { try await s.reviews(kind: nil, fold: f, merged: true) })
         let ms = Int(Date().timeIntervalSince(t0) * 1000)
         switch r {
         case .success(let p):

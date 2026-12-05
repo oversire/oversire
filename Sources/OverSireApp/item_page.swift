@@ -380,7 +380,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
     }
 
     /// A review tab: ◆ when it is your turn, ● while the agent works, ✕ on a conflict.
-    private static func reviewTab(_ title: String, _ s: ReviewSummary?, count: Int?) -> TabStrip.Tab {
+    static func reviewTab(_ title: String, _ s: ReviewSummary?, count: Int?) -> TabStrip.Tab {
         var t = TabStrip.Tab(title: title, count: count)
         guard let s else { return t }
         let mark = ReviewMark(s)
@@ -809,7 +809,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         if let r = enhanceRow(pk: pk) { rows.append(r) }
         rows += questionRows()
         rows.append(statusRow(stream: stream))
-        rows.append(worktreeRow(item))
+        rows.append(landedRow(item) ?? worktreeRow(item))
         if let r = cleanupRow(item) { rows.append(r) }
         if hasCloud, data.suggestions.openPlan(naming: item.key) != nil {
             rows.append(PageRow("suggestion", item.key) { [unowned self] in self.suggestion(item) })
@@ -841,6 +841,65 @@ final class ItemPage: Page, NSTextFieldDelegate {
         return PageRow("status", print, rprint) { [unowned self] in
             StatusCard(key: self.key, stream: stream, data: self.data, needsYou: self.needsYou, recap: input) { [weak self] in self?.go($0) }.build()
         }
+    }
+
+    // The card of a merged review whose group folder is gone. It keeps the link to the commits.
+    private func landedRow(_ item: Item) -> PageRow? {
+        guard let s = REVIEWS.review(item.key, kind: .code), s.state == .merged,
+              !(s.landed ?? []).isEmpty || !(s.prs ?? []).isEmpty else { return nil }
+        let b = data.bindings.binding(item.key)
+        guard b == nil || b.flatMap({ data.worktreeScan.state(of: $0) })?.exists == false else { return nil }
+        let by = JOURNAL.rows(item.key)?.last { $0.kind == .gitMerge && $0.item?.uppercased() == item.key.uppercased() }.map(TimelineGraphView.who)
+        let here = s.machine == data.agentPlaces.this
+        return PageRow("landed", s.landed, s.prs, s.mergedAt, s.machine, by, here) { [unowned self] in
+            self.landedCard(item, s, by: by, here: here)
+        }
+    }
+
+    private func landedCard(_ item: Item, _ s: ReviewSummary, by: String?, here: Bool) -> NSView {
+        let landed = s.landed ?? []
+        var trailing: [NSView] = []
+        if !landed.isEmpty {
+            let links = landed.map { ReviewChangesTab.localLink($0, machine: s.machine) }.joined(separator: "\n")
+            let copy = ActionButton("Copy link", symbol: "link", style: .plain) { RowActions.copy(links) }
+            copy.setAccessibilityLabel("Copy the local link of \(item.key)")
+            trailing.append(copy)
+        }
+        let changes = ActionButton("Changes →", style: .plain) { [weak self] in self?.go(.item(item.key, .changes)) }
+        changes.setAccessibilityLabel("Open the changes of \(item.key)")
+        trailing.append(changes)
+        let c = Card(title: "Landed", trailing: trailing)
+        func line(_ label: String, _ views: [NSView]) {
+            let l = NSTextField.text(label, size: 12, color: Palette.dim)
+            l.widthAnchor.constraint(equalToConstant: 84).isActive = true
+            c.add(NSStackView(h: [l] + views + [Spacer()], spacing: 8))
+        }
+        var merged = [s.mergedAt.map(ReviewChangesTab.landedDate) ?? "Merged", "on " + s.machine]
+        if let by { merged.append("by " + by) }
+        for l in landed {
+            let branch = l.branch.map { "\($0) → \(l.base)" } ?? "→ \(l.base)"
+            line("Repo", [NSTextField.text(l.name, size: 12.5, weight: .semibold, mono: true), NSTextField.text(branch, size: 12, color: Palette.mut, mono: true)])
+            line("Local link", [ReviewChangesTab.linkBox(ReviewChangesTab.localLink(l, machine: s.machine))])
+            let push = ReviewChangesTab.pushMark(l)
+            if l.pushed {
+                var gh: [NSView] = [push.view(size: 11.5), NSTextField.text(push.word, size: 12, color: push.color)]
+                if let url = ReviewChangesTab.compareURL(l) { gh.append(ActionButton("GitHub ↗", style: .plain) { NSWorkspace.shared.open(url) }) }
+                line("GitHub", gh)
+            } else {
+                line("GitHub", [push.view(size: 11.5), NSTextField.text("Not pushed. A compare link shows here after a push.", size: 12, color: Palette.mut)])
+            }
+        }
+        for pr in s.prs ?? [] {
+            line("Pull request", [ActionButton("#\(pr.number) \(pr.repo) ↗", style: .plain) { URL(string: pr.url).map { NSWorkspace.shared.open($0) } }])
+        }
+        line("Merged", [NSTextField.text(merged.joined(separator: " · "), size: 12)])
+        let bases = Array(Set(landed.map(\.base))).sorted()
+        let base = bases.isEmpty ? "the base" : bases.joined(separator: ", ")
+        let note = landed.isEmpty ? "The worktree is removed." : "The worktree is removed. The commits stay on \(base), and a hidden ref keeps them."
+        let n = NSTextField.text(note, size: 12, color: Palette.dim, lines: 2)
+        n.isSelectable = true
+        c.add(n)
+        return c
     }
 
     // The fixed worktree folder of the item (OVERSIRE-588).
@@ -1778,7 +1837,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
                 } + [Spacer()], spacing: 6)
             },
             PageRow("compose", pending != nil) { [unowned self] in self.composeRow() },
-            PageRow("tl-rows", Self.sig(shown.map(\.id)), pending, open?.id, body, bodyPart?.state, bodyPart?.retry, mode) { [unowned self] in
+            PageRow("tl-rows", Self.sig(shown.map(\.id)), shown.filter { $0.kind == .gitMerge }.map { REVIEWS.review($0.item ?? key, kind: .code) != nil }, pending, open?.id, body, bodyPart?.state, bodyPart?.retry, mode) { [unowned self] in
                 self.eventList(shown, pending: pending, open: open.map { ($0, body, bodyPart, mode) }, now: now)
             },
         ]
@@ -1823,9 +1882,16 @@ final class ItemPage: Page, NSTextFieldDelegate {
             body.setContentHuggingPriority(.init(1), for: .horizontal)
             let chevron = Glyph(isOpen ? "chevron.down" : "chevron.right", color: Palette.dim, size: 10)
             chevron.widthAnchor.constraint(equalToConstant: 14).isActive = true
+            var tail: [NSView] = [chevron]
+            let k = e.item ?? key
+            if e.kind == .gitMerge, REVIEWS.review(k, kind: .code) != nil {
+                let view = ActionButton("View changes", style: .link) { [weak self] in self?.go(.item(k, .changes)) }
+                view.setAccessibilityLabel("View the changes of \(k)")
+                tail.insert(view, at: 0)
+            }
             let cols = [NSTextField.text(dayTime(e.at, now: now), size: 11, color: Palette.dim, mono: true), Chiplet(item), actor, tag.view()]
             let id = e.id
-            let row = EventRow(zip(cols, widths).map { fixed($0, $1) } + [body, chevron], height: 30,
+            let row = EventRow(zip(cols, widths).map { fixed($0, $1) } + [body] + tail, height: 30,
                                label: "\(dayTime(e.at, now: now)), \(item), \(who), \(tag.word): \(text). \(isOpen ? "Open" : "Closed")") { [weak self] in
                 self?.toggleEvent(id)
             }

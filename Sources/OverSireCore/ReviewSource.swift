@@ -6,7 +6,8 @@ public protocol ReviewSource: Sendable {
     /// The machine of the daemon. Each call of a row goes to this machine.
     var machine: String { get }
     /// `kind` nil: code and plan. `fold` puts the code groups of the sub-items into the row of their parent.
-    func reviews(kind: ReviewKind?, fold: ReviewFold) async throws -> ReviewsPage
+    /// `merged` adds the merged reviews of local merges.
+    func reviews(kind: ReviewKind?, fold: ReviewFold, merged: Bool) async throws -> ReviewsPage
     /// A folded parent has the files and the rounds of each part. A sub-item key gives its own detail.
     func review(_ key: String, kind: ReviewKind, fold: ReviewFold) async throws -> ReviewDetail
     /// `full`: ask for the whole file. The reply sets `full` only when the daemon sent it.
@@ -27,6 +28,6 @@ public protocol ReviewSource: Sendable {
 }
 
 extension ReviewSource {
-    public func reviews(kind: ReviewKind?) async throws -> ReviewsPage { try await reviews(kind: kind, fold: .off) }
+    public func reviews(kind: ReviewKind?) async throws -> ReviewsPage { try await reviews(kind: kind, fold: .off, merged: false) }
     public func review(_ key: String, kind: ReviewKind) async throws -> ReviewDetail { try await review(key, kind: kind, fold: .off) }
 }

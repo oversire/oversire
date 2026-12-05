@@ -65,6 +65,101 @@ final class ReviewChangesTabTests: XCTestCase {
         r.window.layoutIfNeeded()
     }
 
+    // MARK: Merged review
+
+    private func landed(pushed: Bool = false, source: LandedSource = .merge, path: String = "/Users/ada/src/app") -> LandedRepo {
+        LandedRepo(name: "app", path: path, base: "main", branch: "fritz-21", from: "829100e0000000000000000000000000000000aa",
+                   to: "dadb83a0000000000000000000000000000000bb", commits: 2, files: 2, added: 5, removed: 1, mode: "fastForward", source: source,
+                   web: pushed ? "https://github.com/ada/app" : nil, pushed: pushed)
+    }
+
+    private func mergedDesk(_ l: [LandedRepo], mode: ReviewMode? = nil) -> ReviewDesk {
+        let s = ReviewSummary(key: "FRITZ-21", kind: .code, machine: "mba", state: .merged, root: "/src",
+                              repos: [ReviewRepo(name: "app", branch: "fritz-21", base: "main", ahead: 2, behind: 0, merge: .fastForward)],
+                              note: "Done", updatedAt: Date(), mode: mode, mergedAt: Date(timeIntervalSince1970: 1_793_000_000), landed: l)
+        let files = [ReviewFile(repo: "app", path: "a.go", status: .modified, added: 3, removed: 1), ReviewFile(repo: "app", path: "b.go", status: .added, added: 2, removed: 0)]
+        return ReviewDesk(detail: ReviewDetail(summary: s, files: files))
+    }
+
+    private func texts(_ v: NSView) -> [String] { ((v as? NSTextField).map { [$0.stringValue] } ?? []) + v.subviews.flatMap(texts) }
+    private func buttons(_ v: NSView) -> [NSButton] { ((v as? NSButton).map { [$0] } ?? []) + v.subviews.flatMap(buttons) }
+
+    func testLandedTexts() {
+        let l = landed()
+        XCTAssertEqual(ReviewChangesTab.localLink(l, machine: "mbp"), "mbp:/Users/ada/src/app @ 829100e..dadb83a")
+        XCTAssertEqual(ReviewChangesTab.localLink(landed(source: .count), machine: "mbp"), "mbp:/Users/ada/src/app @ 829100e..dadb83a · estimate")
+        var none = landed(source: .none)
+        none.from = nil
+        XCTAssertEqual(ReviewChangesTab.localLink(none, machine: "mbp"), "mbp:/Users/ada/src/app")
+        XCTAssertNil(ReviewChangesTab.gitDiffCommand(none))
+        XCTAssertEqual(ReviewChangesTab.gitDiffCommand(l), "git -C /Users/ada/src/app diff 829100e0000000000000000000000000000000aa..dadb83a0000000000000000000000000000000bb")
+        XCTAssertEqual(ReviewChangesTab.gitDiffCommand(landed(path: "/Users/ada/my app")),
+                       "git -C '/Users/ada/my app' diff 829100e0000000000000000000000000000000aa..dadb83a0000000000000000000000000000000bb")
+        XCTAssertNil(ReviewChangesTab.compareURL(l))
+        XCTAssertEqual(ReviewChangesTab.compareURL(landed(pushed: true))?.absoluteString,
+                       "https://github.com/ada/app/compare/829100e0000000000000000000000000000000aa...dadb83a0000000000000000000000000000000bb")
+        var noWeb = landed(pushed: true)
+        noWeb.web = nil
+        XCTAssertNil(ReviewChangesTab.compareURL(noWeb))
+        XCTAssertEqual(ReviewChangesTab.pushMark(l).word, "Only local: not pushed")
+        XCTAssertEqual(ReviewChangesTab.pushMark(landed(pushed: true)).word, "Also on origin/main")
+    }
+
+    func testMergedCardHasNoMergeButton() {
+        let tab = ReviewChangesTab()
+        let local = tab.rows(mergedDesk([landed()])).first { $0.id == "repos" }!.make()
+        let titles = buttons(local).map(\.title)
+        XCTAssertFalse(titles.contains("Merge…"))
+        XCTAssertFalse(titles.contains("Fix with agent"))
+        XCTAssertTrue(["Copy link", "Copy git diff", "Open in Terminal"].allSatisfy(titles.contains))
+        XCTAssertFalse(titles.contains("GitHub ↗"), "GitHub shows only after a push")
+        XCTAssertTrue(texts(local).contains("Only local: not pushed"))
+        XCTAssertTrue(texts(local).contains("mba:/Users/ada/src/app @ 829100e..dadb83a"))
+        XCTAssertTrue(texts(local).contains("fritz-21 → main"))
+        XCTAssertFalse(buttons(local).first { $0.title == "Open in Terminal" }!.isEnabled, "the folder is on another machine")
+
+        let pushed = tab.rows(mergedDesk([landed(pushed: true)])).first { $0.id == "repos" }!.make()
+        XCTAssertTrue(buttons(pushed).map(\.title).contains("GitHub ↗"))
+        XCTAssertTrue(texts(pushed).contains("Also on origin/main"))
+
+        let pr = tab.rows(mergedDesk([], mode: .pr)).first { $0.id == "repos" }!.make()
+        XCTAssertFalse(buttons(pr).map(\.title).contains("Merge…"), "a merged pull request has no Merge button")
+    }
+
+    func testTheLandedCardTellsWhenTheDaemonDoesNotAnswer() {
+        let desk = mergedDesk([landed()])
+        desk.review.seed(Read(value: desk.detail, at: Date(), error: "down", tries: 1))
+        let tab = ReviewChangesTab()
+        let v = tab.rows(desk).first { $0.id == "repos" }!.make()
+        withExtendedLifetime(tab) {}
+        XCTAssertTrue(texts(v).contains("The diff is on mba. The daemon on mba does not answer."))
+        XCTAssertTrue(texts(v).contains("·  2 commits"), "the counts come from the cached summary")
+    }
+
+    func testReadOnlyDiffHasNoPick() throws {
+        let desk = mergedDesk([landed()])
+        let file = desk.files[0]
+        let panel = DiffPanel(desk: desk, threads: ReviewThreads(desk))
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 500), styleMask: [.titled], backing: .buffered, defer: false)
+        w.isReleasedWhenClosed = false
+        panel.translatesAutoresizingMaskIntoConstraints = true
+        w.contentView = panel
+        panel.update(file, diff: UIShots.longDiff)
+        w.layoutIfNeeded()
+        panel.table.fit(force: true)
+        let t = panel.table
+        XCTAssertFalse(t.commentable)
+        t.showPlus()
+        let r = try XCTUnwrap(t.items.indices.first { t.place(row: $0, column: 0) != nil })
+        t.view.scrollRowToVisible(r)
+        t.view.layoutSubtreeIfNeeded()
+        let cell = try XCTUnwrap(t.view.view(atColumn: 0, row: r, makeIfNecessary: true) as? DiffLineCell)
+        cell.layoutSubtreeIfNeeded()
+        XCTAssertFalse(cell.gutterPicks().contains(true), "no gutter takes a pick")
+        XCTAssertFalse(cell.plusShown)
+        w.close()
+    }
+
     func testTheFilePanelMovesIntoTheLargeViewAndBack() {
         let r = rig()
         let p = r.tab.panel(r.desk)

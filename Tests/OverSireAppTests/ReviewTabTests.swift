@@ -43,6 +43,26 @@ final class ReviewTabTests: XCTestCase {
         XCTAssertEqual(b.review("B-1")?.machine, "mini")
     }
 
+    func testMergedRowsAreReachableButNotListed() async {
+        let mba = FakeReviewSource(machine: "mba"), mini = FakeReviewSource(machine: "mini")
+        mba.seed([ReviewDetail(summary: summary("FRITZ-21", state: .merged, ready: 90)),
+                  ReviewDetail(summary: summary("FRITZ-21", .plan, state: .merged, ready: 90)),
+                  ReviewDetail(summary: summary("A-1", ready: 10))])
+        let b = book([mba])
+        await b.refresh()
+        XCTAssertEqual(b.rows.map(\.key), ["A-1"])
+        XCTAssertEqual(b.groups.flatMap(\.rows).map(\.key), ["A-1"])
+        XCTAssertEqual(b.yourTurn, 1)
+        XCTAssertEqual(b.review("FRITZ-21", kind: .code)?.state, .merged)
+        XCTAssertEqual(b.review("FRITZ-21")?.kind, .code, "code wins over plan")
+
+        mini.seed([ReviewDetail(summary: summary("FRITZ-21", machine: "mini", ready: 5))])
+        let both = book([mba, mini])
+        await both.refresh()
+        XCTAssertEqual(both.review("FRITZ-21", kind: .code)?.machine, "mini", "an open row wins over a merged row")
+        XCTAssertEqual(both.rows.map(\.key).sorted(), ["A-1", "FRITZ-21"])
+    }
+
     func testAnEmptyGroupIsLeftOut() async {
         let mba = FakeReviewSource(machine: "mba")
         mba.seed([ReviewDetail(summary: summary("A-1", ready: 1))])

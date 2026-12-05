@@ -1,0 +1,158 @@
+import Cocoa
+import OverSireCore
+
+// ─── Item › Changes of a merged review ───────────────────────────────────────
+// A local merge keeps its range: the repo path on the machine of the daemon and `from..to`.
+// The card shows that link, whether the commits are on origin, and the buttons to use it.
+// A glyph and a word say each state, so color is never the only signal.
+
+extension ReviewChangesTab {
+    /// `mba:/Users/ada/app @ 829100e..dadb83a`. An estimate adds " · estimate". With no range, only the place.
+    static func localLink(_ l: LandedRepo, machine: String) -> String {
+        let place = "\(machine):\(l.path)"
+        guard let range = l.range else { return place }
+        return "\(place) @ \(range)" + (l.isEstimate ? " · estimate" : "")
+    }
+
+    /// The command that prints the merged diff. Nil with no `from`.
+    static func gitDiffCommand(_ l: LandedRepo) -> String? {
+        guard let from = l.from, !from.isEmpty else { return nil }
+        return "git -C \(shellQuoted(l.path)) diff \(from)..\(l.to)"
+    }
+
+    /// The GitHub compare page of the range. Nil when the commits are not on origin, or the origin is not on GitHub.
+    static func compareURL(_ l: LandedRepo) -> URL? {
+        guard l.pushed, let web = l.web, let from = l.from, !from.isEmpty else { return nil }
+        return URL(string: "\(web)/compare/\(from)...\(l.to)")
+    }
+
+    private static func shellQuoted(_ s: String) -> String {
+        let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789/._-+@:~")
+        if !s.isEmpty, s.unicodeScalars.allSatisfy(safe.contains) { return s }
+        return "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+
+    /// "Dec 4, 2026".
+    static func landedDate(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "MMM d, yyyy"
+        return f.string(from: d)
+    }
+
+    /// The glyph and the word of the push state.
+    static func pushMark(_ l: LandedRepo) -> ReviewMark {
+        l.pushed ? ReviewMark("●", Palette.ok, "Also on origin/\(l.base)") : ReviewMark("○", Palette.mut, "Only local: not pushed")
+    }
+
+    /// The text of the range line when the range is not known.
+    static func unknownRange(_ l: LandedRepo) -> String {
+        "Range not known: " + (l.reason ?? "the commits of this merge were not recorded")
+    }
+
+    /// The mono box that holds the local link. Select the text to copy a part of it.
+    static func linkBox(_ text: String) -> NSView {
+        let t = NSTextField.text(text, size: 11.5, mono: true)
+        t.isSelectable = true
+        t.lineBreakMode = .byTruncatingMiddle
+        t.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        t.toolTip = text
+        let box = Box(fill: Palette.raise, border: Palette.line, radius: 5)
+        box.addSubview(t)
+        NSLayoutConstraint.activate([
+            t.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 8), t.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -8),
+            t.topAnchor.constraint(equalTo: box.topAnchor, constant: 3), t.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -3),
+        ])
+        box.setAccessibilityElement(true)
+        box.setAccessibilityRole(.staticText)
+        box.setAccessibilityLabel("Local link, " + text)
+        return box
+    }
+
+    /// Copy link, Copy git diff, Open in Terminal and GitHub for one repo.
+    /// Open in Terminal is on only when the review runs on this Mac and the folder is there.
+    static func landedButtons(_ l: LandedRepo, machine: String, here: Bool) -> [NSView] {
+        let link = localLink(l, machine: machine)
+        var out: [NSView] = []
+        let copy = ActionButton("Copy link", symbol: "link", style: .plain) { RowActions.copy(link) }
+        copy.setAccessibilityLabel("Copy the local link of \(l.name)")
+        out.append(copy)
+        let command = gitDiffCommand(l)
+        let diff = ActionButton("Copy git diff", symbol: "doc.on.doc", style: .plain) { command.map(RowActions.copy) }
+        diff.isEnabled = command != nil
+        diff.toolTip = command ?? "The range is not known."
+        diff.setAccessibilityLabel("Copy the git diff command of \(l.name)")
+        out.append(diff)
+        let there = here && FileManager.default.fileExists(atPath: l.path)
+        let term = ActionButton("Open in Terminal", symbol: "terminal", style: .plain) {
+            NSWorkspace.shared.open([URL(fileURLWithPath: l.path)], withApplicationAt: URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app"),
+                                    configuration: NSWorkspace.OpenConfiguration())
+        }
+        term.isEnabled = there
+        term.toolTip = !here ? "The folder is on \(machine)" : there ? l.path : "The folder is not there"
+        term.setAccessibilityLabel("Open \(l.path) in Terminal")
+        out.append(term)
+        if let url = compareURL(l) {
+            let gh = ActionButton("GitHub ↗", style: .plain) { NSWorkspace.shared.open(url) }
+            gh.toolTip = url.absoluteString
+            gh.setAccessibilityLabel("Open the GitHub compare page of \(l.name)")
+            out.append(gh)
+        }
+        return out
+    }
+
+    /// The card of a merged local review: for each landed repo, its link, its push state and its buttons.
+    func landedCard(_ desk: ReviewDesk) -> NSView {
+        let s = desk.summary
+        let landed = s.landed ?? []
+        let card = Card(padding: 12, spacing: 8)
+        let when = s.mergedAt.map { " · " + Self.landedDate($0) } ?? ""
+        let chipText = "Merged locally\(when) · \(s.machine)"
+        for l in landed {
+            let chip = Chiplet(chipText, icon: ReviewMark("✓", Palette.ok, "Merged").view(size: 11), color: Palette.ok)
+            chip.setAccessibilityLabel("Merged locally\(when), on \(s.machine)")
+            let branch = l.branch.map { "\($0) → \(l.base)" } ?? "→ \(l.base)"
+            let head = NSStackView(h: [
+                NSTextField.text(l.name, size: 12.5, weight: .semibold, mono: true),
+                NSTextField.text(branch, size: 12, color: Palette.mut, mono: true),
+                NSTextField.text("·  \(l.commits) commit\(l.commits == 1 ? "" : "s")", size: 12, color: Palette.mut),
+                Spacer(), chip,
+            ], spacing: 8)
+            head.setAccessibilityElement(true)
+            head.setAccessibilityLabel("\(l.name), \(branch), \(l.commits) commits, merged locally\(when), on \(s.machine)")
+            card.add(head)
+            let push = Self.pushMark(l)
+            var line: [NSView] = [NSTextField.text("Local link", size: 12, color: Palette.dim), Self.linkBox(Self.localLink(l, machine: s.machine))]
+            if l.range == nil { line.append(NSTextField.text(Self.unknownRange(l), size: 12, color: Palette.mut)) }
+            let state = NSStackView(h: [push.view(size: 11.5), NSTextField.text(push.word, size: 12, color: push.color)], spacing: 4)
+            state.setAccessibilityElement(true)
+            state.setAccessibilityLabel(push.word)
+            line += [Spacer(), state]
+            card.add(NSStackView(h: line, spacing: 8))
+            if landed.count > 1 { card.add(NSStackView(h: Self.landedButtons(l, machine: s.machine, here: desk.local) + [Spacer()], spacing: 8)) }
+        }
+        if landed.isEmpty {
+            card.add(NSStackView(h: [ReviewMark("✓", Palette.ok, "Merged").view(size: 12), NSTextField.text("Merged\(when) · \(s.machine). The daemon has no range for this merge.", size: 12, color: Palette.mut)], spacing: 6))
+        }
+        if desk.review.state.didFail {
+            let m = s.machine
+            let warn = ReviewMark("▲", Palette.warn, "Daemon does not answer")
+            let text = "The diff is on \(m). The daemon on \(m) does not answer."
+            let note = NSStackView(h: [warn.view(size: 11.5), NSTextField.text(text, size: 12, color: Palette.fg)], spacing: 4)
+            note.setAccessibilityElement(true)
+            note.setAccessibilityLabel(text)
+            card.add(note)
+        }
+        var foot: [NSView] = []
+        if let note = s.note {
+            let n = NSTextField.text("Agent: " + note, size: 12, color: Palette.mut, lines: 2)
+            n.isSelectable = true
+            foot.append(n)
+        }
+        foot.append(Spacer())
+        if landed.count == 1, let l = landed.first { foot += Self.landedButtons(l, machine: s.machine, here: desk.local) }
+        foot.append(ReadAccessory(desk.review.part(id: "review", title: "Review of \(s.key)")))
+        card.add(NSStackView(h: foot, spacing: 8))
+        return card
+    }
+}

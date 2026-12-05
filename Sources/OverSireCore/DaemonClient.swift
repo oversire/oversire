@@ -329,8 +329,8 @@ public final class DaemonClient: Sendable {
     // MARK: Reviews (member routes, review.json)
 
     /// A background read. A daemon with many groups can need more than the default timeout.
-    public func reviews(kind: ReviewKind?, fold: ReviewFold = .off) async throws -> ReviewsPage {
-        var r = request("/v1/reviews" + Self.query(["kind": kind?.rawValue, "fold": fold.fold, "nofold": fold.nofold]))
+    public func reviews(kind: ReviewKind?, fold: ReviewFold = .off, merged: Bool = false) async throws -> ReviewsPage {
+        var r = request("/v1/reviews" + Self.query(["kind": kind?.rawValue, "fold": fold.fold, "nofold": fold.nofold, "merged": merged ? "1" : nil]))
         r.timeoutInterval = 30
         return try Self.decode(try await send(r))
     }
