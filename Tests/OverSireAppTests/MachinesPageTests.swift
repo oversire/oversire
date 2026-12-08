@@ -372,6 +372,26 @@ final class MachinesModelTests: XCTestCase {
         XCTAssertEqual(v.nextText, "Each run stays on mbp (this Mac).")
     }
 
+    /// A client Mac has no daemon (OVERSIRE-707). The card shows, and the Run sessions on machine asks.
+    func testVerifyCardOnAClientMac() {
+        var s = MachinesSnapshot()
+        s.group = group([member("mbp", "100.97.81.23", roles: ["serve", "runner"]), member("mini", "100.96.49.23", seen: 20)])
+        s.health = ["mbp": .live, "mini": .live]
+        s.verify = ["mbp": VerifyMachineSettings(slots: 3, takeRemote: true), "mini": VerifyMachineSettings(slots: 4, takeRemote: true)]
+        s.loads = ["mbp": vload("mbp", 3, 1), "mini": vload("mini", 4, 4)]
+        s.placement = VerifyPlacement(order: ["mini", "mbp"], place: .all)
+        let v = MachinesModel(s, config: MachinesConfig(sessions: "mbp"), now: now).verify
+        XCTAssertEqual(v?.asker, "mbp")
+        XCTAssertEqual(v?.askerIsThis, false)
+        XCTAssertEqual(v?.rows.map(\.machine), ["mini", "mbp"])
+        XCTAssertEqual(v?.rows.map(\.isThis), [false, false])
+        XCTAssertEqual(v?.next, "mbp", "mini is full; mbp takes its own run")
+        XCTAssertEqual(v?.nextText, "Next run from mbp: mbp")
+        XCTAssertEqual(v?.editable, true)
+        let home = MachinesModel(s, config: MachinesConfig(), now: now).verify
+        XCTAssertEqual(home?.asker, "mbp", "no Run sessions on machine: home asks")
+    }
+
     func testEmptyOrderPutsThisMacLast() {
         var s = verifySnapshot(order: [])
         s.loads["devbox"] = vload("devbox", 8, 0)

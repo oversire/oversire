@@ -26,6 +26,8 @@ extension MachinesModel {
             var rank: Int
             var machine: String
             var isThis: Bool
+            /// The machine that asks: it takes its own runs.
+            var isAsker: Bool
             var online: Bool
             /// nil: the machine gave no answer (offline, or an old daemon).
             var slots: Int?
@@ -67,8 +69,9 @@ extension MachinesModel {
         var next: String?
         var skipped: [SkipRow]
         var allFull: Bool
-        /// This Mac, the machine that asks.
+        /// The machine that asks: this Mac, else (a client Mac) the Run sessions on machine, else home.
         var asker: String
+        var askerIsThis: Bool
         /// The home keeps the order and answers. False: the controls are off.
         var editable: Bool
         var lockNote: String?
@@ -76,9 +79,10 @@ extension MachinesModel {
         var home: String?
 
         var nextLead: String {
-            if place == .none { return "Each run stays on \(asker) (this Mac)." }
+            let who = askerIsThis ? "\(asker) (this Mac)" : asker
+            if place == .none { return "Each run stays on \(who)." }
             if allFull { return "All machines are full. The run waits on \(asker)." }
-            return "Next run from \(asker) (this Mac):"
+            return "Next run from \(who):"
         }
 
         /// The name of the target, for the bold part of the line.
@@ -109,11 +113,13 @@ extension MachinesModel {
 
         /// nil: no machine gave its Verify settings.
         init?(_ s: MachinesSnapshot, machines: [Machine]) {
-            guard !s.verify.isEmpty, let this = machines.first(where: \.isThis)?.name else { return nil }
+            let this = machines.first(where: \.isThis)
+            guard !s.verify.isEmpty, let asker = (this ?? machines.first(where: \.runsSessions) ?? machines.first(where: \.home))?.name else { return nil }
             let placement = s.placement
             place = placement?.place ?? .heavy
-            asker = this
-            let names = MachinesModel.verifyOrder(order: placement?.order ?? [], machines: machines, loads: s.loads, this: this)
+            self.asker = asker
+            askerIsThis = this != nil
+            let names = MachinesModel.verifyOrder(order: placement?.order ?? [], machines: machines, loads: s.loads, this: asker)
             let byName = Dictionary(machines.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
             let homeMachine = machines.first(where: \.home)
             home = s.placementHome ?? homeMachine?.name
@@ -133,7 +139,7 @@ extension MachinesModel {
                 let used = (load?.running ?? 0) + (load?.queued ?? 0)
                 let busy = min(slots ?? 0, used)
                 let free = max(0, (slots ?? 0) - used)
-                return Row(rank: i + 1, machine: n, isThis: m.isThis, online: m.online, slots: slots, busy: busy, free: free,
+                return Row(rank: i + 1, machine: n, isThis: m.isThis, isAsker: n == asker, online: m.online, slots: slots, busy: busy, free: free,
                            takeRemote: settings?.takeRemote ?? load?.takeRemote, next: false,
                            loadText: Row.loadText(online: m.online, slots: slots, busy: busy, free: free, known: load != nil),
                            canMoveUp: i > 0, canMoveDown: i < names.count - 1)
@@ -159,13 +165,13 @@ extension MachinesModel {
         return listed + rest + (names.contains(this) && !seen.contains(this) ? [this] : [])
     }
 
-    /// The first machine that is online, takes runs (or is this Mac) and has a free slot, and the machines it skips.
-    /// This Mac is last when it is not listed, so it is the fallback.
+    /// The first machine that is online, takes runs (or is the asker) and has a free slot, and the machines it skips.
+    /// The asker is last when it is not listed, so it is the fallback.
     static func nextTarget(rows: [VerifySection.Row]) -> (machine: String?, skipped: [VerifySection.SkipRow]) {
         var skipped: [VerifySection.SkipRow] = []
         for r in rows {
             if !r.online { skipped.append(.init(machine: r.machine, why: .offline)) }
-            else if !r.isThis && r.takeRemote != true { skipped.append(.init(machine: r.machine, why: .takesNoRuns)) }
+            else if !r.isAsker && r.takeRemote != true { skipped.append(.init(machine: r.machine, why: .takesNoRuns)) }
             else if r.free <= 0 { skipped.append(.init(machine: r.machine, why: .full)) }
             else { return (r.machine, skipped) }
         }

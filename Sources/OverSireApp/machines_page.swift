@@ -597,8 +597,9 @@ final class MachinesController {
 
     /// The placement, from the home daemon. A home with no `verify-placement` feature gives none.
     @MainActor private func loadPlacement(_ s: inout MachinesSnapshot) async {
-        guard let me = s.info?.machine.rawValue else { return }
-        let home = s.group?.home.rawValue ?? me
+        // A client Mac has no daemon: it reads the placement from the home link.
+        let me = s.info?.machine.rawValue
+        guard let home = s.group?.home.rawValue ?? me else { return }
         let has = home == me ? s.info?.has(DaemonInfo.verifyPlacement) == true : s.features[home]?.contains(DaemonInfo.verifyPlacement) == true
         guard has, let client = home == me ? local : daemon(home), let p = try? await client.verifyPlacement() else { return }
         s.placement = p
