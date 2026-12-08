@@ -86,6 +86,20 @@ public final class DaemonClient: Sendable {
         try await call("PUT", "/v1/verify/machine", s)
     }
 
+    /// The slots and the queue of a machine. Errors: `ProviderError.notFound` from an old daemon.
+    public func verifyLoad() async throws -> VerifyLoad { try await get("/v1/verify/load") }
+
+    /// The Verify placement of the group. A member forwards the call to home.
+    /// Errors: `ProviderError.notFound` from an old daemon. `vendor` with code "409" (this machine is not home),
+    /// "502" (home does not answer) or "503" (home is offline).
+    public func verifyPlacement() async throws -> VerifyPlacement { try await get("/v1/verify/placement") }
+
+    /// Sets the Verify placement, and gives the new value. Errors: as `verifyPlacement()`, and `vendor` with
+    /// code "400" for a machine that is not in the group, a duplicate name or an unknown place.
+    public func setVerifyPlacement(_ p: VerifyPlacement) async throws -> VerifyPlacement {
+        try await call("PUT", "/v1/verify/placement", p)
+    }
+
     /// Loopback only. Removes the hooks of the named harnesses, and gives the hook state of all harnesses.
     public func removeHooks(_ names: [String]) async throws -> [HarnessHooks] {
         try await call("DELETE", "/v1/hooks/install", ["harnesses": names])

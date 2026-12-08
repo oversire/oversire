@@ -14,6 +14,9 @@ public enum VerifyAnswer: String, Codable, Hashable, Sendable, CaseIterable { ca
 
 public enum VerifyPushCheck: String, Codable, Hashable, Sendable, CaseIterable { case warn, block, off }
 
+/// Which runs go to other machines.
+public enum VerifyPlace: String, Codable, Hashable, Sendable, CaseIterable { case heavy, all, none }
+
 public struct VerifyToolchain: Codable, Hashable, Sendable {
     public var name: String
     public var version: String
@@ -252,6 +255,33 @@ public struct VerifyMachineSettings: Codable, Hashable, Sendable {
     }
 }
 
+/// The Verify placement of the group. Home keeps it. An empty `order` keeps the old sort.
+public struct VerifyPlacement: Codable, Hashable, Sendable {
+    public var order: [String]
+    public var place: VerifyPlace
+    public var updatedAt: Date?
+    /// The machine of the change.
+    public var updatedBy: String?
+
+    public init(order: [String] = [], place: VerifyPlace = .heavy, updatedAt: Date? = nil, updatedBy: String? = nil) {
+        self.order = order
+        self.place = place
+        self.updatedAt = updatedAt
+        self.updatedBy = updatedBy
+    }
+}
+
+/// A frame of GET /v1/connect: the placement changed.
+public struct VerifyPlacementFrame: Codable, Hashable, Sendable {
+    public var type: String
+    public var placement: VerifyPlacement
+
+    public init(type: String = "verifyPlacement", placement: VerifyPlacement) {
+        self.type = type
+        self.placement = placement
+    }
+}
+
 /// The request of a machine to the home ledger.
 public struct VerifyClaim: Codable, Hashable, Sendable {
     public var key: String
@@ -276,10 +306,13 @@ public struct VerifyClaimAnswer: Codable, Hashable, Sendable {
 
     public var state: State
     public var run: VerifyRun?
+    /// Set only for `claimed`. An old home sends none.
+    public var placement: VerifyPlacement?
 
-    public init(state: State, run: VerifyRun? = nil) {
+    public init(state: State, run: VerifyRun? = nil, placement: VerifyPlacement? = nil) {
         self.state = state
         self.run = run
+        self.placement = placement
     }
 }
 

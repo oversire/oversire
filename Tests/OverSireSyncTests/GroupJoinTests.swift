@@ -31,6 +31,14 @@ final class GroupJoinTests: XCTestCase {
         XCTAssertFalse(r.id.isEmpty)
     }
 
+    func testParsesVerifyPlacementFrame() throws {
+        let frame = String(decoding: try contractFixture("verify-placement-frame", "changed"), as: UTF8.self)
+        guard case .verifyPlacement(let p)? = DaemonFrame.parse(frame) else { return XCTFail("no verifyPlacement frame") }
+        XCTAssertEqual(p.order, ["mini", "mbp", "mba"])
+        XCTAssertEqual(p.place, .all)
+        XCTAssertNil(DaemonFrame.parse(#"{"type":"verifyPlacement"}"#))
+    }
+
     func testMirrorFrameParses() throws {
         let frame = String(decoding: try contractFixture("mirror-frame", "frame"), as: UTF8.self)
         guard case .mirror(let m)? = DaemonFrame.parse(frame) else { return XCTFail("no mirror frame") }

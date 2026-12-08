@@ -180,6 +180,8 @@ final class ContractTests: XCTestCase {
         "verify-log": roundTrip(VerifyLog.self),
         "verify-load": roundTrip(VerifyLoad.self),
         "verify-machine-settings": roundTrip(VerifyMachineSettings.self),
+        "verify-placement": roundTrip(VerifyPlacement.self),
+        "verify-placement-frame": roundTrip(VerifyPlacementFrame.self),
         "verify-claim": roundTrip(VerifyClaim.self),
         "verify-claim-answer": roundTrip(VerifyClaimAnswer.self),
         "verify-remote": roundTrip(VerifyRemote.self),
@@ -381,7 +383,7 @@ final class ContractTests: XCTestCase {
         let catalog = try EventCatalog.load(contract: Self.root)
         let dir = Self.root.appendingPathComponent("fixtures/event")
         let names = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".json") }
-        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json"]
+        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "settings.changed-verify.json"]
         XCTAssertEqual(Set(names).subtracting(special), Set(catalog.kinds.keys.map { "\($0).json" }), "one fixture for each kind")
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601

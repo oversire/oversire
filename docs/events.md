@@ -63,6 +63,8 @@ The CI writes of the app (`ci.rerun`, `ci.cancel`, `ci.dispatch`, `ci.approve`) 
 
 Verify writes rows with `via` `verify`. `verify.run.ended` has one row for each run that executed. The counts `shared` and `cached` in its payload tell how many requests the run answered. The payload has `waitMs`, the time in the queue, and `path`, the folder from the repo root. Each field is absent when the run has no value for it. A cached answer writes no row. `verify.toolchain.installed` has one row for each pinned tool that a machine installs before a run, with the tool, the version, the source and the time. `verify.status.posted` has one row for each commit status that the daemon posts. `verify.finding.opened` is a system row of a detector. `verify.finding.changed` has the old and the new state of a finding, for each action of a human, an agent or a detector. `verify.map.changed` has one row for each change of a test map. Its id has the revision, or the action and a time when the revision stays the same.
 
+A change of the Verify placement writes `settings.changed` with `section: verify`. The home daemon writes the keys `order` and `place` for a change from any client, with `actorType: human` and `via` `app@<machine>` of the caller (a loopback caller is this machine). The app writes the keys `slots` and `takeRemote`.
+
 The CI poll of the app writes `ci.stuck` once for each run attempt that waits more than 1 h, or that a newer run of the same workflow and branch passed. The actor is `stuck-runs` (type system).
 
 `oversire vendor run` writes one `vendor.call` row for each run of a vendor CLI. The summary has the CLI name, the subcommand words and the exit code, never the args. The app writes no row for a refused call.

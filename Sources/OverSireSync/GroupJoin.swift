@@ -70,6 +70,8 @@ public enum DaemonFrame: Hashable, Sendable {
     case verifyFinding(VerifyFinding)
     /// A Verify run of the daemon changed. The frame type is "verify".
     case verifyRun(VerifyRun)
+    /// The Verify placement of the group changed on the home daemon.
+    case verifyPlacement(VerifyPlacement)
 
     /// nil for a frame of another type.
     public static func parse(_ text: String) -> DaemonFrame? {
@@ -101,6 +103,7 @@ public enum DaemonFrame: Hashable, Sendable {
         case "openRoute": return (try? DaemonClient.decode(data) as OpenRouteFrame).map { .openRoute($0.open) }
         case "verifyFinding": return (try? DaemonClient.decode(data) as VerifyFindingFrame).map { .verifyFinding($0.finding) }
         case "verify": return (try? DaemonClient.decode(data) as VerifyFrame).map { .verifyRun($0.run) }
+        case "verifyPlacement": return (try? DaemonClient.decode(data) as VerifyPlacementFrame).map { .verifyPlacement($0.placement) }
         default: return nil
         }
     }

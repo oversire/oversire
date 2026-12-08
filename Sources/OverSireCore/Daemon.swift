@@ -267,6 +267,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let verifyFindingsAI = "verify-findings-ai"
     public static let ciRedirect = "ci-redirect"
     public static let verify = "verify"
+    public static let verifyPlacement = "verify-placement"
     public static let links = "links"
     public static let testMaps = "test-maps"
 
