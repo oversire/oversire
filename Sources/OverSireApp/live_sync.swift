@@ -343,6 +343,10 @@ final class LiveSync {
                         if self?.group?.isHome(machine: machine, local: l.local) == true { VERIFY.apply(f) }
                     }
                 case .verifyRun(let r)?: DispatchQueue.main.async { VERIFY.apply(r) }
+                case .verifyPlacement(let p)?:
+                    DispatchQueue.main.async { [weak self] in
+                        if self?.group?.isHome(machine: machine, local: l.local) == true { MachinesController.shared.placementChanged(p) }
+                    }
                 default: break
                 }
                 guard l.local else { return }

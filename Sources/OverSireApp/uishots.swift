@@ -1914,7 +1914,8 @@ extension MachinesSnapshot {
     static let scenes: Set<String> = ["machines-loading", "machines-empty", "machines-found", "machines-group", "join-waiting", "approve-dialog", "add-machine",
                                          "machines-auto-owner", "machines-auto-other", "machines-auto-paused", "machines-app-only",
                                          "machines-mode-full", "machines-mode-disabled", "machines-mode-confirm", "machines-mode-client",
-                                         "machines-auto-client", "machines-auto-client-none", "machines-client-offline", "machines-two-clients"]
+                                         "machines-auto-client", "machines-auto-client-none", "machines-client-offline", "machines-two-clients",
+                                         "machines-verify", "machines-verify-full"]
 
     /// The scenes where this Mac is a client of mbp, as mba.
     static let clientScenes: Set<String> = ["machines-mode-client", "machines-auto-client", "machines-auto-client-none", "machines-client-offline"]
@@ -2016,6 +2017,7 @@ extension MachinesSnapshot {
             }
             return s
         }
+        if scene.hasPrefix("machines-verify") { s.addVerify(full: scene == "machines-verify-full", now: now) }
         switch scene {
         case "machines-auto-owner": s.automations = .owner(lease)
         case "machines-auto-other": s.automations = .other(lease)
@@ -2025,6 +2027,31 @@ extension MachinesSnapshot {
         default: break
         }
         return s
+    }
+}
+
+extension MachinesSnapshot {
+    /// OVERSIRE-703: mini joins the group. The order is mini, mbp, mba. mini is full, or all machines are full.
+    mutating func addVerify(full: Bool, now: Date) {
+        group?.members.insert(GroupMember(machine: "mini", host: "mini", addrs: ["100.84.12.40"], port: 7690, roles: ["serve", "runner"],
+                                          joinedAt: now.addingTimeInterval(-86400 * 9), lastSeen: now, version: "0.4.0"), at: 1)
+        health["mini"] = .live
+        sessions["mini"] = []
+        let feature = [DaemonInfo.verify, DaemonInfo.verifyPlacement]
+        let own = info?.features ?? []
+        info?.features = own + feature
+        features["mba"] = feature
+        features["mini"] = feature
+        // machine: (slots, running, queued, takes runs)
+        let sizes: [String: (Int, Int, Int, Bool)] = full
+            ? ["mini": (4, 4, 1, true), "mbp": (3, 3, 0, true), "mba": (2, 2, 2, true)]
+            : ["mini": (4, 3, 1, true), "mbp": (3, 1, 0, true), "mba": (2, 0, 0, false)]
+        for (m, z) in sizes {
+            verify[m] = VerifyMachineSettings(slots: z.0, takeRemote: z.3)
+            loads[m] = VerifyLoad(machine: m, slots: z.0, running: z.1, queued: z.2, takeRemote: z.3)
+        }
+        placement = VerifyPlacement(order: ["mini", "mbp", "mba"], place: .all, updatedAt: now.addingTimeInterval(-600), updatedBy: "mbp")
+        placementHome = "mbp"
     }
 }
 
@@ -2251,7 +2278,7 @@ extension UIShots {
         c.installed = { scene != "machines-empty" && scene != "machines-app-only" }
         c.use(MachinesSnapshot.sample(scene), loaded: scene != "machines-loading")
         w.router.go(.settings(.general))   // a fresh page, so the pane takes the new height
-        w.router.go(.settings(.machines))
+        w.router.go(scene.hasPrefix("machines-verify") ? SettingsAnchor.verify.route : .settings(.machines))
         let now = Date()
         let r = JoinRequestFrame(request: "r-1", machine: "mba", host: "100.71.4.12", confirm: "4821", expiresAt: now.addingTimeInterval(292))
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {

@@ -286,21 +286,130 @@ final class MachinesModelTests: XCTestCase {
     }
 
 
-    func testTestSlotsRows() {
-        var s = snapshot()
-        s.verify = ["mba": VerifyMachineSettings(slots: 4, takeRemote: false), "mbp": VerifyMachineSettings(slots: 2, takeRemote: true)]
-        let m = MachinesModel(s, config: MachinesConfig(), now: now)
-        XCTAssertEqual(m.testSlots, [
-            .init(machine: "mbp", slots: 2, takeRemote: true, isThis: true),
-            .init(machine: "mba", slots: 4, takeRemote: false, isThis: false),
-        ])
+    // MARK: Verify card (OVERSIRE-706)
+
+    private func vload(_ m: String, _ slots: Int, _ running: Int, _ queued: Int = 0, take: Bool = true) -> VerifyLoad {
+        VerifyLoad(machine: m, slots: slots, running: running, queued: queued, takeRemote: take)
     }
 
-    func testNoSlotsRowForAnOldDaemon() {
+    /// mbp (this Mac) has 3 slots with 1 busy. mba has 4 slots with 0 busy. devbox is offline and gave no answer.
+    private func verifySnapshot(order: [String]? = ["mba", "mbp", "devbox"], place: VerifyPlace = .heavy) -> MachinesSnapshot {
         var s = snapshot()
+        s.verify = ["mbp": VerifyMachineSettings(slots: 3, takeRemote: true), "mba": VerifyMachineSettings(slots: 4, takeRemote: true)]
+        s.loads = ["mbp": vload("mbp", 3, 1), "mba": vload("mba", 4, 0)]
+        s.placement = order.map { VerifyPlacement(order: $0, place: place) }
+        return s
+    }
+
+    private func verify(_ s: MachinesSnapshot) -> MachinesModel.VerifySection {
+        MachinesModel(s, config: MachinesConfig(), now: now).verify!
+    }
+
+    func testVerifyRowsFollowTheOrder() {
+        let v = verify(verifySnapshot(order: ["mba", "mbp"]))
+        XCTAssertEqual(v.rows.map(\.machine), ["mba", "mbp", "devbox"])
+        XCTAssertEqual(v.rows.map(\.rank), [1, 2, 3])
+        XCTAssertEqual(v.rows.map(\.isThis), [false, true, false])
+        XCTAssertEqual(v.rows.map(\.canMoveUp), [false, true, true])
+        XCTAssertEqual(v.rows.map(\.canMoveDown), [true, true, false])
+        XCTAssertEqual(v.rows[1].slots, 3)
+        XCTAssertEqual(v.rows[1].takeRemote, true)
+    }
+
+    func testNoVerifyRowForAnOldDaemon() {
+        var s = verifySnapshot()
         s.verify = ["mbp": VerifyMachineSettings(slots: 2, takeRemote: true)]
-        let m = MachinesModel(s, config: MachinesConfig(), now: now)
-        XCTAssertEqual(m.testSlots.map(\.machine), ["mbp"], "mba and devbox gave no answer")
+        s.loads = [:]
+        let v = verify(s)
+        XCTAssertEqual(v.rows.map(\.slots), [nil, 2, nil], "mba and devbox gave no answer")
+        XCTAssertEqual(v.rows[0].loadText, "Update oversire to see this.")
+        s.verify = [:]
+        XCTAssertNil(MachinesModel(s, config: MachinesConfig(), now: now).verify, "no machine answered")
+    }
+
+    func testNextRunSkipsAFullMachine() {
+        var s = verifySnapshot(order: ["mba", "mbp"])
+        s.loads["mba"] = vload("mba", 4, 3, 1)
+        let v = verify(s)
+        XCTAssertEqual(v.next, "mbp")
+        XCTAssertEqual(v.skipped, [.init(machine: "mba", why: .full)])
+        XCTAssertFalse(v.allFull)
+        XCTAssertEqual(v.rows.map(\.next), [false, true, false])
+        XCTAssertEqual(v.nextText, "Next run from mbp (this Mac): mbp (this Mac)")
+        XCTAssertEqual(v.detail, "Skipped: mba is full. 2 of 3 slots free.")
+    }
+
+    func testNextRunSkipsOfflineAndTakesNoRuns() {
+        var s = verifySnapshot(order: ["devbox", "mba", "mbp"])
+        s.verify["mba"] = VerifyMachineSettings(slots: 4, takeRemote: false)
+        s.loads["mba"] = vload("mba", 4, 0, take: false)
+        let v = verify(s)
+        XCTAssertEqual(v.skipped, [.init(machine: "devbox", why: .offline), .init(machine: "mba", why: .takesNoRuns)])
+        XCTAssertEqual(v.next, "mbp")
+        XCTAssertEqual(v.nextText, "Next run from mbp (this Mac): mbp (this Mac)")
+    }
+
+    func testNextRunNamesAnotherMachine() {
+        let v = verify(verifySnapshot(order: ["mba", "mbp"]))
+        XCTAssertEqual(v.nextText, "Next run from mbp (this Mac): mba")
+        XCTAssertEqual(v.detail, "4 of 4 slots free.")
+    }
+
+    func testAllFullIsAmberAndWaitsHere() {
+        var s = verifySnapshot(order: ["mba", "mbp"])
+        s.loads = ["mba": vload("mba", 4, 4), "mbp": vload("mbp", 3, 2, 1)]
+        let v = verify(s)
+        XCTAssertTrue(v.allFull)
+        XCTAssertNil(v.next)
+        XCTAssertEqual(v.nextText, "All machines are full. The run waits on mbp.")
+        XCTAssertEqual(v.rows.map(\.next), [false, false, false])
+    }
+
+    func testNoRunsKeepsRunsHere() {
+        let v = verify(verifySnapshot(place: .none))
+        XCTAssertNil(v.next)
+        XCTAssertFalse(v.allFull)
+        XCTAssertEqual(v.nextText, "Each run stays on mbp (this Mac).")
+    }
+
+    func testEmptyOrderPutsThisMacLast() {
+        var s = verifySnapshot(order: [])
+        s.loads["devbox"] = vload("devbox", 8, 0)
+        let v = verify(s)
+        XCTAssertEqual(v.rows.map(\.machine), ["devbox", "mba", "mbp"], "by free slots, then this Mac")
+        XCTAssertEqual(v.rows.last?.isThis, true)
+        XCTAssertEqual(verify(verifySnapshot(order: ["mbp"])).rows.map(\.machine), ["mbp", "mba", "devbox"], "the listed first")
+    }
+
+    func testOrderDropsUnknownAndDuplicateNames() {
+        let m = MachinesModel(snapshot(), config: MachinesConfig(), now: now).machines
+        XCTAssertEqual(MachinesModel.verifyOrder(order: ["mini", "mba", "mba"], machines: m, loads: [:], this: "mbp"), ["mba", "devbox", "mbp"])
+    }
+
+    func testLoadText() {
+        typealias R = MachinesModel.VerifySection.Row
+        XCTAssertEqual(R.loadText(online: true, slots: 4, busy: 2, free: 2, known: true), "2 of 4 busy · 2 free")
+        XCTAssertEqual(R.loadText(online: true, slots: 2, busy: 2, free: 0, known: true), "Full")
+        XCTAssertEqual(R.loadText(online: false, slots: 2, busy: 0, free: 2, known: false), "Offline · skipped")
+        var s = verifySnapshot(order: ["mba", "mbp"])
+        s.verify["mbp"] = VerifyMachineSettings(slots: 2, takeRemote: true)
+        s.loads["mbp"] = vload("mbp", 2, 1, 1)
+        let rows = verify(s).rows
+        XCTAssertEqual(rows.map(\.loadText), ["0 of 4 busy · 4 free", "Full", "Offline · skipped"])
+        XCTAssertEqual([rows[1].busy, rows[1].free], [2, 0], "busy counts the queue, up to the slots")
+    }
+
+    func testLockNoteNamesTheHome() {
+        var s = verifySnapshot()
+        XCTAssertTrue(verify(s).editable)
+        s.placement = nil
+        var v = verify(s)
+        XCTAssertFalse(v.editable)
+        XCTAssertEqual(v.lockNote, "Update oversire on mbp to set the order.")
+        s.group = group([member("mbp", "100.97.81.23"), member("mba", "100.71.4.12", seen: 20)], home: "mba")
+        s.health["mba"] = .failed("no answer")
+        v = verify(s)
+        XCTAssertEqual(v.lockNote, "mba is offline. Change the order when it is back.")
     }
 
     func testSessionsMachine() {
@@ -522,6 +631,15 @@ final class MachinesModelTests: XCTestCase {
             MachinesModel(MachinesSnapshot.sample($0, now: now), config: MachinesConfig(), now: now).state
         }
         XCTAssertEqual(states, [.noDaemon, .solo, .group])
+    }
+
+    func testVerifyScenesBuildTheirState() throws {
+        let some = try XCTUnwrap(MachinesModel(MachinesSnapshot.sample("machines-verify", now: now), config: MachinesConfig(), now: now).verify)
+        XCTAssertEqual(some.rows.map(\.machine), ["mini", "mbp", "mba", "devbox"])
+        XCTAssertEqual(some.next, "mbp")
+        XCTAssertEqual(some.skipped, [.init(machine: "mini", why: .full)])
+        let full = try XCTUnwrap(MachinesModel(MachinesSnapshot.sample("machines-verify-full", now: now), config: MachinesConfig(), now: now).verify)
+        XCTAssertTrue(full.allFull)
     }
 
     // OVERSIRE-530
@@ -993,6 +1111,151 @@ final class CIRedirectSwitchTests: XCTestCase {
 
     func testVerifySwitchsAreFoundInTheSearch() {
         XCTAssertEqual(SettingsIndex.entries.filter { $0.title == "Send tests to Verify" }.map(\.anchor), [.hooks])
-        XCTAssertEqual(SettingsIndex.entries.filter { $0.title == "Test slots" }.map(\.anchor), [.machines])
+        XCTAssertEqual(SettingsIndex.entries.filter { $0.title == "Test slots" }.map(\.anchor), [.verify])
+        XCTAssertEqual(SettingsIndex.entries.filter { $0.title == "Send runs to other machines" }.map(\.anchor), [.verify])
+        XCTAssertEqual(SettingsIndex.search("send runs to other").first?.anchor, .verify)
+    }
+
+    // MARK: Verify card (OVERSIRE-706)
+
+    private func buttons(_ v: NSView, _ label: String) -> [NSButton] {
+        ((v as? NSButton).flatMap { $0.accessibilityLabel() == label ? [$0] : nil } ?? []) + v.subviews.flatMap { buttons($0, label) }
+    }
+
+    /// A page for mbp (this Mac, home) with mba and devbox. The order is mba, mbp, devbox. `placement` nil: an old home.
+    private func verifyPage(_ d: FakeDaemon, placement: VerifyPlacement? = VerifyPlacement(order: ["mba", "mbp", "devbox"], place: .heavy),
+                            at t: Date = Date(timeIntervalSince1970: 3_000_000)) -> (MachinesController, SettingsPage) {
+        let c = MachinesController.shared
+        c.local = client(d)
+        c.daemon = { _ in client(d) }
+        c.frozen = true
+        c.changed = {}
+        c.config = { MachinesConfig(hooksConsent: true) }
+        c.owner = { nil }
+        var s = MachinesSnapshot()
+        s.installed = true
+        s.info = info("mbp")
+        s.group = group([member("mbp", "100.97.81.23"), member("mba", "100.71.4.12", seen: 20), member("devbox", "100.88.20.3", seen: 7300)])
+        s.health = ["mba": .live, "devbox": .failed("no answer")]
+        s.verify = ["mbp": VerifyMachineSettings(slots: 3, takeRemote: true), "mba": VerifyMachineSettings(slots: 4, takeRemote: false)]
+        s.loads = ["mbp": VerifyLoad(machine: "mbp", slots: 3, running: 1, queued: 0, takeRemote: true),
+                   "mba": VerifyLoad(machine: "mba", slots: 4, running: 0, queued: 0, takeRemote: false)]
+        s.placement = placement
+        c.use(s)
+        let p = SettingsPage(.settings(.machines), data: TestAppData(), router: Router())
+        _ = p.view
+        return (c, p)
+    }
+
+    private func saveController() -> () -> Void {
+        let c = MachinesController.shared
+        let saved = (c.local, c.desk, c.frozen, c.changed, c.config, c.owner, c.daemon, c.pageOpen, c.now, c.after)
+        return { (c.local, c.desk, c.frozen, c.changed, c.config, c.owner, c.daemon, c.pageOpen, c.now, c.after) = saved }
+    }
+
+    func testMoveUpPutsTheOrder() async throws {
+        let restore = saveController()
+        defer { restore() }
+        let d = FakeDaemon(machine: "mbp")
+        d.verifyPlacement = VerifyPlacement(order: ["mba", "mbp", "devbox"], place: .all)
+        let (c, p) = verifyPage(d, placement: d.verifyPlacement)
+        let up = try XCTUnwrap(buttons(p.view, "Move mbp up").first)
+        XCTAssertTrue(up.isEnabled)
+        XCTAssertFalse(try XCTUnwrap(buttons(p.view, "Move mba up").first).isEnabled, "the first row cannot move up")
+        XCTAssertFalse(try XCTUnwrap(buttons(p.view, "Move devbox down").first).isEnabled, "the last row cannot move down")
+        up.performClick(nil)
+        _ = await Wait.until(timeout: .seconds(2)) { c.snapshot.placement?.order == ["mbp", "mba", "devbox"] }
+        let body = d.body(of: "PUT /v1/verify/placement")
+        XCTAssertEqual(body?["order"] as? [String], ["mbp", "mba", "devbox"])
+        XCTAssertEqual(body?["place"] as? String, "all", "the place stays")
+        XCTAssertEqual(c.model.verify?.rows.map(\.machine), ["mbp", "mba", "devbox"])
+    }
+
+    func testPlacePopUpPutsThePlace() async throws {
+        let restore = saveController()
+        defer { restore() }
+        let outlet = Rows()
+        let desk = EventDesk(outlet: outlet)
+        desk.machine = { "mbp" }
+        let d = FakeDaemon(machine: "mbp")
+        d.verifyPlacement = VerifyPlacement(order: ["mba", "mbp", "devbox"], place: .heavy)
+        let (c, p) = verifyPage(d, placement: d.verifyPlacement)
+        c.desk = { desk }
+        let pop = try XCTUnwrap(slotsRows(p.view, "Send runs to other machines").first)
+        XCTAssertEqual(pop.titleOfSelectedItem, "Heavy runs")
+        XCTAssertEqual(pop.itemTitles, ["Heavy runs", "All runs", "No runs"])
+        pop.selectItem(withTitle: "All runs")
+        _ = pop.target?.perform(pop.action, with: pop)
+        _ = await Wait.until(timeout: .seconds(2)) { c.snapshot.placement?.place == .all }
+        let body = d.body(of: "PUT /v1/verify/placement")
+        XCTAssertEqual(body?["place"] as? String, "all")
+        XCTAssertEqual(body?["order"] as? [String], ["mba", "mbp", "devbox"])
+        let rows = await outlet.rows
+        XCTAssertTrue(rows.isEmpty, "the home daemon writes the row")
+    }
+
+    func testOldHomeLocksTheOrder() throws {
+        let restore = saveController()
+        defer { restore() }
+        let (c, p) = verifyPage(FakeDaemon(machine: "mbp"), placement: nil)
+        XCTAssertEqual(c.model.verify?.lockNote, "Update oversire on mbp to set the order.")
+        XCTAssertFalse(try XCTUnwrap(slotsRows(p.view, "Send runs to other machines").first).isEnabled)
+        for n in ["Move mba down", "Move mbp up", "Move mbp down"] { XCTAssertFalse(try XCTUnwrap(buttons(p.view, n).first).isEnabled, n) }
+        XCTAssertTrue(texts(p.view).contains("Update oversire on mbp to set the order."))
+        XCTAssertTrue(try XCTUnwrap(slotsRows(p.view, "Test slots on mbp").first).isEnabled, "the slots stay")
+    }
+
+    func testPlacementFrameUpdatesThePage() {
+        let restore = saveController()
+        defer { restore() }
+        let (c, _) = verifyPage(FakeDaemon(machine: "mbp"))
+        XCTAssertEqual(c.model.verify?.rows.map(\.machine), ["mba", "mbp", "devbox"])
+        c.placementChanged(VerifyPlacement(order: ["devbox", "mbp"], place: .none, updatedBy: "mba"))
+        XCTAssertEqual(c.model.verify?.rows.map(\.machine), ["devbox", "mbp", "mba"])
+        XCTAssertEqual(c.model.verify?.place, VerifyPlace.none)
+    }
+
+    func testVerifyCardShowsTheRows() throws {
+        let restore = saveController()
+        defer { restore() }
+        let (_, p) = verifyPage(FakeDaemon(machine: "mbp"))
+        let t = texts(p.view)
+        XCTAssertTrue(t.contains("Gets the next run"))
+        XCTAssertTrue(t.contains("0 of 4 busy · 4 free"))
+        XCTAssertTrue(t.contains("Offline · skipped"))
+        let squares = try XCTUnwrap(p.view.descendant { ($0 as? SlotSquares)?.total == 3 } as? SlotSquares)
+        XCTAssertEqual(squares.accessibilityLabel(), "1 of 3 busy")
+        XCTAssertEqual(switches(p.view).filter { ($0.accessibilityLabel() ?? "").hasPrefix("Take runs from other machines on") }.count, 3)
+    }
+
+    func testLoadsRefreshAtMostEveryTwoSeconds() async throws {
+        let restore = saveController()
+        defer { restore() }
+        let d = FakeDaemon(machine: "mbp")
+        d.verifyLoad = VerifyLoad(machine: "mbp", slots: 3, running: 2, queued: 0, takeRemote: true)
+        let (c, _) = verifyPage(d)
+        var t = Date(timeIntervalSince1970: 3_000_000)
+        var later: [() -> Void] = []
+        c.now = { t }
+        c.after = { _, work in later.append(work) }
+        c.pageOpen = { true }
+        c.frozen = false
+        // mbp and mba answer, so one round is two reads.
+        let reads = { d.calls.filter { $0 == "GET /v1/verify/load" }.count / 2 }
+        c.loadsChanged()
+        _ = await Wait.until(timeout: .seconds(2)) { reads() == 1 }
+        XCTAssertEqual(c.snapshot.loads["mbp"]?.running, 2)
+        t += 1
+        c.loadsChanged()
+        c.loadsChanged()
+        XCTAssertEqual(later.count, 1, "one read waits for the end of the 2 s")
+        XCTAssertEqual(reads(), 1)
+        t += 1.5
+        later.removeFirst()()
+        _ = await Wait.until(timeout: .seconds(2)) { reads() == 2 }
+        c.pageOpen = { false }
+        t += 5
+        c.loadsChanged()
+        XCTAssertEqual(reads(), 2, "no read while the page is closed")
     }
 }

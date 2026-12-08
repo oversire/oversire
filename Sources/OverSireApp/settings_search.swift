@@ -6,7 +6,7 @@ enum SettingsAnchor: String, CaseIterable {
     case services, vendors, live
     case projects, refresh, repos, linking, writeback
     case sessions, queue, worktrees, agentCI = "agent-ci", agentPR = "agent-pr", planner, runbooks
-    case mode, thisMac = "this-mac", joinOnly = "join-only", found, machines, runtimes, hooks, daemon
+    case mode, thisMac = "this-mac", joinOnly = "join-only", found, machines, verify, runtimes, hooks, daemon
     case engine, localCLI = "local-cli", apiKey = "api-key", use, assistant, cloudAI = "cloud-ai"
     case ci, tracker, mentions, oversire, overrides
     case problems, log, logSettings = "log-settings"
@@ -39,6 +39,7 @@ enum SettingsAnchor: String, CaseIterable {
         case .joinOnly: return "Use other machines only"
         case .found: return "Found on your tailnet"
         case .machines: return "My machines"
+        case .verify: return "Verify"
         case .runtimes: return "Agent runtimes"
         case .hooks: return "Agent hooks on this Mac"
         case .daemon: return "Daemon"
@@ -65,7 +66,7 @@ enum SettingsAnchor: String, CaseIterable {
         case .services, .vendors, .live: return .accounts
         case .projects, .refresh, .repos, .linking, .writeback: return .projects
         case .sessions, .queue, .worktrees, .agentCI, .agentPR, .planner, .runbooks: return .agents
-        case .mode, .thisMac, .joinOnly, .found, .machines, .runtimes, .hooks, .daemon: return .machines
+        case .mode, .thisMac, .joinOnly, .found, .machines, .verify, .runtimes, .hooks, .daemon: return .machines
         case .engine, .localCLI, .apiKey, .use, .assistant, .cloudAI: return .ai
         case .ci, .tracker, .mentions, .oversire, .overrides: return .notifications
         case .problems, .log, .logSettings: return .logs
@@ -245,7 +246,9 @@ struct SettingsIndex {
         Entry("Remove hooks", .hooks, "claude codex opencode"),
         Entry("Send CI polls to OverSire", .hooks, "gh run watch glab ci pr checks redirect refuse quota github agents"),
         Entry("Send tests to Verify", .hooks, "go test swift test xcodebuild npm test redirect refuse queue share results agents"),
-        Entry("Test slots", .machines, "verify tests run at the same time take runs heavy other machines"),
+        Entry("Test slots", .verify, "verify tests run at the same time take runs other machines"),
+        Entry("Send runs to other machines", .verify, "verify heavy all none runs other machines overload"),
+        Entry("Machine order", .verify, "verify order first mini mbp next run"),
         Entry("Runner", .daemon, "work orders cloud hub"),
         Entry("Mute a project", .overrides, "unmute muted silence"),
     ]

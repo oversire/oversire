@@ -23,6 +23,12 @@ struct MachinesSnapshot: Equatable {
     var hookSettings: HookSettings?
     /// machine → its Verify settings. A machine without an entry gave no answer (an old daemon).
     var verify: [String: VerifyMachineSettings] = [:]
+    /// machine → its slots and queue. A machine without an entry gave no answer.
+    var loads: [String: VerifyLoad] = [:]
+    /// The Verify placement of the group. nil: the home has no `verify-placement` feature, or did not answer.
+    var placement: VerifyPlacement?
+    /// The home that gave the placement.
+    var placementHome: String?
     /// machine → its sessions. A machine without an entry has no count.
     var sessions: [String: [DaemonSession]] = [:]
     var health: [String: SourceHealth] = [:]
@@ -271,14 +277,6 @@ struct MachinesModel: Equatable {
         func confirmButton(to: AppMode) -> String { to == .client ? "Use as client" : "Use Full mode" }
     }
 
-    /// The test slots of one machine, and if it takes heavy runs from the other machines.
-    struct TestSlots: Equatable {
-        var machine: String
-        var slots: Int
-        var takeRemote: Bool
-        var isThis: Bool
-    }
-
     var state: State
     var groupName: String
     var machines: [Machine]
@@ -288,8 +286,8 @@ struct MachinesModel: Equatable {
     var ciRedirect: Bool?
     /// The switch "Send tests to Verify". nil: an old daemon.
     var verifyRedirect: Bool?
-    /// The test slots of each machine that answered, in the order of the machines.
-    var testSlots: [TestSlots]
+    /// The Verify card. nil: no machine gave its Verify settings.
+    var verify: VerifySection?
     var daemon: DaemonInfo?
     var installed: Bool
     var path: String
@@ -383,9 +381,7 @@ struct MachinesModel: Equatable {
         verifyRedirect = s.info == nil ? nil : s.hookSettings?.verifyRedirect
         sessionChoices = machines.filter(\.isThis).map(\.name) + machines.filter { !$0.isThis }.map(\.name)
         sessionsMachine = machines.first(where: \.runsSessions)?.name
-        testSlots = machines.compactMap { m in
-            s.verify[m.name].map { TestSlots(machine: m.name, slots: $0.slots, takeRemote: $0.takeRemote, isThis: m.isThis) }
-        }
+        verify = VerifySection(s, machines: machines)
         runtimes = machines.flatMap { m in (s.runtimes[m.name] ?? []).map { Runtime(machine: m.name, $0) } }
         // A Mac with no daemon joins as an app, so two apps can share one member.
         let apps = s.group?.devices.filter { $0.kind == .app }.count ?? 0
@@ -491,6 +487,16 @@ final class MachinesController {
     static let loadingChanged = Notification.Name("MachinesLoading")
 
     private(set) var snapshot = MachinesSnapshot()
+    /// The page is open. Loads refresh only then. The page sets it.
+    var pageOpen: () -> Bool = { false }
+    var now: () -> Date = Date.init
+    /// Runs `work` after some seconds.
+    var after: (TimeInterval, @escaping () -> Void) -> Void = { s, work in DispatchQueue.main.asyncAfter(deadline: .now() + s, execute: work) }
+    /// The least time between two reads of the loads.
+    static let loadsEvery: TimeInterval = 2
+    private var loadsAt: Date?
+    private var loadsLater = false
+    private var loadsObserver: Any?
     private(set) var loadedAt: Date?
     private(set) var loading = false { didSet { NotificationCenter.default.post(name: Self.loadingChanged, object: self) } }
     /// True until the first read ends. The page shows rows that load, not "no daemon".
@@ -532,6 +538,7 @@ final class MachinesController {
 
     @MainActor func load() async {
         guard !frozen else { return }
+        observeLoads()
         loading = true
         defer { loading = false }
         var s = MachinesSnapshot()
@@ -550,7 +557,10 @@ final class MachinesController {
             if (s.group?.members.count ?? 0) <= 1 { s.peers = (try? await local.peers()) ?? [] }
             s.hooks = (try? await local.hookState()) ?? me.harnesses
             s.hookSettings = try? await local.hookSettings()
-            if me.has(DaemonInfo.verify), let v = try? await local.verifyMachineSettings() { s.verify[me.machine.rawValue] = v }
+            if me.has(DaemonInfo.verify) {
+                if let v = try? await local.verifyMachineSettings() { s.verify[me.machine.rawValue] = v }
+                if let l = try? await local.verifyLoad() { s.loads[me.machine.rawValue] = l }
+            }
             if let list = try? await local.sessions() { s.sessions[me.machine.rawValue] = list.sessions }
             if let page = try? await local.runtimes() { s.runtimes[me.machine.rawValue] = page.runtimes }
             await hub?.approvals.sync()
@@ -563,11 +573,15 @@ final class MachinesController {
                 if let page = try? await client.runtimes() { s.runtimes[l.machine] = page.runtimes }
                 if let i = try? await client.whoami() {
                     s.features[l.machine] = i.features ?? []
-                    if i.has(DaemonInfo.verify), let v = try? await client.verifyMachineSettings() { s.verify[l.machine] = v }
+                    if i.has(DaemonInfo.verify) {
+                        if let v = try? await client.verifyMachineSettings() { s.verify[l.machine] = v }
+                        if let x = try? await client.verifyLoad() { s.loads[l.machine] = x }
+                    }
                 }
             }
         }
         await loadReaders(&s)
+        await loadPlacement(&s)
         snapshot = s
         loadedAt = Date()
         changed()
@@ -579,6 +593,55 @@ final class MachinesController {
         let features = home == s.info?.machine.rawValue ? s.info?.features : s.features[home]
         guard features?.contains(DaemonInfo.mirror) == true, let client = daemon(home) else { return }
         s.readers = (try? await client.mirrorPeek())?.readers ?? []
+    }
+
+    /// The placement, from the home daemon. A home with no `verify-placement` feature gives none.
+    @MainActor private func loadPlacement(_ s: inout MachinesSnapshot) async {
+        guard let me = s.info?.machine.rawValue else { return }
+        let home = s.group?.home.rawValue ?? me
+        let has = home == me ? s.info?.has(DaemonInfo.verifyPlacement) == true : s.features[home]?.contains(DaemonInfo.verifyPlacement) == true
+        guard has, let client = home == me ? local : daemon(home), let p = try? await client.verifyPlacement() else { return }
+        s.placement = p
+        s.placementHome = home
+    }
+
+    private func observeLoads() {
+        guard loadsObserver == nil else { return }
+        loadsObserver = NotificationCenter.default.addObserver(forName: VerifyBook.changed, object: nil, queue: .main) { [weak self] _ in
+            self?.loadsChanged()
+        }
+    }
+
+    /// A Verify run changed. Reads the loads at most once each 2 s. A change inside that time reads once at its end.
+    func loadsChanged() {
+        guard !frozen, pageOpen(), !snapshot.verify.isEmpty else { return }
+        let t = now()
+        if let at = loadsAt, t.timeIntervalSince(at) < Self.loadsEvery {
+            guard !loadsLater else { return }
+            loadsLater = true
+            after(Self.loadsEvery - t.timeIntervalSince(at)) { [weak self] in
+                self?.loadsLater = false
+                self?.loadsChanged()
+            }
+            return
+        }
+        loadsAt = t
+        Task { @MainActor in await self.refreshLoads() }
+    }
+
+    /// Reads the slots and the queue of each online machine that gave its Verify settings.
+    @MainActor func refreshLoads() async {
+        for m in model.machines where m.online && snapshot.verify[m.name] != nil {
+            guard let client = daemon(m.name), let l = try? await client.verifyLoad() else { continue }
+            snapshot.loads[m.name] = l
+        }
+        changed()
+    }
+
+    /// The home sent a new placement.
+    func placementChanged(_ p: VerifyPlacement) {
+        snapshot.placement = p
+        changed()
     }
 
     /// For tests and `--uishots`. loaded false: the first read did not end.
@@ -793,6 +856,34 @@ final class MachinesController {
         }
     }
 
+    /// Sets what runs go to other machines. The order stays. The home daemon writes the settings.changed row.
+    func setPlace(_ p: VerifyPlace) {
+        guard snapshot.placement != nil else { return }
+        putPlacement("Send runs to other machines", VerifyPlacement(order: snapshot.placement?.order ?? [], place: p))
+    }
+
+    /// Moves a machine one place up (-1) or down (+1) in the order, and sends the full order shown on the page.
+    func move(_ machine: String, by delta: Int) {
+        guard let v = model.verify, v.editable else { return }
+        var order = v.rows.map(\.machine)
+        guard let i = order.firstIndex(of: machine), order.indices.contains(i + delta) else { return }
+        order.swapAt(i, i + delta)
+        putPlacement("Move \(machine)", VerifyPlacement(order: order, place: v.place))
+    }
+
+    private func putPlacement(_ what: String, _ p: VerifyPlacement) {
+        let me = snapshot.info?.machine.rawValue
+        let home = model.machines.first(where: \.home)?.name
+        guard let client = home == nil || home == me ? local : daemon(home ?? "") else { return }
+        Task { @MainActor in
+            let failed = await self.call(what) { _ in
+                self.snapshot.placement = try await client.setVerifyPlacement(p)
+                return nil
+            }
+            if failed != nil { self.changed() }
+        }
+    }
+
     func setMuted(_ machine: String, _ on: Bool) {
         if on { MACHINES.muted.insert(machine) } else { MACHINES.muted.remove(machine) }
         configChanged()
@@ -838,6 +929,7 @@ extension SettingsPage {
         if m.state == .noDaemon { machineSetup(b, m) }
         if m.state == .solo && !m.found.isEmpty { machineFound(b, m) }
         if m.state != .noDaemon || !m.machines.isEmpty { machineList(b, m) }
+        machineVerify(b, m)
         machineRuntimes(b, m)
         if m.state != .noDaemon { machineAgents(b, m); machineHooks(b, m); machineDaemon(b, m) }
         if c.wantsConsent, MachineSheets.open == nil {
@@ -1004,7 +1096,6 @@ extension SettingsPage {
             if let l = offlineLink { pop.lock(l.refusal(l.homeName ?? data.clientName) ?? "") }
             card.add(Row([TwoLine("Run sessions on", Self.runSessionsNote, lines: 2), Spacer(), pop], height: 62, label: "Run sessions on"))
         }
-        for t in m.testSlots { card.add(testSlotsRow(t, offline: offlineLink)) }
         if let a = m.automations { card.add(automationsRow(a)) }
         v.addFull(card)
         v.addFull(NSTextField.text("Home keeps the shared OverSire state. Use the row menu to make another machine home.",
@@ -1013,35 +1104,8 @@ extension SettingsPage {
         b.addFull(v)
     }
 
-    private static let testSlotsNote = "Tests that run at the same time. Other machines can send heavy runs here when \"Take runs\" is on."
+    static let testSlotsNote = "Tests that run at the same time. Other machines can send runs here when \"Take runs\" is on."
     static let slotChoices = Array(1...8)
-    private static var flipKey = 0
-
-    /// The slots of one machine, with the switch that lets other machines send heavy runs there.
-    private func testSlotsRow(_ t: MachinesModel.TestSlots, offline: ClientLink?) -> NSView {
-        let c = MachinesController.shared
-        let title = "Test slots on \(t.machine)"
-        // A count above the list stays shown as its own item.
-        let counts = (Self.slotChoices + (Self.slotChoices.contains(t.slots) ? [] : [t.slots])).sorted()
-        let pop = PopUp(counts.map(String.init), selected: counts.firstIndex(of: t.slots) ?? 0, label: title) { i in
-            if i < counts.count { c.setTestSlots(t.machine, counts[i]) }
-        }
-        let sw = NSSwitch()
-        sw.state = t.takeRemote ? .on : .off
-        sw.controlSize = .small
-        sw.setAccessibilityLabel("Take runs from other machines on \(t.machine)")
-        let flip = ClosureTarget { [weak sw] in c.setTakeRemote(t.machine, sw?.state == .on) }
-        sw.target = flip
-        sw.action = #selector(ClosureTarget.fire)
-        objc_setAssociatedObject(sw, &Self.flipKey, flip, .OBJC_ASSOCIATION_RETAIN)
-        if let l = offline {
-            let why = l.refusal(l.homeName ?? data.clientName) ?? ""
-            pop.lock(why)
-            sw.lock(why)
-        }
-        let take = NSTextField.text("Take runs", size: 11.5, color: Palette.dim)
-        return Row([TwoLine(title, Self.testSlotsNote, lines: 2), Spacer(), pop, take, sw], height: 62, label: title)
-    }
 
     private func automationsRow(_ a: MachinesModel.Automations) -> NSView {
         let c = MachinesController.shared
