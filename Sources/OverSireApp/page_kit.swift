@@ -921,31 +921,38 @@ final class PageHead: NSView {
     let column = NSStackView(v: [], spacing: 16)
     private(set) lazy var reconciler = RowReconciler(column)
     private let maxWidth: CGFloat
-    private let width: NSLayoutConstraint
+    private var width: NSLayoutConstraint!
+    private var leading: NSLayoutConstraint!
+    // The scroll view below. A legacy scroller makes its visible width smaller, and the head column follows it.
+    weak var below: NSScrollView?
 
-    // The width is a constant that layout() sets, as in PageScroll. A link to the head width with the cap
-    // would hold the page, and thus the window, at the cap: the window could not grow or zoom.
+    // The width and the position are constants that layout() sets, as in PageScroll. A link to the head width
+    // with the cap would hold the page, and thus the window, at the cap: the window could not grow or zoom.
     init(maxWidth: CGFloat) {
         self.maxWidth = maxWidth
-        width = column.widthAnchor.constraint(equalToConstant: 0)
-        width.priority = .defaultHigh
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
+        width = column.widthAnchor.constraint(equalToConstant: 0)
+        width.priority = .defaultHigh
+        leading = column.leadingAnchor.constraint(equalTo: leadingAnchor)
         NSLayoutConstraint.activate([
             column.topAnchor.constraint(equalTo: topAnchor),
             column.bottomAnchor.constraint(equalTo: bottomAnchor),
-            column.centerXAnchor.constraint(equalTo: centerXAnchor),
+            leading,
             width,
         ])
         apply([])
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    // Before super, so that this pass places the column with the new width.
+    // Before super, so that this pass places the column.
     override func layout() {
-        let w = min(bounds.width, maxWidth)
+        let visible = below?.contentView.bounds.width ?? bounds.width
+        let w = min(visible, maxWidth)
+        let x = (visible - w) / 2
         if width.constant != w { width.constant = w }
+        if leading.constant != x { leading.constant = x }
         super.layout()
     }
 
@@ -973,6 +980,7 @@ final class PageScroll: NSScrollView {
         head = PageHead(maxWidth: maxWidth)
         column = PageScroll.makeColumn()
         super.init(frame: .zero)
+        head.below = self
         translatesAutoresizingMaskIntoConstraints = false
         hasVerticalScroller = true
         hasHorizontalScroller = true
@@ -1011,8 +1019,20 @@ final class PageScroll: NSScrollView {
 
     override func layout() {
         super.layout()
+        syncFill()
+    }
+
+    // A legacy scroller that shows or hides tiles again without a layout.
+    override func tile() {
+        super.tile()
+        syncFill()
+    }
+
+    private func syncFill() {
         let w = contentView.bounds.width
-        if fill.constant != w { fill.constant = w }
+        guard let fill, fill.constant != w else { return }
+        fill.constant = w
+        head.needsLayout = true
     }
 
     private static func makeColumn() -> NSStackView {

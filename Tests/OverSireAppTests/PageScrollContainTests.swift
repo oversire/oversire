@@ -64,11 +64,28 @@ final class PageScrollContainTests: XCTestCase {
         w.setContentSize(NSSize(width: 1600, height: 500))
         w.contentView!.layoutSubtreeIfNeeded()
         XCTAssertEqual(w.contentView!.frame.width, 1600, accuracy: 1)
+        try assertHeadOverBody(p)
+        XCTAssertLessThan(try XCTUnwrap(p.scroll.row("header")).frame.width, 1100)
+    }
+
+    /// A legacy scroller takes width from the body. The head column follows, wide and narrow.
+    func testHeadFollowsTheBodyWithALegacyScroller() throws {
+        let p = TallPage(.home, data: TestAppData(), router: Router())
+        p.scroll.scrollerStyle = .legacy
+        let w = shown(p)
+        XCTAssertLessThan(p.scroll.contentView.bounds.width, p.scroll.bounds.width, "the scroller takes width")
+        try assertHeadOverBody(p)
+        w.setContentSize(NSSize(width: 1600, height: 500))
+        w.contentView!.layoutSubtreeIfNeeded()
+        try assertHeadOverBody(p)
+    }
+
+    private func assertHeadOverBody(_ p: Page, line: UInt = #line) throws {
         let header = try XCTUnwrap(p.scroll.row("header"))
         let tall = try XCTUnwrap(p.scroll.row("tall"))
-        XCTAssertEqual(header.frame.width, tall.frame.width, accuracy: 1, "the head keeps the width of the body")
-        XCTAssertEqual(header.convert(header.bounds, to: nil).minX, tall.convert(tall.bounds, to: nil).minX, accuracy: 1)
-        XCTAssertLessThan(header.frame.width, 1100)
+        let h = header.convert(header.bounds, to: nil), b = tall.convert(tall.bounds, to: nil)
+        XCTAssertEqual(h.minX, b.minX, accuracy: 1, "the head starts with the body", line: line)
+        XCTAssertEqual(h.width, b.width, accuracy: 1, "the head has the width of the body", line: line)
     }
 
     func testPinnedRowsStayAboveTheScroll() throws {
