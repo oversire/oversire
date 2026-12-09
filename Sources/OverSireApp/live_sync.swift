@@ -11,7 +11,7 @@ let FALLBACK_CURSORS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("cur
 
 // The consumer of the events. GHActionsBar implements it.
 protocol RelaySink: AnyObject {
-    func relayRefresh(repos: [String], includePRs: Bool, completedRuns: [(String, String)], jobRuns: [(String, String)], done: @escaping (Bool) -> Void)
+    func relayRefresh(repos: [String], includePRs: Bool, completedRuns: [(String, String)], jobRuns: [(String, String)], startedJobRuns: [(String, String)], done: @escaping (Bool) -> Void)
     func relayProjectRefresh(_ events: [(workspace: String, project: String?)], comments: [CommentHint], done: @escaping (Bool) -> Void)
     func relayFullRefresh(done: @escaping (Bool) -> Void)
     func relayStateChanged()
@@ -32,6 +32,8 @@ struct RefreshPlan {
     var completedRuns: [(String, String)] = []
     /// The runs of a completed job, as (repo, run id). The event has no conclusion, so each one gets a fetch.
     var jobRuns: [(String, String)] = []
+    /// The runs of a job that started, as (repo, run id), once each. A `queued` job adds none.
+    var startedJobRuns: [(String, String)] = []
     var projects: [(workspace: String, project: String?)] = []   // nil project: all projects of the tracker account
     /// The comment events. The item is nil when the event names only the project.
     var comments: [CommentHint] = []
@@ -52,8 +54,14 @@ struct RefreshPlan {
             case .run(let r):
                 if let path = repo(r.repo?.path, byLower), e.kind == .run, e.action == "completed" { completedRuns.append((path, r.id)) }
             case .job(let j):
-                if let path = repo(j.run.repo?.path, byLower), e.action == "completed",
-                   !jobRuns.contains(where: { $0.0 == path && $0.1 == j.run.id }) { jobRuns.append((path, j.run.id)) }
+                if let path = repo(j.run.repo?.path, byLower) {
+                    if e.action == "completed", !jobRuns.contains(where: { $0.0 == path && $0.1 == j.run.id }) {
+                        jobRuns.append((path, j.run.id))
+                    }
+                    if e.action == "in_progress", !startedJobRuns.contains(where: { $0.0 == path && $0.1 == j.run.id }) {
+                        startedJobRuns.append((path, j.run.id))
+                    }
+                }
             case .change(let c): _ = repo(c.repo.path, byLower)
             case .repo(let r): _ = repo(r.path, byLower)
             case .project(let p):
@@ -577,7 +585,8 @@ final class LiveSync {
         }
         if plan.wantsRepoRefresh {
             log.info("Sync: \(events.count) event(s) for \(plan.repos.count) repo(s)")
-            sink.relayRefresh(repos: plan.repos, includePRs: plan.includePRs, completedRuns: plan.completedRuns, jobRuns: plan.jobRuns) { _ in }
+            sink.relayRefresh(repos: plan.repos, includePRs: plan.includePRs, completedRuns: plan.completedRuns, jobRuns: plan.jobRuns,
+                              startedJobRuns: plan.startedJobRuns) { _ in }
         }
         if plan.wantsProjectRefresh {
             log.info("Sync: refresh \(plan.projects.count) project(s)")

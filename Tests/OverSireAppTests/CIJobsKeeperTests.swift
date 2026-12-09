@@ -184,6 +184,39 @@ final class CIJobsKeeperTests: XCTestCase {
         XCTAssertEqual(runDoc(k, 4)?.final, false)
     }
 
+    func testJobStartFetchesRunningRun() async {
+        reader.setJobs("o/r", run: "4", [.sample("41", status: Self.running, conclusion: nil)])
+        let k = keeper()
+        let grouped = [("o/r", [Run.ci(4, status: Self.running, conclusion: nil, updated: "2026-11-21T11:00:00Z")])]
+        k.jobEvents([], started: [("o/r", "4")], in: grouped)
+        await settle { runDoc(k, 4) != nil }
+        await settle { k.idle }
+        XCTAssertEqual(reader.count("jobs"), 1)
+        XCTAssertEqual(runDoc(k, 4)?.final, false)
+    }
+
+    func testJobStartSkipsWhenDegraded() async {
+        reader.setJobs("o/r", run: "4", [.sample("41", status: Self.running, conclusion: nil)])
+        let k = keeper(quota: CITestQuota.make(remaining: 100))
+        let grouped = [("o/r", [Run.ci(4, status: Self.running, conclusion: nil, updated: "2026-11-21T11:00:00Z")])]
+        XCTAssertTrue(k.quota.degraded)
+        k.jobEvents([], started: [("o/r", "4")], in: grouped)
+        await settle { k.idle }
+        XCTAssertEqual(reader.count("jobs"), 0)
+        k.jobEvents([("o/r", "4")], in: grouped)
+        await settle { runDoc(k, 4) != nil }
+        XCTAssertEqual(reader.count("jobs"), 1, "a job end still passes")
+    }
+
+    func testJobStartSkipsCompletedAndUnknownRuns() async {
+        reader.setJobs("o/r", run: "5", [.sample("51")])
+        let k = keeper()
+        let grouped = [("o/r", [Run.ci(5, updated: "2026-11-21T11:00:00Z")])]
+        k.jobEvents([], started: [("o/r", "5"), ("o/r", "99"), ("o/other", "5")], in: grouped)
+        await settle { k.idle }
+        XCTAssertEqual(reader.count("jobs"), 0)
+    }
+
     func testJobEventSkipsFinalAndUnknownRuns() async {
         reader.setJobs("o/r", run: "5", [.sample("51")])
         let k = keeper()

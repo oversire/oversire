@@ -359,6 +359,7 @@ private func selfTestRelayPlan() {
         relayEvent(#"{"seq":10,"deliveryId":"j","repo":"o/kept","kind":"workflow_job","action":"in_progress","runId":10,"jobId":6}"#),
     ].compactMap { if case .event(let e) = $0 { return e }; return nil }, knownRepos: ["O/Kept"])
     check(jobPlan.jobRuns.count == 1 && jobPlan.jobRuns[0].0 == "O/Kept" && jobPlan.jobRuns[0].1 == "9", "relay plan keeps the run of a completed job")
+    check(jobPlan.startedJobRuns.count == 1 && jobPlan.startedJobRuns[0].0 == "O/Kept" && jobPlan.startedJobRuns[0].1 == "10", "relay plan keeps the run of a started job")
     let planned = plan.projects.map { "\($0.workspace)/\($0.project ?? "*")" }
     check(Set(planned) == ["acme/P1", "beta/*"] && planned.count == 2, "relay plan groups plane events \(planned)")
 

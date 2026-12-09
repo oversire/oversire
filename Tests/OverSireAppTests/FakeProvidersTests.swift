@@ -123,6 +123,7 @@ final class LiveSyncTests: XCTestCase {
             job("4", "9", repo, "completed"),
         ], knownRepos: ["O/Kept"])
         XCTAssertEqual(plan.jobRuns.map(\.1), ["9"])
+        XCTAssertEqual(plan.startedJobRuns.map(\.1), ["10"])
         XCTAssertEqual(plan.repos, ["O/Kept"])
     }
 

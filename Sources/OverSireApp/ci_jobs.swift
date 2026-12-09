@@ -105,10 +105,18 @@ final class CIJobsKeeper {
     }
 
     /// A job of the run ended. Fetches now, also when the quota is degraded. A final doc and an unknown run stay as they are.
-    func jobEvents(_ runs: [(String, String)], in grouped: [(String, [Run])]) {
+    /// `started` are the runs of a job that began. They fetch too, but not when the quota is degraded, and not for a completed run.
+    func jobEvents(_ runs: [(String, String)], started: [(String, String)] = [], in grouped: [(String, [Run])]) {
+        func find(_ repo: String, _ id: String) -> Run? {
+            grouped.first(where: { $0.0 == repo })?.1.first(where: { $0.id == id })
+        }
         for (repo, id) in runs {
-            guard let run = grouped.first(where: { $0.0 == repo })?.1.first(where: { $0.id == id }),
-                  held[Self.id(repo, run)]?.doc.final != true else { continue }
+            guard let run = find(repo, id), held[Self.id(repo, run)]?.doc.final != true else { continue }
+            schedule(repo, run, force: true)
+        }
+        guard !quota.degraded else { return }
+        for (repo, id) in started {
+            guard let run = find(repo, id), run.status != "completed", held[Self.id(repo, run)]?.doc.final != true else { continue }
             schedule(repo, run, force: true)
         }
     }
