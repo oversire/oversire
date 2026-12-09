@@ -260,6 +260,7 @@ extension Event {
         public static let appOpened: Kind = "app.opened"
         public static let daemonMoved: Kind = "daemon.moved"
         public static let daemonUpdated: Kind = "daemon.updated"
+        public static let daemonUpdateFailed: Kind = "daemon.update_failed"
         public static let settingsChanged: Kind = "settings.changed"
         public static let settingsReloaded: Kind = "settings.reloaded"
         public static let secretSet: Kind = "secret.set"

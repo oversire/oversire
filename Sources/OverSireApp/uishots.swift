@@ -1918,7 +1918,7 @@ extension MachinesSnapshot {
                                          "machines-auto-owner", "machines-auto-other", "machines-auto-paused", "machines-app-only",
                                          "machines-mode-full", "machines-mode-disabled", "machines-mode-confirm", "machines-mode-client",
                                          "machines-auto-client", "machines-auto-client-none", "machines-client-offline", "machines-two-clients",
-                                         "machines-verify", "machines-verify-full", "machines-verify-hooks", "machines-stale-copy"]
+                                         "machines-verify", "machines-verify-full", "machines-verify-hooks", "machines-stale-copy", "machines-update-failed"]
 
     /// The scenes where this Mac is a client of mbp, as mba.
     static let clientScenes: Set<String> = ["machines-mode-client", "machines-auto-client", "machines-auto-client-none", "machines-client-offline"]
@@ -2028,6 +2028,14 @@ extension MachinesSnapshot {
         case "machines-auto-paused":
             s.group?.home = "devbox"
             s.automations = .paused("devbox")
+        case "machines-update-failed":
+            // mini cannot write in its binary folder (fix: move). This Mac has the plain error of the default sample.
+            s.group?.members.insert(GroupMember(machine: "mini", host: "mini", addrs: ["100.84.12.40"], port: 7690, roles: ["serve", "runner"],
+                                                joinedAt: now.addingTimeInterval(-86400 * 9), lastSeen: now, version: "0.3.43"), at: 1)
+            s.health["mini"] = .live
+            s.sessions["mini"] = []
+            s.features["mini"] = []
+            s.updates["mini"] = DaemonUpdate(checkedAt: now.addingTimeInterval(-600), latest: "0.4.1", error: "update: no write access to /usr/local/bin", fix: .move)
         default: break
         }
         return s

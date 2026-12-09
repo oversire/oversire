@@ -500,6 +500,20 @@ extension DaemonClient {
     }
 }
 
+/// What fixes a failed update. An open set, as `UpdateStatus.fix` in daemon.json.
+public struct UpdateFix: RawRepresentable, Codable, Hashable, Sendable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(from decoder: Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+
+    /// The folder of the binary is not writable. Move the install to ~/.local/bin.
+    public static let move = UpdateFix(rawValue: "move")
+}
+
 /// UpdateStatus of daemon.json: the last self-update check of a daemon. POST /v1/update answers it too.
 public struct DaemonUpdate: Codable, Hashable, Sendable {
     public var checkedAt: Date
@@ -507,12 +521,14 @@ public struct DaemonUpdate: Codable, Hashable, Sendable {
     /// The version that the check installed. The daemon restarts with it.
     public var installed: String?
     public var error: String?
+    public var fix: UpdateFix?
 
-    public init(checkedAt: Date, latest: String? = nil, installed: String? = nil, error: String? = nil) {
+    public init(checkedAt: Date, latest: String? = nil, installed: String? = nil, error: String? = nil, fix: UpdateFix? = nil) {
         self.checkedAt = checkedAt
         self.latest = latest
         self.installed = installed
         self.error = error
+        self.fix = fix
     }
 }
 

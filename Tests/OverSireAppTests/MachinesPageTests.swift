@@ -565,6 +565,62 @@ final class MachinesModelTests: XCTestCase {
                        "The last update failed 2 h ago: update: no write access to /usr/local/bin")
     }
 
+    private let noWrite = "update: no write access to /usr/local/bin"
+
+    func testRowShowsARemoteUpdateFailure() {
+        var s = snapshot()
+        s.updates["mba"] = DaemonUpdate(checkedAt: now, latest: "0.4.1", error: noWrite)
+        let m = MachinesModel(s, config: MachinesConfig(), now: now)
+        XCTAssertTrue(m.machines[1].behind)
+        XCTAssertEqual(m.machines[1].updateError, noWrite)
+        XCTAssertEqual(m.machines[1].fix, .retry)
+        XCTAssertEqual(m.machines[1].fixTitle, "Try again")
+        XCTAssertNil(m.machines[0].updateError)
+        XCTAssertNil(m.machines[2].updateError)
+        XCTAssertEqual(m.updateProblem?.title, "oversire cannot update on mba")
+        XCTAssertEqual(m.updateProblem?.body, "mba: \(noWrite)")
+        XCTAssertFalse(m.machines[1].canUpdate, "Update all skips a machine that the banner fixes")
+    }
+
+    func testThisMacMoveFix() {
+        var s = snapshot()
+        s.info?.update = DaemonUpdate(checkedAt: now.addingTimeInterval(-7200), latest: "0.4.1", error: noWrite, fix: .move)
+        let m = MachinesModel(s, config: MachinesConfig(), now: now)
+        XCTAssertFalse(m.machines[0].behind)
+        XCTAssertEqual(m.machines[0].fix, .move)
+        XCTAssertEqual(m.machines[0].fixTitle, "Move to ~/.local/bin")
+        XCTAssertEqual(m.updateNote(now: now), "The last update failed 2 h ago: \(noWrite). Move the install to ~/.local/bin to fix it.")
+        XCTAssertEqual(m.updateProblem?.body, "mbp: \(noWrite)", "this Mac has a button, so the banner adds no hint")
+    }
+
+    func testRemoteMoveFixIsElsewhere() {
+        var s = snapshot()
+        s.updates["mba"] = DaemonUpdate(checkedAt: now, latest: "0.4.1", error: noWrite, fix: .move)
+        let m = MachinesModel(s, config: MachinesConfig(), now: now)
+        XCTAssertEqual(m.machines[1].fix, .elsewhere)
+        XCTAssertNil(m.machines[1].fixTitle)
+        XCTAssertEqual(m.updateProblem?.body, "mba: \(noWrite)\nOpen OverSire on mba to fix it.")
+    }
+
+    func testUpdateProblemBanner() {
+        var s = snapshot()
+        XCTAssertNil(MachinesModel(s, config: MachinesConfig(), now: now).updateProblem)
+        s.updates["mba"] = DaemonUpdate(checkedAt: now, latest: "0.4.1", error: noWrite)
+        s.updates["devbox"] = DaemonUpdate(checkedAt: now, latest: "0.4.1", error: "update: offline")
+        let p = MachinesModel(s, config: MachinesConfig(), now: now).updateProblem
+        XCTAssertEqual(p?.title, "oversire cannot update on 2 machines")
+        XCTAssertEqual(p?.body.split(separator: "\n").map(String.init), ["mba: \(noWrite)", "devbox: update: offline"])
+    }
+
+    func testNoFailureWhenUpToDate() {
+        var s = snapshot()
+        s.info?.update = DaemonUpdate(checkedAt: now, latest: "0.4.0", error: "update: offline")
+        let m = MachinesModel(s, config: MachinesConfig(), now: now)
+        XCTAssertNil(m.machines[0].updateError)
+        XCTAssertNil(m.machines[0].fix)
+        XCTAssertNil(m.updateProblem)
+    }
+
     func testUpdateNoteOfAMember() {
         var s = snapshot()
         s.info = info("mba")
@@ -750,6 +806,8 @@ final class MachinesModelTests: XCTestCase {
 
 @MainActor
 final class MachineUpdateTests: XCTestCase {
+    private let noWrite = "update: no write access to /usr/local/bin"
+
     private func controller(_ remote: FakeDaemon?) -> MachinesController {
         let c = MachinesController()
         c.frozen = true
@@ -777,6 +835,29 @@ final class MachineUpdateTests: XCTestCase {
         XCTAssertEqual(r.first?.httpMethod, "POST")
         XCTAssertEqual(r.first?.url?.query, "hint=1")
         XCTAssertNil(c.notice)
+    }
+
+    func testFixUpdateRetriesARemote() async {
+        let mbp = FakeDaemon(machine: "mbp")
+        mbp.update = DaemonUpdate(checkedAt: now, latest: "0.4.1")
+        let c = controller(mbp)
+        var s = c.snapshot
+        s.group = group([member("mba", "100.71.4.12", version: "0.4.0"), member("mbp", "100.97.81.23", version: "0.3.0")])
+        s.health = ["mbp": .live]
+        s.updates["mbp"] = DaemonUpdate(checkedAt: now, latest: "0.4.1", error: "update: offline")
+        c.use(s)
+        XCTAssertEqual(c.model.machines.last?.fix, .retry)
+        c.fixUpdate("mbp")
+        XCTAssertTrue(c.updating.contains("mbp"))
+        await settle(c)
+        XCTAssertEqual(mbp.calls, ["POST /v1/update"])
+
+        s.updates["mbp"] = DaemonUpdate(checkedAt: now, latest: "0.4.1", error: noWrite, fix: .move)
+        c.use(s)
+        c.fixUpdate("mbp")
+        c.fixUpdate("nobody")
+        XCTAssertTrue(c.updating.isEmpty, "elsewhere: no call")
+        XCTAssertEqual(mbp.calls.count, 1)
     }
 
     func testRunThemHereTakesTheLease() async {

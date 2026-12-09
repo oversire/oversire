@@ -44,6 +44,8 @@ struct MachinesSnapshot: Equatable {
     var harnesses: [String: [HarnessHooks]] = [:]
     /// The Macs that read the mirror of the home. Empty when the home has no mirror.
     var readers: [MirrorPeer] = []
+    /// machine → its last update check, from its daemon. This Mac uses `info.update`.
+    var updates: [String: DaemonUpdate] = [:]
 }
 
 /// The rows of the page. It has no AppKit types, so tests compare it.
@@ -72,6 +74,23 @@ struct MachinesModel: Equatable {
         var features: [String]? = nil
         /// The machine reads the data of the home in Client mode (seen in the last 10 min).
         var client = false
+        /// Why its last update failed. nil: no failure, or it is not behind.
+        var updateError: String? = nil
+        var fix: Fix? = nil
+
+        /// retry: try the update again. move: move the install to ~/.local/bin. elsewhere: only that Mac can fix it.
+        enum Fix: Equatable { case move, retry, elsewhere }
+
+        var fixTitle: String? {
+            switch fix {
+            case .move?: return "Move to ~/.local/bin"
+            case .retry?: return "Try again"
+            case .elsewhere?, nil: return nil
+            }
+        }
+
+        /// Update all and the Update button apply: it is behind, reachable and has no failure.
+        var canUpdate: Bool { behind && (isThis || online) && updateError == nil }
 
         var hostText: String { "\(host) · oversire \(version ?? "before 0.2.2")" }
 
@@ -381,6 +400,12 @@ struct MachinesModel: Equatable {
         if let newest {
             for i in machines.indices { machines[i].behind = machines[i].version.map { Updater.isNewer(newest, than: $0) } ?? true }
         }
+        for i in machines.indices {
+            let x = machines[i]
+            guard let u = x.isThis ? s.info?.update : s.updates[x.name], let e = u.error, x.behind || u.fix == .move else { continue }
+            machines[i].updateError = e
+            machines[i].fix = u.fix == .move ? (x.isThis ? .move : .elsewhere) : .retry
+        }
         if machines.count > 1, Set(machines.map { $0.version ?? "" }).count > 1 {
             let list = machines.map { "\($0.name) \($0.version ?? "before 0.2.2")" }.joined(separator: ", ")
             mismatch = "Your machines run different oversire versions: \(list). Update the older ones, so that all machines speak the same API."
@@ -450,6 +475,17 @@ struct MachinesModel: Equatable {
                            machines: machines.map { AgentPlace(name: $0.name, home: $0.home, sessions: $0.runsSessions, online: $0.online, features: $0.features) })
     }
 
+    /// The banner for machines that cannot update. nil: none fails.
+    var updateProblem: (title: String, body: String)? {
+        let failing = machines.filter { $0.updateError != nil }
+        guard let first = failing.first else { return nil }
+        let title = failing.count == 1 ? "oversire cannot update on \(first.name)" : "oversire cannot update on \(failing.count) machines"
+        let lines = failing.flatMap { x -> [String] in
+            ["\(x.name): \(x.updateError ?? "")"] + (x.fix == .elsewhere ? ["Open OverSire on \(x.name) to fix it."] : [])
+        }
+        return (title, lines.joined(separator: "\n"))
+    }
+
     /// The note of the Updates row.
     func updateNote(now: Date = Date()) -> String {
         let home = machines.first(where: \.home)
@@ -457,7 +493,10 @@ struct MachinesModel: Equatable {
             ? "The daemon checks GitHub each 6 hours, and updates when the home \(home?.name ?? "") runs a newer version."
             : "The home checks GitHub each 30 min."
         guard let u = updateStatus else { return "\(checks) No check yet." }
-        if let e = u.error { return "The last update failed \(Self.ago(u.checkedAt, now: now)): \(e)" }
+        if let e = u.error {
+            let fix = u.fix == .move ? (e.hasSuffix(".") ? " " : ". ") + "Move the install to ~/.local/bin to fix it." : ""
+            return "The last update failed \(Self.ago(u.checkedAt, now: now)): \(e)\(fix)"
+        }
         return "\(checks) Last check \(Self.ago(u.checkedAt, now: now)): latest \(u.latest ?? "not known")."
     }
 
@@ -615,6 +654,7 @@ final class MachinesController {
                 if let page = try? await client.runtimes() { s.runtimes[l.machine] = page.runtimes }
                 if let i = try? await client.whoami() {
                     s.features[l.machine] = i.features ?? []
+                    s.updates[l.machine] = i.update
                     s.harnesses[l.machine] = i.harnesses
                     if i.has(DaemonInfo.verify) {
                         if let v = try? await client.verifyMachineSettings() { s.verify[l.machine] = v }
@@ -842,7 +882,19 @@ final class MachinesController {
 
     /// Updates each machine that runs an older CLI and that the page can reach.
     func updateAll() {
-        for m in model.machines where m.behind && (m.isThis || m.online) { update(m.name) }
+        for m in model.machines where m.canUpdate { update(m.name) }
+    }
+
+    /// Does the fix of a failed update. move: this Mac moves its install. retry: the update runs again. elsewhere: nothing.
+    func fixUpdate(_ machine: String) {
+        switch model.machines.first(where: { $0.name == machine })?.fix {
+        case .move?:
+            Task { @MainActor in await DaemonSetup.shared.move(); await self.load() }
+        case .retry?:
+            update(machine)
+        case .elsewhere?, nil:
+            break
+        }
     }
 
     /// Asks for the admin password when root owns /usr/local/bin.
@@ -1094,9 +1146,22 @@ extension SettingsPage {
             return s
         }, at: 0)
         let v = NSStackView(v: [SectionTitle(m.title, action: NSStackView(h: actions, spacing: 10))], spacing: 6)
+        if let p = m.updateProblem {
+            var fixes: [NSView] = []
+            if let this = m.machines.first(where: { $0.isThis && $0.fix == .move }) {
+                fixes.append(ActionButton(this.fixTitle ?? "") { c.fixUpdate(this.name) })
+            }
+            let retry = m.machines.filter { $0.fix == .retry && ($0.isThis || $0.online) }
+            if !retry.isEmpty {
+                let again = ActionButton("Try again") { retry.forEach { c.fixUpdate($0.name) } }
+                again.isEnabled = retry.contains { !c.updating.contains($0.name) }
+                fixes.append(again)
+            }
+            v.addFull(Banner(.warning, title: p.title, body: p.body, actions: fixes))
+        }
         if let text = m.mismatch {
             let all = ActionButton("Update all") { c.updateAll() }
-            all.isEnabled = m.machines.contains { $0.behind && ($0.isThis || $0.online) && !c.updating.contains($0.name) }
+            all.isEnabled = m.machines.contains { $0.canUpdate && !c.updating.contains($0.name) }
             v.addFull(Banner(.warning, title: "Different oversire versions", body: text, actions: [all]))
         }
         let card = ListCard()
@@ -1108,8 +1173,13 @@ extension SettingsPage {
             if x.client { badges.append(Chiplet("CLIENT", symbol: "eye")) }
             if x.muted { badges.append(Chiplet("MUTED", symbol: "speaker.slash")) }
             if x.runsSessions { badges.append(Chiplet("SESSIONS", symbol: "terminal")) }
-            let name = NSStackView(v: [NSStackView(h: badges, spacing: 6),
-                                       NSTextField.text(x.hostText, size: 11.5, color: Palette.dim, mono: true)], spacing: 3)
+            var host: [NSView] = [NSTextField.text(x.hostText, size: 11.5, color: Palette.dim, mono: true)]
+            if let e = x.updateError {
+                let failed = Pill(Tone(symbol: "exclamationmark.triangle.fill", color: Palette.warn, word: "Update failed"))
+                failed.toolTip = e
+                host.append(failed)
+            }
+            let name = NSStackView(v: [NSStackView(h: badges, spacing: 6), NSStackView(h: host, spacing: 8)], spacing: 3)
             name.setContentHuggingPriority(.init(1), for: .horizontal)
             let status = Pill(Tone(symbol: x.online ? "circle.fill" : "circle", color: x.online ? Palette.ok : Palette.dim, word: x.status))
             let sessions = Pill(x.waiting > 0 ? Tone(symbol: "exclamationmark.circle.fill", color: Palette.warn, word: x.sessionsText)
@@ -1132,8 +1202,17 @@ extension SettingsPage {
             more.action = #selector(MenuOpener.open(_:))
             var cells: [NSView] = [Glyph(x.runner && !x.isThis ? "server.rack" : "laptopcomputer", color: Palette.mut, size: 16), name, Spacer(),
                                    status, sessions]
-            // This Mac updates from the Daemon section.
-            if x.behind && !x.isThis && x.online {
+            // This Mac has the fix in the banner and in the Daemon section.
+            if x.updateError != nil {
+                if let title = x.fixTitle, !x.isThis && x.online {
+                    let busy = c.updating.contains(x.name)
+                    let fix = ActionButton(busy ? "Updating…" : title) { c.fixUpdate(x.name) }
+                    fix.isEnabled = !busy
+                    fix.setAccessibilityLabel("\(title) for oversire on \(x.name)")
+                    cells.append(fix)
+                }
+            } else if x.behind && !x.isThis && x.online {
+                // This Mac updates from the Daemon section.
                 let busy = c.updating.contains(x.name)
                 let up = ActionButton(busy ? "Updating…" : "Update") { c.update(x.name) }
                 up.isEnabled = !busy
@@ -1141,7 +1220,7 @@ extension SettingsPage {
                 cells.append(up)
             }
             card.add(Row(cells + [more], height: 54,
-                         label: "\(x.name), \(x.status), \(x.sessionsText), oversire \(x.version ?? "before 0.2.2")\(x.behind ? ", older version" : "")\(x.home ? ", home" : "")\(x.runsSessions ? ", runs the sessions" : "")"))
+                         label: "\(x.name), \(x.status), \(x.sessionsText), oversire \(x.version ?? "before 0.2.2")\(x.behind ? ", older version" : "")\(x.home ? ", home" : "")\(x.runsSessions ? ", runs the sessions" : "")\(x.updateError.map { ", update failed: \($0)" } ?? "")"))
         }
         if !m.sessionChoices.isEmpty {
             let titles = m.sessionChoices.map { n in m.machines.first { $0.name == n }?.isThis == true ? "\(n) (this Mac)" : n }
@@ -1325,7 +1404,10 @@ extension SettingsPage {
             top.append(up)
         }
         let failed = m.updateStatus?.error != nil
-        let check = ActionButton(busy ? "Checking…" : failed ? "Try again" : "Check now", style: .plain) { c.update(d.machine.rawValue) }
+        let move = m.updateStatus?.fix == .move
+        let check = ActionButton(busy ? "Checking…" : move ? "Move to ~/.local/bin" : failed ? "Try again" : "Check now", style: .plain) {
+            if move { c.fixUpdate(d.machine.rawValue) } else { c.update(d.machine.rawValue) }
+        }
         check.isEnabled = !busy
         var cells: [NSView] = [TwoLine("Updates", subView: NSTextField.text(m.updateNote(), size: 11.5, color: Palette.dim, lines: 3)), Spacer()]
         if failed { cells.append(Pill(Tone(symbol: "exclamationmark.triangle.fill", color: Palette.warn, word: "Failed"))) }

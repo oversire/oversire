@@ -49,7 +49,7 @@ An `epic.*` row has the epic as its `parent_item`. The key of the epic is `Epic.
 | ci | `ci.queued`, `ci.started`, `ci.completed`, `ci.rerun`, `ci.cancelled`, `ci.dispatched`, `ci.approved`, `ci.stuck`, `verify.run.ended`, `verify.status.posted`, `verify.toolchain.installed` |
 | codehost | `pr.opened`, `pr.updated`, `pr.merged`, `pr.closed`, `release.published` |
 | tracker | `item.created`, `item.updated`, `comment.created`, `item.link_added`, `item.attachment_added`, `intake.created`, `intake.accepted`, `intake.declined`, `intake.snoozed`, `intake.duplicated`, `intake.deleted`, `intake.updated`, `epic.created`, `epic.item_added`, `epic.item_removed`, `epic.closed`, `epic.updated`, `vendor.call` |
-| system | `verify.finding.opened`, `verify.toolchain.installed`, `queue.picked`, `queue.held`, `runbook.step_started`, `runbook.step_ended`, `job.ran`, `automation.ran`, `vendor.installed`, `vendor.removed`, `settings.reloaded`, `app.opened`, `hooks.repaired`, `daemon.moved`, `daemon.updated`, `item.state_changed` (actor `parent-guard`, payload `reason: open-sub-items`) |
+| system | `verify.finding.opened`, `verify.toolchain.installed`, `queue.picked`, `queue.held`, `runbook.step_started`, `runbook.step_ended`, `job.ran`, `automation.ran`, `vendor.installed`, `vendor.removed`, `settings.reloaded`, `app.opened`, `hooks.repaired`, `daemon.moved`, `daemon.updated`, `daemon.update_failed`, `item.state_changed` (actor `parent-guard`, payload `reason: open-sub-items`) |
 
 A reader keeps a row of a kind that it does not know.
 
@@ -71,6 +71,8 @@ The daemon writes one `hooks.repaired` row when it installs the hooks of a harne
 The daemon or the app writes one `daemon.moved` row when the `oversire` binary moves to another path. The daemon writes it when it cannot write in the folder of its binary and puts the new version in `~/.local/bin` (`reason: no-write-access`). The app writes it when it moves an old install to `~/.local/bin` (`reason: app-install`). The payload has `from`, `to` and `version`. The actor is `oversire` (type system).
 
 The daemon writes one `daemon.updated` row at its first start with a new version, for each install path: the self-update, the app installer and a manual copy. It compares its version with the version in `group.json` from the run before. The payload has `from`, `to` and `exe`. The actor is `oversire` (type system).
+
+The daemon writes one `daemon.update_failed` row for each new error text of its update check, not one for each check. A good check, and then the same error again, writes a new row. The payload has `latest`, `error` and `fix`. `fix` is `move` when the folder of the binary is not writable. The actor is `oversire` (type system).
 
 A change of the Verify placement writes `settings.changed` with `section: verify`. The home daemon writes the keys `order` and `place` for a change from any client, with `actorType: human` and `via` `app@<machine>` of the caller (a loopback caller is this machine). The app writes the keys `slots` and `takeRemote`.
 

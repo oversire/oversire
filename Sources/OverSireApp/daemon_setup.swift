@@ -63,7 +63,9 @@ final class DaemonSetup {
         await linkOldCopy()
     }
 
-    private func move() async {
+    /// Moves the install to ~/.local/bin and writes the daemon.moved row.
+    func move() async {
+        guard !busy else { return }
         let from = installer.layout().oldFile?.path ?? installer.linkDir.path
         busy = true
         error = nil
