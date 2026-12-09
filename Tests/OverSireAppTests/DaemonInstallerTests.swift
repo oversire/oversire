@@ -3,7 +3,7 @@ import OverSireCore
 import XCTest
 @testable import OverSireApp
 
-private final class FakeHTTP: HTTPTransport, @unchecked Sendable {
+final class DaemonFakeHTTP: HTTPTransport, @unchecked Sendable {
     var routes: [String: (Int, Data)] = [:]
     /// url -> the final url after the redirects.
     var redirects: [String: String] = [:]
@@ -18,7 +18,7 @@ private final class FakeHTTP: HTTPTransport, @unchecked Sendable {
     }
 }
 
-private final class FakeCommands: CommandRunner, @unchecked Sendable {
+final class DaemonFakeCommands: CommandRunner, @unchecked Sendable {
     var team = "Q56WK6TB88"
     var failing: Set<String> = []
     var status = #"{"version":"0.2.0","roles":["serve","runner"],"paired":true,"device":"D1","hub":"https://hub.test","connected":true,"since":"2026-10-01T09:00:00Z","service":{"installed":true,"running":true},"runtimes":["orca"]}"#
@@ -49,15 +49,18 @@ private final class FakeCommands: CommandRunner, @unchecked Sendable {
 
 final class DaemonInstallerTests: XCTestCase {
     let archive = Data("archive bytes".utf8)
-    fileprivate var http: FakeHTTP!
-    fileprivate var commands: FakeCommands!
+    var http: DaemonFakeHTTP!
+    var commands: DaemonFakeCommands!
     var dir: URL!
+    /// The test link folder. It is never the real /usr/local/bin (OVERSIRE-711).
+    var links: URL!
     var codeAsked = 0
 
     override func setUpWithError() throws {
-        http = FakeHTTP()
-        commands = FakeCommands()
+        http = DaemonFakeHTTP()
+        commands = DaemonFakeCommands()
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("bin-\(UUID().uuidString)")
+        links = FileManager.default.temporaryDirectory.appendingPathComponent("links-\(UUID().uuidString)")
         let base = "https://github.com/oversire/cli/releases/download/v0.2.0/"
         let sum = SHA256.hash(data: archive).map { String(format: "%02x", $0) }.joined()
         http.routes = [
@@ -68,9 +71,20 @@ final class DaemonInstallerTests: XCTestCase {
         http.redirects["https://github.com/oversire/cli/releases/latest"] = "https://github.com/oversire/cli/releases/tag/v0.2.0"
     }
 
-    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: dir) }
+    override func tearDownWithError() throws {
+        try? FileManager.default.removeItem(at: dir)
+        try? FileManager.default.removeItem(at: links)
+    }
 
-    var installer: DaemonInstaller { DaemonInstaller(http: http, commands: commands, dir: dir, arch: "arm64") }
+    var installer: DaemonInstaller { DaemonInstaller(http: http, commands: commands, dir: dir, linkDir: links, arch: "arm64") }
+
+    /// A real file where an old app version put the CLI.
+    func writeOldCopy() throws {
+        try FileManager.default.createDirectory(at: links, withIntermediateDirectories: true)
+        let old = links.appendingPathComponent("oversire")
+        try Data("#!/bin/sh\n".utf8).write(to: old)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: old.path)
+    }
 
     func install(keepAwake: Bool = false, pair: Bool = true) async throws -> DaemonStatus {
         let pairing = DaemonInstaller.Pairing(hub: "https://hub.test", name: "mini") {
@@ -141,14 +155,70 @@ final class DaemonInstallerTests: XCTestCase {
         XCTAssertTrue(commands.calls.contains { $0.args == ["daemon", "install"] })
     }
 
-    func testReadOnlyFolderAsksForAdmin() async throws {
+    func testReadOnlyUserFolderFails() async throws {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path) }
-        _ = try? await install(pair: false)
-        let script = try XCTUnwrap(commands.adminScripts.first)
-        XCTAssertTrue(script.hasPrefix("do shell script \"/bin/mkdir -p '\(dir.path)' && /usr/bin/install -m 755 '"), script)
-        XCTAssertTrue(script.hasSuffix("/oversire' '\(dir.path)/oversire'\" with administrator privileges"), script)
+        await XCTAssertThrowsErrorAsync(try await install(pair: false), "Cannot write to \(dir.path). Give your user write access to it.")
+        XCTAssertTrue(commands.adminScripts.isEmpty, "an update never asks for a password")
+    }
+
+    func testLayoutOfAnOldInstall() throws {
+        try writeOldCopy()
+        let old = installer.layout()
+        XCTAssertEqual(old.oldFile?.path, links.appendingPathComponent("oversire").path)
+        XCTAssertTrue(old.needsMove)
+        XCTAssertFalse(old.needsLink)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: installer.exe.path, contents: Data("x".utf8), attributes: [.posixPermissions: 0o755])
+        let both = installer.layout()
+        XCTAssertFalse(both.needsMove)
+        XCTAssertTrue(both.needsLink, "a real file in both folders needs the link")
+        try FileManager.default.removeItem(at: links.appendingPathComponent("oversire"))
+        try FileManager.default.createSymbolicLink(at: links.appendingPathComponent("oversire"), withDestinationURL: installer.exe)
+        let linked = installer.layout()
+        XCTAssertNil(linked.oldFile)
+        XCTAssertTrue(linked.linked)
+        XCTAssertFalse(linked.needsLink)
+    }
+
+    func testInstalledFindsTheOldCopy() async throws {
+        XCTAssertFalse(installer.isInstalled)
+        try writeOldCopy()
+        XCTAssertTrue(installer.isInstalled)
+        _ = try await installer.status()
+        XCTAssertEqual(commands.calls.last?.exe, links.appendingPathComponent("oversire").path)
+        XCTAssertEqual(commands.calls.last?.args, ["daemon", "status", "--json"])
+    }
+
+    func testMoveInstallsInTheUserFolder() async throws {
+        try writeOldCopy()
+        let i = installer
+        let status = try await i.moveToUserDir()
+        XCTAssertEqual(status.version, "0.2.0")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: i.exe.path))
+        let start = try XCTUnwrap(commands.calls.first { $0.args.first == "daemon" && $0.args.last == "install" })
+        XCTAssertEqual(start.exe, i.exe.path)
+        XCTAssertEqual(start.args, ["daemon", "install"], "no --keep-awake: the CLI keeps the setting")
+        XCTAssertTrue(commands.adminScripts.isEmpty)
+        try await i.linkOnPath()
+        let sh = try XCTUnwrap(commands.calls.last)
+        XCTAssertEqual(sh.exe, "/bin/sh")
+        XCTAssertTrue(sh.args[1].contains("/bin/ln -sf '\(i.exe.path)' '\(links.path)/oversire'"), sh.args[1])
+        XCTAssertTrue(commands.adminScripts.isEmpty, "a writable folder needs no password")
+    }
+
+    func testMoveWithRootFolderAsksOnceForTheLink() async throws {
+        try writeOldCopy()
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: links.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: links.path) }
+        let i = installer
+        XCTAssertTrue(i.linkNeedsAdmin)
+        _ = try await i.moveToUserDir()
+        XCTAssertTrue(commands.adminScripts.isEmpty, "the move needs no password")
+        try await i.linkOnPath()
+        XCTAssertEqual(commands.adminScripts.count, 1)
+        XCTAssertTrue(try XCTUnwrap(commands.adminScripts.first).contains("/bin/ln -sf '\(i.exe.path)'"))
     }
 
     func testLinkInWritableFolder() async throws {

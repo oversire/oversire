@@ -1918,7 +1918,7 @@ extension MachinesSnapshot {
                                          "machines-auto-owner", "machines-auto-other", "machines-auto-paused", "machines-app-only",
                                          "machines-mode-full", "machines-mode-disabled", "machines-mode-confirm", "machines-mode-client",
                                          "machines-auto-client", "machines-auto-client-none", "machines-client-offline", "machines-two-clients",
-                                         "machines-verify", "machines-verify-full", "machines-verify-hooks"]
+                                         "machines-verify", "machines-verify-full", "machines-verify-hooks", "machines-stale-copy"]
 
     /// The scenes where this Mac is a client of mbp, as mba.
     static let clientScenes: Set<String> = ["machines-mode-client", "machines-auto-client", "machines-auto-client-none", "machines-client-offline"]
@@ -1927,7 +1927,8 @@ extension MachinesSnapshot {
     static func sample(_ scene: String, now: Date = Date()) -> MachinesSnapshot {
         var s = MachinesSnapshot()
         s.installed = scene != "machines-empty" && scene != "machines-app-only"
-        s.onPath = scene != "machines-found"
+        s.onPath = scene != "machines-found" && scene != "machines-stale-copy"
+        if scene == "machines-stale-copy" { s.staleCopy = "/usr/local/bin/oversire" }
         s.latest = scene == "machines-found" ? "0.5.0" : "0.4.0"
         guard scene != "machines-empty" else { return s }
         if scene == "machines-app-only" {

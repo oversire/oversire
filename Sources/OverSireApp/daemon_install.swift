@@ -3,8 +3,8 @@ import Foundation
 import OverSireCore
 
 // Installs the oversire CLI from its GitHub release: checks the SHA-256 and the Developer ID signature,
-// puts it in ~/.local/bin (no password), pairs it with the hub when asked, and starts the daemon service.
-// The service and the hooks run the binary by its full path, so it does not need to be on PATH.
+// puts it only in ~/.local/bin (no password), pairs it with the hub when asked, and starts the daemon service.
+// /usr/local/bin holds a link, never a file. The service and the hooks run the binary by its full path.
 
 /// The answer of `oversire daemon status --json`.
 struct DaemonStatus: Decodable, Equatable {
@@ -43,12 +43,6 @@ struct DaemonInstaller {
     static let pathDir = URL(fileURLWithPath: "/usr/local/bin")
     static let userDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin")
 
-    /// The folder of the current install: an old install in /usr/local/bin stays there. Else the user folder.
-    static var binDir: URL {
-        let onPath = pathDir.appendingPathComponent("oversire")
-        guard FileManager.default.isExecutableFile(atPath: onPath.path) else { return userDir }
-        return onPath.resolvingSymlinksInPath().deletingLastPathComponent()
-    }
     /// The folder of the old oversire-runner config. Its presence means an old install to update.
     static let legacyConfig = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/oversire-runner")
 
@@ -67,7 +61,7 @@ struct DaemonInstaller {
     /// The goreleaser arch name: arm64 or amd64.
     let arch: String
 
-    init(http: any HTTPTransport, commands: any CommandRunner, dir: URL = DaemonInstaller.binDir, linkDir: URL = DaemonInstaller.pathDir,
+    init(http: any HTTPTransport, commands: any CommandRunner, dir: URL = DaemonInstaller.userDir, linkDir: URL = DaemonInstaller.pathDir,
          arch: String = DaemonInstaller.hostArch) {
         self.http = http
         self.commands = commands
@@ -85,7 +79,39 @@ struct DaemonInstaller {
     }
 
     var exe: URL { dir.appendingPathComponent("oversire") }
-    var isInstalled: Bool { FileManager.default.isExecutableFile(atPath: exe.path) }
+    var isInstalled: Bool { installed != nil }
+
+    /// Where the CLI is in the folders. `oldFile` is a real file in linkDir: an install of an old app version.
+    struct Layout: Equatable {
+        var oldFile: URL?
+        /// `dir/oversire` runs.
+        var user: Bool
+        /// `linkDir/oversire` is a link to `dir/oversire`.
+        var linked: Bool
+        var needsMove: Bool { oldFile != nil && !user }
+        var needsLink: Bool { user && !linked }
+    }
+
+    func layout() -> Layout {
+        let fm = FileManager.default
+        let link = linkDir.appendingPathComponent("oversire")
+        let type = (try? fm.attributesOfItem(atPath: link.path))?[.type] as? FileAttributeType
+        return Layout(oldFile: type == .typeRegular ? link : nil, user: fm.isExecutableFile(atPath: exe.path),
+                      linked: type == .typeSymbolicLink && onPath)
+    }
+
+    /// The binary that runs now: the one in `dir`, else an old file in linkDir.
+    var installed: URL? {
+        FileManager.default.isExecutableFile(atPath: exe.path) ? exe : layout().oldFile
+    }
+
+    var linkNeedsAdmin: Bool { !FileManager.default.isWritableFile(atPath: linkDir.path) }
+
+    /// Puts the latest release in `dir` and starts it, when the CLI is only an old file in linkDir. No password.
+    func moveToUserDir() async throws -> DaemonStatus {
+        if layout().needsMove { return try await install(keepAwake: false, pairing: nil) }
+        return try await status() ?? { throw InstallError("oversire daemon status gave no answer") }()
+    }
 
     /// Installs the latest release, pairs it with the hub when `pairing` is set, and starts the service.
     func install(keepAwake: Bool = false, pairing: Pairing? = nil) async throws -> DaemonStatus {
@@ -105,7 +131,7 @@ struct DaemonInstaller {
         try await must("/usr/bin/tar", ["-xzf", tarball.path, "-C", tmp.path, "oversire"], what: "unpack")
         let staged = tmp.appendingPathComponent("oversire")
         try await verify(staged)
-        try await place(staged)
+        try place(staged)
 
         if let pairing {
             try await must(exe.path, ["hub", "pair", "-", "--hub", pairing.hub, "--name", pairing.name],
@@ -115,18 +141,16 @@ struct DaemonInstaller {
         return try await status() ?? { throw InstallError("oversire daemon status gave no answer") }()
     }
 
-    /// Moves the checked binary into `dir`. A folder that the user cannot write needs an administrator password.
-    private func place(_ staged: URL) async throws {
+    /// Moves the checked binary into `dir`.
+    private func place(_ staged: URL) throws {
         let fm = FileManager.default
-        if (try? fm.createDirectory(at: dir, withIntermediateDirectories: true)) != nil, fm.isWritableFile(atPath: dir.path) {
-            let next = dir.appendingPathComponent(".oversire-\(UUID().uuidString)")
-            try fm.copyItem(at: staged, to: next)
-            // A rename in the same folder replaces the old binary in one step.
-            _ = try fm.replaceItemAt(exe, withItemAt: next)
-            return
+        guard (try? fm.createDirectory(at: dir, withIntermediateDirectories: true)) != nil, fm.isWritableFile(atPath: dir.path) else {
+            throw InstallError("Cannot write to \(dir.path). Give your user write access to it.")
         }
-        try await admin("/bin/mkdir -p \(Self.shellQuote(dir.path)) && /usr/bin/install -m 755 \(Self.shellQuote(staged.path)) \(Self.shellQuote(exe.path))",
-                        what: "copy")
+        let next = dir.appendingPathComponent(".oversire-\(UUID().uuidString)")
+        try fm.copyItem(at: staged, to: next)
+        // A rename in the same folder replaces the old binary in one step.
+        _ = try fm.replaceItemAt(exe, withItemAt: next)
     }
 
     /// The `oversire` command in linkDir runs this install.
@@ -162,15 +186,15 @@ struct DaemonInstaller {
 
     /// Nil when the CLI is not installed.
     func status() async throws -> DaemonStatus? {
-        guard isInstalled else { return nil }
-        let out = try await must(exe.path, ["daemon", "status", "--json"], what: "status")
+        guard let bin = installed else { return nil }
+        let out = try await must(bin.path, ["daemon", "status", "--json"], what: "status")
         return try JSONDecoder().decode(DaemonStatus.self, from: out.stdout)
     }
 
     /// Stops the service. The binary and its config stay.
     func uninstall() async throws {
-        guard isInstalled else { return }
-        try await must(exe.path, ["daemon", "uninstall"], what: "uninstall")
+        guard let bin = installed else { return }
+        try await must(bin.path, ["daemon", "uninstall"], what: "uninstall")
     }
 
     /// The trust boundary: only a binary that our team signed runs.

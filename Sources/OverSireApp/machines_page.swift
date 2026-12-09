@@ -12,6 +12,8 @@ struct MachinesSnapshot: Equatable {
     var path = "~/.local/bin/oversire"
     /// The login shell finds an `oversire` command.
     var onPath = true
+    /// The path of an old real copy in /usr/local/bin, while the install is in ~/.local/bin. nil: none.
+    var staleCopy: String?
     /// The version of the latest CLI release. nil: not known.
     var latest: String?
     /// The local daemon. nil: no daemon answers on loopback.
@@ -297,6 +299,8 @@ struct MachinesModel: Equatable {
     var installed: Bool
     var path: String
     var onPath: Bool
+    /// An old real copy in /usr/local/bin. The Terminal command row then offers a link.
+    var staleCopy: String?
     /// A newer CLI release than the local daemon.
     var update: String?
     /// The last self-update check of the local daemon.
@@ -326,6 +330,11 @@ struct MachinesModel: Equatable {
         return "No daemon on this Mac. Sessions run on \(m)."
     }
 
+    /// The note of the Terminal command row for an old copy. nil: no old copy.
+    var staleNote: String? {
+        staleCopy.map { "\($0) is an old copy. Link it to \(path). This can ask for your password." }
+    }
+
     /// Hooks that the consent installs.
     var missingHooks: [String] { hooks.filter { $0.state == .missing || $0.state == .outdated }.map(\.name) }
 
@@ -336,6 +345,7 @@ struct MachinesModel: Equatable {
         installed = s.installed
         path = s.path
         onPath = s.onPath
+        staleCopy = s.staleCopy
         if let l = s.latest, let v = s.info?.version, Updater.isNewer(l, than: v) { update = l } else { update = nil }
         updateStatus = s.info?.update
         let me = s.info?.machine.rawValue
@@ -479,7 +489,15 @@ final class MachinesController {
     weak var hub: MachineHub?
     var local = DaemonClient(base: DaemonClient.loopback, token: nil, http: DaemonTransport.shared)
     var installed: () -> Bool = { DaemonSetup.shared.installer.isInstalled }
-    var path: () -> String = { (DaemonSetup.shared.installer.exe.path as NSString).abbreviatingWithTildeInPath }
+    var path: () -> String = {
+        let i = DaemonSetup.shared.installer
+        return ((i.installed ?? i.exe).path as NSString).abbreviatingWithTildeInPath
+    }
+    /// The old real copy in /usr/local/bin, while the install is in ~/.local/bin.
+    var staleCopy: () -> String? = {
+        let l = DaemonSetup.shared.installer.layout()
+        return l.user ? l.oldFile.map { ($0.path as NSString).abbreviatingWithTildeInPath } : nil
+    }
     /// One HEAD request to github.com. The page asks at most once in one hour.
     var latest: () async -> String? = { try? await DaemonSetup.shared.installer.latest().version }
     private var latestAt: Date?
@@ -487,6 +505,8 @@ final class MachinesController {
     var onPath: () async -> Bool = {
         let i = DaemonSetup.shared.installer
         if i.onPath { return true }
+        let l = i.layout()
+        if l.oldFile != nil, l.user { return false }
         return await i.shellFinds()
     }
     var config: () -> MachinesConfig = { MACHINES }
@@ -552,12 +572,16 @@ final class MachinesController {
     @MainActor func load() async {
         guard !frozen else { return }
         observeLoads()
+        observeSetup()
         loading = true
         defer { loading = false }
         var s = MachinesSnapshot()
         s.installed = installed()
         s.path = path()
-        if s.installed { s.onPath = await onPath() }
+        if s.installed {
+            s.onPath = await onPath()
+            s.staleCopy = staleCopy()
+        }
         if latestAt.map({ Date().timeIntervalSince($0) > 3600 }) ?? true, let v = await latest() {
             latestVersion = v
             latestAt = Date()
@@ -687,14 +711,20 @@ final class MachinesController {
 
     // MARK: Actions
 
-    func install() {
-        if setupObserver == nil {
-            setupObserver = NotificationCenter.default.addObserver(forName: DaemonSetup.changed, object: nil, queue: .main) { [weak self] _ in
-                self?.notice = DaemonSetup.shared.error
-                self?.changed()
-                if !DaemonSetup.shared.busy { Task { @MainActor in await self?.load(); self?.hub?.refresh(probe: true) } }
-            }
+    /// Shows the error of the daemon setup as the notice. The launch move and link use it too.
+    private func observeSetup() {
+        guard setupObserver == nil else { return }
+        setupObserver = NotificationCenter.default.addObserver(forName: DaemonSetup.changed, object: nil, queue: .main) { [weak self] _ in
+            let setup = DaemonSetup.shared
+            if setup.busy || setup.error != nil { self?.notice = setup.error }
+            self?.changed()
+            if !setup.busy { Task { @MainActor in await self?.load(); self?.hub?.refresh(probe: true) } }
         }
+        notice = notice ?? DaemonSetup.shared.error
+    }
+
+    func install() {
+        observeSetup()
         DaemonSetup.shared.install(keepAwake: false, pair: false)
         changed()
     }
@@ -1302,6 +1332,10 @@ extension SettingsPage {
 
     /// The daemon runs the CLI by its full path. PATH is only for a terminal.
     private func pathRow(_ m: MachinesModel) -> NSView {
+        if let note = m.staleNote {
+            let link = ActionButton("Link", style: .plain) { MachinesController.shared.linkOnPath() }
+            return Row([TwoLine("Terminal command", note, lines: 2), Spacer(), link], height: 66, label: "Terminal command, old copy")
+        }
         if m.onPath || !m.installed {
             return Row([TwoLine("Terminal command", m.path), Spacer(), Pill(Tone(symbol: "checkmark.circle.fill", color: Palette.acc, word: "In PATH"))],
                        height: 52, label: "Terminal command, in PATH")

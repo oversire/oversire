@@ -218,6 +218,17 @@ final class MachinesModelTests: XCTestCase {
         }
     }
 
+    func testStaleCopyShowsLink() {
+        var s = snapshot()
+        s.path = "~/.local/bin/oversire"
+        s.onPath = false
+        XCTAssertNil(MachinesModel(s, config: MachinesConfig(), now: now).staleNote)
+        s.staleCopy = "/usr/local/bin/oversire"
+        let m = MachinesModel(s, config: MachinesConfig(), now: now)
+        XCTAssertEqual(m.staleCopy, "/usr/local/bin/oversire")
+        XCTAssertEqual(m.staleNote, "/usr/local/bin/oversire is an old copy. Link it to ~/.local/bin/oversire. This can ask for your password.")
+    }
+
     private func snapshot() -> MachinesSnapshot {
         var s = MachinesSnapshot()
         s.installed = true

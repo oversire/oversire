@@ -6,12 +6,25 @@ final class DaemonSetup {
     static let shared = DaemonSetup()
     static let changed = Notification.Name("DaemonSetupChanged")
     private static let updateOfferedKey = "daemonUpdateOffered"
+    static let linkAskedKey = "daemonLinkAsked"
 
-    let installer = DaemonInstaller(http: URLSessionTransport(), commands: ProcessRunner())
+    let installer: DaemonInstaller
+    private let confirm: (AlertConfirm.Spec) -> Int
+    private let desk: () -> EventDesk
+    private let defaults: UserDefaults
     private(set) var local: DaemonStatus?
     private(set) var busy = false
     private(set) var error: String?
     private var loaded = false
+
+    init(installer: DaemonInstaller = DaemonInstaller(http: URLSessionTransport(), commands: ProcessRunner()),
+         confirm: @escaping (AlertConfirm.Spec) -> Int = { NSApp?.activate(ignoringOtherApps: true); return AlertConfirm.run($0).button },
+         desk: @escaping () -> EventDesk = { EVENTS }, defaults: UserDefaults = .standard) {
+        self.installer = installer
+        self.confirm = confirm
+        self.desk = desk
+        self.defaults = defaults
+    }
 
     var statusText: String {
         if busy { return "Installing…" }
@@ -41,6 +54,55 @@ final class DaemonSetup {
             guard r.button == 0 else { return }
             self.install(keepAwake: false, pair: false)
         }
+    }
+
+    /// At launch: moves an old install from /usr/local/bin to ~/.local/bin, then links the old path to it.
+    func migrateOnce() async {
+        guard !busy else { return }
+        if installer.layout().needsMove { await move() }
+        await linkOldCopy()
+    }
+
+    private func move() async {
+        let from = installer.layout().oldFile?.path ?? installer.linkDir.path
+        busy = true
+        error = nil
+        NotificationCenter.default.post(name: Self.changed, object: self)
+        do {
+            let status = try await installer.moveToUserDir()
+            local = status
+            let to = installer.exe.path
+            desk().system(.daemonMoved, item: nil, project: nil, actor: "daemon-installer", verb: "daemon-moved",
+                          "Moved oversire from \(from) to \(to)",
+                          payload: ["from": .string(from), "to": .string(to), "version": .string(status.version), "reason": .string("app-install")])
+            log.info("Daemon: moved to \(to)")
+        } catch {
+            self.error = "Move to \(installer.exe.path) failed: \(error)"
+            log.error("Daemon: \(String(describing: error), privacy: .public)")
+        }
+        busy = false
+        NotificationCenter.default.post(name: Self.changed, object: self)
+    }
+
+    /// An old real file stays in /usr/local/bin. A link replaces it. A password is needed only when root owns the folder.
+    private func linkOldCopy() async {
+        let layout = installer.layout()
+        guard layout.needsLink, layout.oldFile != nil else { return }
+        if installer.linkNeedsAdmin {
+            guard !defaults.bool(forKey: Self.linkAskedKey) else { return }
+            defaults.set(true, forKey: Self.linkAskedKey)
+            let button = confirm(.init(title: "Link /usr/local/bin/oversire to ~/.local/bin/oversire?",
+                                       info: "Your terminal then runs the current oversire. macOS asks for your password.",
+                                       buttons: ["Link", "Not now"]))
+            guard button == 0 else { return }
+        }
+        do {
+            try await installer.linkOnPath()
+        } catch {
+            self.error = "Link failed: \(error)"
+            log.error("Daemon: \(String(describing: error), privacy: .public)")
+        }
+        NotificationCenter.default.post(name: Self.changed, object: self)
     }
 
     func offer() {

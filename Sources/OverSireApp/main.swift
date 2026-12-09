@@ -475,6 +475,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
         startEvents()
         DaemonSetup.shared.offerUpdateOnce()
+        Task { @MainActor in await DaemonSetup.shared.migrateOnce() }
         relay.start()
         updatePolling()
         rateLimit.onChange = { [weak self] in
