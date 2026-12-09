@@ -2029,7 +2029,9 @@ extension MachinesSnapshot {
             s.group?.home = "devbox"
             s.automations = .paused("devbox")
         case "machines-update-failed":
-            // mini cannot write in its binary folder (fix: move). This Mac has the plain error of the default sample.
+            // This Mac and mini cannot write in their binary folders (fix: move). This Mac moves; mini needs its own app.
+            s.info?.update = DaemonUpdate(checkedAt: now.addingTimeInterval(-600), latest: "0.4.1",
+                                          error: "update: no write access to /usr/local/bin", fix: .move)
             s.group?.members.insert(GroupMember(machine: "mini", host: "mini", addrs: ["100.84.12.40"], port: 7690, roles: ["serve", "runner"],
                                                 joinedAt: now.addingTimeInterval(-86400 * 9), lastSeen: now, version: "0.3.43"), at: 1)
             s.health["mini"] = .live
