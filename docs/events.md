@@ -49,7 +49,7 @@ An `epic.*` row has the epic as its `parent_item`. The key of the epic is `Epic.
 | ci | `ci.queued`, `ci.started`, `ci.completed`, `ci.rerun`, `ci.cancelled`, `ci.dispatched`, `ci.approved`, `ci.stuck`, `verify.run.ended`, `verify.status.posted`, `verify.toolchain.installed` |
 | codehost | `pr.opened`, `pr.updated`, `pr.merged`, `pr.closed`, `release.published` |
 | tracker | `item.created`, `item.updated`, `comment.created`, `item.link_added`, `item.attachment_added`, `intake.created`, `intake.accepted`, `intake.declined`, `intake.snoozed`, `intake.duplicated`, `intake.deleted`, `intake.updated`, `epic.created`, `epic.item_added`, `epic.item_removed`, `epic.closed`, `epic.updated`, `vendor.call` |
-| system | `verify.finding.opened`, `verify.toolchain.installed`, `queue.picked`, `queue.held`, `runbook.step_started`, `runbook.step_ended`, `job.ran`, `automation.ran`, `vendor.installed`, `vendor.removed`, `settings.reloaded`, `app.opened`, `hooks.repaired`, `item.state_changed` (actor `parent-guard`, payload `reason: open-sub-items`) |
+| system | `verify.finding.opened`, `verify.toolchain.installed`, `queue.picked`, `queue.held`, `runbook.step_started`, `runbook.step_ended`, `job.ran`, `automation.ran`, `vendor.installed`, `vendor.removed`, `settings.reloaded`, `app.opened`, `hooks.repaired`, `daemon.moved`, `item.state_changed` (actor `parent-guard`, payload `reason: open-sub-items`) |
 
 A reader keeps a row of a kind that it does not know.
 
@@ -67,6 +67,8 @@ The daemon writes one `app.opened` row for each attempt to open the app. The act
 The `turn.ended` payload counts the use of Verify. `testsVerified` counts the commands through `oversire verify`. `testsLocal` counts the test and build commands that the Verify gate knows, run without Verify. `verifyBypasses` is the part of `testsLocal` with `OVERSIRE_VERIFY=off`. A daemon-made `turn.ended` row (`via: daemon`) has `runtime`: the hooks did not see that turn. `GET /v1/verify/stats` adds these counts in its `bypass` block.
 
 The daemon writes one `hooks.repaired` row when it installs the hooks of a harness again, at start or in the hourly check. The payload has `harness`, `reason` (`outdated` or `exe-missing`) and `exe`.
+
+The daemon or the app writes one `daemon.moved` row when the `oversire` binary moves to another path. The daemon writes it when it cannot write in the folder of its binary and puts the new version in `~/.local/bin` (`reason: no-write-access`). The app writes it when it moves an old install to `~/.local/bin` (`reason: app-install`). The payload has `from`, `to` and `version`. The actor is `oversire` (type system).
 
 A change of the Verify placement writes `settings.changed` with `section: verify`. The home daemon writes the keys `order` and `place` for a change from any client, with `actorType: human` and `via` `app@<machine>` of the caller (a loopback caller is this machine). The app writes the keys `slots` and `takeRemote`.
 
