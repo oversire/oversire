@@ -1918,7 +1918,7 @@ extension MachinesSnapshot {
                                          "machines-auto-owner", "machines-auto-other", "machines-auto-paused", "machines-app-only",
                                          "machines-mode-full", "machines-mode-disabled", "machines-mode-confirm", "machines-mode-client",
                                          "machines-auto-client", "machines-auto-client-none", "machines-client-offline", "machines-two-clients",
-                                         "machines-verify", "machines-verify-full"]
+                                         "machines-verify", "machines-verify-full", "machines-verify-hooks"]
 
     /// The scenes where this Mac is a client of mbp, as mba.
     static let clientScenes: Set<String> = ["machines-mode-client", "machines-auto-client", "machines-auto-client-none", "machines-client-offline"]
@@ -2020,7 +2020,7 @@ extension MachinesSnapshot {
             }
             return s
         }
-        if scene.hasPrefix("machines-verify") { s.addVerify(full: scene == "machines-verify-full", now: now) }
+        if scene.hasPrefix("machines-verify") { s.addVerify(full: scene == "machines-verify-full", hooks: scene == "machines-verify-hooks", now: now) }
         switch scene {
         case "machines-auto-owner": s.automations = .owner(lease)
         case "machines-auto-other": s.automations = .other(lease)
@@ -2035,7 +2035,8 @@ extension MachinesSnapshot {
 
 extension MachinesSnapshot {
     /// OVERSIRE-703: mini joins the group. The order is mini, mbp, mba. mini is full, or all machines are full.
-    mutating func addVerify(full: Bool, now: Date) {
+    /// hooks: the gate does not run on mini (no hook calls) and on mba (a missing binary).
+    mutating func addVerify(full: Bool, hooks: Bool = false, now: Date) {
         group?.members.insert(GroupMember(machine: "mini", host: "mini", addrs: ["100.84.12.40"], port: 7690, roles: ["serve", "runner"],
                                           joinedAt: now.addingTimeInterval(-86400 * 9), lastSeen: now, version: "0.4.0"), at: 1)
         health["mini"] = .live
@@ -2055,6 +2056,11 @@ extension MachinesSnapshot {
         }
         placement = VerifyPlacement(order: ["mini", "mbp", "mba"], place: .all, updatedAt: now.addingTimeInterval(-600), updatedBy: "mbp")
         placementHome = "mbp"
+        if hooks {
+            harnesses["mini"] = [HarnessHooks(name: "claude", hooks: .installed, problem: .stale, lastCall: now.addingTimeInterval(-3600))]
+            harnesses["mba"] = [HarnessHooks(name: "claude", hooks: .outdated, problem: .exeMissing,
+                                             exe: "/private/var/folders/T/TestServeFeatures/001/oversire")]
+        }
     }
 }
 

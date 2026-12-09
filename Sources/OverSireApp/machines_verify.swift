@@ -22,6 +22,13 @@ extension MachinesModel {
             }
         }
 
+        /// A machine where the hooks do not send the tests to Verify.
+        struct HookWarning: Equatable {
+            var machine: String
+            var harness: String
+            var text: String
+        }
+
         struct Row: Equatable {
             var rank: Int
             var machine: String
@@ -77,6 +84,7 @@ extension MachinesModel {
         var lockNote: String?
         /// The home that keeps the placement. nil: not known.
         var home: String?
+        var hookWarnings: [HookWarning]
 
         var nextLead: String {
             let who = askerIsThis ? "\(asker) (this Mac)" : asker
@@ -150,6 +158,27 @@ extension MachinesModel {
             allFull = place != .none && target.machine == nil
             for i in rows.indices { rows[i].next = rows[i].machine == target.machine }
             self.rows = rows
+            hookWarnings = Self.hookWarnings(s, machines: rows.compactMap { byName[$0.machine] })
+        }
+
+        /// One warning for each online machine and harness with hooks that do not run the gate. In the order of `machines`.
+        static func hookWarnings(_ s: MachinesSnapshot, machines: [Machine]) -> [HookWarning] {
+            machines.filter(\.online).flatMap { m in
+                (s.harnesses[m.name] ?? []).compactMap { h -> HookWarning? in
+                    let title = MachinesModel.hook(h).title
+                    let text: String
+                    if h.problem == .exeMissing {
+                        text = "\(m.name): the \(title) hooks call a missing binary. The Verify gate does not run. Run oversire hooks install on \(m.name)."
+                    } else if h.problem == .stale {
+                        text = "\(m.name): no \(title) hook call for 15 min while sessions ran. The Verify gate does not run. Run oversire hooks status on \(m.name)."
+                    } else if h.problem == nil && h.hooks == .outdated {
+                        text = "\(m.name): the \(title) hooks are old. Run oversire hooks install on \(m.name)."
+                    } else {
+                        return nil
+                    }
+                    return HookWarning(machine: m.name, harness: h.name, text: text)
+                }
+            }
         }
     }
 
@@ -257,6 +286,7 @@ extension SettingsPage {
         if !v.editable { pop.lock(v.lockNote ?? "") } else if let off { pop.lock(off) }
         card.add(Row([TwoLine("Send runs to other machines", subView: NSTextField.text(v.place.note, size: 11.5, color: Palette.dim, lines: 2)), Spacer(), pop], height: 62, label: "Send runs to other machines"))
         card.add(verifyNext(v))
+        for w in v.hookWarnings { card.add(verifyHookWarning(w)) }
         card.add(verifyHead())
         for r in v.rows { card.add(verifyRow(r, v, off: off)) }
 
@@ -291,6 +321,17 @@ extension SettingsPage {
         let row = Row([Glyph(tone, size: 16), col, Spacer()], height: 52, label: "\(v.nextText) \(v.detail)")
         row.setAccessibilityRole(.staticText)
         if v.allFull { row.restFill = Palette.warn.withAlphaComponent(0.14) }
+        return row
+    }
+
+    /// A machine where the Verify gate does not run. A symbol and the word Warning, not only the color.
+    private func verifyHookWarning(_ w: MachinesModel.VerifySection.HookWarning) -> NSView {
+        let text = NSTextField.text(w.text, size: 12, color: Palette.fg, lines: 2)
+        text.setContentHuggingPriority(.init(1), for: .horizontal)
+        text.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        let row = Row([Glyph("exclamationmark.triangle.fill", color: Palette.warn, size: 14, label: "Warning"), text], height: 48, label: "Warning: \(w.text)")
+        row.setAccessibilityRole(.staticText)
+        row.restFill = Palette.warn.withAlphaComponent(0.14)
         return row
     }
 

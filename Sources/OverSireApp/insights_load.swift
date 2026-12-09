@@ -5,8 +5,10 @@ import OverSireCore
 // the slots, the hours and the waits are the machine totals.
 enum InsightsLoad {
     static func rows(stats s: VerifyStats) -> [PageRow] {
-        [
-            PageRow("tiles", s.counts, s.previous) { tiles(s) },
+        var rows = [PageRow("tiles", s.counts, s.previous) { tiles(s) }]
+        // An old daemon gives no bypass block.
+        if let b = s.bypass { rows.append(PageRow("bypass", b) { bypass(b) }) }
+        return rows + [
             PageRow("slots", s.slots) {
                 let c = Card(title: "Slots in use", trailing: [NSTextField.text("by machine, now", size: 11.5, color: Palette.dim)], spacing: 8)
                 for m in s.slots {
@@ -46,6 +48,46 @@ enum InsightsLoad {
                 })
             },
         ]
+    }
+
+    /// The use of Verify by the agents: the totals, then the agents and the repositories.
+    private static func bypass(_ b: VerifyStats.Bypass) -> NSView {
+        let c = Card(title: "Verify or local", trailing: [NSTextField.text("agents · from the hooks", size: 11.5, color: Palette.dim)], spacing: 10)
+        c.add(FactList(bypassFacts(b)))
+        func table(_ title: String, _ rows: [VerifyStats.Bypass.Row], repo: Bool) -> StatTable {
+            StatTable(title: title, columns: [
+                .init(title: repo ? "Organization / repository" : "Agent", right: false), .init(title: "Verify", width: 64), .init(title: "Local", width: 64),
+                .init(title: "Escapes", width: 64), .init(title: "Refused", width: 64), .init(title: "Not seen", width: 72),
+            ], lines: rows.prefix(5).map { r in
+                let name = r.name.isEmpty ? "No repository" : r.name
+                let first: NSView = repo && !r.name.isEmpty ? RepoLabel(r.name) : NSTextField.text(name, size: 12.5, color: r.name.isEmpty ? Palette.dim : Palette.fg)
+                return StatTable.Line(cells: [
+                    first, StatTable.num(InsightsFormat.int(r.verified)), StatTable.num(InsightsFormat.int(r.local)),
+                    StatTable.num(InsightsFormat.int(r.escapes), color: r.escapes > 0 ? Palette.warn : Palette.fg),
+                    StatTable.num(InsightsFormat.int(r.refused)), StatTable.num(InsightsFormat.int(r.unseenTurns), color: Palette.mut),
+                ], label: "\(name): \(r.verified) through Verify, \(r.local) local, \(r.escapes) escapes, \(r.refused) refused, \(r.unseenTurns) turns not seen")
+            })
+        }
+        c.add(table("By agent", b.agents, repo: false))
+        c.add(table("By repository", b.repos, repo: true))
+        return c
+    }
+
+    static func bypassFacts(_ b: VerifyStats.Bypass) -> [(String, String)] {
+        [
+            ("Through Verify", verifyShare(b)),
+            ("Local runs", InsightsFormat.int(b.local)),
+            ("With OVERSIRE_VERIFY=off", InsightsFormat.int(b.escapes)),
+            ("Refused by the gate", InsightsFormat.int(b.refused)),
+            ("Turns the hooks did not see", b.unseenTurns > 0 ? "▲ \(InsightsFormat.int(b.unseenTurns))" : "0"),
+        ]
+    }
+
+    /// "18 of 113 · 16%": the runs through Verify of all test runs. "—" when no run.
+    static func verifyShare(_ b: VerifyStats.Bypass) -> String {
+        let total = b.verified + b.local
+        guard total > 0 else { return "—" }
+        return "\(InsightsFormat.int(b.verified)) of \(InsightsFormat.int(total)) · \(pct(Double(b.verified) / Double(total)))"
     }
 
     private static func tiles(_ s: VerifyStats) -> NSView {

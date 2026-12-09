@@ -38,6 +38,8 @@ struct MachinesSnapshot: Equatable {
     var automations: AutomationRole?
     /// machine → the features of its daemon. A machine without an entry gave no answer.
     var features: [String: [String]] = [:]
+    /// machine → the hook states from its daemon. A machine without an entry gave no answer.
+    var harnesses: [String: [HarnessHooks]] = [:]
     /// The Macs that read the mirror of the home. Empty when the home has no mirror.
     var readers: [MirrorPeer] = []
 }
@@ -90,8 +92,11 @@ struct MachinesModel: Equatable {
         var note: String
         var state: HarnessHooks.State
         var action: Action
+        var problem: HarnessHooks.Problem? = nil
 
         var status: String {
+            if problem == .exeMissing { return "Binary missing" }
+            if problem == .stale { return "No hook calls" }
             switch state {
             case .installed: return "Installed"
             case .untrusted: return "Needs approval in \(title)"
@@ -447,6 +452,14 @@ struct MachinesModel: Equatable {
                       "cursor": "Cursor", "gemini": "Gemini"]
         let files = ["claude": "~/.claude/settings.json", "codex": "~/.codex/hooks.json"]
         let title = titles[h.name] ?? h.name.prefix(1).uppercased() + h.name.dropFirst()
+        if h.problem == .exeMissing {
+            return Hook(name: h.name, title: title, note: "The hooks call \(h.exe ?? "a binary"), which is missing. The Verify gate does not run. Install again.",
+                        state: h.hooks, action: .install, problem: .exeMissing)
+        }
+        if h.problem == .stale {
+            return Hook(name: h.name, title: title, note: "No hook call for 15 min while \(title) sessions ran. The Verify gate does not run.",
+                        state: h.hooks, action: .remove, problem: .stale)
+        }
         switch h.hooks {
         case .installed: return Hook(name: h.name, title: title, note: files[h.name] ?? "Hooks installed", state: .installed, action: .remove)
         case .untrusted:
@@ -556,6 +569,7 @@ final class MachinesController {
         if let me = s.info {
             if (s.group?.members.count ?? 0) <= 1 { s.peers = (try? await local.peers()) ?? [] }
             s.hooks = (try? await local.hookState()) ?? me.harnesses
+            s.harnesses[me.machine.rawValue] = s.hooks
             s.hookSettings = try? await local.hookSettings()
             if me.has(DaemonInfo.verify) {
                 if let v = try? await local.verifyMachineSettings() { s.verify[me.machine.rawValue] = v }
@@ -573,6 +587,7 @@ final class MachinesController {
                 if let page = try? await client.runtimes() { s.runtimes[l.machine] = page.runtimes }
                 if let i = try? await client.whoami() {
                     s.features[l.machine] = i.features ?? []
+                    s.harnesses[l.machine] = i.harnesses
                     if i.has(DaemonInfo.verify) {
                         if let v = try? await client.verifyMachineSettings() { s.verify[l.machine] = v }
                         if let x = try? await client.verifyLoad() { s.loads[l.machine] = x }
@@ -1221,6 +1236,7 @@ extension SettingsPage {
         var rows: [NSView] = m.hooks.map { h in
             let tone: Tone
             switch h.state {
+            case _ where h.problem != nil: tone = Tone(symbol: "exclamationmark.triangle.fill", color: Palette.warn, word: h.status)
             case .installed: tone = Tone(symbol: "checkmark.circle.fill", color: Palette.ok, word: h.status)
             case .untrusted, .outdated: tone = Tone(symbol: "exclamationmark.circle.fill", color: Palette.warn, word: h.status)
             case .missing, .unsupported: tone = Tone(symbol: "circle.dashed", color: Palette.dim, word: h.status)

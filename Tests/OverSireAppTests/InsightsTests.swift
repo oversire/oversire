@@ -193,4 +193,25 @@ final class InsightsLoadTests: XCTestCase {
         r.mapState = "draft"
         XCTAssertEqual(InsightsLoad.mapText(r).text, "● AI draft, not approved")
     }
+
+    func testBypassFactsAndShare() throws {
+        var b = try XCTUnwrap(try verifyFixture(VerifyStats.self, "verify-stats", "bypass").bypass)
+        XCTAssertEqual(InsightsLoad.verifyShare(b), "18 of 113 · 16%")
+        let facts = InsightsLoad.bypassFacts(b)
+        XCTAssertEqual(facts.map(\.0), ["Through Verify", "Local runs", "With OVERSIRE_VERIFY=off", "Refused by the gate", "Turns the hooks did not see"])
+        XCTAssertEqual(facts.map(\.1), ["18 of 113 · 16%", "95", "7", "12", "▲ 31"])
+        b.unseenTurns = 0
+        b.verified = 0
+        b.local = 0
+        XCTAssertEqual(InsightsLoad.verifyShare(b), "—")
+        XCTAssertEqual(InsightsLoad.bypassFacts(b).last?.1, "0")
+    }
+
+    func testNoBypassRowForAnOldDaemon() throws {
+        let old = try verifyFixture(VerifyStats.self, "verify-stats", "seven-days")
+        XCTAssertFalse(InsightsLoad.rows(stats: old).map(\.id).contains("bypass"))
+        let ids = InsightsLoad.rows(stats: try verifyFixture(VerifyStats.self, "verify-stats", "bypass")).map(\.id)
+        XCTAssertEqual(ids.filter { $0 == "bypass" }.count, 1)
+        XCTAssertEqual(ids.prefix(2), ["tiles", "bypass"])
+    }
 }

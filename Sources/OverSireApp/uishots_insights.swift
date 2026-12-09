@@ -218,7 +218,15 @@ final class ShotInsights: InsightsData {
             slots: [VerifyStats.Slots(machine: "mbp", used: 1.3, total: 2), VerifyStats.Slots(machine: "mini", used: 2, total: 4)],
             byHour: hours,
             waits: VerifyStats.Waits(medianSeconds: 18, p90Seconds: 160, over5min: 6, peakQueue: 9, peakAt: day(now, 2), memoryPressure: .normal),
-            repos: repos)
+            repos: repos,
+            bypass: VerifyStats.Bypass(turns: 412, unseenTurns: 31, verified: 18, local: 95, escapes: 7, refused: 12, agents: [
+                .init(name: "claude/claude-opus-5-5", turns: 300, unseenTurns: 31, verified: 15, local: 80, escapes: 6, refused: 10),
+                .init(name: "codex/gpt-5.5", turns: 112, unseenTurns: 0, verified: 3, local: 15, escapes: 1, refused: 2),
+            ], repos: [
+                .init(name: "oversire/cli", turns: 210, unseenTurns: 20, verified: 12, local: 52, escapes: 4, refused: 9),
+                .init(name: "oversire/oversire", turns: 120, unseenTurns: 6, verified: 5, local: 30, escapes: 2, refused: 2),
+                .init(name: "", turns: 82, unseenTurns: 5, verified: 1, local: 13, escapes: 1, refused: 1),
+            ]))
     }
 }
 

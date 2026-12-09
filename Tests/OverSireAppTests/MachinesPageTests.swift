@@ -305,6 +305,40 @@ final class MachinesModelTests: XCTestCase {
         MachinesModel(s, config: MachinesConfig(), now: now).verify!
     }
 
+    func testHookProblemRows() {
+        let dead = MachinesModel.hook(HarnessHooks(name: "claude", hooks: .outdated, problem: .exeMissing, exe: "/tmp/x/oversire"))
+        XCTAssertEqual(dead.status, "Binary missing")
+        XCTAssertEqual(dead.note, "The hooks call /tmp/x/oversire, which is missing. The Verify gate does not run. Install again.")
+        XCTAssertEqual(dead.action, .install)
+        let stale = MachinesModel.hook(HarnessHooks(name: "codex", hooks: .installed, problem: .stale))
+        XCTAssertEqual(stale.status, "No hook calls")
+        XCTAssertEqual(stale.note, "No hook call for 15 min while Codex sessions ran. The Verify gate does not run.")
+        XCTAssertEqual(stale.action, .remove)
+        XCTAssertEqual(MachinesModel.hook(HarnessHooks(name: "codex", hooks: .installed, problem: "later-value")).status, "Installed")
+        var s = snapshot()
+        s.hooks = [HarnessHooks(name: "claude", hooks: .outdated, problem: .exeMissing, exe: "/tmp/x/oversire"),
+                   HarnessHooks(name: "codex", hooks: .installed, problem: .stale)]
+        XCTAssertEqual(MachinesModel(s, config: MachinesConfig(), now: now).missingHooks, ["claude"])
+    }
+
+    func testVerifyCardWarnsWhenHooksAreNotLive() {
+        var s = verifySnapshot()
+        XCTAssertEqual(verify(s).hookWarnings, [], "no hook state")
+        s.harnesses = ["mbp": [HarnessHooks(name: "claude", hooks: .installed), HarnessHooks(name: "codex", hooks: .missing)],
+                       "mba": [HarnessHooks(name: "claude", hooks: .installed)]]
+        XCTAssertEqual(verify(s).hookWarnings, [], "hooks with no problem")
+        s.harnesses = ["mba": [HarnessHooks(name: "claude", hooks: .outdated, problem: .exeMissing, exe: "/tmp/x/oversire")],
+                       "mbp": [HarnessHooks(name: "codex", hooks: .installed, problem: .stale), HarnessHooks(name: "claude", hooks: .outdated)],
+                       "devbox": [HarnessHooks(name: "claude", hooks: .installed, problem: .stale)]]
+        XCTAssertEqual(verify(s).hookWarnings, [
+            .init(machine: "mba", harness: "claude",
+                  text: "mba: the Claude Code hooks call a missing binary. The Verify gate does not run. Run oversire hooks install on mba."),
+            .init(machine: "mbp", harness: "codex",
+                  text: "mbp: no Codex hook call for 15 min while sessions ran. The Verify gate does not run. Run oversire hooks status on mbp."),
+            .init(machine: "mbp", harness: "claude", text: "mbp: the Claude Code hooks are old. Run oversire hooks install on mbp."),
+        ], "in row order; devbox is offline")
+    }
+
     func testVerifyRowsFollowTheOrder() {
         let v = verify(verifySnapshot(order: ["mba", "mbp"]))
         XCTAssertEqual(v.rows.map(\.machine), ["mba", "mbp", "devbox"])
@@ -660,6 +694,9 @@ final class MachinesModelTests: XCTestCase {
         XCTAssertEqual(some.skipped, [.init(machine: "mini", why: .full)])
         let full = try XCTUnwrap(MachinesModel(MachinesSnapshot.sample("machines-verify-full", now: now), config: MachinesConfig(), now: now).verify)
         XCTAssertTrue(full.allFull)
+        XCTAssertEqual(some.hookWarnings, [])
+        let hooks = try XCTUnwrap(MachinesModel(MachinesSnapshot.sample("machines-verify-hooks", now: now), config: MachinesConfig(), now: now).verify)
+        XCTAssertEqual(hooks.hookWarnings.map(\.machine), ["mini", "mba"])
     }
 
     // OVERSIRE-530
