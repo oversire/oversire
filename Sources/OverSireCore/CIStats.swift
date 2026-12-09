@@ -280,6 +280,52 @@ public struct VerifyStats: Codable, Hashable, Sendable {
         }
     }
 
+    /// The use of Verify by the agents, from the turn.ended rows. local includes escapes.
+    public struct Bypass: Codable, Hashable, Sendable {
+        /// The counts of one agent (harness/model) or one repo. An empty name: no repo.
+        public struct Row: Codable, Hashable, Sendable {
+            public var name: String
+            public var turns: Int
+            public var unseenTurns: Int
+            public var verified: Int
+            public var local: Int
+            public var escapes: Int
+            public var refused: Int
+
+            public init(name: String, turns: Int, unseenTurns: Int, verified: Int, local: Int, escapes: Int, refused: Int) {
+                self.name = name
+                self.turns = turns
+                self.unseenTurns = unseenTurns
+                self.verified = verified
+                self.local = local
+                self.escapes = escapes
+                self.refused = refused
+            }
+        }
+
+        /// Turns with hook counts.
+        public var turns: Int
+        /// Turns of Orca sessions that the hooks did not see.
+        public var unseenTurns: Int
+        public var verified: Int
+        public var local: Int
+        public var escapes: Int
+        public var refused: Int
+        public var agents: [Row]
+        public var repos: [Row]
+
+        public init(turns: Int, unseenTurns: Int, verified: Int, local: Int, escapes: Int, refused: Int, agents: [Row] = [], repos: [Row] = []) {
+            self.turns = turns
+            self.unseenTurns = unseenTurns
+            self.verified = verified
+            self.local = local
+            self.escapes = escapes
+            self.refused = refused
+            self.agents = agents
+            self.repos = repos
+        }
+    }
+
     public struct Repo: Codable, Hashable, Sendable {
         public var repo: String
         public var requests: Int
@@ -319,9 +365,12 @@ public struct VerifyStats: Codable, Hashable, Sendable {
     public var byHour: [Int]
     public var waits: Waits
     public var repos: [Repo]
+    /// Nil: an old daemon.
+    public var bypass: Bypass?
 
     public init(days: Int, org: String? = nil, since: Date, until: Date, counts: VerifyCounts, previous: VerifyCounts = VerifyCounts(),
-                slots: [Slots] = [], byHour: [Int] = Array(repeating: 0, count: 24), waits: Waits = Waits(), repos: [Repo] = []) {
+                slots: [Slots] = [], byHour: [Int] = Array(repeating: 0, count: 24), waits: Waits = Waits(), repos: [Repo] = [],
+                bypass: Bypass? = nil) {
         self.days = days
         self.org = org
         self.since = since
@@ -337,6 +386,7 @@ public struct VerifyStats: Codable, Hashable, Sendable {
         self.byHour = byHour
         self.waits = waits
         self.repos = repos
+        self.bypass = bypass
     }
 
     public var counts: VerifyCounts {

@@ -204,12 +204,37 @@ public struct HarnessHooks: Codable, Hashable, Sendable {
     /// untrusted: Codex did not approve the hooks yet.
     public enum State: String, Codable, Sendable { case installed, missing, untrusted, outdated, unsupported }
 
+    /// Why the hooks do not work. An open set: a later value still decodes.
+    public struct Problem: RawRepresentable, Hashable, Sendable, Codable, ExpressibleByStringLiteral {
+        public let rawValue: String
+        public init(rawValue: String) { self.rawValue = rawValue }
+        public init(stringLiteral value: String) { rawValue = value }
+        public init(from decoder: Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.singleValueContainer()
+            try c.encode(rawValue)
+        }
+
+        /// A hook calls a binary that is missing. The state is then outdated.
+        public static let exeMissing: Problem = "exe-missing"
+        /// Sessions of the harness ran, but no hook call came for 15 min.
+        public static let stale: Problem = "stale"
+    }
+
     public var name: String
     public var hooks: State
+    public var problem: Problem?
+    /// The missing binary, with exeMissing.
+    public var exe: String?
+    /// The last hook call of the harness that the daemon got.
+    public var lastCall: Date?
 
-    public init(name: String, hooks: State) {
+    public init(name: String, hooks: State, problem: Problem? = nil, exe: String? = nil, lastCall: Date? = nil) {
         self.name = name
         self.hooks = hooks
+        self.problem = problem
+        self.exe = exe
+        self.lastCall = lastCall
     }
 }
 
