@@ -270,6 +270,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let verifyPlacement = "verify-placement"
     public static let links = "links"
     public static let testMaps = "test-maps"
+    public static let appOpen = "app-open"
 
     public func has(_ feature: String) -> Bool { features?.contains(feature) ?? false }
 
@@ -298,11 +299,72 @@ public struct AppCall: Codable, Hashable, Sendable {
     public var args: JSONValue
     /// The agent that ran the command. Nil: a human.
     public var agent: String?
+    /// The command words without the args, for example `item create`. The app does not use it.
+    public var command: String?
 
-    public init(id: String, action: String, args: JSONValue = .object([:]), agent: String? = nil) {
+    public init(id: String, action: String, args: JSONValue = .object([:]), agent: String? = nil, command: String? = nil) {
         self.id = id
         self.action = action
         self.args = args
+        self.agent = agent
+        self.command = command
+    }
+}
+
+/// The body of PUT /v1/app/settings (daemon.json AppOpenSettings).
+public struct AppOpenSettings: Codable, Hashable, Sendable {
+    public var autoOpen: Bool
+    public var via: String?
+
+    public init(autoOpen: Bool, via: String? = nil) {
+        self.autoOpen = autoOpen
+        self.via = via
+    }
+}
+
+/// The last open of the app by the daemon (daemon.json AppOpenRecord).
+public struct AppOpenRecord: Codable, Hashable, Sendable {
+    public enum Result: String, Codable, Sendable { case ok, timeout, failed }
+
+    public var at: Date
+    public var command: String?
+    public var agent: String?
+    public var result: Result
+    public var waitMs: Int?
+
+    public init(at: Date, command: String? = nil, agent: String? = nil, result: Result, waitMs: Int? = nil) {
+        self.at = at
+        self.command = command
+        self.agent = agent
+        self.result = result
+        self.waitMs = waitMs
+    }
+}
+
+/// The answer of GET /v1/app (daemon.json AppOpenState).
+public struct AppOpenState: Codable, Hashable, Sendable {
+    public var connected: Bool
+    public var canOpen: Bool
+    public var autoOpen: Bool
+    public var opening: Bool
+    public var last: AppOpenRecord?
+
+    public init(connected: Bool, canOpen: Bool, autoOpen: Bool, opening: Bool, last: AppOpenRecord? = nil) {
+        self.connected = connected
+        self.canOpen = canOpen
+        self.autoOpen = autoOpen
+        self.opening = opening
+        self.last = last
+    }
+}
+
+/// The body of POST /v1/app/open (daemon.json AppOpenRequest).
+public struct AppOpenRequest: Codable, Hashable, Sendable {
+    public var command: String?
+    public var agent: String?
+
+    public init(command: String? = nil, agent: String? = nil) {
+        self.command = command
         self.agent = agent
     }
 }

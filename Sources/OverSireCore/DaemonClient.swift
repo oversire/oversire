@@ -78,6 +78,14 @@ public final class DaemonClient: Sendable {
         try await call("PUT", "/v1/hooks/settings", s)
     }
 
+    /// Loopback only. Whether an app is connected and whether the daemon opens it. Errors: `ProviderError.notFound` from an old daemon.
+    public func appOpenState() async throws -> AppOpenState { try await get("/v1/app") }
+
+    /// Loopback only. Sets "open the app for an app call", and gives the new state.
+    public func setAppOpenSettings(_ s: AppOpenSettings) async throws -> AppOpenState {
+        try await call("PUT", "/v1/app/settings", s)
+    }
+
     /// The Verify settings of a machine: test slots and the take-runs switch. Errors: `ProviderError.notFound` from an old daemon.
     public func verifyMachineSettings() async throws -> VerifyMachineSettings { try await get("/v1/verify/machine") }
 

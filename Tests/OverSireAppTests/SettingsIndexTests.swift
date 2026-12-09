@@ -55,4 +55,12 @@ final class SettingsIndexTests: XCTestCase {
             XCTAssertEqual(SettingsIndex.search(q).first?.anchor, a, q)
         }
     }
+
+    func testStartupRowsAreFound() {
+        for (q, title) in [("login", "Open OverSire at login"), ("agent calls", "Open OverSire for agent calls")] {
+            let hit = SettingsIndex.search(q).first
+            XCTAssertEqual(hit?.anchor, .startup, q)
+            XCTAssertEqual(hit?.title, title, q)
+        }
+    }
 }

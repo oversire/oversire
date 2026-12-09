@@ -36,6 +36,7 @@ final class AppCalls: @unchecked Sendable {
         "machine.sessions", "session.read", "order.get", "question.answerRemote",
         // F-MISC project, item, people, insights, groom, intake and daemon
         "work.context", "item.favorite", "intake.triageAll", "people.get", "project.updateSettings", "insights.summary", "cloud.status", "groom.undo",
+        "app.loginItem",
     ]
 
     /// Run from the CLI only when no agent runs the call (`call.agent == nil`).
@@ -55,6 +56,7 @@ final class AppCalls: @unchecked Sendable {
         "session.ask", "order.start",
         // F-MISC project, item, people, insights, groom, intake and daemon
         "item.markRead", "intake.delete", "item.closeSubItems",
+        "app.setLoginItem",
     ]
 
     /// The `.outward` ids of `allowed`. An agent right guards each one. An `.outward` id without a right goes in `humanOnly`.

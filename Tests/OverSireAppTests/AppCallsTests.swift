@@ -338,4 +338,25 @@ final class AppCallsTests: XCTestCase {
         func append(_ drafts: [EventDraft]) async {}
         func link(_ links: [ItemLink]) async {}
     }
+
+    func testAppStartupActionsDecided() {
+        XCTAssertTrue(AppCalls.allowed.contains("app.loginItem"))
+        XCTAssertTrue(AppCalls.humanOnly.contains("app.setLoginItem"))
+        XCTAssertFalse(AppCalls.allowed.contains("app.setLoginItem"))
+        for id in ["app.loginItem", "app.setLoginItem"] {
+            XCTAssertNil(AppCalls.excluded[id], id)
+            XCTAssertTrue(MemberCalls.local.contains(id), id)
+        }
+    }
+
+    func testSetLoginItemRefusesAgent() async {
+        let posted = Posted()
+        let service = FakeLoginItem(.off)
+        let spec = AppStartupActions(link: ActionLink(TestAppData()), service: { service }).specs.first { $0.id == "app.setLoginItem" }!
+        let calls = AppCalls(catalog: ActionList([spec])) { await posted.add($0) }
+        await calls.handle(AppCall(id: "a", action: "app.setLoginItem", args: .object(["on": .bool(true)]), agent: "claude s1"))
+        let r = await posted.results
+        XCTAssertEqual(r.map(\.status), [.notAllowed])
+        XCTAssertEqual(service.registers, 0)
+    }
 }

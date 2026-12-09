@@ -6,14 +6,17 @@ import OverSireCore
 final class SwitchRow: Row {
     private let flip: (Bool) -> Void
 
-    init(_ title: String, note: String? = nil, on: Bool, enabled: Bool = true, actions: [NSView] = [], _ flip: @escaping (Bool) -> Void) {
+    /// `noteLines`: a long note wraps to this many lines.
+    init(_ title: String, note: String? = nil, noteLines: Int = 1, on: Bool, enabled: Bool = true, actions: [NSView] = [], _ flip: @escaping (Bool) -> Void) {
         self.flip = flip
         let sw = NSSwitch()
         sw.state = on ? .on : .off
         sw.isEnabled = enabled
         sw.controlSize = .small
         sw.setAccessibilityLabel(title)
-        super.init([TwoLine(title, note, weight: .medium), Spacer()] + actions + [sw], height: note == nil ? 40 : 52, label: title)
+        let text = note.map { TwoLine(title, subView: NSTextField.text($0, size: 11.5, color: Palette.dim, lines: noteLines), weight: .medium) }
+            ?? TwoLine(title, nil, weight: .medium)
+        super.init([text, Spacer()] + actions + [sw], height: note == nil ? 40 : 52, label: title)
         sw.target = self
         sw.action = #selector(changed(_:))
     }

@@ -128,6 +128,8 @@ struct SettingsIndex {
         Entry("New session shortcut", .capture, "hotkey key agent"),
         Entry("Create intake item by default", .capture, "new session"),
         Entry("File limit without intake", .capture, "new session size upload"),
+        Entry("Open OverSire at login", .startup, "login item launch boot restart start"),
+        Entry("Open OverSire for agent calls", .startup, "daemon agent cli auto open closed"),
         Entry("Open the window at launch", .startup, "login start"),
         Entry("Download updates automatically", .startup, "update install release version"),
         Entry("Open the window", .shortcuts, "hotkey global"),

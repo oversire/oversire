@@ -1310,6 +1310,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                 AlertConfirm.show(CloseGuard.spec(key: k, state: "Done", open: 3), in: w.window)
             }
+        } else if p.hasPrefix("startup:") {
+            self.startupState(String(p.dropFirst(8)), in: w)
         } else if p.hasPrefix("trail:") {
             self.trailState(String(p.dropFirst(6)), in: w)
         } else if p == "epicpicker" {
@@ -1381,6 +1383,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             ClientSettings.shared.reset()
             clientLink = UIShots.clientSeed
         }
+        if p.hasPrefix("startup:") { UIShots.endStartup() }
         if p.hasPrefix("clicks:") { endClicks() }
         basketPanel?.orderOut(nil)
         basketPanel = nil

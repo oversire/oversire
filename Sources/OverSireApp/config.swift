@@ -199,6 +199,7 @@ struct GeneralConfig: Codable, Equatable {
     var openWindowAtLaunch = false
     var sidebarCollapsed = false
     var smallPopover = true
+    var loginItemAsked = false   // the app registered the login item one time
 
     init() {}
 
@@ -210,6 +211,7 @@ struct GeneralConfig: Codable, Equatable {
         openWindowAtLaunch = try c.decodeIfPresent(Bool.self, forKey: .openWindowAtLaunch) ?? false
         sidebarCollapsed = try c.decodeIfPresent(Bool.self, forKey: .sidebarCollapsed) ?? false
         smallPopover = try c.decodeIfPresent(Bool.self, forKey: .smallPopover) ?? true
+        loginItemAsked = try c.decodeIfPresent(Bool.self, forKey: .loginItemAsked) ?? false
     }
 }
 

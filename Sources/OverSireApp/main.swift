@@ -17,6 +17,17 @@ let PAD: CGFloat = 12
 let ICON_SZ: CGFloat = 20
 let TEXT_X: CGFloat = 42     // PAD + ICON_SZ + 10
 
+/// The launch args of the app. The daemon opens the app with `--background`: no window, no focus.
+enum LaunchArgs {
+    static let flag = "--background"
+
+    static func background(_ args: [String]) -> Bool { args.contains(flag) }
+
+    static func showsWindow(_ g: GeneralConfig, args: [String]) -> Bool {
+        !background(args) && (g.openWindowAtLaunch || !g.showIn.menuBar)
+    }
+}
+
 // ─── App ─────────────────────────────────────────────────────────────────────
 
 class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNotificationCenterDelegate, AppData {
@@ -408,16 +419,18 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             self, selector: #selector(systemAppearanceChanged),
             name: NSNotification.Name("AppleInterfaceThemeChangedNotification"), object: nil)
 
-        if GENERAL.openWindowAtLaunch || !GENERAL.showIn.menuBar {
+        if LaunchArgs.showsWindow(GENERAL, args: CommandLine.arguments) {
             DispatchQueue.main.async { self.appWindow.show() }
         }
         if MODE == .client {
             // A client waits for the mirror of home (OVERSIRE-524). It polls nothing.
         } else if REPOS.isEmpty {
-            // First run: open Settings in the window
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                self.closeTime = .distantPast
-                self.showSettings()
+            // First run: open Settings in the window. A background launch (daemon open) shows no window.
+            if !LaunchArgs.background(CommandLine.arguments) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                    self.closeTime = .distantPast
+                    self.showSettings()
+                }
             }
         } else {
             // Polling gives events for changes only, so the first load reads the PRs too.
@@ -433,6 +446,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
         // Before the first reloadList: projectStore.track publishes the cached items at once, and each tick asks the gates.
         startAutomations()
+        if !UIShots.shooting, LoginItem.registerFirstTime(&GENERAL, service: LoginItem.service) { saveConfig() }
         machineHub.start()
         if !UIShots.shooting { MainActor.assumeIsolated { presence.start() } }
         WebLink.base = { [weak self] in self?.relay.group?.webBase }

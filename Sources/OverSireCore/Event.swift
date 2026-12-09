@@ -257,6 +257,7 @@ extension Event {
         public static let automationRan: Kind = "automation.ran"
         public static let agentChanged: Kind = "agent.changed"
         public static let appModeChanged: Kind = "app.mode_changed"
+        public static let appOpened: Kind = "app.opened"
         public static let settingsChanged: Kind = "settings.changed"
         public static let settingsReloaded: Kind = "settings.reloaded"
         public static let secretSet: Kind = "secret.set"

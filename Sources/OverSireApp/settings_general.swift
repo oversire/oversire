@@ -11,6 +11,7 @@ extension SettingsPage {
     static let sessionLimits = [5, 10, 25]
 
     func general(_ b: NSStackView) {
+        b.addFull(section(.startup, startup()))
         b.addFull(section(.appearance, [appearanceTheme(), FieldRow("Show OverSire in", note: "The window opens from both.", showIn())]))
         b.addFull(section(.menubar, [
             SwitchRow("Small popover", note: "Now, Runs and Work only.", on: GENERAL.smallPopover) { GENERAL.smallPopover = $0 },
@@ -22,7 +23,6 @@ extension SettingsPage {
         ]))
         b.addFull(section(.runs, runsAndItems()))
         b.addFull(section(.capture, capture()))
-        b.addFull(section(.startup, startup()))
         b.addFull(section(.shortcuts, shortcutRows()))
     }
 
@@ -238,7 +238,9 @@ extension SettingsPage {
 
     private func startup() -> [NSView] {
         let u = data.updater
+        MainActor.assumeIsolated { StartupController.shared.load() }
         return [
+            StartupRows(actions: data.actions) { [weak self] in self?.view.window },
             SwitchRow("Open the window at launch", on: GENERAL.openWindowAtLaunch) { GENERAL.openWindowAtLaunch = $0 },
             SwitchRow("Download updates automatically",
                       note: u.isDev ? "Off in a development build." : "OverSire checks every 4 hours and gets the new version ready. It never installs without you.",

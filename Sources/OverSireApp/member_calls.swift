@@ -15,6 +15,7 @@ struct MemberCalls {
         "page.current", "page.navigate", "machine.list", "machine.mode", "cloud.status",
         "session.list", "session.history", "session.tail", "session.reveal", "item.favorite", "item.markRead",
         "item.get", "item.list", "activity.list", "project.review", "pr.get", "pr.list", "run.get", "run.list", "insights.summary",
+        "app.loginItem", "app.setLoginItem",
     ]
 
     /// Runs the call. Then it sends the changes to the mirror, so the client finds them when it pulls.
