@@ -920,24 +920,34 @@ final class TermView: Box {
 final class PageHead: NSView {
     let column = NSStackView(v: [], spacing: 16)
     private(set) lazy var reconciler = RowReconciler(column)
+    private let maxWidth: CGFloat
+    private let width: NSLayoutConstraint
 
+    // The width is a constant that layout() sets, as in PageScroll. A link to the head width with the cap
+    // would hold the page, and thus the window, at the cap: the window could not grow or zoom.
     init(maxWidth: CGFloat) {
+        self.maxWidth = maxWidth
+        width = column.widthAnchor.constraint(equalToConstant: 0)
+        width.priority = .defaultHigh
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
-        let w = column.widthAnchor.constraint(equalTo: widthAnchor)
-        w.priority = .defaultHigh
         NSLayoutConstraint.activate([
             column.topAnchor.constraint(equalTo: topAnchor),
             column.bottomAnchor.constraint(equalTo: bottomAnchor),
             column.centerXAnchor.constraint(equalTo: centerXAnchor),
-            column.widthAnchor.constraint(lessThanOrEqualToConstant: maxWidth),
-            column.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor),
-            w,
+            width,
         ])
         apply([])
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    // Before super, so that this pass places the column with the new width.
+    override func layout() {
+        let w = min(bounds.width, maxWidth)
+        if width.constant != w { width.constant = w }
+        super.layout()
+    }
 
     /// With no rows, the head has no height. The side insets never change: a full row reads them when it is added.
     @discardableResult

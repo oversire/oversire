@@ -58,6 +58,19 @@ final class PageScrollContainTests: XCTestCase {
         XCTAssertEqual(w.contentView!.frame.height, 450, accuracy: 1)
     }
 
+    func testWindowGrowsWiderThanThePinnedColumn() throws {
+        let p = TallPage(.home, data: TestAppData(), router: Router())
+        let w = shown(p)
+        w.setContentSize(NSSize(width: 1600, height: 500))
+        w.contentView!.layoutSubtreeIfNeeded()
+        XCTAssertEqual(w.contentView!.frame.width, 1600, accuracy: 1)
+        let header = try XCTUnwrap(p.scroll.row("header"))
+        let tall = try XCTUnwrap(p.scroll.row("tall"))
+        XCTAssertEqual(header.frame.width, tall.frame.width, accuracy: 1, "the head keeps the width of the body")
+        XCTAssertEqual(header.convert(header.bounds, to: nil).minX, tall.convert(tall.bounds, to: nil).minX, accuracy: 1)
+        XCTAssertLessThan(header.frame.width, 1100)
+    }
+
     func testPinnedRowsStayAboveTheScroll() throws {
         let p = TallPage(.home, data: TestAppData(), router: Router())
         _ = shown(p)
