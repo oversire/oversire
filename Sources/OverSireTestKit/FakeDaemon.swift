@@ -227,6 +227,9 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
             }
             return try ok(AgentSecretList(secrets: keys))
         case ("POST", ["v1", "update"]):
+            if URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "hint" && $0.value == "1" }) == true {
+                return (202, Data(#"{"ok":true}"#.utf8))
+            }
             guard let u = _update else { return missing }
             return try ok(u)
         case ("GET", ["v1", "sessions"]):

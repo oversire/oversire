@@ -57,6 +57,14 @@ public final class DaemonClient: Sendable {
         return try Self.decode(try await send(r))
     }
 
+    /// Member route. Asks the daemon to check for an update, and does not wait for the check.
+    /// An old daemon ignores the hint and checks at once, so the call can time out. The caller can ignore that.
+    public func hintUpdate() async throws {
+        var r = try json("POST", "/v1/update?hint=1", Optional<[String: String]>.none)
+        r.timeoutInterval = 10
+        _ = try await send(r)
+    }
+
     /// Loopback only. The daemon issues a group credential for an app on this machine.
     public func issueApp(name: String) async throws -> DeviceCredential {
         try await post("/v1/group/devices", ["name": name, "kind": DeviceKind.app.rawValue])

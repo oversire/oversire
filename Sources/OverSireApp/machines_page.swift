@@ -452,9 +452,13 @@ struct MachinesModel: Equatable {
 
     /// The note of the Updates row.
     func updateNote(now: Date = Date()) -> String {
-        guard let u = updateStatus else { return "The daemon checks GitHub each 6 hours. No check yet." }
+        let home = machines.first(where: \.home)
+        let checks = home.map { !$0.isThis } ?? false
+            ? "The daemon checks GitHub each 6 hours, and updates when the home \(home?.name ?? "") runs a newer version."
+            : "The home checks GitHub each 30 min."
+        guard let u = updateStatus else { return "\(checks) No check yet." }
         if let e = u.error { return "The last update failed \(Self.ago(u.checkedAt, now: now)): \(e)" }
-        return "The daemon checks GitHub each 6 hours. Last check \(Self.ago(u.checkedAt, now: now)): latest \(u.latest ?? "not known")."
+        return "\(checks) Last check \(Self.ago(u.checkedAt, now: now)): latest \(u.latest ?? "not known")."
     }
 
     static func hook(_ h: HarnessHooks) -> Hook {
@@ -815,6 +819,12 @@ final class MachinesController {
 
     /// Run them here: this app takes the lease from the other app.
     func takeAutomations() { automationCall("Run them here") { await $0.take() } }
+
+    /// Asks the local daemon to check for an update after the app updates itself. The note stays as it is.
+    func hintLocalUpdate() {
+        let local = local
+        Task { try? await local.hintUpdate() }
+    }
 
     /// Asks the home daemon again after a pause.
     func retryAutomations() { automationCall("Retry") { await $0.refresh() } }

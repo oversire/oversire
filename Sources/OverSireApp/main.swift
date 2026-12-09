@@ -489,6 +489,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         updater.start()
         if let v = updater.takeUpdateNotice() {
             notify(.updated(v))
+            MachinesController.shared.hintLocalUpdate()
         }
 
         // New repos of a whole-owner pick start to track after a catalog refresh.

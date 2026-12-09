@@ -39,6 +39,17 @@ final class DaemonAskTests: XCTestCase {
         XCTAssertEqual(b["readOnly"] as? Bool, true)
     }
 
+    func testHintUpdateSendsTheQuery() async throws {
+        let http = RecordedHTTP()
+        http.on("POST", "\(base)/v1/update?hint=1", 202, #"{"ok":true}"#)
+        try await client(http).hintUpdate()
+        let r = try XCTUnwrap(http.requests.first)
+        XCTAssertEqual(r.httpMethod, "POST")
+        XCTAssertEqual(r.url?.path, "/v1/update")
+        XCTAssertEqual(r.url?.query, "hint=1")
+        XCTAssertEqual(r.timeoutInterval, 10)
+    }
+
     func testWritesWithNoBodyAreJSON() async throws {
         let http = RecordedHTTP()
         http.on("POST", "\(base)/v1/runtimes/orca/retry", 200, #"{"id":"orca","name":"Orca","installed":true,"reachable":true,"capabilities":[]}"#)

@@ -556,14 +556,20 @@ final class MachinesModelTests: XCTestCase {
 
     func testUpdateNote() {
         var s = snapshot()
-        XCTAssertEqual(MachinesModel(s, config: MachinesConfig(), now: now).updateNote(now: now),
-                       "The daemon checks GitHub each 6 hours. No check yet.")
+        let home = "The home checks GitHub each 30 min."
+        XCTAssertEqual(MachinesModel(s, config: MachinesConfig(), now: now).updateNote(now: now), home + " No check yet.")
         s.info?.update = DaemonUpdate(checkedAt: now.addingTimeInterval(-600), latest: "0.4.0")
-        XCTAssertEqual(MachinesModel(s, config: MachinesConfig(), now: now).updateNote(now: now),
-                       "The daemon checks GitHub each 6 hours. Last check 10 min ago: latest 0.4.0.")
+        XCTAssertEqual(MachinesModel(s, config: MachinesConfig(), now: now).updateNote(now: now), home + " Last check 10 min ago: latest 0.4.0.")
         s.info?.update = DaemonUpdate(checkedAt: now.addingTimeInterval(-7200), latest: "0.4.1", error: "update: no write access to /usr/local/bin")
         XCTAssertEqual(MachinesModel(s, config: MachinesConfig(), now: now).updateNote(now: now),
                        "The last update failed 2 h ago: update: no write access to /usr/local/bin")
+    }
+
+    func testUpdateNoteOfAMember() {
+        var s = snapshot()
+        s.info = info("mba")
+        XCTAssertEqual(MachinesModel(s, config: MachinesConfig(), now: now).updateNote(now: now),
+                       "The daemon checks GitHub each 6 hours, and updates when the home mbp runs a newer version. No check yet.")
     }
 
     func testAutomationsRow() {
@@ -758,6 +764,19 @@ final class MachineUpdateTests: XCTestCase {
 
     private func settle(_ c: MachinesController) async {
         _ = await Wait.until(timeout: .seconds(1)) { c.updating.isEmpty }
+    }
+
+    func testHintAfterAppUpdate() async {
+        let local = FakeDaemon(machine: "mba")
+        let c = controller(nil)
+        c.local = client(local)
+        c.hintLocalUpdate()
+        _ = await Wait.until(timeout: .seconds(1)) { !local.requests.isEmpty }
+        let r = local.requests.filter { $0.url?.path == "/v1/update" }
+        XCTAssertEqual(r.count, 1)
+        XCTAssertEqual(r.first?.httpMethod, "POST")
+        XCTAssertEqual(r.first?.url?.query, "hint=1")
+        XCTAssertNil(c.notice)
     }
 
     func testRunThemHereTakesTheLease() async {
