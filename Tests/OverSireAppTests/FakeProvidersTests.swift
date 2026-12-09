@@ -109,6 +109,23 @@ final class LiveSyncTests: XCTestCase {
         XCTAssertEqual(plan.projects.map { "\($0.workspace)/\($0.project ?? "*")" }, ["ws2/*", "ws/p1"])
     }
 
+    func testPlanCollectsCompletedJobRuns() {
+        let host = AccountID(provider: "fake-host", id: "o")
+        let repo = RepoRef(account: host, path: "o/kept", url: URL(string: "https://host.fake/o/kept")!)
+        let other = RepoRef(account: host, path: "o/other", url: URL(string: "https://host.fake/o/other")!)
+        func job(_ id: String, _ run: String, _ r: RepoRef, _ action: String) -> ProviderEvent {
+            ev(id, .job, action, .job(JobRef(run: RunRef(account: host, repo: r, id: run), id: "j\(id)")))
+        }
+        let plan = RefreshPlan([
+            job("1", "9", repo, "completed"),
+            job("2", "10", repo, "in_progress"),
+            job("3", "11", other, "completed"),
+            job("4", "9", repo, "completed"),
+        ], knownRepos: ["O/Kept"])
+        XCTAssertEqual(plan.jobRuns.map(\.1), ["9"])
+        XCTAssertEqual(plan.repos, ["O/Kept"])
+    }
+
     func testCIFrameFromHomeSetsWatches() async throws {
         let ci = FakeCI()
         let poller = InterestPoller(providers: { _ in ci }, clock: ManualClock(), degraded: { false })

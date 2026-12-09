@@ -354,6 +354,11 @@ private func selfTestRelayPlan() {
     check(plan.repos == ["O/Kept"] && plan.completedRuns.count == 1
             && plan.completedRuns[0].0 == "O/Kept" && plan.completedRuns[0].1 == "9", "relay plan keeps known repos")
     check(plan.includePRs, "pull request events refresh PRs")
+    let jobPlan = RefreshPlan(signals.compactMap { if case .event(let e) = $0 { return e }; return nil } + [
+        relayEvent(#"{"seq":9,"deliveryId":"i","repo":"o/kept","kind":"workflow_job","action":"completed","runId":9,"jobId":5}"#),
+        relayEvent(#"{"seq":10,"deliveryId":"j","repo":"o/kept","kind":"workflow_job","action":"in_progress","runId":10,"jobId":6}"#),
+    ].compactMap { if case .event(let e) = $0 { return e }; return nil }, knownRepos: ["O/Kept"])
+    check(jobPlan.jobRuns.count == 1 && jobPlan.jobRuns[0].0 == "O/Kept" && jobPlan.jobRuns[0].1 == "9", "relay plan keeps the run of a completed job")
     let planned = plan.projects.map { "\($0.workspace)/\($0.project ?? "*")" }
     check(Set(planned) == ["acme/P1", "beta/*"] && planned.count == 2, "relay plan groups plane events \(planned)")
 

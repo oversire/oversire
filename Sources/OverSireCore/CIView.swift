@@ -536,16 +536,19 @@ public struct CINotifyTarget: Codable, Hashable, Sendable {
 }
 
 /// The body of POST /v1/ci/watches. `ttl` is in seconds (60 to 7200, default 1800).
+/// `until` is `job` (default), `run` or `all`. POST /v1/ci/notify uses it.
 public struct CIWatchRequest: Codable, Hashable, Sendable {
     public var repo: String
     public var ref: String
     public var ttl: Int?
+    public var until: String?
     public var notify: CINotifyTarget?
 
-    public init(repo: String, ref: String, ttl: Int? = nil, notify: CINotifyTarget? = nil) {
+    public init(repo: String, ref: String, ttl: Int? = nil, until: String? = nil, notify: CINotifyTarget? = nil) {
         self.repo = repo
         self.ref = ref
         self.ttl = ttl
+        self.until = until
         self.notify = notify
     }
 }

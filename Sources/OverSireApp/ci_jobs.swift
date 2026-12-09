@@ -11,6 +11,8 @@ final class CIJobsKeeper {
     static let window: TimeInterval = 24 * 3600
     static let keep: TimeInterval = 7 * 24 * 3600
     static let parallel = 4
+    /// The conclusions of a failed job.
+    static let failedConclusions: Set<String> = ["failure", "timed_out", "startup_failure"]
 
     private struct Held: Codable {
         var doc: CIJobsDoc
@@ -102,6 +104,15 @@ final class CIJobsKeeper {
         }
     }
 
+    /// A job of the run ended. Fetches now, also when the quota is degraded. A final doc and an unknown run stay as they are.
+    func jobEvents(_ runs: [(String, String)], in grouped: [(String, [Run])]) {
+        for (repo, id) in runs {
+            guard let run = grouped.first(where: { $0.0 == repo })?.1.first(where: { $0.id == id }),
+                  held[Self.id(repo, run)]?.doc.final != true else { continue }
+            schedule(repo, run, force: true)
+        }
+    }
+
     /// Fetches now, also when a doc exists. Waits for a fetch in flight.
     func fetchNow(repo: String, run: Run) async -> CIJobsDoc? {
         await schedule(repo, run, force: true).value
@@ -160,8 +171,9 @@ final class CIJobsKeeper {
         guard let jobs = await reader.jobs(repo, runId: run.id) else { return }
         let completed = run.status == "completed"
         var failures: [CIFailureView] = []
-        if completed, run.isFailure {
-            failures = await failureViews(repo, run, jobs)
+        let failedJob = jobs.contains { $0.conclusion.map(Self.failedConclusions.contains) ?? false }
+        if completed ? run.isFailure : failedJob {
+            failures = await failureViews(repo, run, jobs, reuse: held[Self.id(repo, run)]?.doc.failures ?? [])
         }
         let doc = CIJobsDoc(repo: repo, run: run.id, attempt: run.attempt ?? 1, status: run.status, conclusion: run.conclusion,
                             workflow: run.workflowName, headSha: run.headSha, headBranch: run.headBranch, event: run.event, url: run.url,
@@ -172,12 +184,15 @@ final class CIJobsKeeper {
         changed([repo])
     }
 
-    private func failureViews(_ repo: String, _ run: Run, _ jobs: [Job]) async -> [CIFailureView] {
-        let failed = Array(jobs.filter { $0.conclusion == "failure" }.prefix(Self.maxFailedJobs))
+    /// A job that has a view with a log tail in `reuse` keeps it. Its log does not change.
+    private func failureViews(_ repo: String, _ run: Run, _ jobs: [Job], reuse: [CIFailureView]) async -> [CIFailureView] {
+        let failed = Array(jobs.filter { $0.conclusion.map(Self.failedConclusions.contains) ?? false }.prefix(Self.maxFailedJobs))
         guard !failed.isEmpty else { return [] }
-        let reasons = await reader.failures(repo, runId: run.id, jobs: jobs)
+        let kept = { (job: Job) in reuse.first { $0.jobId == job.id && $0.logTail != nil } }
+        let reasons = failed.contains { kept($0) == nil } ? await reader.failures(repo, runId: run.id, jobs: jobs) : []
         var out: [CIFailureView] = []
         for job in failed {
+            if let view = kept(job) { out.append(view); continue }
             let why = reasons.first { $0.job == job.name }
             let step = why?.step ?? job.steps?.first { $0.conclusion == "failure" }?.name
             let tail = await reader.rawLog(repo, jobId: job.id).map { Self.tail($0, lines: Self.maxLogLines) }

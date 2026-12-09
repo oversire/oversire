@@ -356,7 +356,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         return c
     }()
     // Targeted refreshes that arrive while another refresh runs.
-    var pendingPartial: (repos: Set<String>, prs: Bool, runs: [(String, String)], dones: [(Bool) -> Void])?
+    var pendingPartial: (repos: Set<String>, prs: Bool, runs: [(String, String)], jobs: [(String, String)], dones: [(Bool) -> Void])?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         napGuard = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "OverSire answers the CLI and the daemon at all times.")
@@ -943,13 +943,14 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     }
 
     /// The CI keepers see the new runs. They fetch only on the app that sends the CI docs to a home that takes them.
-    func observeCI(polled: [String]) {
+    func observeCI(polled: [String], jobRuns: [(String, String)] = []) {
         MainActor.assumeIsolated {
             ciState.polled(polled, at: Date())
             ciState.changed()
             touchMirror(.ciState, nil)
             ciQuota.evaluate()
             guard MODE == .full, madePublisher?.isRunning == true, homeFeatures.contains(DaemonInfo.mirrorCI) else { return }
+            ciJobs.jobEvents(jobRuns, in: grouped)
             ciJobs.observe(grouped)
             ciChecks.observe(runs: grouped, prs: prGrouped)
             guard homeFeatures.contains(DaemonInfo.ciHistory) else { return }
@@ -970,12 +971,12 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
 
     // Refreshes only the given repos and merges them into the current data.
     // `done` gets false if a run fetch failed, so the relay does not ack those events.
-    func refreshRepos(_ repos: [String], includePRs: Bool, completedRuns: [(String, String)], origin: DataChange.Origin = .event,
-                      done: @escaping (Bool) -> Void) {
+    func refreshRepos(_ repos: [String], includePRs: Bool, completedRuns: [(String, String)], jobRuns: [(String, String)] = [],
+                      origin: DataChange.Origin = .event, done: @escaping (Bool) -> Void) {
         guard !refreshInFlight else {
-            var p = pendingPartial ?? (Set<String>(), false, [], [])
+            var p = pendingPartial ?? (Set<String>(), false, [], [], [])
             p.repos.formUnion(repos); p.prs = p.prs || includePRs
-            p.runs += completedRuns; p.dones.append(done)
+            p.runs += completedRuns; p.jobs += jobRuns; p.dones.append(done)
             pendingPartial = p
             return
         }
@@ -1008,7 +1009,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                     self.prGrouped = mergeGrouped(self.prGrouped, prRes, order: REPOS)
                     self.touchMirror(.prs, repos)
                 }
-                self.observeCI(polled: fresh.map(\.0))
+                self.observeCI(polled: fresh.map(\.0), jobRuns: jobRuns)
                 self.lastFetch = Date()
                 self.refreshInFlight = false
                 self.updateIcon()
@@ -1097,7 +1098,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         guard let p = pendingPartial else { return }
         pendingPartial = nil
         let repos = REPOS.filter { p.repos.contains($0) }
-        refreshRepos(repos, includePRs: p.prs, completedRuns: p.runs) { ok in p.dones.forEach { $0(ok) } }
+        refreshRepos(repos, includePRs: p.prs, completedRuns: p.runs, jobRuns: p.jobs) { ok in p.dones.forEach { $0(ok) } }
     }
 
     // Resolves REPOS from the picks. `reopen` is for an explicit save from the settings.
@@ -1831,8 +1832,8 @@ extension GHActionsBar: RelaySink {
         refreshRepos([repo], includePRs: true, completedRuns: [], done: done)
     }
 
-    func relayRefresh(repos: [String], includePRs: Bool, completedRuns: [(String, String)], done: @escaping (Bool) -> Void) {
-        refreshRepos(repos, includePRs: includePRs, completedRuns: completedRuns, done: done)
+    func relayRefresh(repos: [String], includePRs: Bool, completedRuns: [(String, String)], jobRuns: [(String, String)], done: @escaping (Bool) -> Void) {
+        refreshRepos(repos, includePRs: includePRs, completedRuns: completedRuns, jobRuns: jobRuns, done: done)
     }
 
     // A gap in the log: refresh every repo.

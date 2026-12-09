@@ -168,6 +168,96 @@ final class CIJobsKeeperTests: XCTestCase {
         XCTAssertNil(k.doc(repo: "o/r", run: "101", attempt: 1), "the oldest are gone")
     }
 
+    private static let running = "in_progress"
+
+    func testJobEventFetchesRunningRunWhenDegraded() async {
+        reader.setJobs("o/r", run: "4", [.sample("41", status: Self.running, conclusion: nil)])
+        let k = keeper(quota: CITestQuota.make(remaining: 100))
+        let grouped = [("o/r", [Run.ci(4, status: Self.running, conclusion: nil, updated: "2026-11-21T11:00:00Z")])]
+        XCTAssertTrue(k.quota.degraded)
+        k.observe(grouped)
+        await settle { k.idle }
+        XCTAssertEqual(reader.count("jobs"), 0)
+        k.jobEvents([("o/r", "4")], in: grouped)
+        await settle { runDoc(k, 4) != nil }
+        XCTAssertEqual(reader.count("jobs"), 1)
+        XCTAssertEqual(runDoc(k, 4)?.final, false)
+    }
+
+    func testJobEventSkipsFinalAndUnknownRuns() async {
+        reader.setJobs("o/r", run: "5", [.sample("51")])
+        let k = keeper()
+        let grouped = [("o/r", [Run.ci(5, updated: "2026-11-21T11:00:00Z")])]
+        k.observe(grouped)
+        await settle { runDoc(k, 5) != nil }
+        await settle { k.idle }
+        k.jobEvents([("o/r", "5"), ("o/r", "99"), ("o/other", "5")], in: grouped)
+        await settle { k.idle }
+        XCTAssertEqual(reader.count("jobs"), 1)
+    }
+
+    func testJobEventAndObserveFetchOnce() async {
+        reader.setJobs("o/r", run: "4", [.sample("41", status: Self.running, conclusion: nil)])
+        let k = keeper()
+        k.jobEvents([("o/r", "4")], in: [("o/r", [.ci(4, status: Self.running, conclusion: nil, updated: "2026-11-21T11:00:00Z")])])
+        k.observe([("o/r", [.ci(4, status: Self.running, conclusion: nil, updated: "2026-11-21T11:00:05Z")])])
+        await settle { runDoc(k, 4) != nil }
+        await settle { k.idle }
+        XCTAssertEqual(reader.count("jobs"), 1)
+    }
+
+    func testRunningRunWithFailedJobHasFailureView() async {
+        reader.setJobs("o/r", run: "6", [.sample("61", name: "test", conclusion: "failure"),
+                                         .sample("62", name: "e2e", status: Self.running, conclusion: nil)])
+        reader.setFailures("o/r", run: "6", [Failure(job: "test", step: "Run tests", messages: ["boom"])])
+        reader.setLog("61", (1...5).map { "2026-11-20T10:00:00.0000000Z line \($0)" }.joined(separator: "\n"))
+        let k = keeper()
+        k.observe([("o/r", [.ci(6, status: Self.running, conclusion: nil, updated: "2026-11-21T11:00:00Z")])])
+        await settle { runDoc(k, 6) != nil }
+        let doc = try! XCTUnwrap(runDoc(k, 6))
+        XCTAssertFalse(doc.final)
+        XCTAssertEqual(doc.failures.count, 1)
+        XCTAssertEqual(doc.failures[0].jobId, "61")
+        XCTAssertEqual(doc.failures[0].step, "Run tests")
+        XCTAssertEqual(doc.failures[0].logTail?.last, "line 5")
+    }
+
+    func testRunningRunReusesFailureView() async {
+        reader.setJobs("o/r", run: "6", [.sample("61", name: "test", conclusion: "failure"),
+                                         .sample("62", name: "e2e", status: Self.running, conclusion: nil)])
+        reader.setFailures("o/r", run: "6", [Failure(job: "test", step: "Run tests", messages: ["boom"])])
+        reader.setLog("61", "2026-11-20T10:00:00.0000000Z line 1")
+        let k = keeper()
+        k.observe([("o/r", [.ci(6, status: Self.running, conclusion: nil, updated: "2026-11-21T11:00:00Z")])])
+        await settle { runDoc(k, 6) != nil }
+        let first = try! XCTUnwrap(runDoc(k, 6))
+        k.observe([("o/r", [.ci(6, status: Self.running, conclusion: nil, updated: "2026-11-21T11:01:00Z")])])
+        await settle { reader.count("jobs") == 2 }
+        await settle { k.idle }
+        XCTAssertEqual(reader.count("log"), 1)
+        XCTAssertEqual(reader.count("failures"), 1)
+        XCTAssertEqual(runDoc(k, 6)?.failures, first.failures)
+    }
+
+    func testTimedOutJobHasFailureView() async {
+        reader.setJobs("o/r", run: "7", [.sample("71", name: "slow", conclusion: "timed_out"), .sample("72", name: "lint")])
+        reader.setLog("71", "2026-11-20T10:00:00.0000000Z cut")
+        let k = keeper()
+        k.observe([("o/r", [.ci(7, conclusion: "failure", updated: "2026-11-21T11:00:00Z")])])
+        await settle { runDoc(k, 7) != nil }
+        XCTAssertEqual(runDoc(k, 7)?.failures.map(\.jobId), ["71"])
+    }
+
+    func testCancelledJobOfRunningRunHasNoFailureView() async {
+        reader.setJobs("o/r", run: "8", [.sample("81", name: "old", conclusion: "cancelled"),
+                                         .sample("82", name: "e2e", status: Self.running, conclusion: nil)])
+        let k = keeper()
+        k.observe([("o/r", [.ci(8, status: Self.running, conclusion: nil, updated: "2026-11-21T11:00:00Z")])])
+        await settle { runDoc(k, 8) != nil }
+        XCTAssertTrue(runDoc(k, 8)?.failures.isEmpty ?? false)
+        XCTAssertEqual(reader.count("log"), 0)
+    }
+
     func testTailCutsLines() {
         let log = (1...10).map { "2026-11-20T10:00:00.0000000Z l\($0)" }.joined(separator: "\n")
         XCTAssertEqual(CIJobsKeeper.tail(log, lines: 3), ["l8", "l9", "l10"])
