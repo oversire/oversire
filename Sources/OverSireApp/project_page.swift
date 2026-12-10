@@ -392,7 +392,7 @@ final class ProjectPage: Page, PlanHost {
             if let r = g.epic {
                 let epic = r.epic
                 let args: [String: JSONValue] = ["project": .string(ident), "epic": .string(epic.id.rawValue)]
-                let lead = EpicGroupHeader.leadName(epic, snap: snap)
+                let lead = EpicGroupHeader.leadName(epic, snap: snap, store: data.projectStore)
                 rows.append(StickyListCard.group(g.id, g.title, count: shown.count, extra: [r, lead] as [AnyHashable], fold: fold, showCount: false, lead: {
                     EpicGroupHeader.lead(r)
                 }, trailing: { [weak self] in

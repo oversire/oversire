@@ -101,7 +101,8 @@ final class EpicPage: Page {
     private func headRow(_ snap: ProjectSnapshot, _ r: EpicRollup, _ plan: EpicPlan) -> PageRow {
         let next = snap.nextReady(in: r.epic.id, blocked: blocked(snap)).prefix(5).map(\.key)
         let short = shortID(r.epic)
-        return PageRow("head", r, snap.summary, next, saving, plan.next?.key, plan.forecast.lateBy, short) { [unowned self] in self.head(snap, r, plan, short) }
+        let lead = r.epic.lead.flatMap { data.projectStore.memberName($0, projectKey: snap.summary.ref.storeKey) }
+        return PageRow("head", r, snap.summary, next, saving, plan.next?.key, plan.forecast.lateBy, short, lead) { [unowned self] in self.head(snap, r, plan, short) }
     }
 
     private func shortID(_ e: Epic) -> String { data.projectStore.epicShortIDs[e] }
@@ -125,7 +126,12 @@ final class EpicPage: Page {
 
         var chips: [NSView] = [Chiplet(EpicColor.word(e.state), icon: EpicGlyph(e.state, late: false, size: 12), color: Palette.fg)]
         if let d = desc, let noun = d.epicNoun { chips.append(Chiplet("\(d.displayName) \(noun)", symbol: "square.stack.3d.up")) }
-        if let lead = e.lead { chips.append(Chiplet("Lead \(lead)", symbol: "person")) }
+        if let lead = e.lead {
+            let name = data.projectStore.memberName(lead, projectKey: snap.summary.ref.storeKey)
+            let chip = Chiplet(name.map { "Lead \($0)" } ?? "Lead", symbol: "person")
+            if name == nil { chip.toolTip = lead }
+            chips.append(chip)
+        }
         let due = plan.lateText ?? r.due
         if e.targetDate != nil || late { chips.append(Chiplet(due, symbol: late ? nil : "calendar", color: late ? Palette.bad : Palette.mut)) }
         if let c = chips.last as? Chiplet, late { c.setAccessibilityLabel(due.replacingOccurrences(of: "▲ ", with: "Late: ")) }

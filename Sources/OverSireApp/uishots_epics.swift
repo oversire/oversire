@@ -88,6 +88,20 @@ extension UIShots {
 }
 
 extension UIShots {
+    /// work-epics: Work › Epics with one epic in each group, a long title, and "Contract v2" closed by OverSire today.
+    func workEpicsState(in w: AppWindow) {
+        guard let snap = projectStore.snapshot("OVERSIRE"), let epics = snap.epics else { print("UISHOTS no OVERSIRE epics"); return }
+        let ref = snap.summary.ref
+        let long = Epic(id: "c0ffee00-5a1d-4f3e-9b2a-77d0c1e4a9b3", title: "Unify the review desk, the plan view and the diff reader into one page with a very long title",
+                        state: .planned, nativeState: "planned", lead: snap.me, url: "https://plane.example/ocral/projects/oversire/modules/c0ffee00",
+                        project: ref, createdAt: Date().addingTimeInterval(-86_400 * 3), updatedAt: Date().addingTimeInterval(-86_400))
+        projectStore.seed(ProjectSnapshot(summary: snap.summary, statusOptions: snap.statusOptions, items: snap.items, fetchedAt: snap.fetchedAt,
+                                          fields: snap.fields, me: snap.me, meId: snap.meId, index: snap.index, intake: snap.intake, epics: epics + [long]))
+        epicAutoClose.seed("\(ref.storeKey)/e3c2a9d4-1b6f-4a58-8c07-2f9d4e6a31c8", at: Date().addingTimeInterval(-2 * 3600))
+        w.router.go(.work(.epics))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { (w.page as? EpicsPage)?.show(project: "OVERSIRE") }
+    }
+
     /// epic-steps: the Steps tab of "Review desk" with 5 open steps: working, ready, ready, no spec, and one that waits on a step.
     /// epic-steps-question: the same, and the first ready step waits on an answer.
     func epicStepsState(_ scene: String, in w: AppWindow) {

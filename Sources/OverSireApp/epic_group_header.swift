@@ -7,10 +7,10 @@ enum EpicGroupHeader {
         [EpicGlyph(r.epic.state, late: r.lateDays != nil, size: 16)]
     }
 
-    /// The lead as a name. Plane gives a user id: only your own id turns into your name.
-    static func leadName(_ epic: Epic, snap: ProjectSnapshot) -> String? {
+    /// The lead as a name. Plane gives a user id: the member list turns it into a name. An id that is not known gives nil.
+    static func leadName(_ epic: Epic, snap: ProjectSnapshot, store: ProjectStore) -> String? {
         guard let lead = epic.lead, !lead.isEmpty else { return nil }
-        if lead == snap.meId { return snap.me ?? lead }
+        if let name = store.memberName(lead, projectKey: snap.summary.ref.storeKey) { return name }
         return lead.count == 36 && lead.filter({ $0 == "-" }).count == 4 ? nil : lead
     }
 

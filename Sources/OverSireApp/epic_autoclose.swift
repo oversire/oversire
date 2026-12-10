@@ -66,6 +66,9 @@ final class EpicAutoClose {
         memory.closed.filter { calendar.isDate($0.value, inSameDayAs: day) }
     }
 
+    /// For `--uishots`: marks an epic as closed by the app, in memory only.
+    func seed(_ key: String, at time: Date) { memory.closed[key] = time }
+
     private func close(_ e: Epic, key k: String) {
         inFlight.insert(k)
         store.updateEpic(e, EpicPatch(state: .done), by: Self.actor) { [weak self] ok in

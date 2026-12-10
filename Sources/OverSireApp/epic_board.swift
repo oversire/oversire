@@ -4,11 +4,12 @@ import OverSireCore
 // The rows of Work › Epics: which epic goes in which section, and what its button does. No AppKit.
 struct EpicBoard {
     enum Section: String, CaseIterable {
-        case inProgress, readyToClose, planned, done
+        case inProgress, closedAuto, readyToClose, planned, done
 
         var title: String {
             switch self {
             case .inProgress: return "In progress"
+            case .closedAuto: return "Closed automatically"
             case .readyToClose: return "Ready to close"
             case .planned: return "Planned"
             case .done: return "Done"
@@ -25,7 +26,7 @@ struct EpicBoard {
     }
 
     enum Action: Hashable {
-        case open, close
+        case open, close, reopen
         /// The key of the item to start.
         case startNext(String)
     }
@@ -72,8 +73,10 @@ struct EpicBoard {
 
     /// The sections that have rows, in display order. Done shows only with `showDone`.
     /// `sessions` gets an item key. `blocked` gives the ids of the items that wait on another item.
+    /// `autoClosed` gives the time when OverSire closed the epic. A closed epic with a mark of today goes to Closed automatically.
     static func build(_ snaps: [ProjectSnapshot], filter: Filter, sessions: (String) -> (needsInput: Bool, working: Bool),
-                      blocked: (ProjectSnapshot) -> Set<String> = { _ in [] }, now: Date) -> [(Section, [Row])] {
+                      blocked: (ProjectSnapshot) -> Set<String> = { _ in [] }, autoClosed: (Epic) -> Date? = { _ in nil },
+                      now: Date) -> [(Section, [Row])] {
         var by: [Section: [Row]] = [:]
         for snap in snaps {
             let ident = snap.summary.identifier
@@ -83,7 +86,8 @@ struct EpicBoard {
                 let r = snap.rollup(epic, blocked: block, now: now)
                 if filter.late, r.lateDays == nil { continue }
                 if filter.mine, !isMine(epic, snap) { continue }
-                let section = section(r)
+                let today = autoClosed(epic).map { Calendar.current.isDate($0, inSameDayAs: now) } ?? false
+                let section = section(r, autoClosedToday: today)
                 if section == .done, !filter.showDone { continue }
                 var asks = 0, busy = 0
                 for m in snap.members(of: epic.id) {
@@ -93,16 +97,18 @@ struct EpicBoard {
                 }
                 let next = r.next.first.flatMap { id in snap.items.first { $0.id == id }?.key }
                 let action: Action = r.readyToClose ? .close : next.map(Action.startNext) ?? .open
+                let shown: Action = section == .closedAuto ? .reopen : epic.state.isClosed ? .open : action
                 by[section, default: []].append(Row(project: ident, projectTitle: snap.summary.title, rollup: r, needsInput: asks, working: busy,
-                                                    action: epic.state.isClosed ? .open : action))
+                                                    action: shown))
             }
         }
         return Section.allCases.compactMap { s in by[s].map { (s, sorted($0)) } }
     }
 
-    static func section(_ r: EpicRollup) -> Section {
+    static func section(_ r: EpicRollup, autoClosedToday: Bool) -> Section {
         if r.readyToClose { return .readyToClose }
         switch r.epic.state {
+        case .done where autoClosedToday: return .closedAuto
         case .done, .canceled: return .done
         case .active, .paused: return .inProgress
         case .planned: return .planned

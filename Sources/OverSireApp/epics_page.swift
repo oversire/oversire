@@ -7,6 +7,17 @@ final class EpicsPage: Page {
     private var unfolded: Set<EpicBoard.Section> = []
     override var fillsHeight: Bool { true }
 
+    static let columns: [TableColumn] = [
+        TableColumn(id: "icon", title: "", width: 28, min: 28),
+        TableColumn(id: "id", title: "ID", width: 92, min: 60),
+        TableColumn(id: "epic", title: "Epic", width: 200, min: 200, flexible: true),
+        TableColumn(id: "progress", title: "Progress", width: 220, min: 140),
+        TableColumn(id: "due", title: "Target · Sessions", width: 150, min: 100),
+        TableColumn(id: "lead", title: "Lead", width: 36, min: 28),
+        TableColumn(id: "action", title: "Action", width: 120, min: 96),
+    ]
+    private let table = ColumnLayout(id: "epics-1", columns: EpicsPage.columns)
+
     override var watches: DataDomains { [.projects, .agents, .runs, .queue, .summaries, .planner, .config, .reviews, .questions, .relations] }
     override var parts: [PagePart] { [data.projectStore.plane] }
 
@@ -23,6 +34,12 @@ final class EpicsPage: Page {
             if self?.unfolded.remove(s) == nil { self?.unfolded.insert(s) }
             self?.reload()
         }
+    }
+
+    /// For `--uishots`: shows the epics of one project.
+    func show(project: String) {
+        filter.project = project
+        reload()
     }
 
     private func filters(projects: [String]) -> [NSView] {
@@ -53,7 +70,7 @@ final class EpicsPage: Page {
             return (questions.count(key: key) > 0 || attention == 0, attention == 3)
         }, blocked: { snap in
             Set(snap.items.filter { $0.epicId != nil && !store.blockers(of: $0.key).isEmpty }.map(\.id))
-        }, now: Date())
+        }, autoClosed: { [weak self] e in self?.autoClosed(e, snaps) }, now: Date())
         let shown = groups.reduce(0) { $0 + $1.1.count }
         let ids = store.epicShortIDs
         let f = filter
@@ -65,7 +82,8 @@ final class EpicsPage: Page {
         for (section, list) in groups {
             let fold = fold(section)
             rows.append(StickyListCard.group(section.rawValue, section.title, count: list.count, fold: fold, trailing: {
-                section == .readyToClose ? [NSTextField.text("All items are done", size: 12, color: Palette.dim)] : []
+                let note = section == .readyToClose ? "All items are done" : section == .closedAuto ? "Closed today by OverSire · all items done" : nil
+                return note.map { [NSTextField.text($0, size: 12, color: Palette.dim)] } ?? []
             }))
             guard fold.expanded else { continue }
             rows += list.map { line($0, shortID: ids[$0.epic]) }
@@ -78,21 +96,36 @@ final class EpicsPage: Page {
                 loading ? LoadingNote("Loading the epics") : EmptyNote(text, symbol: "target")
             }]
         }
-        return [PageSection("top", pinned: true, rows: top), PageSection("epics", rows: [PageRow.list("table", rows: rows) { StickyListCard.table(nil) }])]
+        let table = table
+        return [PageSection("top", pinned: true, rows: top), PageSection("epics", rows: [PageRow.list("table", rows: rows) { StickyListCard.table(table) }])]
+    }
+
+    /// When OverSire closed the epic. The Mac with the automations knows it exactly. Another Mac guesses:
+    /// the epic is closed today and has items, and all are done.
+    private func autoClosed(_ e: Epic, _ snaps: [ProjectSnapshot]) -> Date? {
+        let auto = data.epicAutoClose
+        if auto.mayAct() { return auto.closed(on: Date())["\(e.project.storeKey)/\(e.id.rawValue)"] }
+        guard let at = e.updatedAt, Calendar.current.isDateInToday(at),
+              let snap = snaps.first(where: { $0.summary.ref.storeKey == e.project.storeKey }) else { return nil }
+        let r = snap.rollup(e)
+        return r.total > 0 && r.open == 0 ? at : nil
     }
 
     private func line(_ r: EpicBoard.Row, shortID: String) -> PageRow {
         let e = r.epic
         let id = r.project + "/" + e.id.rawValue
         let noun = vendor(r.project)
-        return PageRow("epic." + id, hash: PageRow.hash([r, noun, shortID])) { [weak self] in
+        let table = table
+        let lead = data.projectStore.snapshot(r.project).flatMap { EpicGroupHeader.leadName(e, snap: $0, store: data.projectStore) }
+        return PageRow("epic." + id, hash: PageRow.hash([r, noun, shortID, lead])) { [weak self] in
             let late = r.rollup.lateDays != nil
-            let sub = [r.projectTitle, noun, e.lead.map { "lead \($0)" }]
+            let sub = [r.projectTitle, noun, lead.map { "lead \($0)" }]
             let title = NSTextField.text(e.title, size: 13, weight: .semibold)
             let line = NSTextField.text(sub.compactMap { $0 }.joined(separator: " · "), size: 11.5, color: Palette.dim)
             let name = NSStackView(v: [title, line], spacing: 2)
             name.setContentHuggingPriority(.init(1), for: .horizontal)
-            name.setContentCompressionResistancePriority(.init(200), for: .horizontal)
+            name.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+            for t in [title, line] { t.setContentCompressionResistancePriority(.init(1), for: .horizontal) }
 
             let bar = EpicBar(done: r.rollup.done, started: r.rollup.started, total: r.rollup.total)
             let progress = NSStackView(v: [bar, NSTextField.text(r.progressText, size: 11.5, color: Palette.mut)], spacing: 4, align: .leading)
@@ -102,17 +135,26 @@ final class EpicsPage: Page {
             let tone = r.needsInput > 0 ? Palette.warn : r.working > 0 ? Palette.run : Palette.dim
             let status = NSStackView(v: [due, NSTextField.text(r.sessionText, size: 11.5, color: tone)], spacing: 4)
 
-            let who: NSView = e.lead.map { Avatar($0).fixedWidth(22) } ?? Spacer(22)
             let idLabel = NSTextField.text(shortID, size: 11.5, color: Palette.dim, mono: true)
             idLabel.toolTip = e.id.rawValue
             idLabel.setAccessibilityElement(false)
             let copies = NSStackView(h: [IconButton("link", label: "Copy link of \(shortID)", tip: "Copy link (⇧⌘C)", copy: e.url),
                                          IconButton("number", label: "Copy ID \(shortID)", tip: "Copy ID (⌘C)", copy: shortID)], spacing: 2)
-            let cells: [NSView] = [EpicGlyph(e.state, late: late), idLabel.fixedWidth(68), name, progress.fixedWidth(210), status.fixedWidth(128), who,
-                                   copies.fixedWidth(50), self?.button(r) ?? Spacer(96)]
+            copies.setContentCompressionResistancePriority(.required, for: .horizontal)
+            let epic = NSStackView(h: [name, copies], spacing: 8)
+            let button = self?.button(r) ?? Spacer(96)
+            let cells: [String: NSView] = ["icon": EpicGlyph(e.state, late: late), "id": idLabel, "epic": epic, "progress": progress, "due": status,
+                                           "lead": lead.map { Avatar($0).fixedWidth(22) } ?? Spacer(22), "action": button]
             let label = [shortID, e.title, r.project, EpicColor.word(e.state), r.progressText, r.dueText.replacingOccurrences(of: "▲ ", with: ""),
                          r.sessionText.replacingOccurrences(of: "▲ ", with: "").replacingOccurrences(of: "● ", with: "")].joined(separator: ", ")
-            let row = Row(cells, height: 58, inset: 14, label: label) { self?.go(.epic(r.project, e.id.rawValue, .overview)) }
+            let row = TableRow(table, cells: cells, height: 58, label: label) {
+                self?.go(.epic(r.project, e.id.rawValue, .overview))
+            }
+            // These cells follow the width of their column.
+            for (col, v) in [("epic", epic as NSView), ("progress", bar), ("action", button)] {
+                if let box = row.cells.boxes[col] { v.widthAnchor.constraint(equalTo: box.widthAnchor).isActive = true }
+            }
+            row.stack.distribution = .fill
             row.copyID = shortID
             row.copyLink = e.url
             row.revealViews = [copies]
@@ -120,7 +162,7 @@ final class EpicsPage: Page {
         }
     }
 
-    // The button of a row: Open, Close epic or Start next.
+    // The button of a row: Open, Close epic, Reopen or Start next.
     private func button(_ r: EpicBoard.Row) -> NSView {
         let args: [String: JSONValue] = ["project": .string(r.project), "epic": .string(r.epic.id.rawValue)]
         let b: ActionButton
@@ -129,6 +171,8 @@ final class EpicsPage: Page {
             b = ActionButton("Open") { [weak self] in self?.go(.epic(r.project, r.epic.id.rawValue, .overview)) }
         case .close:
             b = ActionButton("Close epic", action: "epic.close", args, confirm: "Close \(r.epic.title)?")
+        case .reopen:
+            b = ActionButton("Reopen", action: "epic.update", args.merging(["state": .string("active")]) { $1 }, confirm: "Reopen \(r.epic.title)?")
         case .startNext(let key):
             b = ActionButton("Start next")
             b.toolTip = "Start \(key)"
@@ -138,6 +182,7 @@ final class EpicsPage: Page {
             }
         }
         b.setAccessibilityLabel("\(b.title), \(r.epic.title)")
-        return b.fixedWidth(96)
+        b.truncates()
+        return b
     }
 }

@@ -150,6 +150,8 @@ final class ProjectStore {
     private var seenItems = Set<String>()
     private var timelineCache: [String: (stamp: String, entries: [ActivityEntry])] = [:]
     private var optionCache: [String: (options: ItemOptions, at: Date)] = [:]
+    /// The projects whose member list a `memberName` miss asked for.
+    private var membersAsked: Set<String> = []
     private var timelineWaiters: [String: [(Result<[ActivityEntry], ProviderError>) -> Void]] = [:]
     private var suppressNotify = Set<String>()
     /// The item ids and epic ids that this app changed, and who changed them. The next poll names that actor in the rows of the change.
@@ -956,6 +958,16 @@ final class ProjectStore {
                 done(options)
             }
         }
+    }
+
+    /// The name of a person id. It reads the cached member list and makes no call. A miss gives nil,
+    /// reads the list one time, then posts a change for the project.
+    func memberName(_ id: String, projectKey: String) -> String? {
+        if let snap = snapshots[projectKey], snap.meId == id, let me = snap.me { return me }
+        if let hit = optionCache[projectKey] { return hit.options.members.first { $0.id == id }?.name }
+        guard membersAsked.insert(projectKey).inserted else { return nil }
+        options(projectKey: projectKey) { [weak self] _ in self?.publish(DataChange(.projects, projects: [projectKey])) }
+        return nil
     }
 
     func comment(itemId: String, body: String, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
