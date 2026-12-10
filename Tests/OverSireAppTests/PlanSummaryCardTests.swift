@@ -82,6 +82,15 @@ final class PlanSummaryCardTests: XCTestCase {
         XCTAssertEqual(host.went, [epic])
     }
 
+    func testKeyChipOpensTheItem() {
+        let chip = all(Chiplet.self, in: card()).first { $0.accessibilityLabel()?.hasPrefix("Open ENG-") == true }
+        XCTAssertNotNil(chip)
+        let key = String(chip!.accessibilityLabel()!.dropFirst("Open ".count))
+        click(chip!, at: NSPoint(x: 3, y: 3))
+        XCTAssertEqual(host.went, [.item(key, .overview)], "the chip opens the item and not the epic")
+        XCTAssertEqual(chip?.menu?.items.first?.title, "Copy \(key)")
+    }
+
     func testReturnOnTheFocusedCardOpensTheEpic() {
         let c = card()
         let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,

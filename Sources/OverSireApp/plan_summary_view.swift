@@ -241,13 +241,13 @@ final class PlanSummaryView: NSStackView {
         num.alignment = .center
         num.widthAnchor.constraint(equalToConstant: 16).isActive = true
         let chip = Chiplet(key, mono: true)
-        chip.onClick = { [weak chip] in
-            RowActions.copy(key)
-            chip?.flash("Copied ✓")
-        }
+        chip.onClick = { [weak self] in self?.host?.go(.item(key, .overview)) }
+        let copy = NSMenu()
+        copy.addItem(ClosureItem("Copy \(key)") { RowActions.copy(key) })
+        chip.menu = copy
         chip.setAccessibilityRole(.button)
-        chip.setAccessibilityLabel("Copy \(key)")
-        chip.toolTip = "Copy \(key)"
+        chip.setAccessibilityLabel("Open \(key)")
+        chip.toolTip = "Open \(key)"
         let text = model.stepText(key)
         let title = link(text, size: 13, color: Palette.fg) { [weak self] in self?.host?.show(plan: .map, focus: key, epic: nil) }
         title.setAccessibilityLabel("\(key) \(text). Show on the map")
