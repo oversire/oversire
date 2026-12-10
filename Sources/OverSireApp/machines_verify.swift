@@ -117,7 +117,8 @@ extension MachinesModel {
 
         static let ruleNote = "A run goes to the first machine in this order that is online, has a free slot and has the toolchains of the repo. "
             + "A machine with Take runs off gets only its own runs. When all machines are full, the run waits on the machine that asked. "
-            + "A build command and a run with linked repos stay on the machine that asked."
+            + "A build command stays on the machine that asked. A run with linked repos goes to another machine only when each link "
+            + "is a git repo with an origin, at most two folders above the repo."
 
         /// nil: no machine gave its Verify settings.
         init?(_ s: MachinesSnapshot, machines: [Machine]) {
@@ -297,7 +298,7 @@ extension SettingsPage {
             col.addFull(NSStackView(h: [Glyph("info.circle", color: Palette.dim, size: 12),
                                         NSTextField.text(n, size: 11.5, color: Palette.dim, lines: 2)], spacing: 5))
         }
-        col.addFull(NSTextField.text(MachinesModel.VerifySection.ruleNote, size: 11.5, color: Palette.dim, lines: 4))
+        col.addFull(NSTextField.text(MachinesModel.VerifySection.ruleNote, size: 11.5, color: Palette.dim, lines: 5))
         col.identifier = SettingsAnchor.verify.id
         b.addFull(col)
     }

@@ -327,11 +327,39 @@ public struct VerifyRemote: Codable, Hashable, Sendable {
     public var head: String
     /// An upload of uncommitted files follows.
     public var files: Bool?
+    /// The folder of the main repo in the slot. Only for a run with linked repos.
+    public var path: String?
+    /// The linked repos. Link n (from 1) has its commit on `refs/oversire/verify/<key>-<n>`.
+    public var links: [VerifyRemoteLink]?
 
-    public init(run: VerifyRun, argv: [String], env: [String: String]? = nil, head: String, files: Bool? = nil) {
+    public init(
+        run: VerifyRun, argv: [String], env: [String: String]? = nil, head: String, files: Bool? = nil,
+        path: String? = nil, links: [VerifyRemoteLink]? = nil
+    ) {
         self.run = run
         self.argv = argv
         self.env = env
+        self.head = head
+        self.files = files
+        self.path = path
+        self.links = links
+    }
+}
+
+/// A linked repo of a run on another machine.
+public struct VerifyRemoteLink: Codable, Hashable, Sendable {
+    /// owner/name from origin.
+    public var repo: String
+    /// The folder of the linked repo in the slot.
+    public var path: String
+    /// The commit on the hidden ref of the link.
+    public var head: String
+    /// An upload of uncommitted files of the link follows.
+    public var files: Bool?
+
+    public init(repo: String, path: String, head: String, files: Bool? = nil) {
+        self.repo = repo
+        self.path = path
         self.head = head
         self.files = files
     }
