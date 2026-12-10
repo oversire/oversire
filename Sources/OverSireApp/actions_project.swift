@@ -129,7 +129,7 @@ struct ProjectActions {
             },
             ActionSpec(id: "project.review", title: "Review setting",
                        help: "Gives where the code of a project is reviewed: in OverSire or as a pull request. Give `project`, or `key` and `dirs` (folders) to find the project. "
-                           + "Returns {project, mode, effective, detected, root, repos, merge, landMerges, cleanup, line}.",
+                           + "Returns {project, mode, effective, detected, root, repos, merge, shipMerges, cleanup, line}.",
                        kind: .read,
                        input: ActionSpec.args(["project": ("string", "The project identifier. Optional."), "key": ("string", "An item key, for example OVERSIRE-12."),
                                                "dirs": ("array", "Folders of the caller. The workspace folder that holds one of them picks the project.")])) { a in
@@ -144,7 +144,7 @@ struct ProjectActions {
                         let defaults = await ReviewDefaults.read(first)
                         DispatchQueue.main.async {
                             let r = PROJECTS_CFG.review(of: p, githubDefaults: defaults)
-                            guard let data = try? JSONValue.encoded(r) else { done(.failed("The review setting did not encode.")); return }
+                            guard let data = ProjectActions.reviewData(r) else { done(.failed("The review setting did not encode.")); return }
                             done(.ok(summary: r.line, data: data))
                         }
                     }
@@ -155,7 +155,8 @@ struct ProjectActions {
                        kind: .change,
                        input: ActionSpec.args(["project": EpicActions.project, "mode": ("string", "auto, local or pr."),
                                                "bases": ("object", "The base branch of each repo: folder name to branch. An empty branch clears the base."),
-                                               "merge": ("string", "squash, merge or rebase."), "landMerges": ("boolean", "True: an agent merges the pull request when CI passes."),
+                                               "merge": ("string", "squash, merge or rebase."), "shipMerges": ("boolean", "True: an agent merges the pull request when CI passes."),
+                                               "landMerges": ("boolean", "The old name of shipMerges. Read for one release."),
                                                "cleanup": ("boolean", "True: remove the worktree group after the merge.")], required: ["project"])) { a in
                 await link.run { d, done in
                     guard let p = d.projectStore.snapshot(a.string("project") ?? "")?.summary else {
@@ -174,12 +175,12 @@ struct ProjectActions {
                         guard let o = v.object, o.values.allSatisfy({ $0.string != nil }) else { done(.failed("bases maps a folder name to a branch.")); return }
                         change.bases = o.mapValues { $0.string ?? "" }
                     }
-                    change.landMerges = a.bool("landMerges")
+                    change.shipMerges = a.bool("shipMerges") ?? a.bool("landMerges")
                     change.cleanup = a.bool("cleanup")
                     guard !change.isEmpty else { done(.notAllowed("Give a change.")); return }
                     change.save(project: p, events: d.projectStore.events, actor: a.caller.actor)
                     let r = PROJECTS_CFG.review(of: p)
-                    guard let data = try? JSONValue.encoded(r) else { done(.failed("The review setting did not encode.")); return }
+                    guard let data = ProjectActions.reviewData(r) else { done(.failed("The review setting did not encode.")); return }
                     done(.ok(summary: r.line, data: data))
                 }
             },
@@ -293,5 +294,13 @@ struct ProjectActions {
                 }
             },
         ]
+    }
+
+    /// The answer of project.review and project.setReview. It also carries the old key landMerges for one release
+    /// (OVERSIRE-789), so that an older CLI reads the setting.
+    static func reviewData(_ r: ProjectReview) -> JSONValue? {
+        guard case .object(var o)? = try? JSONValue.encoded(r) else { return nil }
+        o["landMerges"] = .bool(r.shipMerges)
+        return .object(o)
     }
 }

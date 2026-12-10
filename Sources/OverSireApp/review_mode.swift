@@ -49,7 +49,7 @@ extension ProjectsConfig {
         }
         let repos = root.map { files.repos(root: $0, defaults: githubDefaults, bases: s.bases) } ?? []
         var r = ProjectReview(project: p.identifier, mode: s.mode, effective: effective, detected: found.reason, root: root, repos: repos,
-                              merge: s.merge, landMerges: s.landMerges, cleanup: s.cleanup, line: "")
+                              merge: s.merge, shipMerges: s.shipMerges, cleanup: s.cleanup, line: "")
         r.line = ReviewLine.render(r)
         return r
     }
@@ -77,9 +77,9 @@ enum ReviewLine {
     static func render(_ r: ProjectReview) -> String {
         switch r.effective {
         case .unknown: return "- Review: unknown. \(ReviewModeDetect.noRoot)"
-        case .local: return "- Review: in OverSire. Land merges locally. No push."
+        case .local: return "- Review: in OverSire. Ship merges locally. No push."
         case .pr:
-            return "- Review: pull request. Base: \(bases(r)). Merge: \(mergeWord(r.merge)). Land merges: \(r.landMerges ? "yes" : "no")."
+            return "- Review: pull request. Base: \(bases(r)). Merge: \(mergeWord(r.merge)). Ship merges: \(r.shipMerges ? "yes" : "no")."
         }
     }
 
@@ -105,12 +105,12 @@ enum ReviewFlow {
     static func steps(_ r: ProjectReview) -> [(title: String, text: String)] {
         guard r.effective == .pr else {
             return [("oversire review ready", "shows the diff in Work › Review. Nothing is pushed."),
-                    ("land", "runs oversire review merge after review. The bases stay local until you push."),
+                    ("ship", "runs oversire review merge after review. The bases stay local until you push."),
                     ("after the merge", "OverSire removes the worktree group.")]
         }
         let base = ReviewLine.bases(r), word = ReviewLine.mergeWord(r.merge)
         return [("oversire review ready", "pushes the branch, opens a ready PR into \(base), links the PR and the item, and sets the item to In review."),
-                ("land", r.landMerges ? "runs review ready, waits for CI, fixes failed runs, then merges the PR with \(word)."
+                ("ship", r.shipMerges ? "runs review ready, waits for CI, fixes failed runs, then merges the PR with \(word)."
                                       : "runs review ready, waits for CI, fixes failed runs, then stops. A person merges."),
                 ("after the merge", r.cleanup ? "OverSire sets the item to Done and removes the worktree." : "OverSire sets the item to Done.")]
     }
@@ -122,10 +122,10 @@ struct ReviewChange {
     /// Repo folder → base branch. An empty value clears the base.
     var bases: [String: String]?
     var merge: MergeMethod?
-    var landMerges: Bool?
+    var shipMerges: Bool?
     var cleanup: Bool?
 
-    var isEmpty: Bool { mode == nil && bases == nil && merge == nil && landMerges == nil && cleanup == nil }
+    var isEmpty: Bool { mode == nil && bases == nil && merge == nil && shipMerges == nil && cleanup == nil }
 
     /// Applies the change. Gives the names of the fields that changed, for the event row.
     func apply(to s: inout ProjectReviewSettings) -> [String] {
@@ -140,7 +140,7 @@ struct ReviewChange {
             if next != s.bases { s.bases = next; out.append("reviewBases") }
         }
         if let merge, merge != s.merge { s.merge = merge; out.append("reviewMerge") }
-        if let landMerges, landMerges != s.landMerges { s.landMerges = landMerges; out.append("reviewLandMerges") }
+        if let shipMerges, shipMerges != s.shipMerges { s.shipMerges = shipMerges; out.append("reviewShipMerges") }
         if let cleanup, cleanup != s.cleanup { s.cleanup = cleanup; out.append("reviewCleanup") }
         return out
     }

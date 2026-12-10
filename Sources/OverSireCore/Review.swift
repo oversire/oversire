@@ -9,7 +9,7 @@ public enum ReviewState: String, Codable, Hashable, Sendable { case ready, waiti
 
 public enum MergeMode: String, Codable, Hashable, Sendable { case fastForward, rebase, conflict }
 
-/// How a review lands. `local`: the user reviews the diff in OverSire and land merges locally. `pr`: a GitHub pull request.
+/// How a review lands. `local`: the user reviews the diff in OverSire and ship merges locally. `pr`: a GitHub pull request.
 public enum ReviewMode: String, Codable, Hashable, Sendable { case local, pr }
 
 public enum ReviewPRState: String, Codable, Hashable, Sendable { case open, merged, closed }

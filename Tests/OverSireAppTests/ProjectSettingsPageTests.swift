@@ -209,7 +209,7 @@ final class ProjectSettingsPageTests: XCTestCase {
         let t = texts(page.view)
         XCTAssertTrue(t.contains("Code review"))
         XCTAssertFalse(t.contains("Merge method"))
-        XCTAssertNil(switches(page.view).first { $0.accessibilityLabel() == "Land merges the PR when CI passes" })
+        XCTAssertNil(switches(page.view).first { $0.accessibilityLabel() == "Ship merges the PR when CI passes" })
         let fold = switches(page.view).first { $0.accessibilityLabel() == "Review sub-items in the parent" }
         XCTAssertEqual(fold?.isEnabled, true)
     }
@@ -222,7 +222,7 @@ final class ProjectSettingsPageTests: XCTestCase {
         let t = texts(page.view)
         XCTAssertTrue(t.contains("Merge method"))
         let labels = switches(page.view).compactMap { $0.accessibilityLabel() }
-        XCTAssertTrue(labels.contains("Land merges the PR when CI passes"))
+        XCTAssertTrue(labels.contains("Ship merges the PR when CI passes"))
         XCTAssertTrue(labels.contains("Remove the worktree after the merge"))
         let fold = switches(page.view).first { $0.accessibilityLabel() == "Review sub-items in the parent" }
         XCTAssertEqual(fold?.isEnabled, false, "the fold has no use in pull request mode")
@@ -234,9 +234,9 @@ final class ProjectSettingsPageTests: XCTestCase {
         defer { PROJECTS_CFG = saved }
         let pr = texts(reviewPage(.pr).view)
         XCTAssertTrue(pr.contains("What agents get"))
-        XCTAssertTrue(pr.contains { $0.contains("- Review: pull request. Base: ") && $0.contains("Merge: squash. Land merges: yes.") }, "\(pr)")
+        XCTAssertTrue(pr.contains { $0.contains("- Review: pull request. Base: ") && $0.contains("Merge: squash. Ship merges: yes.") }, "\(pr)")
         let local = texts(reviewPage(.local).view)
-        XCTAssertTrue(local.contains { $0.contains("- Review: in OverSire. Land merges locally. No push.") })
+        XCTAssertTrue(local.contains { $0.contains("- Review: in OverSire. Ship merges locally. No push.") })
         let none = texts(reviewPage(.auto, root: nil).view)
         XCTAssertTrue(none.contains { $0.contains("- Review: unknown. Set the workspace folder in Project settings › Links, or run: oversire project links --root DIR.") })
     }

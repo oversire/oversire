@@ -33,14 +33,14 @@ public struct ProjectReview: Codable, Hashable, Sendable {
     public var repos: [Repo]
     public var merge: MergeMethod
     /// An agent may merge the pull request when CI passes.
-    public var landMerges: Bool
+    public var shipMerges: Bool
     /// Remove the worktree group after the merge.
     public var cleanup: Bool
     /// The text of "This session" in the ticket skill. The app renders it and the CLI prints it as it is.
     public var line: String
 
     public init(project: String, mode: Choice, effective: Effective, detected: String, root: String? = nil, repos: [Repo] = [],
-                merge: MergeMethod = .squash, landMerges: Bool = true, cleanup: Bool = true, line: String) {
+                merge: MergeMethod = .squash, shipMerges: Bool = true, cleanup: Bool = true, line: String) {
         self.project = project
         self.mode = mode
         self.effective = effective
@@ -48,7 +48,7 @@ public struct ProjectReview: Codable, Hashable, Sendable {
         self.root = root
         self.repos = repos
         self.merge = merge
-        self.landMerges = landMerges
+        self.shipMerges = shipMerges
         self.cleanup = cleanup
         self.line = line
     }

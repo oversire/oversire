@@ -516,7 +516,7 @@ final class ReviewDesk {
         }
     }
 
-    static let prModeText = "This review is a pull request. Merge it on GitHub or with land."
+    static let prModeText = "This review is a pull request. Merge it on GitHub or with ship."
 
     static func oldDaemon(_ machine: String) -> ProviderError {
         .vendor(code: "400", message: "Update oversire on \(machine) to merge sub-items.")

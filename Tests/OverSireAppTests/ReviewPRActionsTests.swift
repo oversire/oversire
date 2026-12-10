@@ -184,9 +184,9 @@ final class ReviewPRActionsTests: XCTestCase {
         XCTAssertEqual(r2.host.performed.map(\.0), [.merge(.merge)], "the arg wins")
     }
 
-    func testMergeRefusedWhenLandMergesIsOff() async throws {
+    func testMergeRefusedWhenShipMergesIsOff() async throws {
         var s = ProjectReviewSettings()
-        s.landMerges = false
+        s.shipMerges = false
         let (r, pr) = try await makeWithPR(review: s)
         let agent = await r.call("review.mergePR", merge(pr))
         guard case .notAllowed(let m) = agent else { return XCTFail("\(agent)") }

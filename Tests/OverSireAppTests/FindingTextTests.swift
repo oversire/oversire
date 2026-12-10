@@ -6,8 +6,8 @@ final class FindingTextTests: XCTestCase {
     private func ranked() throws -> VerifyFinding { try verifyFixture(VerifyFinding.self, "verify-finding", "ranked-in-progress") }
 
     private var review: ProjectReview {
-        ProjectReview(project: "TREBI", mode: .local, effective: .local, detected: "", root: nil, repos: [], merge: .squash, landMerges: true,
-                      cleanup: true, line: "- Review: in OverSire. Land merges locally. No push.")
+        ProjectReview(project: "TREBI", mode: .local, effective: .local, detected: "", root: nil, repos: [], merge: .squash, shipMerges: true,
+                      cleanup: true, line: "- Review: in OverSire. Ship merges locally. No push.")
     }
 
     func testItemBodyHasEvidenceReviewLineAndShowCommand() throws {
@@ -15,7 +15,7 @@ final class FindingTextTests: XCTestCase {
         let body = FindingText.itemBody(f, review: review)
         XCTAssertTrue(body.contains("## Evidence"))
         for r in f.evidence.runs ?? [] { XCTAssertTrue(body.contains(r.url), r.url) }
-        XCTAssertTrue(body.contains("- Review: in OverSire. Land merges locally. No push."))
+        XCTAssertTrue(body.contains("- Review: in OverSire. Ship merges locally. No push."))
         XCTAssertTrue(body.contains("Read the finding with `oversire verify findings show \(f.id) --json`."))
         XCTAssertTrue(body.contains("proposed, not checked"))
         XCTAssertTrue(body.contains("## Why, from the AI"))

@@ -104,7 +104,7 @@ struct RepoActions {
                 guard let m = MergeMethod(rawValue: a.string("method") ?? "squash") else { return .notAllowed("The method is squash, merge or rebase.") }
                 if let no = refuses(a, \.merge, "merge pull requests") { return no }
                 let loaded = await loaded(repo, n)
-                if a.caller.actor.type == .agent, let key = loaded?.key, !PROJECTS_CFG.local(Self.identifier(key)).review.landMerges {
+                if a.caller.actor.type == .agent, let key = loaded?.key, !PROJECTS_CFG.local(Self.identifier(key)).review.shipMerges {
                     return .notAllowed("This project does not let an agent merge. A person merges \(repo)#\(n) on GitHub.")
                 }
                 let err = await perform(.merge(m), repo, n)

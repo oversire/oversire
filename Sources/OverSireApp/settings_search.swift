@@ -165,7 +165,7 @@ struct SettingsIndex {
         Entry("Agents can approve deployments", .agentCI, "ci approve deployment environment agent"),
         Entry("Agents can comment on pull requests", .agentPR, "pr comment agent"),
         Entry("Agents can approve and request changes", .agentPR, "pr approve review request changes agent"),
-        Entry("Agents can merge pull requests", .agentPR, "pr merge land agent"),
+        Entry("Agents can merge pull requests", .agentPR, "pr merge ship agent"),
         Entry("Agents can close pull requests", .agentPR, "pr close agent"),
         Entry("Agents can delete branches", .agentPR, "pr delete branch agent"),
         Entry("Agents", .sessions, "agent command model effort duplicate command line start"),

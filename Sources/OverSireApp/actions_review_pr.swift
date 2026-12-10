@@ -130,7 +130,7 @@ struct ReviewPRActions {
         return ActionSpec(
             id: "review.mergePR", title: "Merge pull request",
             help: "Merges the pull request of a review with the merge method of the project. The head commit must match `headSha`. "
-                + "An agent merges only when the project lets land merge. Returns {key, merged, done, removed, kept}.",
+                + "An agent merges only when the project lets ship merge. Returns {key, merged, done, removed, kept}.",
             kind: .change,
             input: ActionSpec.args(["key": ("string", "The item key."), "repo": ("string", "The repo, owner/name."), "number": ("integer", "The PR number."),
                                     "method": ("string", "squash, merge or rebase. Default: the method of the project."),
@@ -145,7 +145,7 @@ struct ReviewPRActions {
                     done(d.projectStore.item(key: key).map { PROJECTS_CFG.local($0.snap.summary.identifier).review })
                 }
                 guard let settings else { return .notAllowed("OverSire has no loaded item \(key).") }
-                if a.caller.actor.type == .agent, !settings.landMerges {
+                if a.caller.actor.type == .agent, !settings.shipMerges {
                     return .notAllowed("This project does not let an agent merge. A person merges PR #\(number) on GitHub.")
                 }
                 let method = a.string("method").flatMap(MergeMethod.init(rawValue:)) ?? settings.merge

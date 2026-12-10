@@ -639,10 +639,10 @@ final class ProjectSettingsPage: Page {
             let methods: [(MergeMethod, String)] = [(.squash, "Squash"), (.merge, "Merge commit"), (.rebase, "Rebase")]
             c.add(field("Merge method", Segmented(methods.map(\.1), selected: methods.firstIndex { $0.0 == r.merge } ?? 0, label: "Merge method") { [weak self] i in
                 self?.saveReview(p, ReviewChange(merge: methods[i].0))
-            }, help: "Land uses this method when it merges the PR."))
-            c.add(SwitchRow("Land merges the PR when CI passes",
-                            note: "Land opens the PR, waits for CI and fixes failed runs. Then it merges. Off: land stops when CI passes, and a person merges on GitHub.",
-                            on: r.landMerges) { [weak self] on in self?.saveReview(p, ReviewChange(landMerges: on)) })
+            }, help: "Ship uses this method when it merges the PR."))
+            c.add(SwitchRow("Ship merges the PR when CI passes",
+                            note: "Ship opens the PR, waits for CI and fixes failed runs. Then it merges. Off: ship stops when CI passes, and a person merges on GitHub.",
+                            on: r.shipMerges) { [weak self] on in self?.saveReview(p, ReviewChange(shipMerges: on)) })
             c.add(SwitchRow("Remove the worktree after the merge",
                             note: "OverSire sees the merged PR, sets the item to Done, and deletes the worktree and the local branch.",
                             on: r.cleanup) { [weak self] on in self?.saveReview(p, ReviewChange(cleanup: on)) })

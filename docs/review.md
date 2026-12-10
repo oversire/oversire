@@ -1,6 +1,6 @@
 # Review gate
 
-An agent ends a task with commits in its worktree group. It does not merge. The one exception is the `land` command of the `oversire` skill. It merges with `oversire review merge` after its own tests pass. You review the diff in OverSire from any of your Macs, comment in batches, and merge on the machine of the session (OVERSIRE-365). A plan gets the same gate before the code starts.
+An agent ends a task with commits in its worktree group. It does not merge. The one exception is the `ship` command of the `oversire` skill. It merges with `oversire review merge` after its own tests pass. You review the diff in OverSire from any of your Macs, comment in batches, and merge on the machine of the session (OVERSIRE-365). A plan gets the same gate before the code starts.
 
 The daemon of the session machine does the work: it computes the diff, keeps the comments and the rounds, sends each round to the agent, and merges. The app reads it over `/v1` on loopback or Tailscale. The daemon never pushes. The routes and the commands are in the README of the CLI, section "Reviews". The wire bodies are in `Contract/schema/review.json`.
 
@@ -144,21 +144,21 @@ A project reviews its code in one of two modes (OVERSIRE-615). The setting is in
 | In OverSire | The flow above. Work › Review merges locally. Nothing is pushed. |
 | Pull request | Agents push the branch and open a pull request on GitHub. The team reviews and merges there. |
 
-The extra settings of pull request mode are the base branch of each repo, the merge method (squash, merge commit or rebase), "Land merges the PR when CI passes" and "Remove the worktree after the merge". An empty base uses the default branch on GitHub. "Review sub-items in the parent" has no effect in this mode: each item has one PR.
+The extra settings of pull request mode are the base branch of each repo, the merge method (squash, merge commit or rebase), "Ship merges the PR when CI passes" and "Remove the worktree after the merge". An empty base uses the default branch on GitHub. "Review sub-items in the parent" has no effect in this mode: each item has one PR.
 
 The steps of an agent:
 
 1. `oversire review ready` pushes the branch. The app opens the pull request with `review.openPR`, or it updates the open one. It adds the link to the item and sets the item to In review. The repo must be in Project settings › Links › GitHub, or add it with `oversire project links --add OWNER/REPO`.
-2. CI runs on GitHub. Work › Review shows "Pull request #N" for each PR and opens it on GitHub. The Merge button does not show for a review in pull request mode. A merge from Work › Review fails with a message that tells you to merge on GitHub or with land.
-3. `land` calls `review.mergePR` when "Land merges the PR when CI passes" is on. The call checks that the head commit is the one that the review checked. A refusal of GitHub (for example a missing approval) returns `Refused: <reason>`. When the setting is off, an agent cannot merge: a person merges on GitHub.
+2. CI runs on GitHub. Work › Review shows "Pull request #N" for each PR and opens it on GitHub. The Merge button does not show for a review in pull request mode. A merge from Work › Review fails with a message that tells you to merge on GitHub or with ship.
+3. `ship` calls `review.mergePR` when "Ship merges the PR when CI passes" is on. The call checks that the head commit is the one that the review checked. A refusal of GitHub (for example a missing approval) returns `Refused: <reason>`. When the setting is off, an agent cannot merge: a person merges on GitHub.
 4. A PR that merges, on GitHub or with `review.mergePR`, makes the owner app set the item to Done. A review with many PRs waits until all are merged. The app then tells the daemon of the review, and the daemon removes the worktree group when "Remove the worktree after the merge" is on. The group stays when a file in it is not a link. A restart of the app does not lose a merge: the poll reads each open PR again.
 
 Only the owner app does these steps. Another app does nothing.
 
 `oversire ticket skill` prints one line "Review: ..." in the section "This session". The line follows the setting:
 
-- `- Review: pull request. Base: main. Merge: squash. Land merges: yes.`
-- `- Review: in OverSire. Land merges locally. No push.`
+- `- Review: pull request. Base: main. Merge: squash. Ship merges: yes.`
+- `- Review: in OverSire. Ship merges locally. No push.`
 - `- Review: unknown. Set the workspace folder in Project settings › Links, or run: oversire project links --root DIR.`
 
 The app call `project.review` gives the same line. The app call `project.setReview` changes the setting. The calls `project.links` and `project.setLinks` show and change the Links card: the GitHub links, the workspace folder and the branch template.

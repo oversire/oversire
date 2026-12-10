@@ -39,7 +39,7 @@ final class ProjectLocalSettingsTests: XCTestCase {
         XCTAssertEqual(l.review, ProjectReviewSettings())
         XCTAssertEqual(l.review.mode, .auto)
         XCTAssertEqual(l.review.merge, .squash)
-        XCTAssertTrue(l.review.landMerges)
+        XCTAssertTrue(l.review.shipMerges)
         XCTAssertTrue(l.review.cleanup)
         XCTAssertTrue(l.review.bases.isEmpty)
     }
@@ -51,11 +51,22 @@ final class ProjectLocalSettingsTests: XCTestCase {
         l.review.mode = .pr
         l.review.bases = ["oversire": "main", "cli": "dev"]
         l.review.merge = .rebase
-        l.review.landMerges = false
+        l.review.shipMerges = false
         l.review.cleanup = false
         c.setLocal("OVERSIRE", l)
         let back = try JSONDecoder().decode(ProjectsConfig.self, from: JSONEncoder().encode(c))
         XCTAssertEqual(back.local("oversire").review, l.review)
+    }
+
+    // OVERSIRE-789: the old key landMerges is read, and only shipMerges is written.
+    func testReviewReadsOldLandMergesKey() throws {
+        let old = try decode(#"{"settings":{"OVERSIRE":{"review":{"landMerges":false}}}}"#).local("oversire").review
+        XCTAssertFalse(old.shipMerges)
+        let json = try XCTUnwrap(String(data: JSONEncoder().encode(old), encoding: .utf8))
+        XCTAssertTrue(json.contains(#""shipMerges":false"#), json)
+        XCTAssertFalse(json.contains("landMerges"), json)
+        let both = try decode(#"{"settings":{"OVERSIRE":{"review":{"landMerges":false,"shipMerges":true}}}}"#).local("oversire").review
+        XCTAssertTrue(both.shipMerges)
     }
 
     func testIconChoiceRoundTrip() throws {

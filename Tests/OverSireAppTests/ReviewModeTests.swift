@@ -40,13 +40,13 @@ struct ReviewRig {
     var gits: [String: String] = [:]
     var children: [String: [String]] = [:]
 
-    init(root: String?, mode: ReviewModeChoice = .auto, bases: [String: String] = [:], merge: MergeMethod = .squash, landMerges: Bool = true) {
+    init(root: String?, mode: ReviewModeChoice = .auto, bases: [String: String] = [:], merge: MergeMethod = .squash, shipMerges: Bool = true) {
         var l = ProjectLocalSettings()
         l.orcaRoot = root
         l.review.mode = mode
         l.review.bases = bases
         l.review.merge = merge
-        l.review.landMerges = landMerges
+        l.review.shipMerges = shipMerges
         config.setLocal("OVERSIRE", l)
     }
 
@@ -65,12 +65,12 @@ final class ReviewLineTests: XCTestCase {
         rig.gits = ["/w/app": "oversire/app"]
         let r = rig.review()
         XCTAssertEqual(r.effective, .pr)
-        XCTAssertEqual(r.line, "- Review: pull request. Base: main. Merge: squash. Land merges: yes.")
+        XCTAssertEqual(r.line, "- Review: pull request. Base: main. Merge: squash. Ship merges: yes.")
     }
 
     func testLocalLine() {
         let rig = ReviewRig(root: "/w", mode: .local)
-        XCTAssertEqual(rig.review().line, "- Review: in OverSire. Land merges locally. No push.")
+        XCTAssertEqual(rig.review().line, "- Review: in OverSire. Ship merges locally. No push.")
     }
 
     func testUnknownLine() {
@@ -80,10 +80,10 @@ final class ReviewLineTests: XCTestCase {
     }
 
     func testManyBasesAndTheDefault() {
-        var rig = ReviewRig(root: "/w", mode: .pr, bases: ["oversire": "main", "cli": "dev"], merge: .rebase, landMerges: false)
+        var rig = ReviewRig(root: "/w", mode: .pr, bases: ["oversire": "main", "cli": "dev"], merge: .rebase, shipMerges: false)
         rig.gits = ["/w/oversire": "o/oversire", "/w/cli": "o/cli"]
         rig.children = ["/w": ["oversire", "cli"]]
-        XCTAssertEqual(rig.review().line, "- Review: pull request. Base: oversire main, cli dev. Merge: rebase. Land merges: no.")
+        XCTAssertEqual(rig.review().line, "- Review: pull request. Base: oversire main, cli dev. Merge: rebase. Ship merges: no.")
 
         var one = ReviewRig(root: "/w/app", mode: .pr)
         one.gits = ["/w/app": "o/app"]
@@ -100,10 +100,10 @@ final class ReviewLineTests: XCTestCase {
 }
 
 final class ReviewFlowTests: XCTestCase {
-    func testLandMergesOff() {
+    func testShipMergesOff() {
         var on = ReviewRig(root: "/w/app", mode: .pr)
         on.gits = ["/w/app": "o/app"]
-        var off = ReviewRig(root: "/w/app", mode: .pr, landMerges: false)
+        var off = ReviewRig(root: "/w/app", mode: .pr, shipMerges: false)
         off.gits = on.gits
         let a = ReviewFlow.steps(on.review()), b = ReviewFlow.steps(off.review())
         XCTAssertEqual(a.count, 3)
@@ -114,7 +114,7 @@ final class ReviewFlowTests: XCTestCase {
 
     func testLocalSteps() {
         let steps = ReviewFlow.steps(ReviewRig(root: "/w", mode: .local).review())
-        XCTAssertEqual(steps.map(\.title), ["oversire review ready", "land", "after the merge"])
+        XCTAssertEqual(steps.map(\.title), ["oversire review ready", "ship", "after the merge"])
         XCTAssertTrue(steps[0].text.contains("Nothing is pushed"))
     }
 }

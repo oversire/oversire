@@ -161,7 +161,7 @@ extension SettingsPage {
     }
 
     private func pullRequests(_ b: NSStackView) {
-        let help = NSStackView(v: [NSTextField.text("An agent can read pull requests. A merge also needs Land merges in the project settings.", size: 12, color: Palette.mut, lines: 2)], spacing: 4)
+        let help = NSStackView(v: [NSTextField.text("An agent can read pull requests. A merge also needs Ship merges in the project settings.", size: 12, color: Palette.mut, lines: 2)], spacing: 4)
         help.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
         b.addFull(section(.agentPR, [
             SwitchRow("Agents can comment on pull requests", note: "On by default.", on: AGENTS.pr.comment) { AGENTS.pr.comment = $0 },

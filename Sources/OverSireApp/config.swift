@@ -520,7 +520,7 @@ struct ProjectReviewSettings: Codable, Equatable {
     var bases: [String: String] = [:]
     var merge = MergeMethod.squash
     /// An agent may merge the pull request when CI passes.
-    var landMerges = true
+    var shipMerges = true
     /// Remove the worktree group after the merge.
     var cleanup = true
 
@@ -531,9 +531,13 @@ struct ProjectReviewSettings: Codable, Equatable {
         mode = try c.decodeIfPresent(ReviewModeChoice.self, forKey: .mode) ?? .auto
         bases = try c.decodeIfPresent([String: String].self, forKey: .bases) ?? [:]
         merge = try c.decodeIfPresent(MergeMethod.self, forKey: .merge) ?? .squash
-        landMerges = try c.decodeIfPresent(Bool.self, forKey: .landMerges) ?? true
+        let old = try decoder.container(keyedBy: LegacyKeys.self)
+        shipMerges = try c.decodeIfPresent(Bool.self, forKey: .shipMerges) ?? old.decodeIfPresent(Bool.self, forKey: .landMerges) ?? true
         cleanup = try c.decodeIfPresent(Bool.self, forKey: .cleanup) ?? true
     }
+
+    /// The key before OVERSIRE-789. It is read, never written.
+    private enum LegacyKeys: String, CodingKey { case landMerges }
 }
 
 /// What Auto sees in the workspace folder of a project.

@@ -82,9 +82,11 @@ final class ProjectActionsTests: XCTestCase {
         let rig = try await EpicRig()
         let r = await call(rig, "project.review", ["project": .string("FAKE")])
         guard case .ok(let summary, let data, _) = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(summary, "- Review: in OverSire. Land merges locally. No push.")
+        XCTAssertEqual(summary, "- Review: in OverSire. Ship merges locally. No push.")
         XCTAssertEqual(data?["effective"]?.string, "local")
         XCTAssertEqual(data?["project"]?.string, "FAKE")
+        XCTAssertEqual(data?["shipMerges"]?.bool, true)
+        XCTAssertEqual(data?["landMerges"]?.bool, true, "the old key for an older CLI")
 
         let miss = await call(rig, "project.review", ["project": .string("NOPE")])
         XCTAssertEqual(miss, .failed("No project matches NOPE. Pass --project."))
@@ -114,6 +116,23 @@ final class ProjectActionsTests: XCTestCase {
         guard case .ok = same else { return XCTFail("\(same)") }
         let n = await rig.outlet.rows.filter { $0.kind == .projectSettingsChanged }.count
         XCTAssertEqual(n, 1, "no change, no row")
+    }
+
+    // OVERSIRE-789: an older CLI sends landMerges. shipMerges wins when the call gives both.
+    func testSetReviewTakesOldLandMergesArg() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        let rig = try await EpicRig()
+        let r = await call(rig, "project.setReview", ["project": .string("FAKE"), "landMerges": .bool(false)])
+        guard case .ok(_, let data, _) = r else { return XCTFail("\(r)") }
+        XCTAssertFalse(PROJECTS_CFG.local("FAKE").review.shipMerges)
+        XCTAssertEqual(data?["shipMerges"]?.bool, false)
+        let row = await rig.row(.projectSettingsChanged)
+        XCTAssertEqual(row?.payload?["fields"]?.array?.compactMap(\.string), ["reviewShipMerges"])
+
+        let both = await call(rig, "project.setReview", ["project": .string("FAKE"), "shipMerges": .bool(true), "landMerges": .bool(false)])
+        guard case .ok = both else { return XCTFail("\(both)") }
+        XCTAssertTrue(PROJECTS_CFG.local("FAKE").review.shipMerges)
     }
 
     func testSetReviewBadMode() async throws {

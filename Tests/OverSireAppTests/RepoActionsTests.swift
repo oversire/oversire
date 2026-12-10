@@ -3,7 +3,7 @@ import OverSireCore
 import XCTest
 @testable import OverSireApp
 
-/// The PR writes of the app: the agent rights, the landMerges gate and the event rows (OVERSIRE-660).
+/// The PR writes of the app: the agent rights, the shipMerges gate and the event rows (OVERSIRE-660).
 @MainActor
 final class RepoActionsTests: XCTestCase {
     final class Calls: @unchecked Sendable {
@@ -79,17 +79,17 @@ final class RepoActionsTests: XCTestCase {
         XCTAssertEqual(calls.all.count, 2)
     }
 
-    func testAgentMergeNeedsLandMerges() async {
+    func testAgentMergeNeedsShipMerges() async {
         rights.set(AgentPRRights(merge: true))
         var local = PROJECTS_CFG.local("OVERSIRE")
-        local.review.landMerges = false
+        local.review.shipMerges = false
         PROJECTS_CFG.setLocal("OVERSIRE", local)
         let no = await run("pr.merge", agent: "codex")
         XCTAssertEqual(no, .notAllowed("This project does not let an agent merge. A person merges o/r#5 on GitHub."))
         XCTAssertEqual(calls.all.count, 0)
         let person = await run("pr.merge", agent: nil)
         guard case .ok = person else { return XCTFail("\(person)") }
-        local.review.landMerges = true
+        local.review.shipMerges = true
         PROJECTS_CFG.setLocal("OVERSIRE", local)
         let yes = await run("pr.merge", agent: "codex")
         guard case .ok = yes else { return XCTFail("\(yes)") }
