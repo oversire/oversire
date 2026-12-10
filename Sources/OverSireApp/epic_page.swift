@@ -91,7 +91,7 @@ final class EpicPage: Page {
         case .overview: rows = [overview(snap, r)]
         case .steps: rows = stepsRows(snap, r, plan)
         case .items: rows = [itemsRow(snap, r)]
-        case .timeline: rows = [timelineRow(r)]
+        case .timeline: rows = [timelineRow(snap, r)]
         }
         return [PageSection("top", pinned: true, rows: top), PageSection(tab.rawValue, rows: rows)]
     }
@@ -492,7 +492,7 @@ final class EpicPage: Page {
             rest.setContentHuggingPriority(.init(1), for: .vertical)
             let left = NSStackView(v: [self.goalCard(snap, e), self.itemsCard(snap, r, members), rest], spacing: 14)
             let right = NSStackView(v: [self.progressCard(snap, r, journal: journal, history: history), self.sessionsCard(snap, loaded),
-                                        self.recentCard(journal, history)], spacing: 14)
+                                        self.recentCard(snap, e, journal, history)], spacing: 14)
             for v in left.arrangedSubviews { v.widthAnchor.constraint(equalTo: left.widthAnchor).isActive = true }
             for v in right.arrangedSubviews { v.widthAnchor.constraint(equalTo: right.widthAnchor).isActive = true }
             right.widthAnchor.constraint(equalToConstant: Self.sideWidth).isActive = true
@@ -632,7 +632,10 @@ final class EpicPage: Page {
         let keyView = NSTextField.text(key, size: 11.5, color: Palette.dim, mono: true).fixedWidth(96)
         let title = NSTextField.text("Not loaded", size: 13, color: Palette.dim)
         title.setContentHuggingPriority(.init(1), for: .horizontal)
-        return Row([glyph.sized(16), keyView, title, NSTextField.text(name, size: 11.5, color: Palette.mut), Spacer(20)], height: 36, inset: 0,
+        title.setContentCompressionResistancePriority(.init(100), for: .horizontal)
+        let state = NSTextField.text(name, size: 11.5, color: Palette.mut)
+        state.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        return Row([glyph.sized(16), keyView, title, state, Spacer(20)], height: 36, inset: 0,
                    label: "\(key), not loaded. \(name)") { [weak self] in
             self?.go(.item(key, .overview))
         }
@@ -644,7 +647,10 @@ final class EpicPage: Page {
         let key = NSTextField.text(item.key, size: 11.5, color: Palette.dim, mono: true).fixedWidth(96)
         let title = NSTextField.text(item.title, size: 13)
         title.setContentHuggingPriority(.init(1), for: .horizontal)
+        // The title truncates first, so the state and the avatar always show.
+        title.setContentCompressionResistancePriority(.init(100), for: .horizontal)
         let status: NSView = st.map { StatusPill($0) } ?? NSTextField.text(opt, size: 11.5, color: Palette.mut)
+        status.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         let who: NSView = item.assignees.first.map { Avatar($0) } ?? Spacer(20)
         var label = "\(item.key) \(item.title). \(opt)"
         if let st { label += ", \(st.label)" }
@@ -757,13 +763,14 @@ final class EpicPage: Page {
 
     // MARK: Recent
 
-    /// The newest rows of the epic and its items. Views of an item are not news.
-    private func recent(_ journal: [Event]?, _ history: [Event]?) -> [Event] {
-        ItemJournal.merge(journal ?? [], history ?? []).filter { $0.kind != .itemViewed }.reversed()
+    /// The lines of the epic Timeline. The rows of the items come from `EPIC_BURNUPS`.
+    private func lines(_ snap: ProjectSnapshot, _ e: Epic, _ journal: [Event]?, _ history: [Event]?, scope: EpicTimeline.Scope, limit: Int) -> [EpicTimeline.Line] {
+        let members = Set(snap.members(of: e.id).compactMap(\.key))
+        return EpicTimeline.lines(epicKey: e.eventKey, epicRows: journal ?? [], memberRows: history ?? [], members: members, scope: scope, limit: limit)
     }
 
-    private func recentCard(_ journal: [Event]?, _ history: [Event]?) -> NSView {
-        let rows = Array(recent(journal, history).prefix(10))
+    private func recentCard(_ snap: ProjectSnapshot, _ e: Epic, _ journal: [Event]?, _ history: [Event]?) -> NSView {
+        let rows = lines(snap, e, journal, history, scope: .items, limit: 10)
         let c = Card(title: "Recent", trailing: [ActionButton("Timeline", style: .link) { [weak self] in
             guard let self, case .epic(let p, let id, _) = self.route else { return }
             self.go(.epic(p, id, .timeline))
@@ -772,13 +779,13 @@ final class EpicPage: Page {
             c.add(NSTextField.text(journal == nil ? "Loading the activity…" : "No activity yet.", size: 12.5, color: Palette.dim))
             return c
         }
-        for e in rows {
-            let text = NSTextField.text(e.headline, size: 12, lines: 2)
-            let at = e.at
-            let sub = NSStackView(h: [NSTextField.text(e.item ?? "", size: 11, color: Palette.dim, mono: true), RelativeTimeLabel({ at }, size: 11)], spacing: 6)
+        for l in rows {
+            let text = NSTextField.text(l.text, size: 12, lines: 2)
+            let at = l.at
+            let sub = NSStackView(h: [NSTextField.text(l.item ?? "", size: 11, color: Palette.dim, mono: true), RelativeTimeLabel({ at }, size: 11)], spacing: 6)
             let v = NSStackView(v: [text, sub], spacing: 2)
             v.setAccessibilityElement(true)
-            v.setAccessibilityLabel("\(e.headline), \(e.item ?? ""), \(relativeTime(at))")
+            v.setAccessibilityLabel("\(l.text), \(l.item ?? ""), \(relativeTime(at))")
             c.add(v)
         }
         return c
@@ -786,29 +793,56 @@ final class EpicPage: Page {
 
     // MARK: Timeline
 
-    private func timelineRow(_ r: EpicRollup) -> PageRow {
+    private static let timelineColumns: (when: CGFloat, item: CGFloat, kind: CGFloat, who: CGFloat, indent: CGFloat) = (110, 110, 90, 90, 14)
+
+    private func timelineRow(_ snap: ProjectSnapshot, _ r: EpicRollup) -> PageRow {
         let key = r.epic.eventKey
         let journal = JOURNAL.rows(key), history = EPIC_BURNUPS.rows(key)
         let part = JOURNAL.part(key)
-        return PageRow("timeline", journal?.count, history?.count, journal?.last?.id, part.state) { [unowned self] in
-            let rows = Array(self.recent(journal, history).prefix(300))
-            let c = Card(title: "Timeline", trailing: [ReadAccessory(part)])
-            guard !rows.isEmpty else {
+        let scope = EpicTimeline.scope(for: key)
+        let short = shortID(r.epic)
+        let historyFailed: Bool = { if case .failed = EPIC_BURNUPS.part(key).state { return true }; return false }()
+        return PageRow("timeline", scope, journal?.count, history?.count, journal?.last?.id, history?.last?.id, part.state, historyFailed, short) { [unowned self] in
+            let lines = self.lines(snap, r.epic, journal, history, scope: scope, limit: 300)
+            let picker = Segmented(EpicTimeline.Scope.allCases.map(\.label), selected: scope == .epic ? 0 : 1, label: "Timeline scope") { [weak self] i in
+                EpicTimeline.setScope(i == 0 ? .epic : .items, for: key)
+                self?.reload()
+            }
+            let count = NSTextField.text("\(lines.count) event\(lines.count == 1 ? "" : "s")", size: 11.5, color: Palette.dim)
+            let c = Card(title: "Timeline", trailing: [picker, count, ReadAccessory(part)])
+            if scope == .items, historyFailed {
+                c.add(NSTextField.text("The activity of the items is not available. The daemon did not answer.", size: 12, color: Palette.dim))
+            }
+            guard !lines.isEmpty else {
                 c.add(journal == nil ? LoadingNote("Loading the activity", height: 60, compact: true) : EmptyNote("No activity yet.", symbol: "clock"))
                 return c
             }
-            for e in rows {
-                let at = NSTextField.text(timestampFmt.string(from: e.at), size: 11.5, color: Palette.dim).fixedWidth(110)
-                let item = NSTextField.text(e.item ?? "", size: 11.5, color: Palette.dim, mono: true).fixedWidth(110)
-                let tag = EventTag(e.kind).view()
-                let tagBox = NSStackView(h: [tag, Spacer()], spacing: 0).fixedWidth(90)
-                let text = NSTextField.text(e.headline, size: 12.5)
-                text.setContentHuggingPriority(.init(1), for: .horizontal)
-                c.add(Row([at, item, tagBox, text], height: 30, inset: 0,
-                          label: "\(timestampFmt.string(from: e.at)), \(e.item ?? ""), \(EventTag(e.kind).word), \(e.headline)"))
-            }
+            for l in lines { c.add(self.timelineLine(l, epicKey: key, short: short)) }
             return c
         }
+    }
+
+    private func timelineLine(_ l: EpicTimeline.Line, epicKey: String, short: String) -> NSView {
+        let w = Self.timelineColumns
+        let when = timestampFmt.string(from: l.at)
+        let at = NSTextField.text(when, size: 11.5, color: Palette.dim).fixedWidth(w.when)
+        let item: NSView
+        if let key = l.item, key.uppercased() != epicKey.uppercased() {
+            let link = ActionButton(key, style: .link) { [weak self] in self?.go(.item(key, .overview)) }
+            link.truncates()
+            link.setAccessibilityLabel("Open \(key)")
+            item = NSStackView(h: (l.indent ? [Spacer(w.indent)] : []) + [link, Spacer()], spacing: 0).fixedWidth(w.item)
+        } else {
+            item = NSTextField.text(l.item == nil ? "" : short, size: 11.5, color: Palette.dim, mono: true).fixedWidth(w.item)
+        }
+        let tag = EventTag(l.kind)
+        let tagBox = NSStackView(h: [tag.view(), Spacer()], spacing: 0).fixedWidth(w.kind)
+        let text = NSTextField.text(l.text, size: 12.5)
+        text.setContentHuggingPriority(.init(1), for: .horizontal)
+        text.toolTip = l.text
+        let who = NSTextField.text(l.who ?? "", size: 11.5, color: Palette.dim).fixedWidth(w.who)
+        return Row([at, item, tagBox, text, who], height: 30, inset: 0,
+                   label: "\(when), \(l.item ?? ""), \(tag.word), \(l.text)" + (l.who.map { ", \($0)" } ?? ""))
     }
 }
 

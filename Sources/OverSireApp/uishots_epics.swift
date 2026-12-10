@@ -143,6 +143,44 @@ extension UIShots {
         w.router.go(.epic("OVERSIRE", id.rawValue, .overview))
     }
 
+    /// epic-timeline-items: the Timeline of "Review desk", Items and below. It has a sub-item row (indented), 5 adds folded into one line,
+    /// and rows of sessions, pull requests, CI and state changes.
+    func epicTimelineState(in w: AppWindow) {
+        guard let snap = projectStore.snapshot("OVERSIRE"), let epic = snap.epic(Self.epicID) else { print("UISHOTS no Review desk"); return }
+        let keys = snap.items.filter { $0.epicId == Self.epicID }.map(\.key).sorted { PlanGraph.keyOrder($0, $1) }
+        guard keys.count >= 6 else { print("UISHOTS epic-timeline-items: needs 6 members"); return }
+        let key = epic.eventKey
+        let me = snap.me ?? "Ada"
+        let now = Date()
+        let ago = { (hours: Double) in now.addingTimeInterval(-hours * 3600) }
+        var seq: Int64 = 9800
+        func row(_ id: String, _ at: Date, _ kind: Event.Kind, item: String, parent: String? = nil, summary: String, actor: String? = nil, type: ActorType = .human) -> Event {
+            seq += 1
+            return Event(seq: seq, seenAt: at, draft: EventDraft(id: id, at: at, kind: kind, item: item, parentItem: parent, project: "oversire", provider: "plane",
+                                                                  actorType: type, actor: actor ?? me, via: "plane", summary: summary))
+        }
+        var epicRows = [row("tl-created", ago(24 * 30), .epicCreated, item: key, summary: "Review desk")]
+        for (n, k) in keys.prefix(5).enumerated() {
+            epicRows.append(row("tl-add-\(n)", ago(24 * 29).addingTimeInterval(Double(n) * 4), .epicItemAdded, item: k, parent: key, summary: "Added to Review desk"))
+        }
+        epicRows.append(row("tl-add-5", ago(24 * 12), .epicItemAdded, item: keys[5], parent: key, summary: "Added to Review desk"))
+        epicRows.append(row("tl-updated", ago(30), .epicUpdated, item: key, summary: "Review desk: target date moved"))
+        let sub = "OVERSIRE-901"
+        let member: [Event] = [
+            row("tl-sess", ago(26), "session.started", item: keys[6 % keys.count], summary: "Session starts", actor: "claude", type: .agent),
+            row("tl-pr", ago(20), "pr.opened", item: keys[6 % keys.count], summary: "PR #412 opened: Add the review desk list", actor: "claude", type: .agent),
+            row("tl-sub", ago(14), .itemStateChanged, item: sub, parent: keys[0], summary: "\(sub) moved to In Progress"),
+            row("tl-ci", ago(6), "ci.completed", item: keys[0], summary: "CI passed on main", actor: "github", type: .provider),
+            row("tl-done", ago(2), .itemStateChanged, item: keys[0], summary: "\(keys[0]) moved to Done"),
+        ]
+        JOURNAL.reads = false
+        JOURNAL.lookPath = nil
+        JOURNAL.seed(key, epicRows)
+        EPIC_BURNUPS.enabled = false
+        EPIC_BURNUPS.seed(key, member)
+        w.router.go(.epic("OVERSIRE", Self.epicID.rawValue, .timeline))
+    }
+
     /// epic-steps: the Steps tab of "Review desk" with 5 open steps: working, ready, ready, no spec, and one that waits on a step.
     /// epic-steps-question: the same, and the first ready step waits on an answer.
     func epicStepsState(_ scene: String, in w: AppWindow) {
