@@ -75,13 +75,15 @@ public struct VerifyRun: Codable, Hashable, Sendable, Identifiable {
     public var reason: String?
     /// The tests that a test map selected.
     public var selection: VerifySelection?
+    /// Set by the machine that gave a placed run back to its requester: prepare, toolchain, deps, tool or exit.
+    public var envFault: String?
 
     public init(id: String, key: String, repo: String, dir: String? = nil, path: String? = nil, command: String? = nil, tool: String,
                 tree: String? = nil, head: String? = nil, clean: Bool? = nil, full: Bool, machine: String, requester: String,
                 session: String? = nil, item: String? = nil, state: VerifyRunState, queuedAt: Date, startedAt: Date? = nil,
                 endedAt: Date? = nil, durationMs: Int? = nil, exit: Int? = nil, failedTests: [String]? = nil,
                 waiters: Int? = nil, answers: Answers? = nil, toolchains: [VerifyToolchain]? = nil, reason: String? = nil,
-                selection: VerifySelection? = nil) {
+                selection: VerifySelection? = nil, envFault: String? = nil) {
         self.id = id
         self.key = key
         self.repo = repo
@@ -109,6 +111,7 @@ public struct VerifyRun: Codable, Hashable, Sendable, Identifiable {
         self.toolchains = toolchains
         self.reason = reason
         self.selection = selection
+        self.envFault = envFault
     }
 }
 
