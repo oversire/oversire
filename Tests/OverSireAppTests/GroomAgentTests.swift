@@ -240,6 +240,8 @@ final class GroomAgentTests: XCTestCase {
         let two = try await r.fake.items(r.fake.project, since: nil, limit: 50).first { $0.key == "FAKE-2" }
         XCTAssertEqual(two?.statusOptionId, "s-cancel")
         XCTAssertEqual(r.fake.triages.map(\.action).last, .duplicate(of: "i1"))
+        // The stop is async.
+        _ = await Wait.until(timeout: .seconds(2)) { !r.daemon.sessions.contains(where: { $0.key == "groom:FAKE" }) }
         XCTAssertFalse(r.daemon.sessions.contains { $0.key == "groom:FAKE" }, "Apply stops the Groom session")
         _ = await Wait.until(timeout: .seconds(2)) { r.daemon.sessions.contains(where: { $0.key == "enhance:FAKE-7" }) }
         XCTAssertTrue(r.daemon.sessions.contains { $0.key == "enhance:FAKE-7" }, "\(r.daemon.sessions.map(\.key))")
