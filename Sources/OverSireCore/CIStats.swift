@@ -291,8 +291,10 @@ public struct VerifyStats: Codable, Hashable, Sendable {
             public var local: Int
             public var escapes: Int
             public var refused: Int
+            /// Git commands that skip the git hooks. Absent from an old daemon.
+            public var hookBypasses: Int?
 
-            public init(name: String, turns: Int, unseenTurns: Int, verified: Int, local: Int, escapes: Int, refused: Int) {
+            public init(name: String, turns: Int, unseenTurns: Int, verified: Int, local: Int, escapes: Int, refused: Int, hookBypasses: Int? = nil) {
                 self.name = name
                 self.turns = turns
                 self.unseenTurns = unseenTurns
@@ -300,6 +302,7 @@ public struct VerifyStats: Codable, Hashable, Sendable {
                 self.local = local
                 self.escapes = escapes
                 self.refused = refused
+                self.hookBypasses = hookBypasses
             }
         }
 
@@ -311,16 +314,19 @@ public struct VerifyStats: Codable, Hashable, Sendable {
         public var local: Int
         public var escapes: Int
         public var refused: Int
+        /// Git commands that skip the git hooks. Absent from an old daemon.
+        public var hookBypasses: Int?
         public var agents: [Row]
         public var repos: [Row]
 
-        public init(turns: Int, unseenTurns: Int, verified: Int, local: Int, escapes: Int, refused: Int, agents: [Row] = [], repos: [Row] = []) {
+        public init(turns: Int, unseenTurns: Int, verified: Int, local: Int, escapes: Int, refused: Int, hookBypasses: Int? = nil, agents: [Row] = [], repos: [Row] = []) {
             self.turns = turns
             self.unseenTurns = unseenTurns
             self.verified = verified
             self.local = local
             self.escapes = escapes
             self.refused = refused
+            self.hookBypasses = hookBypasses
             self.agents = agents
             self.repos = repos
         }

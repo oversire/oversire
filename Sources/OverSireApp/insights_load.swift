@@ -57,15 +57,16 @@ enum InsightsLoad {
         func table(_ title: String, _ rows: [VerifyStats.Bypass.Row], repo: Bool) -> StatTable {
             StatTable(title: title, columns: [
                 .init(title: repo ? "Organization / repository" : "Agent", right: false), .init(title: "Verify", width: 64), .init(title: "Local", width: 64),
-                .init(title: "Escapes", width: 64), .init(title: "Refused", width: 64), .init(title: "Not seen", width: 72),
+                .init(title: "Escapes", width: 64), .init(title: "Git hooks", width: 72), .init(title: "Refused", width: 64), .init(title: "Not seen", width: 72),
             ], lines: rows.prefix(5).map { r in
                 let name = r.name.isEmpty ? "No repository" : r.name
                 let first: NSView = repo && !r.name.isEmpty ? RepoLabel(r.name) : NSTextField.text(name, size: 12.5, color: r.name.isEmpty ? Palette.dim : Palette.fg)
                 return StatTable.Line(cells: [
                     first, StatTable.num(InsightsFormat.int(r.verified)), StatTable.num(InsightsFormat.int(r.local)),
                     StatTable.num(InsightsFormat.int(r.escapes), color: r.escapes > 0 ? Palette.warn : Palette.fg),
+                    StatTable.num(InsightsFormat.int(r.hookBypasses ?? 0), color: (r.hookBypasses ?? 0) > 0 ? Palette.warn : Palette.fg),
                     StatTable.num(InsightsFormat.int(r.refused)), StatTable.num(InsightsFormat.int(r.unseenTurns), color: Palette.mut),
-                ], label: "\(name): \(r.verified) through Verify, \(r.local) local, \(r.escapes) escapes, \(r.refused) refused, \(r.unseenTurns) turns not seen")
+                ], label: "\(name): \(r.verified) through Verify, \(r.local) local, \(r.escapes) escapes, \(r.hookBypasses ?? 0) git hook skips, \(r.refused) refused, \(r.unseenTurns) turns not seen")
             })
         }
         c.add(table("By agent", b.agents, repo: false))
@@ -78,6 +79,7 @@ enum InsightsLoad {
             ("Through Verify", verifyShare(b)),
             ("Local runs", InsightsFormat.int(b.local)),
             ("With OVERSIRE_VERIFY=off", InsightsFormat.int(b.escapes)),
+            ("Git hooks skipped", InsightsFormat.int(b.hookBypasses ?? 0)),
             ("Refused by the gate", InsightsFormat.int(b.refused)),
             ("Turns the hooks did not see", b.unseenTurns > 0 ? "▲ \(InsightsFormat.int(b.unseenTurns))" : "0"),
         ]

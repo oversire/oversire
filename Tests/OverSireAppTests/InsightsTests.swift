@@ -198,8 +198,8 @@ final class InsightsLoadTests: XCTestCase {
         var b = try XCTUnwrap(try verifyFixture(VerifyStats.self, "verify-stats", "bypass").bypass)
         XCTAssertEqual(InsightsLoad.verifyShare(b), "18 of 113 · 16%")
         let facts = InsightsLoad.bypassFacts(b)
-        XCTAssertEqual(facts.map(\.0), ["Through Verify", "Local runs", "With OVERSIRE_VERIFY=off", "Refused by the gate", "Turns the hooks did not see"])
-        XCTAssertEqual(facts.map(\.1), ["18 of 113 · 16%", "95", "7", "12", "▲ 31"])
+        XCTAssertEqual(facts.map(\.0), ["Through Verify", "Local runs", "With OVERSIRE_VERIFY=off", "Git hooks skipped", "Refused by the gate", "Turns the hooks did not see"])
+        XCTAssertEqual(facts.map(\.1), ["18 of 113 · 16%", "95", "7", "3", "12", "▲ 31"])
         b.unseenTurns = 0
         b.verified = 0
         b.local = 0
