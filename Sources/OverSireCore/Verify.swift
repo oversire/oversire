@@ -334,6 +334,10 @@ public struct VerifyRemote: Codable, Hashable, Sendable {
     public var path: String?
     /// The linked repos. Link n (from 1) has its commit on `refs/oversire/verify/<key>-<n>`.
     public var links: [VerifyRemoteLink]?
+    /// The default branch of the repo. The target sets `refs/heads/<base>` and `refs/remotes/origin/<base>` of the mirror to `baseHead`. With `baseHead`, or none of the two.
+    public var base: String?
+    /// The tip of the default branch, on `refs/oversire/verify/<key>-base`.
+    public var baseHead: String?
     /// The prepare command of the repo. The target runs it in the main checkout after the installs of the lockfiles.
     public var prepare: String?
     /// The request is fresh: the target runs the prepare command again.
@@ -341,7 +345,8 @@ public struct VerifyRemote: Codable, Hashable, Sendable {
 
     public init(
         run: VerifyRun, argv: [String], env: [String: String]? = nil, head: String, files: Bool? = nil,
-        path: String? = nil, links: [VerifyRemoteLink]? = nil, prepare: String? = nil, fresh: Bool? = nil
+        path: String? = nil, links: [VerifyRemoteLink]? = nil, base: String? = nil, baseHead: String? = nil,
+        prepare: String? = nil, fresh: Bool? = nil
     ) {
         self.run = run
         self.argv = argv
@@ -350,6 +355,8 @@ public struct VerifyRemote: Codable, Hashable, Sendable {
         self.files = files
         self.path = path
         self.links = links
+        self.base = base
+        self.baseHead = baseHead
         self.prepare = prepare
         self.fresh = fresh
     }
@@ -365,12 +372,20 @@ public struct VerifyRemoteLink: Codable, Hashable, Sendable {
     public var head: String
     /// An upload of uncommitted files of the link follows.
     public var files: Bool?
+    /// The default branch of the linked repo. With `baseHead`, or none of the two.
+    public var base: String?
+    /// The tip of the default branch of the link, on `refs/oversire/verify/<key>-<n>-base`.
+    public var baseHead: String?
 
-    public init(repo: String, path: String, head: String, files: Bool? = nil) {
+    public init(
+        repo: String, path: String, head: String, files: Bool? = nil, base: String? = nil, baseHead: String? = nil
+    ) {
         self.repo = repo
         self.path = path
         self.head = head
         self.files = files
+        self.base = base
+        self.baseHead = baseHead
     }
 }
 
