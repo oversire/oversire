@@ -334,10 +334,14 @@ public struct VerifyRemote: Codable, Hashable, Sendable {
     public var path: String?
     /// The linked repos. Link n (from 1) has its commit on `refs/oversire/verify/<key>-<n>`.
     public var links: [VerifyRemoteLink]?
+    /// The prepare command of the repo. The target runs it in the main checkout after the installs of the lockfiles.
+    public var prepare: String?
+    /// The request is fresh: the target runs the prepare command again.
+    public var fresh: Bool?
 
     public init(
         run: VerifyRun, argv: [String], env: [String: String]? = nil, head: String, files: Bool? = nil,
-        path: String? = nil, links: [VerifyRemoteLink]? = nil
+        path: String? = nil, links: [VerifyRemoteLink]? = nil, prepare: String? = nil, fresh: Bool? = nil
     ) {
         self.run = run
         self.argv = argv
@@ -346,6 +350,8 @@ public struct VerifyRemote: Codable, Hashable, Sendable {
         self.files = files
         self.path = path
         self.links = links
+        self.prepare = prepare
+        self.fresh = fresh
     }
 }
 
@@ -392,16 +398,19 @@ public struct VerifyRepoSettings: Codable, Hashable, Sendable {
     /// owner/name of linked repos.
     public var links: [String]?
     public var runOn: String?
+    /// A shell command that a member runs in the main checkout after the lockfiles install.
+    public var prepare: String?
     public var updatedAt: Date?
 
     public init(repo: String, pushCheck: VerifyPushCheck, jobs: [VerifyJobCover], env: [String]? = nil,
-                links: [String]? = nil, runOn: String? = nil, updatedAt: Date? = nil) {
+                links: [String]? = nil, runOn: String? = nil, prepare: String? = nil, updatedAt: Date? = nil) {
         self.repo = repo
         self.pushCheck = pushCheck
         self.jobs = jobs
         self.env = env
         self.links = links
         self.runOn = runOn
+        self.prepare = prepare
         self.updatedAt = updatedAt
     }
 }
