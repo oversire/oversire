@@ -32,6 +32,16 @@ final class HoverRowTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testHoverBorder() {
+        let row = Row([NSTextField.text("x")], onClick: {})
+        row.restBorder = Palette.line
+        row.reveal()
+        XCTAssertEqual(row.border, Palette.line, "no hover border: the rest border stays")
+        row.hoverBorder = Palette.acc
+        XCTAssertEqual(row.border, Palette.acc)
+    }
+
     func testExpandedRowHasTheRestingFill() {
         for row in rows(expanded: true) { XCTAssertNotNil(row.layer?.backgroundColor) }
         for row in rows(expanded: false) { XCTAssertNil(row.layer?.backgroundColor) }

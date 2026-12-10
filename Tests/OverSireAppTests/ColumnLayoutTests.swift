@@ -78,4 +78,20 @@ final class ColumnLayoutTests: XCTestCase {
         XCTAssertEqual(l.width("key"), max(60, want))
         XCTAssertEqual(rows.count, 2)
     }
+
+    @MainActor
+    func testGroupHeadFollowsAWidthChange() {
+        let l = make()
+        let head = ColumnGroupHead(fold: nil, layout: l, cells: ["key": NSTextField.text("ENG", mono: true), "title": NSTextField.text("Epic")],
+                                   title: "Epic", count: 2)
+        l.setWidth("key", 140)
+        let c = head.cells.boxes["key"]?.constraints.first { $0.firstAttribute == .width && $0.relation == .equal }
+        XCTAssertEqual(c?.constant, 140)
+        head.show(cells: ["key": NSTextField.text("ENG-2", mono: true)], title: "Epic", count: 3)
+        l.setWidth("key", 150)
+        XCTAssertEqual(head.cells.boxes["key"]?.constraints.first { $0.firstAttribute == .width && $0.relation == .equal }?.constant, 150,
+                       "new cells follow too")
+        l.hidden = ["when"]
+        XCTAssertEqual(head.cells.boxes["when"]?.isHidden, true)
+    }
 }

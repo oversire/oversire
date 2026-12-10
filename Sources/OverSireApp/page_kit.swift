@@ -504,11 +504,13 @@ class Row: Box {
     // The fill and border when the row has no hover, selection or focus. A card or a tile sets them.
     var restFill: NSColor? { didSet { updateFill() } }
     var restBorder: NSColor? { didSet { updateFill() } }
+    // The border while the pointer is on the row. Focus still wins.
+    var hoverBorder: NSColor? { didSet { updateFill() } }
 
     private func updateFill() {
         fill = selected || (hover && onClick != nil) ? Palette.sel : restFill
         let focused = window?.firstResponder === self
-        border = focused ? Palette.acc : restBorder
+        border = focused ? Palette.acc : (hover ? hoverBorder ?? restBorder : restBorder)
         overlay?.isHidden = !(hover || focused || hoverViews.contains { $0 is NSProgressIndicator })
         revealViews.forEach { $0.alphaValue = hover || focused ? 1 : 0 }
     }
@@ -1752,6 +1754,20 @@ extension StickyListCard {
         r.group = true
         return r
     }
+
+    /// A group row on the columns of `layout`. `make` runs twice: for the list and for the pinned copy.
+    /// `extra` holds what the cells show, for the hash.
+    static func columnGroup(_ id: String, layout: ColumnLayout, title: String, count: Int, extra: AnyHashable, fold: GroupFold?,
+                            cells: @escaping () -> [String: NSView]) -> PageRow {
+        let parts: [AnyHashable] = [title, count, extra, fold?.expanded]
+        var r = PageRow("group." + id, hash: PageRow.hash(parts), update: { v in
+            guard let head = v as? ColumnGroupHead else { return }
+            head.fold = fold
+            head.show(cells: cells(), title: title, count: count)
+        }) { ColumnGroupHead(fold: fold, layout: layout, cells: cells(), title: title, count: count) }
+        r.group = true
+        return r
+    }
 }
 
 /// The fold state of a group row, and the action that changes it.
@@ -1761,7 +1777,7 @@ struct GroupFold {
 }
 
 // A group row. With a fold, a click, Space or Return folds or opens the group. Left folds, right opens.
-final class GroupHead: Row {
+class GroupHead: Row {
     var fold: GroupFold? { didSet { applyFold() } }
 
     init(fold: GroupFold?) {
@@ -1792,6 +1808,30 @@ final class GroupHead: Row {
         }
         super.keyDown(with: event)
     }
+}
+
+// A group row whose cells follow the `ColumnLayout` of the item rows, so the columns line up.
+final class ColumnGroupHead: GroupHead, ColumnFollower {
+    private let layout: ColumnLayout
+    private(set) var cells: ColumnCells
+
+    init(fold: GroupFold?, layout: ColumnLayout, cells: [String: NSView], title: String, count: Int) {
+        self.layout = layout
+        self.cells = ColumnCells(layout, cells)
+        super.init(fold: fold)
+        layout.follow(self)
+        show(self.cells.views(), title: title, count: count)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Replaces the cells in place, so the row keeps the focus.
+    func show(cells new: [String: NSView], title: String, count: Int) {
+        cells = ColumnCells(layout, new)
+        show(cells.views(), title: title, count: count)
+    }
+
+    func columnsChanged() { cells.update() }
+    func cellWidth(_ col: String) -> CGFloat? { cells.fittingWidth(col) }
 }
 
 // Scrollers over the rows, in all scroller settings. A scroller at the side would move the columns away from the header.

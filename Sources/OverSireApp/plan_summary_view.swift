@@ -1,6 +1,29 @@
 import Cocoa
 import OverSireCore
 
+/// A card on the Summary that opens its epic. A click on an empty part opens it, and so does Return on the focused card.
+/// The border turns to the accent color on hover. The views in `revealViews` show on hover and focus.
+final class EpicCard: Row {
+    private let body = NSStackView(v: [], spacing: 10)
+
+    init(label: String, padding: CGFloat = 15, spacing: CGFloat = 10, open: @escaping () -> Void) {
+        body.spacing = spacing
+        body.setHuggingPriority(.init(1), for: .horizontal)
+        super.init([body], height: 0, inset: padding, label: label, onClick: open)
+        stack.distribution = .fill
+        // The row keeps 6 pt above and below.
+        stack.edgeInsets = NSEdgeInsets(top: padding - 6, left: 0, bottom: padding - 6, right: 0)
+        restFill = Palette.panel
+        restBorder = Palette.line
+        hoverBorder = Palette.acc
+        radius = 10
+        setAccessibilityRole(.group)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func add(_ v: NSView) { body.addFull(v) }
+}
+
 /// The Summary segment of the Plan tab: the north star, the Now cards, the epics to close, the Next list,
 /// "Since you were away" and "Up next". Each state has a glyph or a word, so color is never the only signal.
 final class PlanSummaryView: NSStackView {
@@ -150,8 +173,8 @@ final class PlanSummaryView: NSStackView {
         }
         box.addSubview(list)
         NSLayoutConstraint.activate([
-            list.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 16),
-            list.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -16),
+            list.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 8),
+            list.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -8),
             list.topAnchor.constraint(equalTo: box.topAnchor, constant: 2),
             list.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -2),
         ])
@@ -174,11 +197,13 @@ final class PlanSummaryView: NSStackView {
         let id = card.epic, name = model.name(id)
         let r = model.rollup(id)
         let (due, dueColor) = dueText(id, card.forecast)
-        let c = Card(padding: 15, spacing: 10)
+        let late = card.forecast.lateBy.flatMap { $0 > 0 ? "\($0) day\($0 == 1 ? "" : "s") late" : nil } ?? "on time"
+        let progress = "\(r?.done ?? 0) of \(r?.total ?? 0) done"
+        let c = EpicCard(label: "\(name), \(late), \(progress)") { [weak self] in self?.open(id) }
         let bar = EpicBar(done: r?.done ?? 0, started: r?.started ?? 0, total: r?.total ?? 0)
         bar.widthAnchor.constraint(equalToConstant: 120).isActive = true
-        let progress = "\(r?.done ?? 0) of \(r?.total ?? 0) done"
-        let title = NSTextField.text(name, size: 15, weight: .bold)
+        let title = link(name, size: 15, weight: .bold, color: Palette.fg) { [weak self] in self?.open(id) }
+        title.setAccessibilityLabel("Open epic \(name)")
         title.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         c.add(NSStackView(h: [EpicGlyph(.active, late: card.forecast.isLate, size: 18), title,
                               NSTextField.text(due, size: 12, color: dueColor), Spacer(),
@@ -204,12 +229,10 @@ final class PlanSummaryView: NSStackView {
         foot.append(link("Show on timeline ›", color: Palette.acc) { [weak self] in self?.host?.show(plan: .timeline, focus: nil, epic: id) })
         foot.append(Spacer())
         if card.more > 0 { foot.append(NSTextField.text("+\(card.more) more step\(card.more == 1 ? "" : "s")", size: 12, color: Palette.dim)) }
+        let more = link("Open epic ›", color: Palette.acc) { [weak self] in self?.open(id) }
+        foot.append(more)
+        c.revealViews = [more]
         c.add(NSStackView(h: foot, spacing: 10))
-
-        let late = card.forecast.lateBy.flatMap { $0 > 0 ? "\($0) day\($0 == 1 ? "" : "s") late" : nil } ?? "on time"
-        c.setAccessibilityElement(true)
-        c.setAccessibilityRole(.group)
-        c.setAccessibilityLabel("\(name), \(late), \(progress)")
         return c
     }
 
@@ -243,19 +266,12 @@ final class PlanSummaryView: NSStackView {
         close.setAccessibilityLabel("Close epic \(name)")
         let row = NSStackView(h: [EpicGlyph(.done, size: 18), NSTextField.text(name, size: 14, weight: .bold),
                                   NSTextField.text(text, size: 12.5, color: Palette.mut), Spacer(), close], spacing: 10)
-        let box = Box(fill: Palette.panel, border: Palette.line, radius: 10)
-        box.addSubview(row)
-        NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 16),
-            row.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -16),
-            row.topAnchor.constraint(equalTo: box.topAnchor, constant: 12),
-            row.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -12),
-        ])
-        box.setAccessibilityElement(true)
-        box.setAccessibilityRole(.group)
-        box.setAccessibilityLabel("\(name), ready to close. \(text)")
+        let box = EpicCard(label: "\(name), ready to close. \(text)", padding: 12) { [weak self] in self?.open(id) }
+        box.add(row)
         return box
     }
+
+    private func open(_ id: EpicID) { host?.go(.epic(ident, id.rawValue, .overview)) }
 
     private func close(_ id: EpicID) {
         guard let host else { return }
@@ -267,7 +283,8 @@ final class PlanSummaryView: NSStackView {
         let epic = model.epic(id)
         let r = model.rollup(id)
         let glyph = EpicGlyph(epic?.state ?? .planned, late: e.forecast.isLate, size: 16)
-        let title = link(name, size: 13.5, weight: .semibold, color: Palette.fg) { [weak self] in self?.host?.show(plan: .map, focus: nil, epic: id) }
+        let title = link(name, size: 13.5, weight: .semibold, color: Palette.fg) { [weak self] in self?.open(id) }
+        title.setAccessibilityLabel("Open epic \(name)")
         title.widthAnchor.constraint(equalToConstant: 130).isActive = true
         let why = NSTextField.text(model.status(id) ?? "", size: 12.5, color: Palette.mut)
         why.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -281,11 +298,9 @@ final class PlanSummaryView: NSStackView {
         let f = NSTextField.text(forecast, size: 12, color: color)
         f.alignment = .right
         f.widthAnchor.constraint(equalToConstant: 150).isActive = true
-        let row = NSStackView(h: [glyph, title, why, prog, f], spacing: 10)
-        row.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
-        row.setAccessibilityElement(true)
+        let label = "\(name), \(EpicColor.word(epic?.state ?? .planned)). \(r?.done ?? 0) of \(r?.total ?? 0) done. \(forecast.replacingOccurrences(of: "▲ ", with: ""))"
+        let row = Row([glyph, title, why, prog, f], height: 44, inset: 8, label: label) { [weak self] in self?.open(id) }
         row.setAccessibilityRole(.group)
-        row.setAccessibilityLabel("\(name), \(EpicColor.word(epic?.state ?? .planned)). \(r?.done ?? 0) of \(r?.total ?? 0) done. \(forecast.replacingOccurrences(of: "▲ ", with: ""))")
         return row
     }
 

@@ -1330,6 +1330,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.epicStepsState(p, in: w)
         } else if p == "newepic", let snap = self.projectStore.snapshot("OVERSIRE") {
             NewEpicSheet.present(over: w.window, snap: snap, data: self)
+        } else if p == "project-list-epics" || p == "project-list-epics-collapsed" || p == "plan-summary-hover" {
+            self.epicListState(p, in: w)
         } else if p.hasPrefix("project-plan") {
             self.planState(p, in: w)
         } else if p.hasPrefix("projectreview:") {

@@ -1,12 +1,8 @@
 import Cocoa
 import OverSireCore
 
-// The views of an epic group row on the project page: the mark before the title, and the progress, due line, lead and buttons after it.
+// The cells of an epic group row on the project list. They follow the columns of the item rows.
 enum EpicGroupHeader {
-    static func lead(_ r: EpicRollup) -> [NSView] {
-        [EpicGlyph(r.epic.state, late: r.lateDays != nil, size: 16)]
-    }
-
     /// The lead as a name. Plane gives a user id: the member list turns it into a name. An id that is not known gives nil.
     static func leadName(_ epic: Epic, snap: ProjectSnapshot, store: ProjectStore) -> String? {
         guard let lead = epic.lead, !lead.isEmpty else { return nil }
@@ -14,29 +10,34 @@ enum EpicGroupHeader {
         return lead.count == 36 && lead.filter({ $0 == "-" }).count == 4 ? nil : lead
     }
 
-    /// `close` is set when the epic is ready to close.
-    static func trailing(_ r: EpicRollup, lead: String?, open: @escaping () -> Void, close: (() -> Void)?) -> [NSView] {
+    /// The progress as "26/26", or "0" for an epic with no items.
+    static func progress(_ r: EpicRollup) -> String { r.total == 0 ? "0" : "\(r.done)/\(r.total)" }
+
+    /// `open` runs when the title is clicked.
+    static func cells(_ r: EpicRollup, short: String, lead: String?, chevron: NSView, open: @escaping () -> Void) -> [String: NSView] {
         let late = r.lateDays != nil
-        var out: [NSView] = []
-        if !r.epic.state.isClosed || r.total > 0 {
-            out.append(EpicBar(done: r.done, started: r.started, total: r.total).fixedWidth(120))
-            out.append(NSTextField.text(r.total == 0 ? "No items" : "\(r.done) of \(r.total) done", size: 12, color: Palette.dim).fixedWidth(76))
-        }
-        if !r.epic.state.isClosed {
-            let due = EpicBoard.due(r)
-            out.append(NSTextField.text(due, size: 12, weight: late ? .semibold : .regular, color: late ? Palette.bad : Palette.dim).fixedWidth(96))
-        } else {
-            out.append(NSTextField.text(EpicColor.word(r.epic.state), size: 12, color: Palette.dim).fixedWidth(96))
-        }
-        out.append(lead.map { Avatar($0) as NSView } ?? Spacer(20))
-        let more = ActionButton("Open ›", style: .link) { open() }
-        more.setAccessibilityLabel("Open epic \(r.epic.title)")
-        out.append(more)
-        if let close {
-            let b = ActionButton("Close epic") { close() }
-            b.setAccessibilityLabel("Close epic \(r.epic.title)")
-            out.append(b)
-        }
-        return out
+        let id = NSTextField.text(short, size: 11.5, color: Palette.dim, mono: true)
+        id.setAccessibilityElement(false)
+        let key = NSStackView(h: [EpicGlyph(r.epic.state, late: late, size: 16), id], spacing: 6)
+        let title = ActionButton(r.epic.title, style: .link, open)
+        title.attributedTitle = NSAttributedString(string: r.epic.title, attributes: [
+            .foregroundColor: Palette.fg, .font: NSFont.systemFont(ofSize: 13, weight: .semibold)])
+        title.truncates()
+        title.alignment = .left
+        title.setAccessibilityLabel("Open epic \(r.epic.title)")
+        let count = NSTextField.text(progress(r), size: 11.5, color: Palette.dim, mono: true)
+        count.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
+        var sub: [NSView] = []
+        if r.total > 0 { sub.append(EpicBar(done: r.done, started: r.started, total: r.total).fixedWidth(44)) }
+        sub.append(count)
+        let state = r.epic.state.isClosed ? EpicColor.word(r.epic.state) : EpicBoard.due(r)
+        let status = NSTextField.text(state, size: 12, weight: late ? .semibold : .regular, color: late ? Palette.bad : Palette.dim)
+        return ["status": chevron, "key": key, "title": title, "sub": NSStackView(h: sub, spacing: 6), "session": status,
+                "who": lead.map { Avatar($0) as NSView } ?? Spacer(20)]
+    }
+
+    static func noEpicCells(_ title: String, count: Int, chevron: NSView) -> [String: NSView] {
+        let name = NSStackView(h: [NSTextField.text(title, size: 13, weight: .semibold), NSTextField.text("\(count)", size: 12, color: Palette.dim)], spacing: 8)
+        return ["status": chevron, "key": Glyph("circle.dashed", color: Palette.dim, size: 13), "title": name]
     }
 }

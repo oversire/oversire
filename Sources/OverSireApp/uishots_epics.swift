@@ -314,3 +314,36 @@ extension UIShots {
         }
     }
 }
+
+extension UIShots {
+    /// project-list-epics: the project List grouped by epic, with one done epic, open epics and No epic, all open.
+    /// project-list-epics-collapsed: the same with all groups folded. plan-summary-hover: the Summary with the first card in the hover state.
+    func epicListState(_ scene: String, in w: AppWindow) {
+        planState("project-plan-summary", in: w)
+        if scene == "plan-summary-hover" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                guard let card = Self.first(EpicCard.self, in: w.window?.contentView) else { print("UISHOTS no epic card"); return }
+                card.reveal()
+            }
+            return
+        }
+        guard let snap = projectStore.snapshot("OVERSIRE"), var epics = snap.epics, let n = epics.firstIndex(where: { $0.id.rawValue == "plan-ep" }) else {
+            print("UISHOTS no plan-ep epic"); return
+        }
+        epics[n].state = .done
+        epics[n].nativeState = "done"
+        projectStore.seed(ProjectSnapshot(summary: snap.summary, statusOptions: snap.statusOptions, items: snap.items, fetchedAt: snap.fetchedAt,
+                                          fields: snap.fields, me: snap.me, meId: snap.meId, index: snap.index, intake: snap.intake, epics: epics))
+        DispatchQueue.main.async {
+            guard let page = w.page as? ProjectPage else { print("UISHOTS no project page"); return }
+            page.showList(folded: scene.hasSuffix("collapsed"), showDone: true)
+        }
+    }
+
+    static func first<V: NSView>(_ type: V.Type, in view: NSView?) -> V? {
+        guard let view else { return nil }
+        if let v = view as? V { return v }
+        for s in view.subviews { if let v = first(type, in: s) { return v } }
+        return nil
+    }
+}

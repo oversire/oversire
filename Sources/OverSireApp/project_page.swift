@@ -3,11 +3,11 @@ import OverSireCore
 
 // One item in a page list: status, key, title, sub-items, agent (with a spinner while CI runs), priority, assignee, time.
 final class ItemLine: TableRow {
-    static func columns(keyWidth: CGFloat = 104) -> [TableColumn] {
+    static func columns(keyWidth: CGFloat = 104, subWidth: CGFloat = 52) -> [TableColumn] {
         [TableColumn(id: "status", title: "", width: 16, min: 16),
          TableColumn(id: "key", title: "ID", width: keyWidth, min: 60),
          TableColumn(id: "title", title: "Title", width: 200, min: 160, flexible: true),
-         TableColumn(id: "sub", title: "Sub", width: 52, min: 36, optional: true),
+         TableColumn(id: "sub", title: "Sub", width: subWidth, min: 36, optional: true),
          TableColumn(id: "session", title: "Status", width: 132, min: 60, optional: true),
          TableColumn(id: "priority", title: "Priority", width: 72, min: 50, optional: true),
          TableColumn(id: "who", title: "Who", width: 34, min: 24, optional: true),
@@ -209,17 +209,48 @@ final class ProjectPage: Page, PlanHost {
     // Group by epic, for all projects like the layout. A shot starts with Status and keeps the choice in memory.
     private static let groupKey = "projectGroupByEpic"
     private(set) var groupByEpic = !UIShots.shooting && UserDefaults.standard.bool(forKey: ProjectPage.groupKey)
-    private var foldedEpics: Set<String> = []
+    /// Where the folded epics are kept. A shot keeps them in memory.
+    var foldDefaults: UserDefaults? = UIShots.shooting ? nil : .standard
+    private var shotFolds: Set<String> = []
+    // Folded epics, for each project.
+    private var foldedEpics: Set<String> {
+        get { foldDefaults.map { Set($0.stringArray(forKey: Self.foldKey(projectKey)) ?? []) } ?? shotFolds }
+        set {
+            guard let foldDefaults else { shotFolds = newValue; return }
+            foldDefaults.set(newValue.sorted(), forKey: Self.foldKey(projectKey))
+        }
+    }
     private var onlyAgent = false
     private var onlyFailing = false
     private var onlyMine = false
     private var showDone = false
     private var showSubItems = false
-    private let table = ColumnLayout(id: "project-items-2", columns: ItemLine.columns())
+    private let table = ColumnLayout(id: "project-items-3", columns: ItemLine.columns(subWidth: 96))
     private var more: [String: MoreRows] = [:]   // by status option id
     override var buildsLater: Bool { true }
 
     private var projectKey: String { if case .project(let k) = route { return k }; return "" }
+
+    static func foldKey(_ ident: String) -> String { "projectFoldedEpics.\(ident)" }
+
+    /// All ids folded give none folded. Else all ids are folded.
+    static func toggleAll(_ ids: [String], folded: Set<String>) -> Set<String> {
+        !ids.isEmpty && folded.isSuperset(of: ids) ? [] : Set(ids)
+    }
+
+    /// For `--uishots` and tests: the list grouped by epic. A nil `folded` keeps the saved fold state.
+    func showList(folded: Bool?, showDone: Bool) {
+        tab = .list
+        groupByEpic = true
+        self.showDone = showDone
+        if let folded { foldedEpics = folded ? Set(snapshot.map { Self.epicGroups(snap: $0, items: $0.rootItems).map(\.id) } ?? []) : [] }
+        reload()
+    }
+
+    private func toggleAllEpics(_ ids: [String]) {
+        foldedEpics = Self.toggleAll(ids, folded: foldedEpics)
+        reload()
+    }
 
     override var watches: DataDomains { [.projects, .intake, .agents, .runs, .summaries, .config, .relations, .questions] }
     override var parts: [PagePart] { data.projectStore.key(identifier: projectKey).map { [data.projectStore.part([$0])] } ?? [] }
@@ -322,17 +353,25 @@ final class ProjectPage: Page, PlanHost {
                               caption: { "\(open) open · updated \($0)" }, actions: actions)
         }
         let flags = [onlyMine, onlyAgent, onlyFailing, showSubItems, showDone]
+        let epicIds = byEpic ? shownEpicGroups(snap, items).map(\.group.id) : []
+        let allFolded = !epicIds.isEmpty && foldedEpics.isSuperset(of: epicIds)
         let caption = byEpic ? "Grouped by epic · nearest target date first · then priority" : "Favorites first · grouped by status · sorted by priority, Done by last change"
-        let filters = PageRow("filters", flags, byEpic) { [weak self] in
-            NSStackView(h: [
+        let filters = PageRow("filters", flags, byEpic, allFolded, epicIds.isEmpty) { [weak self] in
+            var chips: [NSView] = [
                 ToggleChip("Mine", on: flags[0]) { self?.flip(\.onlyMine) },
                 ToggleChip("Has session", on: flags[1]) { self?.flip(\.onlyAgent) },
                 ToggleChip("CI failing", on: flags[2]) { self?.flip(\.onlyFailing) },
                 ToggleChip("Sub-items", on: flags[3]) { self?.flip(\.showSubItems) },
                 ToggleChip("Show done", on: flags[4]) { self?.flip(\.showDone) },
-                Spacer(),
-                NSTextField.text(caption, size: 12, color: Palette.dim),
-            ], spacing: 6)
+            ]
+            if byEpic, !epicIds.isEmpty {
+                let fold = ActionButton(allFolded ? "Expand all" : "Collapse all", symbol: allFolded ? "chevron.down" : "chevron.right", style: .plain) {
+                    self?.toggleAllEpics(epicIds)
+                }
+                fold.toolTip = allFolded ? "Open all epic groups" : "Fold all epic groups"
+                chips.append(fold)
+            }
+            return NSStackView(h: chips + [Spacer(), NSTextField.text(caption, size: 12, color: Palette.dim)], spacing: 6)
         }
         if shown == .plan {
             let model = PlanModel.build(data: data, snap: snap, controls: plan)
@@ -372,37 +411,50 @@ final class ProjectPage: Page, PlanHost {
         return [top, PageSection("items", rows: [PageRow.list("table", rows: rows) { StickyListCard.table(table) }])]
     }
 
-    /// The list grouped by epic: one sticky row for each epic, then its items. "No epic" is last.
-    private func epicTable(_ snap: ProjectSnapshot, _ items: [Item], _ ws: WorkstreamIndex, _ job: StatusJob) -> PageRow {
-        let data = self.data, store = data.projectStore
+    typealias EpicSection = (group: (id: String, title: String, epic: EpicRollup?, items: [Item]), shown: [Item], hidden: [Item])
+
+    /// The epic groups that the list shows. Done items hide as in the status groups.
+    /// An empty open epic shows, unless a filter is on.
+    private func shownEpicGroups(_ snap: ProjectSnapshot, _ items: [Item]) -> [EpicSection] {
+        let store = data.projectStore
         let blocked = Set(snap.items.filter { $0.epicId != nil && !store.blockers(of: $0.key).isEmpty }.map(\.id))
         let filtered = onlyMine || onlyAgent || onlyFailing
-        let ident = snap.summary.identifier
-        var rows: [PageRow] = []
-        for g in Self.epicGroups(snap: snap, items: snap.groupSorted(items), blocked: blocked) {
-            // Done items hide as in the status groups. An empty open epic shows, unless a filter is on.
+        return Self.epicGroups(snap: snap, items: snap.groupSorted(items), blocked: blocked).compactMap { g in
             let hidden = showDone ? [] : g.items.filter { snap.isHiddenDone($0, afterDays: PROJECTS_CFG.hideDoneAfterDays) }
             let shown = g.items.filter { i in !hidden.contains(i) }
-            if shown.isEmpty, hidden.isEmpty, filtered || g.epic == nil { continue }
+            if shown.isEmpty, hidden.isEmpty, filtered || g.epic == nil { return nil }
+            return (g, shown, hidden)
+        }
+    }
+
+    /// The list grouped by epic: one sticky row for each epic, then its items. "No epic" is last.
+    /// The epic row has the same columns as the item rows. Its title opens the epic.
+    private func epicTable(_ snap: ProjectSnapshot, _ items: [Item], _ ws: WorkstreamIndex, _ job: StatusJob) -> PageRow {
+        let data = self.data, store = data.projectStore
+        let ident = snap.summary.identifier
+        let shortIDs = store.epicShortIDs
+        var rows: [PageRow] = []
+        for (g, shown, hidden) in shownEpicGroups(snap, items) {
             let folded = foldedEpics.contains(g.id)
             let fold = GroupFold(expanded: !folded) { [weak self] in
-                if self?.foldedEpics.remove(g.id) == nil { self?.foldedEpics.insert(g.id) }
-                self?.reload()
+                guard let self else { return }
+                var now = self.foldedEpics
+                if now.remove(g.id) == nil { now.insert(g.id) }
+                self.foldedEpics = now
+                self.reload()
             }
+            let chevron = { Glyph(fold.expanded ? "chevron.down" : "chevron.right", color: Palette.mut, size: 10) as NSView }
             if let r = g.epic {
                 let epic = r.epic
-                let args: [String: JSONValue] = ["project": .string(ident), "epic": .string(epic.id.rawValue)]
+                let short = shortIDs[epic]
                 let lead = EpicGroupHeader.leadName(epic, snap: snap, store: data.projectStore)
-                rows.append(StickyListCard.group(g.id, g.title, count: shown.count, extra: [r, lead] as [AnyHashable], fold: fold, showCount: false, lead: {
-                    EpicGroupHeader.lead(r)
-                }, trailing: { [weak self] in
-                    EpicGroupHeader.trailing(r, lead: lead, open: { self?.go(.epic(ident, epic.id.rawValue, .overview)) }, close: r.readyToClose ? {
-                        guard let self else { return }
-                        self.data.actions.click("epic.close", args, in: self.view.window, confirm: "Close \(epic.title)?")
-                    } : nil)
+                rows.append(StickyListCard.columnGroup(g.id, layout: table, title: g.title, count: shown.count, extra: [r, lead, short] as [AnyHashable], fold: fold, cells: { [weak self] in
+                    EpicGroupHeader.cells(r, short: short, lead: lead, chevron: chevron()) { self?.go(.epic(ident, epic.id.rawValue, .overview)) }
                 }))
             } else {
-                rows.append(StickyListCard.group(g.id, g.title, count: shown.count, fold: fold, lead: { [Glyph("circle.dashed", color: Palette.dim, size: 13)] }))
+                rows.append(StickyListCard.columnGroup(g.id, layout: table, title: g.title, count: shown.count, extra: 0, fold: fold, cells: {
+                    EpicGroupHeader.noEpicCells(g.title, count: shown.count, chevron: chevron())
+                }))
             }
             guard fold.expanded else { continue }
             let m = more["epic." + g.id] ?? MoreRows()
