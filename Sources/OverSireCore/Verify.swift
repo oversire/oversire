@@ -415,10 +415,12 @@ public struct VerifyRepoSettings: Codable, Hashable, Sendable {
     public var runOn: String?
     /// A shell command that a member runs in the main checkout after the lockfiles install.
     public var prepare: String?
+    /// Tool pins as `tool@version` with an exact version. The machine of the run installs each one with mise.
+    public var pins: [String]?
     public var updatedAt: Date?
 
     public init(repo: String, pushCheck: VerifyPushCheck, jobs: [VerifyJobCover], env: [String]? = nil,
-                links: [String]? = nil, runOn: String? = nil, prepare: String? = nil, updatedAt: Date? = nil) {
+                links: [String]? = nil, runOn: String? = nil, prepare: String? = nil, pins: [String]? = nil, updatedAt: Date? = nil) {
         self.repo = repo
         self.pushCheck = pushCheck
         self.jobs = jobs
@@ -426,6 +428,7 @@ public struct VerifyRepoSettings: Codable, Hashable, Sendable {
         self.links = links
         self.runOn = runOn
         self.prepare = prepare
+        self.pins = pins
         self.updatedAt = updatedAt
     }
 }

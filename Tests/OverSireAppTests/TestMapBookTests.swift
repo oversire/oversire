@@ -226,6 +226,31 @@ final class TestMapBookTests: XCTestCase {
         }
     }
 
+    /// A save from the Tests page sends the whole settings: the pins of the repo stay.
+    func testTheVerifyCardKeepsThePins() throws {
+        let http = RecordedHTTP()
+        http.on("GET", base + "/v1/whoami", 200, info(["verify", "test-maps", TestMapsView.attestFeature]))
+        http.on("GET", base + "/v1/test-maps?repo=oversire/cli", 200, #"{"maps":[]}"#)
+        http.on("GET", base + "/v1/verify/settings?repo=oversire/cli", 200,
+                #"{"repo":"oversire/cli","pushCheck":"warn","jobs":[{"workflow":"CI","job":"*","commands":[]}],"pins":["golangci-lint@2.14.0","npm:@biomejs/biome@1.9.4"]}"#)
+        http.on("GET", base + "/v1/ci/workflows?repo=oversire/cli", 404, "")
+        let b = book(http)
+        load(b, ["oversire/cli"])
+        XCTAssertEqual(b.settings["oversire/cli"]?.pins, ["golangci-lint@2.14.0", "npm:@biomejs/biome@1.9.4"])
+        let v = TestMapsView(book: b, project: "OVERSIRE", repos: ["oversire/cli"], reload: {})
+        let body = NSStackView()
+        v.build(body)
+        let box: CheckBox = try XCTUnwrap(find(body) { $0.title == "oversire/cli · CI" })
+        box.onFlip?(false)
+        let deadline = Date().addingTimeInterval(1)
+        while !http.requests.contains(where: { $0.httpMethod == "PUT" }) && Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        let put = try XCTUnwrap(http.requests.first { $0.httpMethod == "PUT" })
+        let sent = try JSONDecoder().decode(VerifyRepoSettings.self, from: try XCTUnwrap(put.httpBody))
+        XCTAssertEqual(sent.pins, ["golangci-lint@2.14.0", "npm:@biomejs/biome@1.9.4"])
+    }
+
     func testDiffCountsTheChanges() {
         let old = [TestMapSuite(id: "ai:.", kind: .ai, root: ".", units: [TestMapUnit(name: "api", globs: ["api/**"])],
                                 rules: [TestMapRule(glob: "docs/**", target: .none)])]
