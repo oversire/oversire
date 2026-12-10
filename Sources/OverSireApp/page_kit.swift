@@ -1985,9 +1985,26 @@ final class TwoPane: NSView {
     let side: ScrollCard
     let main: ScrollCard
 
+    private let sideConstraint: NSLayoutConstraint
+    private var adapt: (side: ClosedRange<CGFloat>, mainMin: CGFloat)?
+
+    /// The side takes the room that the main pane does not need, within `side`.
+    func adapt(side: ClosedRange<CGFloat>, mainMin: CGFloat) {
+        adapt = (side, mainMin)
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        guard let a = adapt else { return }
+        let w = min(a.side.upperBound, max(a.side.lowerBound, bounds.width - 14 - a.mainMin))
+        if sideConstraint.constant != w { sideConstraint.constant = w }
+    }
+
     init(sideWidth: CGFloat, keep: String) {
         side = ScrollCard(keep: keep + ".side")
         main = ScrollCard(keep: keep + ".main")
+        sideConstraint = side.widthAnchor.constraint(equalToConstant: sideWidth)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         setContentHuggingPriority(.init(1), for: .vertical)
@@ -1996,7 +2013,7 @@ final class TwoPane: NSView {
         addSubview(main)
         NSLayoutConstraint.activate([
             side.leadingAnchor.constraint(equalTo: leadingAnchor), side.topAnchor.constraint(equalTo: topAnchor),
-            side.bottomAnchor.constraint(equalTo: bottomAnchor), side.widthAnchor.constraint(equalToConstant: sideWidth),
+            side.bottomAnchor.constraint(equalTo: bottomAnchor), sideConstraint,
             main.leadingAnchor.constraint(equalTo: side.trailingAnchor, constant: 14), main.trailingAnchor.constraint(equalTo: trailingAnchor),
             main.topAnchor.constraint(equalTo: topAnchor), main.bottomAnchor.constraint(equalTo: bottomAnchor),
             // A short window scrolls the page as a whole.

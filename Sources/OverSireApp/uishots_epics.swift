@@ -232,4 +232,85 @@ extension UIShots {
         questions.seed(entries, keys: [session: open[1].key])
         w.router.go(.epic("OVERSIRE", Self.epicID.rawValue, .steps))
     }
+
+    /// epic-changes: the Changes tab of "Review desk". 2 merged pull requests, 1 open pull request, 1 local worktree with no commit,
+    /// and 1 item with no review but a pull request in its rows. One file of the open pull request is picked.
+    func epicChangesState(in w: AppWindow) {
+        guard let snap = projectStore.snapshot("OVERSIRE"), let epic = snap.epic(Self.epicID) else { print("UISHOTS no Review desk"); return }
+        let keys = snap.items.filter { $0.epicId == Self.epicID }.map(\.key).sorted { PlanGraph.keyOrder($0, $1) }
+        guard keys.count >= 8 else { print("UISHOTS epic-changes: needs 8 members"); return }
+        // The real index adds stubs with no title. This shot lists only the loaded members.
+        let loaded = Set(snap.items.map(\.id))
+        projectStore.seed(ProjectSnapshot(summary: snap.summary, statusOptions: snap.statusOptions, items: snap.items, fetchedAt: snap.fetchedAt,
+                                          fields: snap.fields, me: snap.me, meId: snap.meId, index: snap.index?.filter { $0.epicId != Self.epicID || loaded.contains($0.id) },
+                                          intake: snap.intake, epics: snap.epics))
+        let now = Date()
+        let ago = { (hours: Double) in now.addingTimeInterval(-hours * 3600) }
+        func pr(_ n: Int, _ branch: String, _ state: ReviewPRState) -> ReviewPR {
+            ReviewPR(repo: "sling/sling-cli", folder: "sling-cli", number: n, url: "https://github.com/sling/sling-cli/pull/\(n)", branch: branch, base: "main", headSha: "a1b2c3d", state: state)
+        }
+        func review(_ key: String, _ state: ReviewState, mode: ReviewMode, prs: [ReviewPR]? = nil, ahead: Int, files: Int, added: Int, removed: Int,
+                    dirty: Bool = false, merged: Double? = nil) -> ReviewSummary {
+            ReviewSummary(key: key, kind: .code, machine: "mini", state: state, root: "/Users/ada/src/sling",
+                          repos: [ReviewRepo(name: "sling-cli", branch: "agent/\(key.lowercased())", base: "main", ahead: ahead, added: added, removed: removed, files: files, dirty: dirty)],
+                          updatedAt: ago(1), mode: mode, prs: prs, mergedAt: merged.map(ago))
+        }
+        func file(_ path: String, _ status: FileStatus, _ add: Int, _ del: Int) -> ReviewFile {
+            ReviewFile(repo: "sling-cli", path: path, status: status, added: add, removed: del)
+        }
+        func lines(_ rows: [(DiffLine.Kind, String)], from start: Int) -> [DiffLine] {
+            var o = start, n = start
+            return rows.map { kind, text in
+                defer { if kind != .add { o += 1 }; if kind != .del { n += 1 } }
+                return DiffLine(kind: kind, old: kind == .add ? nil : o, new: kind == .del ? nil : n, text: text)
+            }
+        }
+        let server = FileDiff(repo: "sling-cli", path: "mcp/server.go", status: .modified, hunks: [
+            DiffHunk(oldStart: 40, oldLines: 6, newStart: 40, newLines: 10, header: "func (s *Server) tools() []Tool {", lines: lines([
+                (.ctx, "\treturn []Tool{"), (.ctx, "\t\ts.listConnections(),"),
+                (.add, "\t\ts.runReplication(),"), (.add, "\t\ts.runStatus(),"),
+                (.ctx, "\t}"), (.ctx, "}"), (.ctx, ""),
+                (.add, "// runStatus reports the state of one replication run."),
+                (.add, "func (s *Server) runStatus() Tool {"),
+                (.add, "\treturn Tool{Name: \"run_status\", Schema: statusSchema, Do: s.status}"),
+                (.add, "}"),
+                (.del, "// TODO: run tools"),
+            ], from: 40)),
+        ])
+        let sets: [(String, ReviewSummary, [ReviewFile], [FileDiff])] = [
+            (keys[0], review(keys[0], .merged, mode: .pr, prs: [pr(1398, "agent/\(keys[0].lowercased())", .merged)], ahead: 3, files: 2, added: 230, removed: 0, merged: 26),
+             [file("mcp/transport.go", .added, 142, 0), file("mcp/transport_test.go", .added, 88, 0)], []),
+            (keys[1], review(keys[1], .merged, mode: .pr, prs: [pr(1405, "agent/\(keys[1].lowercased())", .merged)], ahead: 2, files: 2, added: 108, removed: 30, merged: 20),
+             [file("mcp/schema.go", .modified, 96, 21), file("cmd/flags.go", .modified, 12, 9)], []),
+            (keys[6], review(keys[6], .ready, mode: .pr, prs: [pr(1412, "agent/\(keys[6].lowercased())", .open)], ahead: 4, files: 3, added: 219, removed: 12),
+             [file("mcp/server.go", .modified, 74, 12), file("mcp/run.go", .added, 81, 0), file("mcp/run_test.go", .added, 64, 0)], [server]),
+            (keys[7], review(keys[7], .waiting, mode: .local, ahead: 0, files: 1, added: 24, removed: 46, dirty: true),
+             [file("skills/sling/SKILL.md", .modified, 24, 46)], []),
+        ]
+        var page = ReviewsPage()
+        REVIEWS.reads = false
+        var picked: ReviewDesk?
+        for (_, s, files, diffs) in sets {
+            page.reviews.append(s)
+            let desk = ReviewDesk(detail: ReviewDetail(summary: s, files: files, comments: []), diffs: diffs)
+            REVIEWS.put(desk)
+            if s.key == keys[6] { picked = desk; desk.file = "sling-cli/mcp/server.go" }
+        }
+        REVIEWS.set(["mini": page])
+
+        let rows = keys[2...5].enumerated().map { n, k in Event(seq: 9900 + Int64(n), seenAt: ago(30), draft: EventDraft(id: "uishots-changes-pr-\(n)", at: ago(30), kind: .prMerged, item: k, project: "oversire", provider: "github",
+                                                                         actorType: .provider, actor: "github", via: "poll", summary: "#\(1390 + n) merged",
+                                                                         payload: ["number": .int(1390 + n), "url": .string("https://github.com/sling/sling-cli/pull/\(1390 + n)")])) }
+        JOURNAL.reads = false
+        JOURNAL.lookPath = nil
+        JOURNAL.seed(epic.eventKey, [])
+        EPIC_BURNUPS.enabled = false
+        EPIC_BURNUPS.seed(epic.eventKey, rows)
+        w.router.go(.epic("OVERSIRE", Self.epicID.rawValue, .changes))
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            guard let page = w.page as? EpicPage, let desk = picked else { return }
+            page.changesPick = (desk.id, "sling-cli/mcp/server.go")
+            page.reload()
+        }
+    }
 }

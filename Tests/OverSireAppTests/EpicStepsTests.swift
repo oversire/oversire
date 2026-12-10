@@ -12,7 +12,7 @@ final class EpicStepsTests: XCTestCase {
     }
 
     func testStepsTabIsSecond() {
-        XCTAssertEqual(Route.EpicTab.allCases, [.overview, .steps, .items, .timeline])
+        XCTAssertEqual(Route.EpicTab.allCases, [.overview, .steps, .items, .changes, .timeline])
         XCTAssertEqual(Route(path: "epic/OVERSIRE/e1"), .epic("OVERSIRE", "e1", .overview))
         XCTAssertTrue(Route.samples.contains(.epic("OVERSIRE", UIShots.epicID.rawValue, .steps)))
     }

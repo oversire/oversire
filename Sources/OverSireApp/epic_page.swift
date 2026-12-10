@@ -14,6 +14,16 @@ final class EpicPage: Page {
     private var popover: NSPopover?
     static let sideWidth: CGFloat = 420
     private static let doneShown = 3
+    static let changesSide: CGFloat = 400
+    private var changesFilter: EpicChanges.Filter = .all
+    var changesPick: (review: String, file: String)?
+    private lazy var changesTab: ReviewChangesTab = {
+        let t = ReviewChangesTab()
+        t.reload = { [weak self] in self?.reload() }
+        t.window = { [weak self] in self?.view.window }
+        t.go = { [weak self] in self?.go($0) }
+        return t
+    }()
 
     private var project: String { if case .epic(let p, _, _) = route { return p }; return "" }
     private var epicID: EpicID { if case .epic(_, let id, _) = route { return EpicID(rawValue: id) }; return "" }
@@ -37,13 +47,20 @@ final class EpicPage: Page {
             allDone = false
             stepsDone = false
             note = nil
+            changesPick = nil
         }
         super.show(r)
     }
 
-    override var watches: DataDomains { [.projects, .agents, .questions, .queue, .relations, .summaries, .config, .events] }
+    override var watches: DataDomains { [.projects, .agents, .questions, .queue, .relations, .summaries, .config, .events, .reviews] }
     override var shownProjects: Set<String>? { found().map { [$0.snap.summary.ref.storeKey] } }
-    override var shownItems: Set<String>? { found().map { [$0.epic.eventKey] } }
+    override var shownItems: Set<String>? {
+        guard let (snap, epic) = found() else { return nil }
+        var out: Set<String> = [epic.eventKey]
+        // A review change names the key of its item.
+        if tab == .changes { out.formUnion(changeEntries(snap, epic).flatMap { [$0.key, $0.review?.key].compactMap { $0 } }) }
+        return out
+    }
     override var isEditing: Bool { super.isEditing || editor != nil }
 
     override func viewed() {
@@ -53,16 +70,31 @@ final class EpicPage: Page {
     override var parts: [PagePart] {
         guard let (snap, epic) = found() else { return [data.projectStore.plane] }
         var out = [data.projectStore.part([snap.summary.ref.storeKey])]
-        if tab != .items { out += [JOURNAL.part(epic.eventKey), EPIC_BURNUPS.part(epic.eventKey)] }
+        switch tab {
+        case .items: break
+        case .changes:
+            // The pull request links of items with no review come from the member rows.
+            out.append(EPIC_BURNUPS.part(epic.eventKey))
+            let entries = changeEntries(snap, epic)
+            out += Set(entries.compactMap { $0.review?.machine }).sorted().map { REVIEWS.part(machine: $0) }
+            if let p = pickedChange(groups(EpicChanges.filtered(entries, changesFilter))) { out += p.desk.parts(file: p.file) }
+        default: out += [JOURNAL.part(epic.eventKey), EPIC_BURNUPS.part(epic.eventKey)]
+        }
         return out
     }
 
     // The fetches run here, not in `sections()`: the window calls `sections()` for each change.
     override func reload(reason: String) {
         if let (snap, epic) = found() {
-            if tab != .items {
+            let keys = snap.members(of: epic.id).compactMap(\.key)
+            switch tab {
+            case .items: break
+            case .changes:
+                EPIC_BURNUPS.load(epic.eventKey, members: keys)
+                loadChanges(groups(EpicChanges.filtered(changeEntries(snap, epic), changesFilter)))
+            default:
                 JOURNAL.load(epic.eventKey)
-                EPIC_BURNUPS.load(epic.eventKey, members: snap.members(of: epic.id).compactMap(\.key))
+                EPIC_BURNUPS.load(epic.eventKey, members: keys)
             }
         } else {
             pageBusy = data.projectsLoading
@@ -85,12 +117,13 @@ final class EpicPage: Page {
         let plan = EpicPlan(snap, epic: epic, data: data)
         var top = [headRow(snap, r, plan)]
         if let note { top.append(PageRow("note", "\(note.0.word)", note.1) { Banner(note.0, title: note.1) }) }
-        top.append(tabsRow(r))
+        top.append(tabsRow(r, changeEntries(snap, epic)))
         let rows: [PageRow]
         switch tab {
         case .overview: rows = [overview(snap, r)]
         case .steps: rows = stepsRows(snap, r, plan)
         case .items: rows = [itemsRow(snap, r)]
+        case .changes: rows = changesRows(snap, r)
         case .timeline: rows = [timelineRow(snap, r)]
         }
         return [PageSection("top", pinned: true, rows: top), PageSection(tab.rawValue, rows: rows)]
@@ -209,15 +242,16 @@ final class EpicPage: Page {
         return out
     }
 
-    private func tabsRow(_ r: EpicRollup) -> PageRow {
-        let tab = self.tab, total = r.total
-        return PageRow("tabs", tab.rawValue, total) { [unowned self] in
+    private func tabsRow(_ r: EpicRollup, _ entries: [EpicChanges.Entry]) -> PageRow {
+        let tab = self.tab, total = r.total, files = EpicChanges.fileCount(entries)
+        return PageRow("tabs", tab.rawValue, total, files) { [unowned self] in
             let tabs = Route.EpicTab.allCases
             let strip = TabStrip(tabs: tabs.map { t in
                 switch t {
                 case .overview: return TabStrip.Tab(title: "Overview")
                 case .steps: return TabStrip.Tab(title: "Steps")
                 case .items: return TabStrip.Tab(title: "Items", count: total)
+                case .changes: return TabStrip.Tab(title: "Changes", count: files)
                 case .timeline: return TabStrip.Tab(title: "Timeline")
                 }
             }, selected: tabs.firstIndex(of: tab) ?? 0)
@@ -227,6 +261,116 @@ final class EpicPage: Page {
             }
             return NSStackView(h: [strip, Spacer()], spacing: 8)
         }
+    }
+
+    // MARK: Changes
+
+    override var fillsHeight: Bool { tab == .changes }
+
+    /// One entry for each member, and for each sub-item with code.
+    private func changeEntries(_ snap: ProjectSnapshot, _ e: Epic) -> [EpicChanges.Entry] {
+        let list = members(snap, e)
+        let memberKeys = Set(list.map { $0.key.uppercased() })
+        let links = EpicChanges.prLinks(EPIC_BURNUPS.rows(e.eventKey) ?? [])
+        return EpicChanges.entries(
+            members: list.map { (key: $0.key, title: $0.loaded?.title ?? "Not loaded") },
+            subItems: { k in
+                guard let parent = snap.items.first(where: { $0.key == k }) else { return [] }
+                return snap.subItemsByKey(of: parent.id).filter { !memberKeys.contains($0.key.uppercased()) }.map { (key: $0.key, title: $0.title) }
+            },
+            review: { REVIEWS.review($0, kind: .code) }, folded: { REVIEWS.parent(of: $0) }, pr: { links[$0.uppercased()] })
+    }
+
+    private func groups(_ entries: [EpicChanges.Entry]) -> [EpicChangesGroup] {
+        entries.map { e in
+            guard let s = e.review else { return EpicChangesGroup(entry: e, files: [], note: nil, desk: nil) }
+            guard let desk = REVIEWS.desk(s) else { return EpicChangesGroup(entry: e, files: [], note: "On \(s.machine) · offline", desk: nil) }
+            let files = desk.files.filter { e.part == nil || $0.item == e.part }
+            var note: String?
+            if desk.detail == nil { note = desk.review.state.didFail ? "The changes did not load." : "Loading the changes…" }
+            else if files.isEmpty { note = "No changed files." }
+            return EpicChangesGroup(entry: e, files: files, note: note, desk: desk)
+        }
+    }
+
+    /// The picked file. The desk wins when a key of the diff panel moved it to another file.
+    private func pickedChange(_ groups: [EpicChangesGroup]) -> (entry: EpicChanges.Entry, desk: ReviewDesk, file: ReviewFile)? {
+        guard let p = changesPick else { return nil }
+        for g in groups {
+            guard let desk = g.desk, desk.id == p.review else { continue }
+            let id = desk.file.flatMap { f in g.files.contains { $0.id == f } ? f : nil } ?? p.file
+            if let file = g.files.first(where: { $0.id == id }) { return (g.entry, desk, file) }
+        }
+        return nil
+    }
+
+    /// Reads the reviews that show, and the diff of the picked file. `Read.wants` stops a loop after a failure.
+    private func loadChanges(_ groups: [EpicChangesGroup]) {
+        var seen = Set<String>()
+        for d in groups.compactMap(\.desk) where seen.insert(d.id).inserted { Task { await d.load(force: false) } }
+        if let p = pickedChange(groups) { Task { await p.desk.diff(p.file) } }
+    }
+
+    private func pickFile(_ desk: ReviewDesk, _ f: ReviewFile) {
+        changesPick = (desk.id, f.id)
+        desk.file = f.id
+        changesTab.open(desk)
+    }
+
+    private func changesRows(_ snap: ProjectSnapshot, _ r: EpicRollup) -> [PageRow] {
+        let all = changeEntries(snap, r.epic)
+        let groups = groups(EpicChanges.filtered(all, changesFilter))
+        var out = REVIEWS.failureRows(Set(groups.compactMap { $0.entry.review?.machine }).sorted())
+        let totals = EpicChanges.totals(all)
+        out.append(PageRow("changes-bar", changesFilter, totals) { [unowned self] in
+            let pick = Segmented(EpicChanges.Filter.allCases.map(\.label), selected: EpicChanges.Filter.allCases.firstIndex(of: self.changesFilter) ?? 0,
+                                 label: "Show changes") { [weak self] i in
+                self?.changesFilter = EpicChanges.Filter.allCases[i]
+                self?.reload()
+            }
+            return NSStackView(h: [pick, NSTextField.text(totals, size: 12.5, color: Palette.mut), Spacer()], spacing: 14)
+        })
+        let picked = pickedChange(groups)
+        var key: [AnyHashable] = [AnyHashable(groups.map { [AnyHashable($0.entry), AnyHashable($0.files), AnyHashable($0.note)] })]
+        if let p = picked {
+            let t = changesTab.threads(p.desk), read = p.desk.diffRead(p.file)
+            key += [p.desk.file, p.desk.split, p.desk.pick, p.desk.shownDiff(p.file), read.state, read.last.retry(now: Date()), p.desk.comments(in: p.file),
+                    t.hash, p.desk.pendingByFile, p.desk.wrap, p.desk.wholeFile, p.desk.opened, p.desk.change]
+        }
+        let fill: (NSView) -> Void = { [unowned self] v in
+            guard let pane = v as? TwoPane else { return }
+            let list = EpicChangesList(groups, picked: picked.map { ($0.desk.id, $0.file.id) }, pick: { [weak self] d, f in self?.pickFile(d, f) },
+                                       go: { [weak self] in self?.go($0) })
+            pane.side.set(header: nil, body: list, place: "epic-changes")
+            guard let p = picked else {
+                return pane.main.set(header: nil, body: EmptyNote("Pick a file.", symbol: "doc.text"), place: "")
+            }
+            // The large view is for the item page.
+            p.desk.maximized = false
+            let panel = self.changesTab.diffPanel(p.desk)
+            panel.update(p.file, diff: p.desk.shownDiff(p.file))
+            pane.main.set(header: self.changesHead(p.entry), fill: panel, place: p.file.id)
+        }
+        out.append(PageRow("changes-body", hash: PageRow.hash(key), update: fill) {
+            let pane = TwoPane(sideWidth: Self.changesSide, keep: "epic-changes")
+            // The diff header needs about 650 points. A narrow window gives the list less than 400.
+            pane.adapt(side: 270...Self.changesSide, mainMin: 650)
+            fill(pane)
+            return pane
+        })
+        return out
+    }
+
+    /// The state of the item and the link to its Changes tab, over the diff.
+    private func changesHead(_ e: EpicChanges.Entry) -> NSView {
+        let d = EpicChangesList.dot(e.state)
+        let badge = Chiplet("\(d.glyph) \(d.word)", color: d.color)
+        let title = NSTextField.text(e.title, size: 12.5, color: Palette.mut)
+        title.setContentHuggingPriority(.init(1), for: .horizontal)
+        let link = ActionButton("\(e.key) › Changes", style: .link) { [weak self] in self?.go(.item(e.key, .changes)) }
+        let row = NSStackView(h: [badge, title, Spacer(), link], spacing: 10)
+        row.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
+        return row
     }
 
     // MARK: Steps
