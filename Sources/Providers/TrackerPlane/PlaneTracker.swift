@@ -275,7 +275,8 @@ public final class PlaneTracker: Tracker, IntakeCreating, AttachmentUploading, A
         let writes = lock.withLock { indexWrites[p.id] ?? 0 }
         let q = [URLQueryItem(name: "fields", value: "id,parent,state,last_activity_at,sequence_id")]
         let rows = try await api.list("\(ws)/projects/\(p.id)/issues/", query: q, max: 5000)
-        let members = await moduleMembers(p)
+        // A failed read keeps the last known membership. Else one bad call would drop all epic members.
+        let members = await moduleMembers(p) ?? lock.withLock { membership[p.id] } ?? [:]
         let identifier = try? await identifier(of: p)
         let stubs = rows.compactMap { r -> ItemStub? in
             guard let id = PlaneAPI.id(r["id"]) else { return nil }
@@ -299,11 +300,11 @@ public final class PlaneTracker: Tracker, IntakeCreating, AttachmentUploading, A
         }
     }
 
-    /// Item id → its modules, first is the epic. One v2 call for the items in a module. Empty on any failure (Modules off).
-    private func moduleMembers(_ p: ProjectRef) async -> [String: [EpicID]] {
+    /// Item id → its modules, first is the epic. One v2 call for the items in a module. Empty when Modules are off, nil on a failed call.
+    private func moduleMembers(_ p: ProjectRef) async -> [String: [EpicID]]? {
         if lock.withLock({ modulesOn[p.id]?.on }) == false { return [:] }
         let q = [URLQueryItem(name: "fields", value: "id,module_ids"), URLQueryItem(name: "module_id__isnull", value: "false")]
-        guard let rows = try? await api.listOffset("\(api.v2)/projects/\(p.id)/work-items/", query: q, size: 200, max: 5000) else { return [:] }
+        guard let rows = try? await api.listOffset("\(api.v2)/projects/\(p.id)/work-items/", query: q, size: 200, max: 5000) else { return nil }
         var out: [String: [String]] = [:]
         for r in rows {
             if let id = PlaneAPI.id(r["id"]) { out[id] = (r["module_ids"] as? [Any] ?? []).compactMap { PlaneAPI.id($0) } }

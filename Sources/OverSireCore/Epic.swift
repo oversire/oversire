@@ -178,31 +178,62 @@ public struct EpicBurnUp: Hashable, Sendable {
 
     public let points: [Point]
     public let target: Date?
+    /// The x range of the chart. `end` is `now` for an open epic and the last event for a closed one.
+    public let start: Date
+    public let end: Date
+    public let closed: Bool
 
-    /// `rows`: the `epic.*` rows of the epic and the `item.state_changed` rows of its items. A row of an item
-    /// that is not a member at that time does not count. The last point is `current`, at `now`.
+    public init(points: [Point], target: Date?, start: Date, end: Date, closed: Bool) {
+        self.points = points
+        self.target = target
+        self.start = start
+        self.end = end
+        self.closed = closed
+    }
+
+    /// `rows`: the `epic.*` rows of the epic and the `item.state_changed` rows of its items. Rows apply in buckets of
+    /// one minute, with at most one point for each bucket. Done counts only the members, so it never passes the scope.
+    /// The last point is `current`, at `end`.
     public static func build(epicKey: String, rows: [Event], now: Date, current: EpicRollup) -> EpicBurnUp {
+        let epic = current.epic
         var members: Set<String> = []
         var closed: Set<String> = []
         var points: [Point] = []
-        for e in rows.sorted(by: { ($0.at, $0.seq) < ($1.at, $1.seq) }) {
-            guard let item = e.item?.uppercased() else { continue }
-            switch e.kind {
-            case .epicItemAdded where e.parentItem?.uppercased() == epicKey.uppercased():
-                guard members.insert(item).inserted else { continue }
-            case .epicItemRemoved where e.parentItem?.uppercased() == epicKey.uppercased():
-                guard members.remove(item) != nil else { continue }
-                closed.remove(item)
-            case .itemStateChanged where members.contains(item):
-                guard case .string(let group)? = e.payload?["group"] else { continue }
-                let isClosed = group == "completed" || group == "cancelled" || group == "canceled"
-                guard isClosed ? closed.insert(item).inserted : closed.remove(item) != nil else { continue }
-            default: continue
+        let sorted = rows.sorted(by: { ($0.at, $0.seq) < ($1.at, $1.seq) })
+        func bucket(_ e: Event) -> Int { Int(floor(e.at.timeIntervalSince1970 / 60)) }
+        var i = 0
+        while i < sorted.count {
+            let b = bucket(sorted[i])
+            var last = sorted[i].at
+            while i < sorted.count, bucket(sorted[i]) == b {
+                let e = sorted[i]
+                i += 1
+                guard let item = e.item?.uppercased() else { continue }
+                switch e.kind {
+                case .epicItemAdded where e.parentItem?.uppercased() == epicKey.uppercased():
+                    members.insert(item)
+                case .epicItemRemoved where e.parentItem?.uppercased() == epicKey.uppercased():
+                    members.remove(item)
+                case .itemStateChanged:
+                    guard case .string(let group)? = e.payload?["group"] else { continue }
+                    if group == "completed" || group == "cancelled" || group == "canceled" { closed.insert(item) } else { closed.remove(item) }
+                default: continue
+                }
+                last = e.at
             }
-            points.append(Point(at: e.at, scope: members.count, done: closed.count))
+            let (scope, done) = (members.count, members.intersection(closed).count)
+            if let p = points.last, (p.scope, p.done) == (scope, done) { continue }
+            if points.isEmpty, scope == 0, done == 0 { continue }
+            points.append(Point(at: last, scope: scope, done: done))
         }
-        points.append(Point(at: now, scope: current.total, done: current.done))
-        return EpicBurnUp(points: points, target: current.epic.targetDate)
+        let isClosed = epic.state.isClosed
+        let end = isClosed ? (sorted.last?.at ?? epic.updatedAt ?? now) : now
+        let known = ([sorted.first?.at, epic.createdAt, epic.startDate].compactMap { $0 })
+        let start = min(known.min() ?? end, end.addingTimeInterval(-3600))
+        let final = Point(at: end, scope: current.total, done: min(current.done, current.total))
+        if points.last?.at == end { points.removeLast() }
+        points.append(final)
+        return EpicBurnUp(points: points, target: epic.targetDate, start: start, end: end, closed: isClosed)
     }
 }
 

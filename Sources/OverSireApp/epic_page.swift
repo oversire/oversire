@@ -9,10 +9,10 @@ final class EpicPage: Page {
     private var editor: MarkdownEditor?
     private var saving = false
     private var note: (Tone, String)?
-    private var allDone = false
+    var allDone = false
     private var stepsDone = false
     private var popover: NSPopover?
-    private static let sideWidth: CGFloat = 340
+    static let sideWidth: CGFloat = 420
     private static let doneShown = 3
 
     private var project: String { if case .epic(let p, _, _) = route { return p }; return "" }
@@ -482,7 +482,8 @@ final class EpicPage: Page {
         let editing = editor != nil
         let job = data.statusJob
         let members = members(snap, e)
-        let live = members.map { m in [AnyHashable(m.key), AnyHashable(job.item(m.key)?.label), AnyHashable(data.questions.count(key: m.key))] }
+        let loaded = members.compactMap(\.loaded)
+        let live = loaded.map { m in [AnyHashable(m.key), AnyHashable(job.item(m.key)?.label), AnyHashable(data.questions.count(key: m.key))] }
         let items = itemsSig(snap, members)
         return PageRow("overview", r, snap.summary, editing, saving, allDone, items, journal?.count, history?.count, live, journal?.last?.id) { [unowned self] in
             // The empty view at the end takes the spare height, so the goal card keeps its own height.
@@ -490,30 +491,38 @@ final class EpicPage: Page {
             rest.translatesAutoresizingMaskIntoConstraints = false
             rest.setContentHuggingPriority(.init(1), for: .vertical)
             let left = NSStackView(v: [self.goalCard(snap, e), self.itemsCard(snap, r, members), rest], spacing: 14)
-            let right = NSStackView(v: [self.progressCard(snap, r, journal: journal, history: history), self.sessionsCard(snap, members),
+            let right = NSStackView(v: [self.progressCard(snap, r, journal: journal, history: history), self.sessionsCard(snap, loaded),
                                         self.recentCard(journal, history)], spacing: 14)
             for v in left.arrangedSubviews { v.widthAnchor.constraint(equalTo: left.widthAnchor).isActive = true }
             for v in right.arrangedSubviews { v.widthAnchor.constraint(equalTo: right.widthAnchor).isActive = true }
             right.widthAnchor.constraint(equalToConstant: Self.sideWidth).isActive = true
             let both = NSStackView(h: [left, right], spacing: 14, align: .top)
+            both.distribution = .fill
             left.setContentHuggingPriority(.init(1), for: .horizontal)
+            left.setHuggingPriority(.init(1), for: .horizontal)
             return both
         }
     }
 
-    /// The loaded items of the epic. Open first, then by priority and key. Done items last.
-    private func members(_ snap: ProjectSnapshot, _ e: Epic) -> [Item] {
-        snap.items.filter { $0.epicId == e.id }.sorted { a, b in
-            let (da, db) = (snap.isClosed(a.statusOptionId), snap.isClosed(b.statusOptionId))
+    /// The loaded items and the index stubs of the epic. Open first, then by priority and key. Done items last.
+    /// A stub with no key has nothing to show, so it is out.
+    private func members(_ snap: ProjectSnapshot, _ e: Epic) -> [EpicMember] {
+        let loaded = Dictionary(snap.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let list = snap.members(of: e.id).compactMap { m -> EpicMember? in
+            if let item = loaded[m.id] { return .item(item) }
+            return m.key.map { .stub(id: m.id, key: $0, stateId: m.state) }
+        }
+        return list.sorted { a, b in
+            let (da, db) = (snap.isClosed(a.stateId), snap.isClosed(b.stateId))
             if da != db { return !da }
-            let (ra, rb) = (LaneOrder.rank(a.fields["Priority"]), LaneOrder.rank(b.fields["Priority"]))
+            let (ra, rb) = (LaneOrder.rank(a.loaded?.fields["Priority"]), LaneOrder.rank(b.loaded?.fields["Priority"]))
             if ra != rb { return ra < rb }
             return a.key.localizedStandardCompare(b.key) == .orderedAscending
         }
     }
 
-    private func itemsSig(_ snap: ProjectSnapshot, _ items: [Item]) -> Int {
-        PageRow.hash(items.map { [AnyHashable($0), AnyHashable(snap.option($0.statusOptionId))] })
+    private func itemsSig(_ snap: ProjectSnapshot, _ members: [EpicMember]) -> Int {
+        PageRow.hash(members.map { [AnyHashable($0), AnyHashable(snap.option($0.stateId))] })
     }
 
     // MARK: Goal
@@ -588,18 +597,22 @@ final class EpicPage: Page {
 
     // MARK: Items
 
-    private func itemsCard(_ snap: ProjectSnapshot, _ r: EpicRollup, _ items: [Item]) -> NSView {
+    private func itemsCard(_ snap: ProjectSnapshot, _ r: EpicRollup, _ members: [EpicMember]) -> NSView {
         let c = Card(title: "Items", trailing: [NSTextField.text("Open first · then priority", size: 12, color: Palette.dim)], spacing: 2)
-        if items.isEmpty {
+        if members.isEmpty {
             c.add(NSTextField.text("No loaded items. Use Add items.", size: 12.5, color: Palette.dim))
             return c
         }
-        let open = items.filter { !snap.isClosed($0.statusOptionId) }
-        let done = items.filter { snap.isClosed($0.statusOptionId) }
+        let open = members.filter { !snap.isClosed($0.stateId) }
+        let done = members.filter { snap.isClosed($0.stateId) }
         let shownDone = allDone ? done : Array(done.prefix(Self.doneShown))
-        for item in open + shownDone { c.add(itemLine(snap, item)) }
-        // Items that are done but not loaded count here too.
-        let hidden = r.done - shownDone.count
+        for m in open + shownDone {
+            switch m {
+            case .item(let item): c.add(itemLine(snap, item))
+            case .stub(_, let key, let state): c.add(stubLine(snap, key: key, stateId: state))
+            }
+        }
+        let hidden = done.count - shownDone.count
         if hidden > 0 || (allDone && done.count > Self.doneShown) {
             let text = allDone ? "Show fewer done items" : "\(hidden) more done item\(hidden == 1 ? "" : "s")"
             c.add(Row([Glyph(allDone ? "chevron.up" : "chevron.down", color: Palette.dim, size: 11),
@@ -609,6 +622,20 @@ final class EpicPage: Page {
             })
         }
         return c
+    }
+
+    /// An item that the app did not load: the key and the state. A click opens the item.
+    private func stubLine(_ snap: ProjectSnapshot, key: String, stateId: String?) -> NSView {
+        let opt = snap.option(stateId)
+        let name = opt?.name ?? "No status"
+        let glyph = StatusGlyph(category: opt?.category ?? .todo, color: projectColor(opt?.color ?? "GRAY"), name: name)
+        let keyView = NSTextField.text(key, size: 11.5, color: Palette.dim, mono: true).fixedWidth(96)
+        let title = NSTextField.text("Not loaded", size: 13, color: Palette.dim)
+        title.setContentHuggingPriority(.init(1), for: .horizontal)
+        return Row([glyph.sized(16), keyView, title, NSTextField.text(name, size: 11.5, color: Palette.mut), Spacer(20)], height: 36, inset: 0,
+                   label: "\(key), not loaded. \(name)") { [weak self] in
+            self?.go(.item(key, .overview))
+        }
     }
 
     private func itemLine(_ snap: ProjectSnapshot, _ item: Item) -> NSView {
@@ -627,10 +654,10 @@ final class EpicPage: Page {
     }
 
     private func itemsRow(_ snap: ProjectSnapshot, _ r: EpicRollup) -> PageRow {
-        let items = members(snap, r.epic)
+        let members = members(snap, r.epic)
         let job = data.statusJob
-        let live = items.map { [AnyHashable($0.key), AnyHashable(job.item($0.key)?.label)] }
-        return PageRow("items", r.total, itemsSig(snap, items), allDone, live) { [unowned self] in self.itemsCard(snap, r, items) }
+        let live = members.compactMap(\.loaded).map { [AnyHashable($0.key), AnyHashable(job.item($0.key)?.label)] }
+        return PageRow("items", r.total, itemsSig(snap, members), allDone, live) { [unowned self] in self.itemsCard(snap, r, members) }
     }
 
     // MARK: Add items
@@ -694,7 +721,7 @@ final class EpicPage: Page {
         if let burn = EPIC_BURNUPS.burnUp(r, epicRows: journal, now: Date()) {
             let chart = BurnUpChart(burn)
             c.add(chart)
-            c.add(NSTextField.text("Dashed: scope · solid: done · last \(BurnUpChart.days / 7) weeks", size: 11, color: Palette.dim))
+            c.add(NSTextField.text("Dashed: scope · solid: done · from the first event to \(burn.closed ? "the close" : "now")", size: 11, color: Palette.dim))
         } else if case .failed = EPIC_BURNUPS.part(r.epic.eventKey).state {
             c.add(NSTextField.text("The history is not available. The daemon did not answer.", size: 12, color: Palette.dim, lines: 2))
         } else {
@@ -839,4 +866,29 @@ struct EpicPlan {
 
 private extension EpicRollup {
     var due: String { EpicBoard.due(self) }
+}
+
+/// A member of an epic: an item that the app loaded, or an index stub of an old item.
+enum EpicMember: Hashable {
+    case item(Item)
+    case stub(id: String, key: String, stateId: String?)
+
+    var key: String {
+        switch self {
+        case .item(let i): return i.key
+        case .stub(_, let key, _): return key
+        }
+    }
+
+    var stateId: String? {
+        switch self {
+        case .item(let i): return i.statusOptionId
+        case .stub(_, _, let s): return s
+        }
+    }
+
+    var loaded: Item? {
+        if case .item(let i) = self { return i }
+        return nil
+    }
 }

@@ -102,6 +102,47 @@ extension UIShots {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { (w.page as? EpicsPage)?.show(project: "OVERSIRE") }
     }
 
+    /// epic-overview-open: the Overview of "Review desk", an open epic. The chart runs from the first event to now.
+    /// epic-overview-closed: the Overview of "Contract v2", closed, with a short goal, 2 loaded done items and 4 done items that the app did not load.
+    func epicOverviewState(_ scene: String, in w: AppWindow) {
+        guard scene == "epic-overview-closed" else { w.router.go(.epic("OVERSIRE", Self.epicID.rawValue, .overview)); return }
+        guard let snap = projectStore.snapshot("OVERSIRE"), let done = snap.statusOptions.first(where: { $0.category == .done }) else { print("UISHOTS no OVERSIRE project"); return }
+        let id: EpicID = "e3c2a9d4-1b6f-4a58-8c07-2f9d4e6a31c8"
+        let now = Date()
+        let day = { (d: Double) in now.addingTimeInterval(-d * 86_400) }
+        let loaded = snap.items.filter { $0.epicId == id }
+        let stubKeys = ["OVERSIRE-801", "OVERSIRE-802", "OVERSIRE-803", "OVERSIRE-804"]
+        let stubs = stubKeys.enumerated().map { ItemStub(id: "uishots-old-\($0.offset)", parentId: nil, stateId: done.id, activityAt: nil, epicId: id, key: $0.element) }
+        var epics = snap.epics ?? []
+        guard let n = epics.firstIndex(where: { $0.id == id }) else { print("UISHOTS no closed epic"); return }
+        epics[n].goal = "Freeze the wire contract for v2."
+        epics[n].startDate = day(9)
+        epics[n].createdAt = day(10)
+        epics[n].updatedAt = day(2)
+        projectStore.seed(ProjectSnapshot(summary: snap.summary, statusOptions: snap.statusOptions, items: snap.items, fetchedAt: snap.fetchedAt,
+                                          fields: snap.fields, me: snap.me, meId: snap.meId, index: (snap.index ?? []) + stubs, intake: snap.intake, epics: epics))
+        let key = epics[n].eventKey
+        let me = snap.me ?? "Ada"
+        var seq: Int64 = 9500
+        func row(_ id: String, _ at: Date, _ kind: Event.Kind, item: String, parent: String?, summary: String, payload: [String: JSONValue]? = nil) -> Event {
+            seq += 1
+            return Event(seq: seq, seenAt: at, draft: EventDraft(id: id, at: at, kind: kind, item: item, parentItem: parent, project: "oversire", provider: "plane",
+                                                                  actorType: .human, actor: me, via: "plane", summary: summary, payload: payload))
+        }
+        let keys = loaded.map(\.key) + stubKeys
+        var epicRows = [row("uishots-closed-created", day(10), .epicCreated, item: key, parent: nil, summary: "Contract v2")]
+        var memberRows: [Event] = []
+        for (i, k) in keys.enumerated() {
+            epicRows.append(row("uishots-closed-add-\(i)", day(9 - Double(i) * 0.3), .epicItemAdded, item: k, parent: key, summary: "Added to Contract v2"))
+            memberRows.append(row("uishots-closed-done-\(i)", day(7 - Double(i)), .itemStateChanged, item: k, parent: nil, summary: "\(k) moved to Done",
+                                  payload: ["group": .string("completed")]))
+        }
+        epicRows.append(row("uishots-closed-close", day(2), .epicClosed, item: key, parent: nil, summary: "Contract v2 closed"))
+        JOURNAL.seed(key, epicRows)
+        EPIC_BURNUPS.seed(key, memberRows)
+        w.router.go(.epic("OVERSIRE", id.rawValue, .overview))
+    }
+
     /// epic-steps: the Steps tab of "Review desk" with 5 open steps: working, ready, ready, no spec, and one that waits on a step.
     /// epic-steps-question: the same, and the first ready step waits on an answer.
     func epicStepsState(_ scene: String, in w: AppWindow) {

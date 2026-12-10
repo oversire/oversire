@@ -150,6 +150,17 @@ final class PlaneEpicsTests: XCTestCase {
         XCTAssertTrue(index.allSatisfy { $0.epicId == nil })
     }
 
+    func testIndexKeepsMembershipWhenTheCallFails() async throws {
+        try loadFixtures()
+        let good = try await plane.index(project)
+        XCTAssertEqual(good.first { $0.id == "i1" }?.epicId, "m1")
+        plane.indexCache["P1"] = nil
+        http.on("GET", "\(v2)/projects/P1/work-items/", status: 500, #"{"error":"down"}"#)
+        let again = try await plane.index(project)
+        XCTAssertEqual(again.map(\.epicId), good.map(\.epicId), "the stubs keep their epic")
+        XCTAssertEqual(plane.membership["P1"]?["i1"]?.first, "m1")
+    }
+
     func testItemInTwoModulesGetsFirstAndFlag() async throws {
         try loadFixtures()
         http.on("GET", "\(ws)/projects/P1/states/", "{}")

@@ -1320,6 +1320,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             if let page = w.page as? ItemPage { page.showEpicPicker() } else { print("UISHOTS no item page \(p)") }
         } else if p == "work-epics" {
             self.workEpicsState(in: w)
+        } else if p == "epic-overview-open" || p == "epic-overview-closed" {
+            self.epicOverviewState(p, in: w)
         } else if p == "epic-steps" || p == "epic-steps-question" {
             self.epicStepsState(p, in: w)
         } else if p == "newepic", let snap = self.projectStore.snapshot("OVERSIRE") {

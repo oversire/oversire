@@ -196,6 +196,79 @@ final class EpicModelTests: XCTestCase {
         XCTAssertEqual(b.points.map(\.done), [0, 0, 0, 1, 1, 2, 2])
         XCTAssertEqual(b.points.last, EpicBurnUp.Point(at: now.addingTimeInterval(3600), scope: 2, done: 2))
         XCTAssertEqual(b.target, now)
+        XCTAssertEqual(b.start, now, "the first row is later than one hour before the end")
+        XCTAssertEqual(b.end, now.addingTimeInterval(3600))
+        XCTAssertFalse(b.closed)
+    }
+
+    private let burnKey = "EPIC-3EA344900703"
+    private var burnSeq: Int64 = 0
+
+    private func burnRow(_ kind: Event.Kind, _ item: String, _ second: Int, group: String? = nil) -> Event {
+        burnSeq += 1
+        let d = EventDraft(id: "x:\(burnSeq)", at: now.addingTimeInterval(Double(second)), kind: kind, item: item,
+                           parentItem: kind == .itemStateChanged ? nil : burnKey, actorType: .provider, actor: "plane", via: "poll",
+                           summary: "", payload: group.map { ["group": .string($0)] })
+        return Event(seq: burnSeq, seenAt: now, draft: d)
+    }
+
+    private func rollup(_ e: Epic, done: Int, of total: Int) -> EpicRollup {
+        let items = (0..<total).map { item("\($0)", $0 < done ? "s4" : "s1", epic: e.id.rawValue) }
+        return snap(items, epics: [e]).rollup(e, now: now)
+    }
+
+    func testBurnUpRemoveAndReAddKeepsDone() {
+        let e = epic("m1")
+        let current = rollup(e, done: 1, of: 1)
+        // Same minute: remove and re-add give no point.
+        var rows = [burnRow(.epicItemAdded, "ENG-1", 0), burnRow(.itemStateChanged, "ENG-1", 60, group: "completed"),
+                    burnRow(.epicItemRemoved, "ENG-1", 120), burnRow(.epicItemAdded, "ENG-1", 130)]
+        var b = EpicBurnUp.build(epicKey: burnKey, rows: rows, now: now.addingTimeInterval(3600), current: current)
+        XCTAssertEqual(b.points.map(\.scope), [1, 1, 1])
+        XCTAssertEqual(b.points.map(\.done), [0, 1, 1], "no point for the minute of the remove and the re-add")
+        XCTAssertEqual(b.points.map(\.at), [now, now.addingTimeInterval(60), now.addingTimeInterval(3600)])
+        // 10 minutes apart: the scope drops and returns, and done stays with the item.
+        rows = [burnRow(.epicItemAdded, "ENG-1", 0), burnRow(.itemStateChanged, "ENG-1", 60, group: "completed"),
+                burnRow(.epicItemRemoved, "ENG-1", 120), burnRow(.epicItemAdded, "ENG-1", 720)]
+        b = EpicBurnUp.build(epicKey: burnKey, rows: rows, now: now.addingTimeInterval(3600), current: current)
+        XCTAssertEqual(b.points.map(\.scope), [1, 1, 0, 1, 1])
+        XCTAssertEqual(b.points.map(\.done), [0, 1, 0, 1, 1])
+    }
+
+    func testBurnUpDoneNeverAboveScope() {
+        let e = epic("m1")
+        let rows = [burnRow(.epicItemAdded, "ENG-1", 0), burnRow(.itemStateChanged, "ENG-7", 60, group: "completed"),
+                    burnRow(.itemStateChanged, "ENG-8", 120, group: "completed")]
+        let b = EpicBurnUp.build(epicKey: burnKey, rows: rows, now: now.addingTimeInterval(3600), current: rollup(e, done: 1, of: 1))
+        XCTAssertEqual(b.points.map(\.scope), [1, 1])
+        XCTAssertEqual(b.points.map(\.done), [0, 1], "rows of non-members add no point and no done")
+        XCTAssertTrue(b.points.allSatisfy { $0.done <= $0.scope })
+        // The vendor rollup can count done above total. The last point clamps it.
+        let c = EpicRollup(epic: e, total: 1, done: 3, started: 0, open: 0, lateDays: nil, readyToClose: false, next: [])
+        XCTAssertEqual(EpicBurnUp.build(epicKey: burnKey, rows: rows, now: now, current: c).points.last?.done, 1)
+    }
+
+    func testBurnUpRangeOpenAndClosed() {
+        let rows = [burnRow(.epicItemAdded, "ENG-1", 600), burnRow(.itemStateChanged, "ENG-1", 7200, group: "completed")]
+        let open = epic("m1")
+        var b = EpicBurnUp.build(epicKey: burnKey, rows: rows, now: now.addingTimeInterval(86_400), current: rollup(open, done: 1, of: 1))
+        XCTAssertEqual(b.start, now.addingTimeInterval(600))
+        XCTAssertEqual(b.end, now.addingTimeInterval(86_400))
+        XCTAssertFalse(b.closed)
+        var closed = epic("m1", state: .done)
+        b = EpicBurnUp.build(epicKey: burnKey, rows: rows, now: now.addingTimeInterval(86_400), current: rollup(closed, done: 1, of: 1))
+        XCTAssertEqual(b.end, now.addingTimeInterval(7200), "the last row")
+        XCTAssertTrue(b.closed)
+        XCTAssertEqual(b.points.map(\.at), [now.addingTimeInterval(600), now.addingTimeInterval(7200)], "the last row point is the end point")
+        XCTAssertEqual(b.points.last?.done, 1)
+        closed.createdAt = now.addingTimeInterval(-5000)
+        b = EpicBurnUp.build(epicKey: burnKey, rows: rows, now: now.addingTimeInterval(86_400), current: rollup(closed, done: 1, of: 1))
+        XCTAssertEqual(b.start, now.addingTimeInterval(-5000), "createdAt before the first row")
+        closed.createdAt = nil
+        closed.updatedAt = now.addingTimeInterval(9000)
+        b = EpicBurnUp.build(epicKey: burnKey, rows: [], now: now.addingTimeInterval(86_400), current: rollup(closed, done: 1, of: 1))
+        XCTAssertEqual(b.end, now.addingTimeInterval(9000), "no rows: updatedAt")
+        XCTAssertEqual(b.start, now.addingTimeInterval(9000 - 3600), "at least one hour")
     }
 
     func child(_ id: String, parent: String?, epic: String? = nil, key: String? = nil) -> Item {
