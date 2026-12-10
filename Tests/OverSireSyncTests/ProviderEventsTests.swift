@@ -327,6 +327,20 @@ final class ProviderEventsTests: XCTestCase {
         XCTAssertEqual(epicRows(old: closed, new: closed), [])
     }
 
+    func testEpicClosedBySystemHasReason() {
+        let done = now.addingTimeInterval(-60)
+        let open = epicSnap([("i1", "OVERSIRE-1", "ma")], epics: [epic("ma", "Alpha")])
+        let closed = epicSnap([("i1", "OVERSIRE-1", "ma")], epics: [epic("ma", "Alpha", state: .done, updated: done)])
+        let rows = epicRows(old: open, new: closed, actors: ["ma": EventActor(type: .system, name: "epic-auto-close")])
+        XCTAssertEqual(rows.map(\.kind), [.epicClosed])
+        XCTAssertEqual(rows[0].actorType, .system)
+        XCTAssertEqual(rows[0].actor, "epic-auto-close")
+        XCTAssertEqual(rows[0].payload?["reason"], .string("all-items-done"))
+        XCTAssertEqual(EventCatalog.repo.problems(rows[0]), [])
+        let human = epicRows(old: open, new: closed, actors: ["ma": EventActor(type: .human, name: "me")])
+        XCTAssertNil(human[0].payload?["reason"])
+    }
+
     func healthSnaps(_ was: EpicHealth?, _ next: EpicHealth?, at: Date? = nil) -> (ProjectSnapshot, ProjectSnapshot) {
         let items = [("i1", "OVERSIRE-1", Optional("ma"))]
         return (epicSnap(items, epics: [epic("ma", "Alpha", health: was)]),

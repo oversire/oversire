@@ -36,6 +36,7 @@ final class TestAppData: AppData {
     lazy var queue = WorkQueue(writes: writes, store: projectStore, agents: agentIndex)
     lazy var memory = ProjectMemory(writes: writes)
     lazy var prLanding = MainActor.assumeIsolated { PRLanding(store: projectStore, events: projectStore.events) }
+    lazy var epicAutoClose = EpicAutoClose(path: nil, store: projectStore)
     lazy var updater = Updater()
     lazy var cloudSetup = CloudSetup()
     lazy var repoCatalog = RepoCatalog(path: tmp + "/repo-cache.json")

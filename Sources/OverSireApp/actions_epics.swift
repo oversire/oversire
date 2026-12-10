@@ -159,6 +159,21 @@ struct EpicActions {
                     d.projectStore.updateEpic(f.epic, EpicPatch(state: .done), by: a.caller.actor) { done(ActionLink.stored(d, $0, "Epic \(f.epic.title) is done.")) }
                 }
             },
+            ActionSpec(id: "epic.autoClose", title: "Epic auto-close",
+                       help: "Reads or sets the Epic auto-close setting of a project. When it is on, OverSire sets an epic to Done when all its items are done. Without `on`, it reads the setting. Returns {project, on}.",
+                       kind: .change,
+                       input: ActionSpec.args(["project": Self.project, "on": ("boolean", "True closes an epic when all its items are done. Omit it to read the setting.")],
+                                              required: ["project"]), capability: .epics) { a in
+                await link.run { d, done in
+                    guard let p = d.projectStore.snapshot(a.string("project") ?? "")?.summary else {
+                        done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
+                    }
+                    if let on = a.bool("on") { EpicAutoCloseSetting.set(on, project: p, events: d.projectStore.events, actor: a.caller.actor) }
+                    let on = PROJECTS_CFG.local(p.identifier).closeDoneEpics
+                    done(.ok(summary: "Epic auto-close is \(on ? "on" : "off") for \(p.identifier).",
+                             data: .object(["project": .string(p.identifier), "on": .bool(on)])))
+                }
+            },
             ActionSpec(id: "epic.addItems", title: "Add items to epic", help: "Puts items in an epic of their project. An item sits in one epic only.", kind: .change,
                        input: ActionSpec.args(["project": Self.projectOptional, "epic": Self.epic, "keys": ("array", "The item keys.")],
                                               required: ["epic", "keys"]), capability: .epics) { a in

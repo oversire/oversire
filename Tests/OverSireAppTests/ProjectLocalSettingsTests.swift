@@ -33,6 +33,17 @@ final class ProjectLocalSettingsTests: XCTestCase {
         XCTAssertEqual(ReviewBook.settingsFold(c), ReviewFold(on: true, except: ["SLING"]))
     }
 
+    func testCloseDoneEpicsDefaultsOn() throws {
+        XCTAssertTrue(try decode("{}").local("oversire").closeDoneEpics)
+        XCTAssertTrue(try decode(#"{"settings":{"OVERSIRE":{"muted":true}}}"#).local("oversire").closeDoneEpics)
+        var c = ProjectsConfig()
+        var l = ProjectLocalSettings()
+        l.closeDoneEpics = false
+        c.setLocal("OVERSIRE", l)
+        let back = try JSONDecoder().decode(ProjectsConfig.self, from: JSONEncoder().encode(c))
+        XCTAssertFalse(back.local("oversire").closeDoneEpics)
+    }
+
     // OVERSIRE-617
     func testReviewDefaultsWhenMissing() throws {
         let l = try decode(#"{"settings":{"OVERSIRE":{"muted":true}}}"#).local("oversire")

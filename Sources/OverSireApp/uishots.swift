@@ -45,6 +45,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     lazy var actions = AppActionCatalog(data: self)
     lazy var memory = ProjectMemory(writes: writes)
     lazy var prLanding = MainActor.assumeIsolated { PRLanding(store: projectStore, events: projectStore.events) }
+    lazy var epicAutoClose = EpicAutoClose(path: nil, store: projectStore)
     lazy var updater = Updater()
     lazy var cloudSetup = UIShots.sampleSetup()
     lazy var repoCatalog = RepoCatalog(path: UIShots.tmp + "/repo-cache.json")

@@ -394,6 +394,7 @@ public enum EpicEvents {
             let state = e.state == .done ? "done" : "canceled"
             var p: [String: JSONValue] = ["epic": .string(e.id.rawValue), "title": .string(e.title), "state": .string(state)]
             p["open"] = .int(snap.rollup(e).open)
+            if actors[e.id.rawValue]?.type == .system { p["reason"] = .string("all-items-done") }
             row(.epicClosed, "epic-\(e.id):closed:\(ms(at))", at: at, item: e.eventKey, parent: nil, by: e.id.rawValue, "\(e.title) \(state)", p)
         }
         func created(_ e: Epic) {

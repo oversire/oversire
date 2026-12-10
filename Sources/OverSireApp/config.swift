@@ -581,6 +581,8 @@ struct ProjectLocalSettings: Codable, Equatable {
     var muted = false
     /// Work › Review shows the code of the sub-items in the row of the parent (OVERSIRE-591).
     var foldSubitems = true
+    /// Close an epic when all its items are done (Epic auto-close).
+    var closeDoneEpics = true
     /// Where the code of the project is reviewed (OVERSIRE-615).
     var review = ProjectReviewSettings()
 
@@ -603,6 +605,7 @@ struct ProjectLocalSettings: Codable, Equatable {
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
         muted = try c.decodeIfPresent(Bool.self, forKey: .muted) ?? false
         foldSubitems = try c.decodeIfPresent(Bool.self, forKey: .foldSubitems) ?? true
+        closeDoneEpics = try c.decodeIfPresent(Bool.self, forKey: .closeDoneEpics) ?? true
         review = try c.decodeIfPresent(ProjectReviewSettings.self, forKey: .review) ?? ProjectReviewSettings()
     }
 
@@ -1260,6 +1263,7 @@ let PROJECT_STATE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("plane-
 let QUEUE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("queue.json")
 let WRITEBACK_PATH = (CONFIG_DIR as NSString).appendingPathComponent("writeback.json")
 let PARENT_GUARD_PATH = (CONFIG_DIR as NSString).appendingPathComponent("parent-guard.json")
+let EPIC_AUTOCLOSE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("epic-autoclose.json")
 let STATUS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("session-status.json")
 let SESSIONS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("sessions.json")
 let CI_ASSIST_PATH = (CONFIG_DIR as NSString).appendingPathComponent("ci-assist.json")

@@ -259,6 +259,11 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         g.onError = { log.error("\($0)") }
         return g
     }()
+    lazy var epicAutoClose: EpicAutoClose = {
+        let c = EpicAutoClose(path: EPIC_AUTOCLOSE_PATH, store: projectStore)
+        c.onError = { log.error("\($0)") }
+        return c
+    }()
     lazy var enhanceAgent = EnhanceAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, actions: actions)
     lazy var groomAgent: GroomAgent = {
         let g = GroomAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, queue: queue, enhance: enhanceAgent,
@@ -1305,6 +1310,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         writeBack.mayAct = may
         binder.mayAct = may
         parentGuard.mayAct = may
+        epicAutoClose.mayAct = may
         MainActor.assumeIsolated { prLanding.mayAct = may }
         sessions.mayAct = may
         ciAssist.mayAct = may
@@ -1452,6 +1458,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
         writeBack.sync(Array(workstreams.streams.values))
         parentGuard.check(Array(projectStore.snapshots.values))
+        epicAutoClose.check(Array(projectStore.snapshots.values))
         var c = change ?? DataChange([], origin: origin)
         let runs = RunDiff.repos(postedRuns, grouped), prs = RunDiff.repos(postedPRs, prGrouped)
         postedRuns = grouped

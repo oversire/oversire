@@ -2,11 +2,11 @@ import Cocoa
 import OverSireCore
 
 enum ProjectSettingsSection: String, CaseIterable {
-    case appearance, links, memory, sessions, review, tests, notifications
+    case appearance, links, memory, sessions, review, epics, tests, notifications
     case general, workflow, labels, members, features
 
     var title: String { self == .memory ? "Vision and memory" : rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
-    var local: Bool { [.appearance, .links, .memory, .sessions, .review, .tests, .notifications].contains(self) }
+    var local: Bool { [.appearance, .links, .memory, .sessions, .review, .epics, .tests, .notifications].contains(self) }
 
     var symbol: String {
         switch self {
@@ -15,6 +15,7 @@ enum ProjectSettingsSection: String, CaseIterable {
         case .memory: return "scope"
         case .sessions: return "terminal"
         case .review: return "checklist"
+        case .epics: return "square.stack.3d.up"
         case .tests: return "testtube.2"
         case .notifications: return "bell"
         case .general: return "info.circle"
@@ -208,7 +209,8 @@ final class ProjectSettingsPage: Page {
 
         let nav = ListCard()
         nav.add(groupTitle("In OverSire"))
-        for s in ProjectSettingsSection.allCases where s.local { nav.add(navRow(s)) }
+        let hasEpics = data.projectStore.snapshot(key)?.epics != nil
+        for s in ProjectSettingsSection.allCases where s.local && (s != .epics || hasEpics) { nav.add(navRow(s)) }
         nav.add(groupTitle("In \(trackerName)"))
         for s in remote?.sections ?? [.general] { nav.add(navRow(s)) }
 
@@ -219,6 +221,7 @@ final class ProjectSettingsPage: Page {
         case .memory: memory(body, p)
         case .sessions: sessions(body)
         case .review: review(body)
+        case .epics: epics(body, p)
         case .tests: tests(body, p)
         case .notifications: notifications(body)
         default: tracker(body, p)
@@ -592,6 +595,18 @@ final class ProjectSettingsPage: Page {
         let r = PROJECTS_CFG.review(of: p, githubDefaults: ReviewDefaults.cached)
         body.addFull(codeReview(p, r))
         body.addFull(agentsGet(r))
+    }
+
+    private func epics(_ body: NSStackView, _ p: ProjectSummary) {
+        let c = card("Epics", local: true)
+        c.add(SwitchRow("Close an epic when all items are done",
+                        note: "OverSire sets the epic to Done when its last item is done. The Mac that runs the automations does it. An epic with no items stays open.",
+                        on: local.closeDoneEpics) { [weak self] on in
+            guard let self else { return }
+            EpicAutoCloseSetting.set(on, project: p, events: self.data.projectStore.events, actor: .user)
+            self.reload()
+        })
+        body.addFull(c)
     }
 
     private func saveReview(_ p: ProjectSummary, _ change: ReviewChange) {

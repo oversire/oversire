@@ -197,7 +197,7 @@ final class ActionCatalogTests: XCTestCase {
 
     func testEpicActionsNeedTheCapability() {
         let d = TestAppData()
-        let ids = ["item.setEpic", "epic.list", "epic.create", "epic.update", "epic.close", "epic.addItems", "epic.removeItems", "epic.show", "epic.plan"]
+        let ids = ["item.setEpic", "epic.list", "epic.create", "epic.update", "epic.close", "epic.addItems", "epic.removeItems", "epic.show", "epic.plan", "epic.autoClose"]
         XCTAssertEqual(d.actions.all.filter { $0.id.hasPrefix("epic.") || $0.id == "item.setEpic" }.map(\.id).sorted(), ids.sorted())
         XCTAssertTrue(d.actions.supported(d).filter { ids.contains($0.id) }.isEmpty)
         d.caps = [.epics]
