@@ -112,7 +112,7 @@ final class ProjectStore {
     private var expiryAt: Date?
     /// The last fetch error of each project, by store key. A good fetch clears it.
     private(set) var errors: [String: String] = [:]
-    private(set) var tracked: [ProjectSummary] = []
+    private(set) var tracked: [ProjectSummary] = [] { didSet { keyIndex = nil } }
     /// True on a client: the mirror gives the data, and the store reads no tracker.
     var client = MODE == .client
     /// The catalog of the home. A client reads the capabilities of a project from it.
