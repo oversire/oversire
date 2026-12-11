@@ -1324,8 +1324,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.epicOverviewState(p, in: w)
         } else if p == "epic-timeline-items" {
             self.epicTimelineState(in: w)
-        } else if p == "epic-changes" {
-            self.epicChangesState(in: w)
+        } else if p.hasPrefix("epic-changes") {
+            self.epicChangesState(p, in: w)
         } else if p == "epic-steps" || p == "epic-steps-question" {
             self.epicStepsState(p, in: w)
         } else if p == "newepic", let snap = self.projectStore.snapshot("OVERSIRE") {

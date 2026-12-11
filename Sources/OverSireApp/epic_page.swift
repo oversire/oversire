@@ -8,15 +8,50 @@ final class EpicPage: Page {
     private var markdownHeight: NSLayoutConstraint?
     private var editor: MarkdownEditor?
     private var saving = false
-    private var note: (Tone, String)?
+    private(set) var note: (Tone, String)?
     var allDone = false
     private var stepsDone = false
     private var popover: NSPopover?
     static let sideWidth: CGFloat = 420
     private static let doneShown = 3
     static let changesSide: CGFloat = 400
-    private var changesFilter: EpicChanges.Filter = .all
+    var changesFilter: EpicChanges.Filter = .all
     var changesPick: (review: String, file: String)?
+    /// The tickets that show their files. Nil: the first build picks one.
+    var changesOpen: Set<String>?
+    var changesShowApproved = false
+    private var changesHidden: Set<FileGroup> = []
+    /// One choice with the item Changes tab.
+    private var changesView: FileView {
+        get { FileView.saved }
+        set { FileView.saved = newValue }
+    }
+    private var approving: Set<String> = []
+    private lazy var changesPanel: EpicChangesPanel = {
+        let p = EpicChangesPanel()
+        p.toggle = { [weak self] in self?.toggleTicket($0) }
+        p.approve = { [weak self] in self?.approve($0) }
+        p.unapprove = { [weak self] in self?.unapprove($0) }
+        p.open = { [weak self] d, f in self?.pickFile(d, f) }
+        p.go = { [weak self] in self?.go($0) }
+        p.flip = { [weak self] g in
+            guard let self else { return }
+            if self.changesHidden.contains(g) { self.changesHidden.remove(g) } else { self.changesHidden.insert(g) }
+            self.reload()
+        }
+        p.setView = { [weak self] v in
+            guard let self else { return }
+            self.changesView = v
+            self.currentGroups().compactMap(\.desk).forEach { $0.view = v }
+            self.reload()
+        }
+        p.showApproved = { [weak self] in
+            self?.changesShowApproved = true
+            self?.reload()
+        }
+        p.changed = { [weak self] in self?.reload() }
+        return p
+    }()
     private lazy var changesTab: ReviewChangesTab = {
         let t = ReviewChangesTab()
         t.reload = { [weak self] in self?.reload() }
@@ -48,6 +83,9 @@ final class EpicPage: Page {
             stepsDone = false
             note = nil
             changesPick = nil
+            changesOpen = nil
+            changesShowApproved = false
+            changesHidden = []
         }
         super.show(r)
     }
@@ -77,7 +115,7 @@ final class EpicPage: Page {
             out.append(EPIC_BURNUPS.part(epic.eventKey))
             let entries = changeEntries(snap, epic)
             out += Set(entries.compactMap { $0.review?.machine }).sorted().map { REVIEWS.part(machine: $0) }
-            if let p = pickedChange(groups(EpicChanges.filtered(entries, changesFilter))) { out += p.desk.parts(file: p.file) }
+            if let p = pickedChange(currentGroups()) { out += p.desk.parts(file: p.file) }
         default: out += [JOURNAL.part(epic.eventKey), EPIC_BURNUPS.part(epic.eventKey)]
         }
         return out
@@ -91,7 +129,7 @@ final class EpicPage: Page {
             case .items: break
             case .changes:
                 EPIC_BURNUPS.load(epic.eventKey, members: keys)
-                loadChanges(groups(EpicChanges.filtered(changeEntries(snap, epic), changesFilter)))
+                loadOpen(currentGroups())
             default:
                 JOURNAL.load(epic.eventKey)
                 EPIC_BURNUPS.load(epic.eventKey, members: keys)
@@ -281,16 +319,51 @@ final class EpicPage: Page {
             review: { REVIEWS.review($0, kind: .code) }, folded: { REVIEWS.parent(of: $0) }, pr: { links[$0.uppercased()] })
     }
 
-    private func groups(_ entries: [EpicChanges.Entry]) -> [EpicChangesGroup] {
+    /// The entries that the filter and the Approved switch show.
+    private func shownEntries(_ snap: ProjectSnapshot, _ e: Epic) -> [EpicChanges.Entry] {
+        EpicChanges.shown(changeEntries(snap, e), changesFilter, showApproved: changesShowApproved)
+    }
+
+    /// The open tickets. The first call picks the ticket to open.
+    private func openTickets(_ shown: [EpicChanges.Entry]) -> Set<String> {
+        if let open = changesOpen { return open }
+        let pick = changesPick.flatMap { p in shown.first { $0.review?.id == p.review }?.key }
+        let open = EpicChanges.initialOpen(shown, pick: pick)
+        changesOpen = open
+        return open
+    }
+
+    /// The tickets of the tree. A closed ticket and a ticket that is not loaded have no tree. This makes no read.
+    private func groups(_ entries: [EpicChanges.Entry], open: Set<String>) -> [EpicChangesGroup] {
         entries.map { e in
             guard let s = e.review else { return EpicChangesGroup(entry: e, files: [], note: nil, desk: nil) }
             guard let desk = REVIEWS.desk(s) else { return EpicChangesGroup(entry: e, files: [], note: "On \(s.machine) · offline", desk: nil) }
             let files = desk.files.filter { e.part == nil || $0.item == e.part }
+            let loaded = desk.detail != nil
             var note: String?
-            if desk.detail == nil { note = desk.review.state.didFail ? "The changes did not load." : "Loading the changes…" }
-            else if files.isEmpty { note = "No changed files." }
-            return EpicChangesGroup(entry: e, files: files, note: note, desk: desk)
+            var loading = false
+            if !loaded {
+                loading = !desk.review.state.didFail
+                note = loading ? "Loading the changes of \(e.key)…" : "The changes did not load."
+            } else if files.isEmpty {
+                note = "No changed files."
+            }
+            var g = EpicChangesGroup(entry: e, files: files, note: note, desk: desk, loaded: loaded, loading: loading)
+            if loaded, open.contains(e.key) {
+                var t = desk.tree
+                t.filter = FileFilter(item: e.part, hidden: changesHidden)
+                t.grouping = .item
+                if let part = e.part { t.collapsed.remove(part) }
+                g.tree = t
+            }
+            return g
         }
+    }
+
+    private func currentGroups() -> [EpicChangesGroup] {
+        guard let (snap, epic) = found() else { return [] }
+        let shown = shownEntries(snap, epic)
+        return groups(shown, open: openTickets(shown))
     }
 
     /// The picked file. The desk wins when a key of the diff panel moved it to another file.
@@ -304,52 +377,196 @@ final class EpicPage: Page {
         return nil
     }
 
-    /// Reads the reviews that show, and the diff of the picked file. `Read.wants` stops a loop after a failure.
-    private func loadChanges(_ groups: [EpicChangesGroup]) {
+    /// Reads the open tickets once, and the diff of the picked file. `Read.wants` stops a loop after a failure.
+    private func loadOpen(_ groups: [EpicChangesGroup]) {
         var seen = Set<String>()
-        for d in groups.compactMap(\.desk) where seen.insert(d.id).inserted { Task { await d.load(force: false) } }
+        for g in groups where changesOpen?.contains(g.entry.key) == true {
+            guard let d = g.desk, seen.insert(d.id).inserted else { continue }
+            Task { await d.load(force: false) }
+        }
         if let p = pickedChange(groups) { Task { await p.desk.diff(p.file) } }
     }
 
+    private func toggleTicket(_ key: String) {
+        var open = changesOpen ?? []
+        if open.contains(key) { open.remove(key) } else { open.insert(key) }
+        changesOpen = open
+        reload()
+    }
+
+    /// Shows the file. The large view moves with the pick to the desk of another ticket.
     private func pickFile(_ desk: ReviewDesk, _ f: ReviewFile) {
+        if let old = pickedChange(currentGroups())?.desk, old !== desk, old.maximized {
+            old.maximized = false
+            desk.maximized = true
+        }
         changesPick = (desk.id, f.id)
         desk.file = f.id
         changesTab.open(desk)
     }
 
+    /// The files of the open tickets in the order of the tree.
+    private func changeSteps() -> [(desk: String, file: String)] {
+        let g = currentGroups()
+        return EpicChanges.steps(g, open: changesOpen ?? [], view: changesView)
+    }
+
+    private func stepper() -> DiffStepper {
+        DiffStepper(position: { [weak self] in
+            guard let self else { return (nil, 0) }
+            let steps = self.changeSteps()
+            let at = self.pickedChange(self.currentGroups()).flatMap { c in steps.firstIndex { $0.desk == c.desk.id && $0.file == c.file.id } }
+            return (at, steps.count)
+        }, step: { [weak self] k in
+            guard let self else { return }
+            let groups = self.currentGroups(), steps = self.changeSteps()
+            guard let c = self.pickedChange(groups), let at = steps.firstIndex(where: { $0.desk == c.desk.id && $0.file == c.file.id }),
+                  steps.indices.contains(at + k), let desk = groups.compactMap(\.desk).first(where: { $0.id == steps[at + k].desk }),
+                  let f = desk.files.first(where: { $0.id == steps[at + k].file }) else { return NSSound.beep() }
+            self.pickFile(desk, f)
+        })
+    }
+
+    private static func message(_ e: Error) -> String { (e as? ProviderError)?.message ?? e.localizedDescription }
+
+    /// Sends an approve round to the ticket only. It sends no prompt and opens no merge sheet.
+    /// A hidden ticket that was picked gives the pick to the next ticket that waits for an approve.
+    private func approve(_ e: EpicChanges.Entry) {
+        guard EpicChanges.gate(e) == .open, EpicChanges.approval(e) != .approved, !approving.contains(e.key),
+              let s = e.review, let desk = REVIEWS.desk(s) else { return }
+        note = nil
+        let picked = pickedChange(currentGroups())
+        let inPick = picked?.entry.key == e.key
+        approving.insert(e.key)
+        reload()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.approving.remove(e.key)
+                self.reload()
+            }
+            do {
+                _ = try await desk.submit(.approve, summary: nil, post: false, keys: e.part.map { [$0] })
+                await REVIEWS.refresh(machine: s.machine)
+            } catch {
+                self.note = (.warning, "\(e.key) is not approved. \(Self.message(error))")
+                return
+            }
+            guard let (snap, epic) = self.found() else { return }
+            let entries = EpicChanges.filtered(self.changeEntries(snap, epic), self.changesFilter)
+            let hidden = !self.changesShowApproved && entries.first { $0.key == e.key }.map { EpicChanges.approval($0) == .approved } == true
+            if inPick, hidden { await self.moveOn(from: e.key, entries, large: picked?.desk) }
+            PageToast.show("\(e.key) approved." + (hidden ? " It is hidden." : ""), action: ("Undo", { [weak self] in self?.unapprove(e) }), in: self.view.window)
+        }
+    }
+
+    /// Opens the next ticket that waits for an approve and picks its first file. Without one, no file is picked.
+    private func moveOn(from key: String, _ entries: [EpicChanges.Entry], large: ReviewDesk?) async {
+        let wasLarge = large?.maximized == true
+        large?.maximized = false
+        changesPick = nil
+        guard let next = EpicChanges.nextTicket(after: key, in: entries), let s = next.review, let desk = REVIEWS.desk(s) else { return }
+        var open = changesOpen ?? []
+        open.remove(key)
+        open.insert(next.key)
+        changesOpen = open
+        reload()
+        await desk.load(force: false)
+        var tree = desk.tree
+        tree.filter = FileFilter(item: next.part, hidden: changesHidden)
+        tree.grouping = .item
+        guard let f = tree.steps(changesView).first else { return }
+        desk.maximized = wasLarge
+        pickFile(desk, f)
+    }
+
+    /// Takes the approval back. The Undo of the toast calls it with the entry from before the approve, so it reads the entry again.
+    private func unapprove(_ old: EpicChanges.Entry) {
+        guard let (snap, epic) = found() else { return }
+        let e = changeEntries(snap, epic).first { $0.key == old.key } ?? old
+        guard let s = e.review, let desk = REVIEWS.desk(s), !approving.contains(e.key) else { return }
+        let withApproval = (s.parts ?? []).filter { $0.approval != nil }.map(\.key)
+        let keys = e.part.map { [$0] } ?? (withApproval.isEmpty ? [e.key] : withApproval)
+        note = nil
+        approving.insert(e.key)
+        reload()
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                self.approving.remove(e.key)
+                self.reload()
+            }
+            do {
+                try await desk.unapprove(keys)
+                await REVIEWS.refresh(machine: s.machine)
+            } catch {
+                self.note = (.warning, "The approval of \(e.key) is not withdrawn. \(Self.message(error))")
+            }
+        }
+    }
+
     private func changesRows(_ snap: ProjectSnapshot, _ r: EpicRollup) -> [PageRow] {
         let all = changeEntries(snap, r.epic)
-        let groups = groups(EpicChanges.filtered(all, changesFilter))
+        let inFilter = EpicChanges.filtered(all, changesFilter)
+        let shown = EpicChanges.shown(all, changesFilter, showApproved: changesShowApproved)
+        let open = openTickets(shown)
+        let groups = groups(shown, open: open)
+        let view = changesView
+        let approved = inFilter.filter { EpicChanges.approval($0) == .approved }.count
+        let loadedN = Set(groups.compactMap { $0.loaded ? $0.desk?.id : nil }).count
         var out = REVIEWS.failureRows(Set(groups.compactMap { $0.entry.review?.machine }).sorted())
-        let totals = EpicChanges.totals(all)
-        out.append(PageRow("changes-bar", changesFilter, totals) { [unowned self] in
+        let totals = EpicChanges.totals(all, approved: EpicChanges.filtered(all, .all).filter { EpicChanges.approval($0) == .approved }.count)
+        let picked = pickedChange(groups)
+        let tickets = Set(all.compactMap { $0.review?.id }).count
+        out.append(PageRow("changes-bar", changesFilter, totals, changesShowApproved, approved, loadedN, picked != nil) { [unowned self] in
             let pick = Segmented(EpicChanges.Filter.allCases.map(\.label), selected: EpicChanges.Filter.allCases.firstIndex(of: self.changesFilter) ?? 0,
                                  label: "Show changes") { [weak self] i in
                 self?.changesFilter = EpicChanges.Filter.allCases[i]
                 self?.reload()
             }
-            return NSStackView(h: [pick, NSTextField.text(totals, size: 12.5, color: Palette.mut), Spacer()], spacing: 14)
+            let chip = SwitchChip("☑", "Approved", color: Palette.ok, noun: "tickets") { [weak self] in
+                self?.changesShowApproved.toggle()
+                self?.reload()
+            }
+            chip.set(on: self.changesShowApproved, count: approved)
+            chip.widthAnchor.constraint(equalToConstant: 112).isActive = true
+            chip.heightAnchor.constraint(equalToConstant: 22).isActive = true
+            let total = NSTextField.text(totals, size: 12.5, color: Palette.mut)
+            total.lineBreakMode = .byTruncatingTail
+            total.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+            let load = NSTextField.text("\(loadedN) of \(tickets) loaded", size: 12, color: Palette.dim)
+            load.setContentCompressionResistancePriority(.required, for: .horizontal)
+            let large = ActionButton("Maximize", symbol: "arrow.up.left.and.arrow.down.right") { [weak self] in self?.maximize() }
+            large.isEnabled = picked != nil
+            large.toolTip = picked == nil ? "Pick a file first." : "Show the diff in the large view (⇧⌘M)"
+            return NSStackView(h: [pick, chip, total, Spacer(), load, large], spacing: 14)
         })
-        let picked = pickedChange(groups)
-        var key: [AnyHashable] = [AnyHashable(groups.map { [AnyHashable($0.entry), AnyHashable($0.files), AnyHashable($0.note)] })]
+        var key: [AnyHashable] = [AnyHashable(groups.map { [AnyHashable($0.entry), AnyHashable($0.files), AnyHashable($0.note), AnyHashable($0.tree?.rows(view))] })]
+        key += [AnyHashable(open), changesShowApproved, view, changesHidden, approving, AnyHashable(shown.map { EpicChanges.mark($0) })]
         if let p = picked {
             let t = changesTab.threads(p.desk), read = p.desk.diffRead(p.file)
-            key += [p.desk.file, p.desk.split, p.desk.pick, p.desk.shownDiff(p.file), read.state, read.last.retry(now: Date()), p.desk.comments(in: p.file),
-                    t.hash, p.desk.pendingByFile, p.desk.wrap, p.desk.wholeFile, p.desk.opened, p.desk.change]
+            key += [p.desk.id, p.desk.file, p.desk.split, p.desk.pick, p.desk.shownDiff(p.file), read.state, read.last.retry(now: Date()), p.desk.comments(in: p.file),
+                    t.hash, p.desk.pendingByFile, p.desk.wrap, p.desk.wholeFile, p.desk.opened, p.desk.change, p.desk.maximized, p.desk.maxFiles,
+                    EpicChanges.gate(p.entry), EpicChanges.approval(p.entry)]
         }
         let fill: (NSView) -> Void = { [unowned self] v in
             guard let pane = v as? TwoPane else { return }
-            let list = EpicChangesList(groups, picked: picked.map { ($0.desk.id, $0.file.id) }, pick: { [weak self] d, f in self?.pickFile(d, f) },
-                                       go: { [weak self] in self?.go($0) })
-            pane.side.set(header: nil, body: list, place: "epic-changes")
+            let counts = Dictionary(groups.filter(\.loaded).flatMap(\.files).map { (FileGroup($0.status), 1) }, uniquingKeysWith: +)
+            let shownFiles = groups.reduce(0) { $0 + ($1.tree?.shown.count ?? 0) }
+            self.changesPanel.refresh(rows: EpicChanges.rows(groups, open: open, view: view, busy: self.approving), groups: groups,
+                                      pick: picked.map { ($0.desk.id, $0.file.id) }, view: view, hidden: self.changesHidden, counts: counts,
+                                      shown: shownFiles, total: EpicChanges.fileCount(all), allApproved: shown.isEmpty && !inFilter.isEmpty,
+                                      showingApproved: self.changesShowApproved)
             guard let p = picked else {
+                self.changesTab.closeModal()
+                pane.side.set(header: nil, fill: self.changesPanel.card, place: "files")
                 return pane.main.set(header: nil, body: EmptyNote("Pick a file.", symbol: "doc.text"), place: "")
             }
-            // The large view is for the item page.
-            p.desk.maximized = false
             let panel = self.changesTab.diffPanel(p.desk)
+            panel.stepper = self.stepper()
             panel.update(p.file, diff: p.desk.shownDiff(p.file))
-            pane.main.set(header: self.changesHead(p.entry), fill: panel, place: p.file.id)
+            self.changesTab.place(panel, desk: p.desk, files: self.changesPanel.card, in: pane, header: self.changesHead(p.entry),
+                                  filesWidth: Self.changesSide, place: p.file.id)
         }
         out.append(PageRow("changes-body", hash: PageRow.hash(key), update: fill) {
             let pane = TwoPane(sideWidth: Self.changesSide, keep: "epic-changes")
@@ -361,14 +578,35 @@ final class EpicPage: Page {
         return out
     }
 
-    /// The state of the item and the link to its Changes tab, over the diff.
+    private func maximize() {
+        guard let d = pickedChange(currentGroups())?.desk else { return NSSound.beep() }
+        d.maximized = true
+        reload()
+    }
+
+    /// The work status of the ticket and the link to its Changes tab, over the diff. The approve button is here too.
     private func changesHead(_ e: EpicChanges.Entry) -> NSView {
-        let d = EpicChangesList.dot(e.state)
-        let badge = Chiplet("\(d.glyph) \(d.word)", color: d.color)
+        let m = EpicChanges.mark(e)
+        let badge = Chiplet(m.map { "\($0.glyph) \($0.word)" } ?? "○ No changes", color: m?.color ?? Palette.dim)
         let title = NSTextField.text(e.title, size: 12.5, color: Palette.mut)
         title.setContentHuggingPriority(.init(1), for: .horizontal)
         let link = ActionButton("\(e.key) › Changes", style: .link) { [weak self] in self?.go(.item(e.key, .changes)) }
-        let row = NSStackView(h: [badge, title, Spacer(), link], spacing: 10)
+        var views: [NSView] = [badge, title, Spacer(), link]
+        if EpicChanges.approval(e) != .approved {
+            switch EpicChanges.gate(e) {
+            case .open:
+                let b = ActionButton("Approve \(e.key)", symbol: "checkmark", style: .ok) { [weak self] in self?.approve(e) }
+                b.isEnabled = !approving.contains(e.key)
+                views.append(b)
+            case .blocked(let why):
+                let b = ActionButton("Approve \(e.key)", symbol: "checkmark", style: .ok)
+                b.isEnabled = false
+                b.toolTip = why
+                views.append(b)
+            case .hidden: break
+            }
+        }
+        let row = NSStackView(h: views, spacing: 10)
         row.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 8, right: 14)
         return row
     }

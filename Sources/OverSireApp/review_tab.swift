@@ -35,6 +35,18 @@ struct ReviewMark: Hashable {
         }
     }
 
+    /// The work status of a ticket in the epic Changes tab. The first match wins.
+    static func ticket(_ state: ReviewState, approval: ReviewApproval?) -> ReviewMark {
+        switch state {
+        case .merged: return ReviewMark("✓", Palette.ok, "Merged")
+        case .conflict: return ReviewMark("✕", Palette.bad, "Conflict")
+        case .waiting: return ReviewMark("●", Palette.run, "Agent working")
+        case .ready:
+            guard let approval else { return ReviewMark("◆", Palette.warn, "Ready to approve") }
+            return approval.stale ? ReviewMark("↻", Palette.warn, "Changed since approval") : ReviewMark("☑", Palette.ok, "Approved")
+        }
+    }
+
     func view(size: CGFloat = 12.5) -> NSTextField {
         let f = NSTextField.text(glyph, size: size, weight: .bold, color: color)
         f.setAccessibilityLabel(word)
