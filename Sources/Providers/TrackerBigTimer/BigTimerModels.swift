@@ -115,11 +115,22 @@ struct BTCommentRecord: Decodable {
     let updated_at: Date
 }
 
-/// One row of the change feed. Only the issue and comment entities carry a record.
+/// A link as the feed stores it. The kind is `blocks`, `relates` or `duplicates`, from the first issue to the second.
+struct BTRelationRecord: Decodable {
+    let uuid: String
+    let version: Int
+    let kind: String
+    let from_uuid: String
+    let to_uuid: String
+    let updated_at: Date
+}
+
+/// One row of the change feed. Only the issue, comment and link entities carry a record.
 struct BTChange: Decodable {
     enum Record {
         case issue(BTIssueRecord)
         case comment(BTCommentRecord)
+        case relation(BTRelationRecord)
     }
 
     let seq: Int
@@ -139,6 +150,7 @@ struct BTChange: Decodable {
         switch entity {
         case "issue": record = try c.decodeIfPresent(BTIssueRecord.self, forKey: .record).map(Record.issue)
         case "issue_comment": record = try c.decodeIfPresent(BTCommentRecord.self, forKey: .record).map(Record.comment)
+        case "issue_relation": record = try c.decodeIfPresent(BTRelationRecord.self, forKey: .record).map(Record.relation)
         default: record = nil
         }
         // An upsert has its uuid and version in the record. A delete has them next to seq.
@@ -146,6 +158,7 @@ struct BTChange: Decodable {
         switch record {
         case .issue(let r): ids = (r.uuid, r.version)
         case .comment(let r): ids = (r.uuid, r.version)
+        case .relation(let r): ids = (r.uuid, r.version)
         case nil: break
         }
         uuid = try ids?.uuid ?? c.decodeIfPresent(String.self, forKey: .uuid)
@@ -189,6 +202,26 @@ struct BTIssueHistory: Decodable {
     let transitions: [BTTransition]
     let changes: [BTAuditRow]
 }
+
+/// The other issue of a link.
+struct BTRelatedIssue: Decodable {
+    let uuid: String
+    let key: String
+    let title: String
+    let status: String
+    let project_uuid: String
+}
+
+/// A link as the issue sees it: `blocks`, `blocked_by`, `relates`, `duplicate_of` or `duplicated_by`.
+struct BTRelation: Decodable {
+    let uuid: String
+    let kind: String
+    let issue: BTRelatedIssue
+    let created_at: Date
+    let created_by: String?
+}
+
+struct BTRelationList: Decodable { let relations: [BTRelation] }
 
 struct BTProblem: Decodable {
     let code: String?
@@ -262,4 +295,10 @@ struct BTAssign: Encodable {
 struct BTCommentCreate: Encodable {
     let body: String
     var health: String? = nil
+}
+
+/// No `cancel` key: a duplicate is closed by the caller.
+struct BTRelationCreate: Encodable {
+    let kind: String
+    let issue: String
 }

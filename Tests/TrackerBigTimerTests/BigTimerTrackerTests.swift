@@ -484,7 +484,7 @@ final class BigTimerTrackerTests: XCTestCase {
         XCTAssertTrue(page.events.isEmpty)
         XCTAssertEqual(page.cursor.rawValue, String(fake.head))
         let r = try XCTUnwrap(fake.requests.first)
-        XCTAssertEqual(query(r)["entity"], "issue,issue_comment")
+        XCTAssertEqual(query(r)["entity"], "issue,issue_comment,issue_relation")
         XCTAssertEqual(query(r)["limit"], "1")
         XCTAssertFalse(page.busy)
         XCTAssertTrue(page.baseline)
@@ -926,5 +926,253 @@ final class BigTimerTrackerTests: XCTestCase {
         var c = BTIssuePatch(title: nil, details: nil, status: nil, parent_uuid: nil)
         c.clear = ["epic_uuid"]
         XCTAssertFalse(c.isEmpty)
+    }
+
+    // MARK: Relations
+
+    func linkRequests() -> [URLRequest] { fake.requests.filter { $0.url!.path.contains("/relations") } }
+
+    func testRelationFixturesDecode() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures")
+        let list = try BigTimerAPI.decode(BTRelationList.self, from: Data(contentsOf: dir.appendingPathComponent("issue_relation_list.json")))
+        XCTAssertEqual(list.relations.map(\.kind), ["blocked_by"])
+        XCTAssertEqual(list.relations.first?.issue.key, "ACME-9")
+        let record = try BigTimerAPI.decode(BTRelationRecord.self, from: Data(contentsOf: dir.appendingPathComponent("issue_relation.json")))
+        XCTAssertEqual(record.kind, "blocks")
+        XCTAssertEqual(record.from_uuid, "019a1b2c-3d4e-7f80-9a1b-2c3d4e5f6073")
+        XCTAssertEqual(record.to_uuid, "019a1b2c-3d4e-7f80-9a1b-2c3d4e5f6071")
+        XCTAssertEqual(list.relations.first?.uuid, record.uuid)
+    }
+
+    func testRelationsMapKinds() async throws {
+        let (a, b, c, d, e, f) = (fake.addIssue(project: acme, title: "A"), fake.addIssue(project: acme, title: "B"), fake.addIssue(project: acme, title: "C"),
+                                  fake.addIssue(project: acme, title: "D"), fake.addIssue(project: acme, title: "E"), fake.addIssue(project: acme, title: "F"))
+        fake.addRelation("blocks", from: a, to: b)
+        fake.addRelation("blocks", from: c, to: a)
+        fake.addRelation("relates", from: a, to: d)
+        fake.addRelation("duplicates", from: a, to: e)
+        fake.addRelation("duplicates", from: f, to: a)
+        let t = tracker()
+        let list = try await t.relations(of: try await ref(t, a))
+        XCTAssertEqual(list.map(\.kind), [.blocks, .blockedBy, .relatesTo, .duplicate, .duplicate])
+        XCTAssertEqual(list.map(\.item.key), ["ACME-2", "ACME-3", "ACME-4", "ACME-5", "ACME-6"])
+        XCTAssertEqual(list.map(\.item.url.absoluteString), (2...6).map { "bigtimer://issue/ACME-\($0)" })
+        XCTAssertEqual(list.map(\.item.id), [b, c, d, e, f])
+    }
+
+    func testRelationsOfOtherProject() async throws {
+        let beta = fake.addProject(prefix: "BETA")
+        let a = fake.addIssue(project: acme, title: "A")
+        let b = fake.addIssue(project: beta, title: "B")
+        fake.addRelation("relates", from: a, to: b)
+        let t = tracker()
+        let found = try await t.relations(of: try await ref(t, a))
+        let other = try XCTUnwrap(found.first).item
+        XCTAssertEqual(other.project.id, beta)
+        XCTAssertEqual(other.project.key, "BETA")
+        XCTAssertEqual(other.key, "BETA-1")
+    }
+
+    func testRelationsOldServerIsEmpty() async throws {
+        let a = fake.addIssue(project: acme, title: "A")
+        fake.hasRelations = false
+        let t = tracker()
+        let list = try await t.relations(of: try await ref(t, a))
+        XCTAssertEqual(list, [])
+    }
+
+    func testApplyAddsBeforeRemoves() async throws {
+        let (a, b, c) = (fake.addIssue(project: acme, title: "A"), fake.addIssue(project: acme, title: "B"), fake.addIssue(project: acme, title: "C"))
+        fake.addRelation("relates", from: a, to: b)
+        let t = tracker()
+        let (ra, rb, rc) = (try await ref(t, a), try await ref(t, b), try await ref(t, c))
+        try await t.apply(RelationPatch(add: [ItemRelation(kind: .blockedBy, item: rc)], remove: [ItemRelation(kind: .relatesTo, item: rb)]), to: ra)
+        let sent = linkRequests()
+        XCTAssertEqual(sent.map { $0.httpMethod ?? "" }, ["POST", "GET", "DELETE"])
+        let body = fake.body(sent[0])
+        XCTAssertEqual(body["kind"] as? String, "blocked_by")
+        XCTAssertEqual(body["issue"] as? String, c)
+        XCTAssertEqual(body.count, 2)
+        let list = try await t.relations(of: ra)
+        XCTAssertEqual(list.map(\.kind), [.blockedBy])
+    }
+
+    func testApplyRemoveMatchesKind() async throws {
+        let (a, b) = (fake.addIssue(project: acme, title: "A"), fake.addIssue(project: acme, title: "B"))
+        fake.addRelation("blocks", from: a, to: b)
+        let relates = fake.addRelation("relates", from: a, to: b)
+        let t = tracker()
+        let (ra, rb) = (try await ref(t, a), try await ref(t, b))
+        try await t.apply(RelationPatch(remove: [ItemRelation(kind: .relatesTo, item: rb)]), to: ra)
+        let deletes = linkRequests().filter { $0.httpMethod == "DELETE" }
+        XCTAssertEqual(deletes.map { $0.url!.lastPathComponent }, [relates])
+        let left = try await t.relations(of: ra)
+        XCTAssertEqual(left.map(\.kind), [.blocks])
+    }
+
+    func testApplyRemoveDuplicateFromOtherSide() async throws {
+        let (a, b) = (fake.addIssue(project: acme, title: "A"), fake.addIssue(project: acme, title: "B"))
+        let link = fake.addRelation("duplicates", from: b, to: a)
+        let t = tracker()
+        let (ra, rb) = (try await ref(t, a), try await ref(t, b))
+        let seen = try await t.relations(of: ra)
+        XCTAssertEqual(seen.map(\.kind), [.duplicate])
+        try await t.apply(RelationPatch(remove: [ItemRelation(kind: .duplicate, item: rb)]), to: ra)
+        XCTAssertEqual(linkRequests().filter { $0.httpMethod == "DELETE" }.map { $0.url!.lastPathComponent }, [link])
+        let none = try await t.relations(of: ra)
+        XCTAssertEqual(none, [])
+    }
+
+    func testApplyRemoveMissingIsNoOp() async throws {
+        let (a, b) = (fake.addIssue(project: acme, title: "A"), fake.addIssue(project: acme, title: "B"))
+        let t = tracker()
+        let (ra, rb) = (try await ref(t, a), try await ref(t, b))
+        try await t.apply(RelationPatch(remove: [ItemRelation(kind: .blocks, item: rb)]), to: ra)
+        XCTAssertTrue(linkRequests().filter { $0.httpMethod == "DELETE" }.isEmpty)
+    }
+
+    func testApplyRefusesUnknownKind() async throws {
+        let (a, b) = (fake.addIssue(project: acme, title: "A"), fake.addIssue(project: acme, title: "B"))
+        let t = tracker()
+        let (ra, rb) = (try await ref(t, a), try await ref(t, b))
+        let before = fake.requests.count
+        do {
+            try await t.apply(RelationPatch(add: [ItemRelation(kind: .blocks, item: rb), ItemRelation(kind: RelationKind("parent"), item: rb)]), to: ra)
+            XCTFail("no throw")
+        } catch { XCTAssertEqual(error as? ProviderError, .unsupported(.relations)) }
+        XCTAssertEqual(fake.requests.count, before, "no write before the check")
+    }
+
+    func testApplyOldServerGivesMessage() async throws {
+        let (a, b) = (fake.addIssue(project: acme, title: "A"), fake.addIssue(project: acme, title: "B"))
+        fake.hasRelations = false
+        let t = tracker()
+        let (ra, rb) = (try await ref(t, a), try await ref(t, b))
+        do { try await t.apply(RelationPatch(add: [ItemRelation(kind: .blocks, item: rb)]), to: ra); XCTFail("no throw") } catch {
+            guard case .vendor(let code, let message)? = error as? ProviderError else { return XCTFail("\(error)") }
+            XCTAssertEqual(code, "relations_missing")
+            XCTAssertTrue(message.contains("no item relations"), message)
+        }
+        XCTAssertEqual(linkRequests().map { $0.httpMethod ?? "" }, ["POST"])
+    }
+
+    func testRelationValidationMessage() async throws {
+        let a = fake.addIssue(project: acme, title: "A")
+        let t = tracker()
+        let ra = try await ref(t, a)
+        do { try await t.apply(RelationPatch(add: [ItemRelation(kind: .relatesTo, item: ra)]), to: ra); XCTFail("no throw") } catch {
+            XCTAssertEqual(error as? ProviderError, .vendor(code: "validation", message: "Big Timer: an item cannot relate to itself."))
+        }
+    }
+
+    func testRelationMessages() {
+        let m = BigTimerAPI.relationMessage
+        XCTAssertEqual(m(["issue": "the link makes a cycle: ACME-1 blocks ACME-2 blocks ACME-1"]),
+                       "Big Timer: the link makes a cycle: ACME-1 blocks ACME-2 blocks ACME-1.")
+        XCTAssertEqual(m(["kind": "the issue is a duplicate of another issue already"]), "Big Timer: the item is a duplicate of another item already.")
+        XCTAssertEqual(m(["kind": "the other issue is a duplicate of this issue already"]), "Big Timer: the other item is a duplicate of this item already.")
+        XCTAssertEqual(m(["issue": "is in another workspace"]), "Big Timer: the items are in two workspaces.")
+        XCTAssertEqual(m(["issue": "odd"]), "Big Timer: the relation is not valid (issue: odd).")
+    }
+
+    func testPollRelationGivesEventForEachEnd() async throws {
+        let (a, b) = (fake.addIssue(project: acme, title: "A"), fake.addIssue(project: acme, title: "B"))
+        let t = tracker()
+        let base = try await t.poll(since: nil)
+        fake.addRelation("blocks", from: a, to: b)
+        let page = try await t.poll(since: base.cursor)
+        XCTAssertEqual(page.events.map(\.kind), [.item, .item])
+        XCTAssertEqual(page.events.map(\.action), ["updated", "updated"])
+        let keys = page.events.compactMap { e -> String? in if case .item(let r) = e.subject { return r.key } else { return nil } }
+        XCTAssertEqual(keys, ["ACME-1", "ACME-2"])
+        XCTAssertEqual(Set(page.events.map(\.id)).count, 2)
+        let again = try await t.poll(since: base.cursor)
+        XCTAssertEqual(again.events.map(\.id), page.events.map(\.id))
+    }
+
+    func testPollRelationRemoveUsesKnownEnds() async throws {
+        let (a, b) = (fake.addIssue(project: acme, title: "A"), fake.addIssue(project: acme, title: "B"))
+        let link = fake.addRelation("relates", from: a, to: b)
+        let t = tracker()
+        let base = try await t.poll(since: nil)
+        _ = try await t.relations(of: try await ref(t, a))
+        fake.removeRelation(link)
+        let page = try await t.poll(since: base.cursor)
+        XCTAssertEqual(page.events.map(\.kind), [.item, .item])
+        let blind = tracker()
+        let start = fake.head
+        fake.removeRelation(fake.addRelation("relates", from: b, to: a))
+        let known = try await blind.poll(since: Cursor(rawValue: String(start)))
+        XCTAssertEqual(known.events.count, 4, "the add row names the ends, the delete row uses them")
+        let unknown = tracker()
+        let next = fake.head
+        fake.removeRelation(fake.addRelation("relates", from: a, to: b))
+        let skipped = try await unknown.poll(since: Cursor(rawValue: String(next + 1)))
+        XCTAssertTrue(skipped.events.isEmpty, "a delete of an unknown link gives no event")
+    }
+
+    func testPollRelationOfEpicGivesNoEvent() async throws {
+        let epic = fake.addEpic(project: acme, title: "E")
+        let a = fake.addIssue(project: acme, title: "A")
+        let t = tracker()
+        let base = try await t.poll(since: nil)
+        fake.addRelation("blocks", from: epic, to: a)
+        let page = try await t.poll(since: base.cursor)
+        XCTAssertEqual(page.events.count, 1)
+        guard case .item(let r)? = page.events.first?.subject else { return XCTFail("subject") }
+        XCTAssertEqual(r.id, a)
+    }
+
+    func testPollRelationMovesActivity() async throws {
+        let (a, b, c) = (fake.addIssue(project: acme, title: "A"), fake.addIssue(project: acme, title: "B"), fake.addIssue(project: acme, title: "C"))
+        let t = tracker()
+        let base = try await t.poll(since: nil)
+        let before = Dictionary(uniqueKeysWithValues: try await t.items(project, since: nil, limit: 50).map { ($0.id, $0) })
+        fake.addRelation("blocks", from: a, to: b)
+        _ = try await t.poll(since: base.cursor)
+        let after = Dictionary(uniqueKeysWithValues: try await t.items(project, since: nil, limit: 50).map { ($0.id, $0) })
+        for id in [a, b] {
+            XCTAssertGreaterThan(try XCTUnwrap(after[id]).activityAt, try XCTUnwrap(before[id]).activityAt)
+            XCTAssertEqual(after[id]?.updatedAt, before[id]?.updatedAt)
+        }
+        XCTAssertEqual(after[c]?.activityAt, before[c]?.activityAt)
+    }
+
+    func entities() -> [String] { fake.requests.filter { $0.url!.path == "/v1/changes" }.compactMap { query($0)["entity"] } }
+
+    func testPollOldServerFallsBack() async throws {
+        fake.hasRelations = false
+        let a = fake.addIssue(project: acme, title: "A")
+        let t = tracker()
+        let base = try await t.poll(since: nil)
+        XCTAssertTrue(base.baseline)
+        XCTAssertEqual(entities(), ["issue,issue_comment,issue_relation", "issue,issue_comment"])
+        _ = try await t.poll(since: base.cursor)
+        XCTAssertEqual(entities().last, "issue,issue_comment")
+        XCTAssertEqual(entities().count, 3, "no new try with the entity")
+        let ra = try await ref(t, a)
+        let before = fake.requests.count
+        let list = try await t.relations(of: ra)
+        XCTAssertEqual(list, [])
+        do { try await t.apply(RelationPatch(add: [ItemRelation(kind: .blocks, item: ra)]), to: ra); XCTFail("no throw") } catch {
+            guard case .vendor(let code, _)? = error as? ProviderError else { return XCTFail("\(error)") }
+            XCTAssertEqual(code, "relations_missing")
+        }
+        XCTAssertEqual(fake.requests.count, before, "no request")
+    }
+
+    func testPollAsksForRelationsAgainAfterAnHour() async throws {
+        let clock = ManualClock()
+        fake.hasRelations = false
+        let t = tracker(clock: clock)
+        let base = try await t.poll(since: nil)
+        clock.advance(by: .seconds(3000))
+        _ = try await t.poll(since: base.cursor)
+        XCTAssertEqual(entities().last, "issue,issue_comment")
+        clock.advance(by: .seconds(700))
+        fake.hasRelations = true
+        _ = try await t.poll(since: base.cursor)
+        XCTAssertEqual(entities().last, "issue,issue_comment,issue_relation")
+        XCTAssertFalse(t.serverLacksRelations)
     }
 }

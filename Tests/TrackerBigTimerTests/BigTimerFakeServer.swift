@@ -36,6 +36,16 @@ final class BigTimerFakeServer: HTTPTransport, @unchecked Sendable {
         var deleted = false
     }
 
+    /// A link as the server stores it: `blocks`, `relates` or `duplicates`, from the first issue to the second.
+    struct Link {
+        var uuid: String
+        var kind: String
+        var from: String
+        var to: String
+        var version = 1
+        var deleted = false
+    }
+
     private struct Change {
         var seq: Int
         var entity: String
@@ -64,6 +74,7 @@ final class BigTimerFakeServer: HTTPTransport, @unchecked Sendable {
     private var projectRows: [(uuid: String, name: String, prefix: String)] = []
     private var issues: [Issue] = []
     private var comments: [Comment] = []
+    private var links: [Link] = []
     private var changes: [Change] = []
     private var counter = 0
     private var streams: [UUID: AsyncThrowingStream<Data, Error>.Continuation] = [:]
@@ -73,6 +84,8 @@ final class BigTimerFakeServer: HTTPTransport, @unchecked Sendable {
     let token: String
     var scopes = ["read", "write"]
     var pageSize = 100
+    /// False makes the fake act as a server before the links: the feed refuses the entity and the link routes give a plain 404.
+    var hasRelations = true
     /// Answers a request with a fixed reply before the routes run. Return nil to route it.
     var override: (@Sendable (URLRequest) -> (Int, [String: String], String)?)?
 
@@ -157,6 +170,17 @@ final class BigTimerFakeServer: HTTPTransport, @unchecked Sendable {
         }
     }
 
+    /// Writes a feed row for a new link. It does not touch the issues, as the server does. The kind is the stored kind.
+    @discardableResult
+    func addRelation(_ kind: String, from: String, to: String) -> String {
+        lock.withLock { insertLink(kind, from: from, to: to).uuid }
+    }
+
+    /// Writes a feed row with only a uuid and a version.
+    func removeRelation(_ uuid: String) {
+        lock.withLock { deleteLink(uuid) }
+    }
+
     func issue(_ uuid: String) -> Issue? { lock.withLock { issues.first { $0.uuid == uuid } } }
 
     // MARK: Transport
@@ -209,13 +233,17 @@ final class BigTimerFakeServer: HTTPTransport, @unchecked Sendable {
             guard let i = resolve(parts[2]) else { return problem(404, "not_found", "No issue.") }
             if method == "GET" { return ok(view(i)) }
             if method == "PATCH" { return patchIssue(i, r) }
-        case (_, "issues", 4):
+        case (_, "issues", 4), (_, "issues", 5):
+            if parts[3] == "relations" && !hasRelations { return (404, [:], "404 page not found\n") }
             guard let i = resolve(parts[2]) else { return problem(404, "not_found", "No issue.") }
             switch (method, parts[3]) {
             case ("POST", "assign"): return assign(i, r)
             case ("GET", "history"): return history(i)
             case ("GET", "comments"): return ok(["items": comments.filter { $0.issue == i.uuid && !$0.deleted }.map(commentJSON)])
             case ("POST", "comments"): return addComment(i, r)
+            case ("GET", "relations") where parts.count == 4: return ok(["relations": links(of: i).map { relationView($0, for: i) }])
+            case ("POST", "relations") where parts.count == 4: return addRelation(i, r)
+            case ("DELETE", "relations") where parts.count == 5: return removeRelation(i, parts[4])
             default: break
             }
         default: break
@@ -411,7 +439,83 @@ final class BigTimerFakeServer: HTTPTransport, @unchecked Sendable {
         return ok(commentJSON(comments.first { $0.uuid == id }!), status: 201)
     }
 
+    private func addRelation(_ i: Issue, _ r: URLRequest) -> (Int, [String: String], String) {
+        let b = body(r)
+        guard Set(b.keys).isSubset(of: ["kind", "issue", "cancel"]), let kind = b["kind"] as? String, let ref = b["issue"] as? String else {
+            return problem(400, "validation", "Unknown field.")
+        }
+        guard ["blocks", "blocked_by", "relates", "duplicate_of", "duplicated_by"].contains(kind) else {
+            return problem(400, "validation", "A field is not valid.", errors: ["kind": "must be blocks, blocked_by, relates, duplicate_of, or duplicated_by"])
+        }
+        guard let other = resolve(ref) else { return problem(404, "not_found", "No issue.") }
+        if other.uuid == i.uuid { return problem(400, "validation", "A field is not valid.", errors: ["issue": "cannot link an issue to itself"]) }
+        let stored = ["blocks": "blocks", "blocked_by": "blocks", "relates": "relates", "duplicate_of": "duplicates", "duplicated_by": "duplicates"][kind]!
+        let reversed = kind == "blocked_by" || kind == "duplicated_by"
+        let (from, to) = reversed ? (other.uuid, i.uuid) : (i.uuid, other.uuid)
+        let live = links.filter { !$0.deleted }
+        if let same = live.first(where: { $0.kind == stored && (($0.from, $0.to) == (from, to) || (stored == "relates" && ($0.from, $0.to) == (to, from))) }) {
+            return ok(relationView(same, for: i))
+        }
+        if stored == "duplicates" {
+            if live.contains(where: { $0.kind == "duplicates" && $0.from == from }) {
+                return problem(400, "validation", "A field is not valid.", errors: ["kind": "the issue is a duplicate of another issue already"])
+            }
+            if live.contains(where: { $0.kind == "duplicates" && ($0.from, $0.to) == (to, from) }) {
+                return problem(400, "validation", "A field is not valid.", errors: ["kind": "the other issue is a duplicate of this issue already"])
+            }
+        }
+        return ok(relationView(insertLink(stored, from: from, to: to), for: i), status: 201)
+    }
+
+    private func removeRelation(_ i: Issue, _ uuid: String) -> (Int, [String: String], String) {
+        guard let n = links.firstIndex(where: { $0.uuid == uuid && !$0.deleted && ($0.from == i.uuid || $0.to == i.uuid) }) else {
+            return problem(404, "not_found", "No link.")
+        }
+        deleteLink(links[n].uuid)
+        return (204, [:], "")
+    }
+
+    private func insertLink(_ kind: String, from: String, to: String) -> Link {
+        let l = Link(uuid: nextID(), kind: kind, from: from, to: to)
+        links.append(l)
+        let t = Self.time(tick())
+        changes.append(Change(seq: changes.count + 1, entity: "issue_relation", op: "upsert", record: [
+            "uuid": l.uuid, "version": l.version, "created_at": t, "updated_at": t, "deleted_at": NSNull(), "kind": kind,
+            "from_uuid": from, "to_uuid": to,
+        ], uuid: l.uuid, version: l.version))
+        return l
+    }
+
+    private func deleteLink(_ uuid: String) {
+        guard let n = links.firstIndex(where: { $0.uuid == uuid && !$0.deleted }) else { return }
+        links[n].deleted = true
+        links[n].version += 1
+        _ = tick()
+        changes.append(Change(seq: changes.count + 1, entity: "issue_relation", op: "delete", record: nil, uuid: uuid, version: links[n].version))
+    }
+
+    /// The live links of an issue, oldest first. A link to a deleted issue is hidden.
+    private func links(of i: Issue) -> [Link] {
+        links.filter { !$0.deleted && ($0.from == i.uuid || $0.to == i.uuid) && by($0.from == i.uuid ? $0.to : $0.from) != nil }
+    }
+
+    private func relationView(_ l: Link, for i: Issue) -> [String: Any] {
+        let out = l.from == i.uuid
+        let other = by(out ? l.to : l.from)!
+        let kind: String
+        switch l.kind {
+        case "blocks": kind = out ? "blocks" : "blocked_by"
+        case "duplicates": kind = out ? "duplicate_of" : "duplicated_by"
+        default: kind = l.kind
+        }
+        return ["uuid": l.uuid, "kind": kind, "created_at": Self.time(Date(timeIntervalSince1970: 1_790_000_000)), "created_by": memberRows[0].uuid,
+                "issue": ["uuid": other.uuid, "key": key(other), "title": other.title, "status": other.status, "project_uuid": other.project]]
+    }
+
     private func feed(_ q: [String: String]) -> (Int, [String: String], String) {
+        if !hasRelations, q["entity"]?.split(separator: ",").contains("issue_relation") == true {
+            return problem(400, "validation", "A query value is not valid.", errors: ["entity": "is not a feed entity"])
+        }
         let since = Int(q["since"] ?? "") ?? 0
         let limit = Int(q["limit"] ?? "") ?? 100
         let entities = q["entity"].map { Set($0.split(separator: ",").map(String.init)) }

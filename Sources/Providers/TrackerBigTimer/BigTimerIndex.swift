@@ -38,8 +38,9 @@ final class BigTimerIndexCache: @unchecked Sendable {
     }
 
     /// An issue change drops its project. A delete or a comment change names no project, so it drops all.
+    /// A link change keeps the rows. An auto-block status change comes as its own issue row.
     func drop(for changes: [BTChange]) {
-        for c in changes {
+        for c in changes where c.entity != "issue_relation" {
             if case .issue(let r)? = c.record { drop(r.project_uuid) } else { drop() }
         }
     }

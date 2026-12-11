@@ -107,6 +107,18 @@ final class BigTimerIndexTests: XCTestCase {
         XCTAssertEqual(indexCalls(), 1)
     }
 
+    func testRelationChangeKeepsIndex() async throws {
+        let t = tracker()
+        let a = fake.addIssue(project: acme, title: "One")
+        let b = fake.addIssue(project: acme, title: "Two")
+        let base = try await t.poll(since: nil)
+        _ = try await t.index(project)
+        fake.addRelation("blocks", from: a, to: b)
+        _ = try await t.poll(since: base.cursor)
+        _ = try await t.index(project)
+        XCTAssertEqual(indexCalls(), 1)
+    }
+
     func testIndexStopsAtTheLimitAndGivesAnError() async throws {
         for n in 1...250 { fake.addIssue(project: acme, title: "Item \(n)") }
         let t = tracker()

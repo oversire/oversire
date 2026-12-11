@@ -53,7 +53,7 @@ final class BigTimerAPI: @unchecked Sendable {
         do { (data, resp) = try await http.send(req) }
         catch let e as ProviderError { throw e }
         catch { throw ProviderError.transport(error.localizedDescription) }
-        if let e = Self.error(status: resp.statusCode, body: data, response: resp) {
+        if let e = Self.error(status: resp.statusCode, body: data, response: resp, path: path) {
             if e == .unauthorized { setLatch() }
             throw e
         }
@@ -121,7 +121,7 @@ final class BigTimerAPI: @unchecked Sendable {
         catch { throw ProviderError.decoding(String(describing: error)) }
     }
 
-    static func error(status: Int, body: Data, response: HTTPURLResponse) -> ProviderError? {
+    static func error(status: Int, body: Data, response: HTTPURLResponse, path: String = "") -> ProviderError? {
         if (200..<300).contains(status) { return nil }
         let problem = try? JSONDecoder().decode(BTProblem.self, from: body)
         switch status {
@@ -131,6 +131,8 @@ final class BigTimerAPI: @unchecked Sendable {
         case 429:
             let wait = Double(response.value(forHTTPHeaderField: "Retry-After") ?? "")
             return .rateLimited(retryAfter: wait.map { .seconds($0) })
+        case 400 where problem?.code == "validation" && path.contains("/relations") && problem?.errors?.isEmpty == false:
+            return .vendor(code: "validation", message: relationMessage(problem?.errors ?? [:]))
         case 400 where problem?.code == "validation" && problem?.errors?["parent_uuid"] != nil:
             return .vendor(code: "validation", message: parentMessage(problem?.errors?["parent_uuid"] ?? ""))
         case 400 where problem?.code == "validation" && problem?.errors?.keys.contains(where: epicFields.contains) == true:
@@ -152,6 +154,20 @@ final class BigTimerAPI: @unchecked Sendable {
         if field.contains("is an epic") { return "Big Timer: an epic is not a parent. Put the item in the epic." }
         if field.contains("epic cannot be a sub-item") { return "Big Timer: an epic cannot be a sub-item." }
         return "Big Timer: the parent is not valid (\(field))."
+    }
+
+    /// Simple text for a broken link rule. An unknown server text stays in the message.
+    static func relationMessage(_ errors: [String: String]) -> String {
+        let field = ["issue", "kind"].first { errors[$0] != nil } ?? errors.keys.sorted().first ?? ""
+        let text = errors[field] ?? ""
+        switch field {
+        case "issue" where text.contains("to itself"): return "Big Timer: an item cannot relate to itself."
+        case "issue" where text.hasPrefix("the link makes a cycle"): return "Big Timer: \(text.trimmingCharacters(in: CharacterSet(charactersIn: ".")))."
+        case "issue" where text.contains("another workspace"): return "Big Timer: the items are in two workspaces."
+        case "kind" where text.contains("the other issue is a duplicate"): return "Big Timer: the other item is a duplicate of this item already."
+        case "kind" where text.contains("is a duplicate of another issue"): return "Big Timer: the item is a duplicate of another item already."
+        default: return "Big Timer: the relation is not valid (\(field): \(text))."
+        }
     }
 
     private static let epicFields = ["epic_uuid", "kind", "health", "epic"]

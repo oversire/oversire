@@ -2,10 +2,10 @@ import Foundation
 import OverSireCore
 
 /// The Big Timer adapter. One instance for each server and token.
-public final class BigTimerTracker: Tracker, ItemSearching, LiveFeeding, EpicUpdating, TimelineReading, @unchecked Sendable {
+public final class BigTimerTracker: Tracker, ItemSearching, LiveFeeding, EpicUpdating, TimelineReading, RelationManaging, @unchecked Sendable {
     public let id: ProviderID = .bigtimer
     public let account: AccountID
-    public let capabilities: Set<Capability> = [.itemSearch, .subItems, .liveFeed, .epics, .epicHealth, .timeline, .dates, .estimate]
+    public let capabilities: Set<Capability> = [.itemSearch, .subItems, .liveFeed, .epics, .epicHealth, .timeline, .dates, .estimate, .relations]
     // The server has no general rate limit. The real load is the ProjectStore refresh.
     public let pollPolicy = PollPolicy(minInterval: .seconds(60), requestsPerHour: 600)
     public let keyFormat = KeyFormat.projectDash
@@ -19,6 +19,9 @@ public final class BigTimerTracker: Tracker, ItemSearching, LiveFeeding, EpicUpd
     private var commentIssues: [String: String] = [:]               // comment uuid → issue uuid
     private var epicKeys: [String: String] = [:]                    // epic key → epic uuid
     private var epicIds: Set<String> = []                           // uuids of the known epics
+    private var relationEnds: [String: (from: String, to: String)] = [:]   // link uuid → the two issue uuids
+    private var relationTouched: [String: Date] = [:]               // issue uuid → last link change from the feed
+    private var relationFeedOffAt: Duration?                        // when the feed refused issue_relation
     let indexCache = BigTimerIndexCache()
     static let cacheAge: Duration = .seconds(3600)
     static let pageMax = 500
@@ -153,6 +156,76 @@ public final class BigTimerTracker: Tracker, ItemSearching, LiveFeeding, EpicUpd
     /// The server takes "me" as a member.
     public func assignMe(_ i: ItemRef) async throws {
         _ = try await api.send("POST", "/v1/issues/\(i.id)/assign", json: BTAssign(member: "me"))
+    }
+
+    // MARK: Relations
+
+    static let relationKinds: [String: RelationKind] = [
+        "blocks": .blocks, "blocked_by": .blockedBy, "relates": .relatesTo, "duplicate_of": .duplicate, "duplicated_by": .duplicate,
+    ]
+
+    static func serverKind(_ k: RelationKind) -> String? {
+        switch k {
+        case .blockedBy: return "blocked_by"
+        case .blocks: return "blocks"
+        case .relatesTo: return "relates"
+        case .duplicate: return "duplicate_of"
+        default: return nil
+        }
+    }
+
+    /// True for one hour after the feed refused `issue_relation`. The server is older than the links.
+    var serverLacksRelations: Bool {
+        guard let off = lock.withLock({ relationFeedOffAt }) else { return false }
+        return api.now - off < Self.cacheAge
+    }
+
+    private static func relationsMissing(_ text: String = "Big Timer: this server has no item relations. Update the Big Timer server.") -> ProviderError {
+        .vendor(code: "relations_missing", message: text)
+    }
+
+    /// An old server gives no links.
+    public func relations(of item: ItemRef) async throws -> [ItemRelation] {
+        if serverLacksRelations { return [] }
+        let list: BTRelationList
+        do { list = try await api.get("/v1/issues/\(item.id)/relations") }
+        catch ProviderError.notFound { return [] }
+        return list.relations.compactMap { r in
+            guard let kind = Self.relationKinds[r.kind] else { return nil }
+            let other = r.issue
+            let prefix = lock.withLock { prefixes[other.project_uuid] } ?? other.key.split(separator: "-").dropLast().joined(separator: "-")
+            lock.withLock {
+                issueKeys[other.uuid] = (other.key, other.project_uuid)
+                relationEnds[r.uuid] = r.kind == "blocked_by" || r.kind == "duplicated_by" ? (other.uuid, item.id) : (item.id, other.uuid)
+            }
+            return ItemRelation(kind: kind, item: ref(project: other.project_uuid, prefix: prefix, issue: other.uuid, key: other.key))
+        }
+    }
+
+    /// Adds go first, then removes. A remove deletes each link of the item to the other item with a matching kind.
+    public func apply(_ patch: RelationPatch, to item: ItemRef) async throws {
+        if serverLacksRelations { throw Self.relationsMissing() }
+        let adds = try patch.add.map { r -> BTRelationCreate in
+            guard let kind = Self.serverKind(r.kind) else { throw ProviderError.unsupported(.relations) }
+            return BTRelationCreate(kind: kind, issue: r.item.id)
+        }
+        let gone = Self.relationsMissing("Big Timer: the server has no item relations, or an item is gone.")
+        for body in adds {
+            do { _ = try await api.send("POST", "/v1/issues/\(item.id)/relations", json: body) }
+            catch ProviderError.notFound { throw gone }
+        }
+        guard !patch.remove.isEmpty else { return }
+        let list: BTRelationList
+        do { list = try await api.get("/v1/issues/\(item.id)/relations") }
+        catch ProviderError.notFound { throw gone }
+        var done = Set<String>()
+        for r in patch.remove {
+            let kinds: Set<String> = r.kind == .duplicate ? ["duplicate_of", "duplicated_by"] : Self.serverKind(r.kind).map { [$0] } ?? []
+            for row in list.relations where row.issue.uuid == r.item.id && kinds.contains(row.kind) && done.insert(row.uuid).inserted {
+                do { _ = try await api.send("DELETE", "/v1/issues/\(item.id)/relations/\(row.uuid)") }
+                catch ProviderError.notFound {}
+            }
+        }
     }
 
     // MARK: Timeline
@@ -347,25 +420,59 @@ public final class BigTimerTracker: Tracker, ItemSearching, LiveFeeding, EpicUpd
     public func poll(since: Cursor?) async throws -> EventPage {
         guard let seq = since.flatMap({ Int($0.rawValue) }) else { return try await baseline() }
         let page: BTChangesPage
-        do { page = try await api.get("/v1/changes", query: Self.feed(since: seq, limit: Self.pageMax)) }
+        do { page = try await changes(since: seq, limit: Self.pageMax) }
         catch ProviderError.vendor(let code, _) where code == "cursor_expired" { return try await baseline() }
         indexCache.drop(for: page.changes)
         var refreshed = false
         var events: [ProviderEvent] = []
         for c in page.changes {
-            if let e = try await event(for: c, at: page.server_time, refreshed: &refreshed) { events.append(e) }
+            events += try await changeEvents(for: c, at: page.server_time, refreshed: &refreshed)
         }
         return EventPage(events: events, cursor: Cursor(rawValue: String(page.next)))
     }
 
     private func baseline() async throws -> EventPage {
-        let page: BTChangesPage = try await api.get("/v1/changes", query: Self.feed(since: 0, limit: 1))
+        let page = try await changes(since: 0, limit: 1)
         return EventPage(events: [], cursor: Cursor(rawValue: String(page.head)), baseline: true)
     }
 
-    private static func feed(since: Int, limit: Int) -> [URLQueryItem] {
+    private static func feed(since: Int, limit: Int, relations: Bool) -> [URLQueryItem] {
         [URLQueryItem(name: "since", value: String(since)), URLQueryItem(name: "limit", value: String(limit)),
-         URLQueryItem(name: "entity", value: "issue,issue_comment")]
+         URLQueryItem(name: "entity", value: relations ? "issue,issue_comment,issue_relation" : "issue,issue_comment")]
+    }
+
+    /// An old server answers 400 for the entity `issue_relation`. Then the feed goes on with no links for one hour.
+    private func changes(since: Int, limit: Int) async throws -> BTChangesPage {
+        let asks = !serverLacksRelations
+        do { return try await api.get("/v1/changes", query: Self.feed(since: since, limit: limit, relations: asks)) }
+        catch ProviderError.vendor(let code, _) where asks && code == "validation" {
+            lock.withLock { relationFeedOffAt = api.now }
+            return try await api.get("/v1/changes", query: Self.feed(since: since, limit: limit, relations: false))
+        }
+    }
+
+    /// A link change gives one event for each end issue. Their activity moves, so the next project read sees them as changed.
+    private func changeEvents(for change: BTChange, at serverTime: Date?, refreshed: inout Bool) async throws -> [ProviderEvent] {
+        guard change.entity == "issue_relation" else {
+            return try await event(for: change, at: serverTime, refreshed: &refreshed).map { [$0] } ?? []
+        }
+        guard let version = change.version, let uuid = change.uuid else { return [] }
+        var at = serverTime ?? Date()
+        if case .relation(let r)? = change.record {
+            lock.withLock { relationEnds[r.uuid] = (r.from_uuid, r.to_uuid) }
+            at = r.updated_at
+        }
+        guard let ends = lock.withLock({ relationEnds[uuid] }) else { return [] }
+        var out: [ProviderEvent] = []
+        for issue in [ends.from, ends.to] {
+            if lock.withLock({ epicIds.contains(issue) }) { continue }
+            guard let (key, project) = try await issueKey(issue), !lock.withLock({ epicIds.contains(issue) }) else { continue }
+            lock.withLock { relationTouched[issue] = max(relationTouched[issue] ?? at, at) }
+            out.append(ProviderEvent(id: "bigtimer-issue_relation-\(uuid)-v\(version)-\(issue)", provider: .bigtimer, account: account, kind: .item,
+                                     action: "updated",
+                                     subject: .item(ref(project: project, prefix: lock.withLock { prefixes[project] }, issue: issue, key: key)), at: at))
+        }
+        return out
     }
 
     /// The ids are the same on a repeated page. `refreshed` allows one read of the projects for each poll.
@@ -393,6 +500,8 @@ public final class BigTimerTracker: Tracker, ItemSearching, LiveFeeding, EpicUpd
             return ProviderEvent(id: eid, provider: .bigtimer, account: account, kind: .comment, action: action,
                                  subject: .item(ref(project: project, prefix: lock.withLock { prefixes[project] }, issue: r.issue_uuid, key: key)),
                                  at: r.updated_at)
+        case .relation:
+            return nil
         case nil:
             // A delete has only a uuid and a version. The caches name the issue.
             let issue: String? = change.entity == "issue_comment" ? lock.withLock({ commentIssues[uuid] }) : uuid
@@ -466,6 +575,12 @@ public final class BigTimerTracker: Tracker, ItemSearching, LiveFeeding, EpicUpd
         return row.epic_key.flatMap { key in lock.withLock { epicKeys[key] } }.map { EpicID(rawValue: $0) }
     }
 
+    /// The server moves no activity time for a link change, so the adapter adds the link time from the feed.
+    private func activityAt(of row: BTIssue) -> Date {
+        let server = row.activity_at ?? row.updated_at
+        return max(server, lock.withLock { relationTouched[row.uuid] } ?? server)
+    }
+
     private func item(from row: BTIssue, names: [String: String]) -> Item {
         remember(row)
         var fields: [String: String] = [:]
@@ -475,7 +590,7 @@ public final class BigTimerTracker: Tracker, ItemSearching, LiveFeeding, EpicUpd
         return Item(id: row.uuid, key: row.key, title: row.title, url: Self.url(row.key).absoluteString, statusOptionId: row.status,
                     fields: fields, assignees: row.assignee_uuid.map { [names[$0] ?? "Unknown"] } ?? [], labels: [],
                     author: row.created_by.flatMap { names[$0] }, updatedBy: row.updated_by.flatMap { names[$0] },
-                    updatedAt: row.updated_at, activityAt: row.activity_at ?? row.updated_at, commentCount: row.comment_count ?? 0,
+                    updatedAt: row.updated_at, activityAt: activityAt(of: row), commentCount: row.comment_count ?? 0,
                     lastComment: nil, mentionsMe: false, body: row.details, parentId: row.parent_uuid, epicId: epicId(of: row),
                     createdAt: row.created_at)
     }
