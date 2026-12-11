@@ -1153,6 +1153,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         let more = "\n\n## Open\n\n- [ ] Add a Stop button to the row.\n- [x] Show the agent state in the row."
         let theirs = parts.text.replacingOccurrences(of: "A second ▶ opens the same terminal.", with: "A second ▶ focuses the same terminal.")
         switch state {
+        case "spec": break
         case "saved": savedAt = Date().addingTimeInterval(-20)
         case "draft":
             data.descriptionDrafts[draftKey] = DescriptionDrafts.Draft(text: parts.text + more, baseBody: item.body ?? "", startedAt: Date())

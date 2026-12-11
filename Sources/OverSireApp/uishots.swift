@@ -189,7 +189,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     // OVERSIRE_UISHOTS_INTAKE=edit: the intake detail page opens its description in the editor.
     static let intakeEdit = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_INTAKE"] == "edit"
     // OVERSIRE_UISHOTS_DESCRIPTION=write, preview, conflict, unchecked, saving, saved, draft or title: the item page of FRITZ-17
-    // shows the description editor (OVERSIRE-612) in that state. The body is a sample with an OverSire block. No tracker call runs.
+    // shows the description editor (OVERSIRE-612) in that state. With spec, it shows a spec with a Mermaid diagram (OVERSIRE-817). The body is a sample with an OverSire block. No tracker call runs.
     static let description = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_DESCRIPTION"]
     // OVERSIRE_UISHOTS_ENHANCE=1: the item page of FRITZ-17 has an Enhance result to apply.
     static let enhanceTicket = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_ENHANCE"] == "1"
@@ -496,6 +496,45 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         worktreeScan.seedOld(["mini"])
     }
 
+    /// A spec with an Overview, a Mermaid diagram and a Technical plan (OVERSIRE-817).
+    static let specBody = """
+        ## Overview
+
+        **Problem.** Ticket specs can hold Mermaid diagrams, but OverSire shows them as code.
+
+        **Solution.** The Markdown view draws each `mermaid` block as a diagram, with the colors of the app.
+
+        **Result.** The Overview shows a picture of the flow. The expand button opens it large.
+
+        ```mermaid
+        flowchart LR
+          A[Description text] --> B[Markdown view]
+          B --> C["Mermaid script<br/>in the app, no network"]
+          C --> D[Diagram in the page]
+        ```
+
+        ---
+
+        ## Technical plan
+
+        ### Changes
+
+        - Changed: the fence renderer draws `mermaid` blocks.
+        - New: `diagrams.js` loads Mermaid on first use.
+        - New: `DiagramWindow` shows one diagram large.
+
+        ### Tests
+
+        - `MarkdownRenderTests.testMermaidFenceDrawsSVG`: one SVG.
+        - `MarkdownRenderTests.testTechnicalPlanFolds`: a closed `details`.
+
+        \(OverSireBlock.start)
+
+        - Status: working
+
+        \(OverSireBlock.end)
+        """
+
     /// The sample body of FRITZ-17 for the description editor shots. It ends with an OverSire block.
     static let sampleBody = """
         ## Goal
@@ -526,7 +565,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         let items = snap.items.map { i -> Item in
             guard i.id == found.item.id else { return i }
             var o = i
-            o.body = Self.sampleBody
+            o.body = UIShots.description == "spec" ? Self.specBody : Self.sampleBody
             return o
         }
         projectStore.seed(ProjectSnapshot(summary: snap.summary, statusOptions: snap.statusOptions, items: items, fetchedAt: snap.fetchedAt,
@@ -1121,6 +1160,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
                 // The chat views and the Markdown web views need time.
                 if p.hasPrefix("assistant:") { steps += Array(repeating: {}, count: 4) }
                 if p == "runbooks:assistant" { steps += Array(repeating: {}, count: 8) }
+                if UIShots.description == "spec", p.hasPrefix("item/") { steps += Array(repeating: {}, count: 6) }
                 if UIShots.stream != nil, p.hasPrefix("chat:") || p.hasPrefix("stream:") { steps += Array(repeating: {}, count: 6) }
                 steps.append { self.capture(w, name: "\(theme.rawValue)-" + p.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "-")) }
                 steps.append { self.shootReset(p, in: w) }

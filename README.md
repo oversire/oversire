@@ -368,7 +368,7 @@ xcode-select --install
 ./build.sh
 ```
 
-The Markdown renderer uses [markdown-it](https://github.com/markdown-it/markdown-it) and [highlight.js](https://highlightjs.org) in a `WKWebView`. The files are in [`assets/markdown/`](assets/markdown/), and `build.sh` copies them into the app. The app does not load them from the network.
+The Markdown renderer uses [markdown-it](https://github.com/markdown-it/markdown-it) and [highlight.js](https://highlightjs.org) in a `WKWebView`. The files are in [`assets/markdown/`](assets/markdown/), and `build.sh` copies them into the app. The app does not load them from the network. A `mermaid` block draws as a diagram with [Mermaid](https://mermaid.js.org), and the section under `## Technical plan` folds.
 
 ## How it works
 

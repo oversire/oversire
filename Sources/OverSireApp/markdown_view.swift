@@ -15,12 +15,17 @@ final class MarkdownView: NSView, WKNavigationDelegate {
     private(set) var mode = Mode.rendered
     private let web: WheelPassingWebView
     private var ready = false
+    private let assets: URL?
 
-    init(width: CGFloat) {
+    /// `assets` is the folder of the scripts. The tests give `assets/markdown` of the repository.
+    init(width: CGFloat, assets: URL? = MarkdownView.bundleAssets) {
+        self.assets = assets
         let cfg = WKWebViewConfiguration()
         let relay = HeightRelay()
         cfg.userContentController.add(relay, name: "height")
         cfg.userContentController.add(relay, name: "edit")
+        cfg.userContentController.add(relay, name: "mermaid")
+        cfg.userContentController.add(relay, name: "diagram")
         web = WheelPassingWebView(frame: NSRect(x: 0, y: 0, width: width, height: 20), configuration: cfg)
         super.init(frame: web.frame)
         relay.view = self
@@ -28,7 +33,7 @@ final class MarkdownView: NSView, WKNavigationDelegate {
         web.navigationDelegate = self
         web.autoresizingMask = [.width, .height]
         addSubview(web)
-        web.loadHTMLString(MarkdownView.page, baseURL: nil)
+        web.loadHTMLString(assets == Self.bundleAssets ? Self.bundlePage : Self.page(assets: assets), baseURL: nil)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -55,6 +60,25 @@ final class MarkdownView: NSView, WKNavigationDelegate {
 
     fileprivate func doubleClicked() { onDoubleClick?() }
 
+    /// Runs a script in the page and gives its result. For tests.
+    func evaluate(_ js: String) async -> Any? {
+        await withCheckedContinuation { c in web.evaluateJavaScript(js) { r, _ in c.resume(returning: r) } }
+    }
+
+    // The page asks for Mermaid when it has a diagram. The script is large, so it loads only then.
+    fileprivate func loadMermaid() {
+        let script = assets == Self.bundleAssets ? Self.mermaidScript : Self.asset("mermaid.min.js", in: assets)
+        guard !script.isEmpty else { return }
+        web.evaluateJavaScript(script) { [weak self] _, _ in
+            self?.web.evaluateJavaScript("mermaidReady()")
+        }
+    }
+
+    fileprivate func openDiagram(_ body: Any) {
+        guard let d = body as? [String: Any], let svg = d["svg"] as? String, !svg.isEmpty else { return }
+        DiagramWindow.show(svg: svg, source: d["source"] as? String ?? "")
+    }
+
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         ready = true
         render()
@@ -71,12 +95,17 @@ final class MarkdownView: NSView, WKNavigationDelegate {
         decisionHandler(.allow)
     }
 
-    // The scripts and styles load once, from Contents/Resources/markdown.
-    private static let page: String = {
-        func asset(_ name: String) -> String {
-            let dir = Bundle.main.resourceURL?.appendingPathComponent("markdown")
-            return dir.flatMap { try? String(contentsOf: $0.appendingPathComponent(name), encoding: .utf8) } ?? ""
-        }
+    static let bundleAssets = Bundle.main.resourceURL?.appendingPathComponent("markdown")
+    private static let bundlePage = page(assets: bundleAssets)
+    private static let mermaidScript = asset("mermaid.min.js", in: bundleAssets)
+
+    private static func asset(_ name: String, in dir: URL?) -> String {
+        dir.flatMap { try? String(contentsOf: $0.appendingPathComponent(name), encoding: .utf8) } ?? ""
+    }
+
+    // The scripts and styles come from one folder: Contents/Resources/markdown, or assets/markdown in the tests.
+    static func page(assets dir: URL?) -> String {
+        func asset(_ name: String) -> String { MarkdownView.asset(name, in: dir) }
         return """
         <!doctype html><html><head><meta charset="utf-8">
         <style>\(asset("github.min.css"))</style>
@@ -115,10 +144,43 @@ final class MarkdownView: NSView, WKNavigationDelegate {
         .img-wait img { display: none; }
         @keyframes spin { to { transform: rotate(360deg); } }
         @media (prefers-reduced-motion: reduce) { .img-wait::after { animation: none; } }
+        .mm { position: relative; margin: 0 0 8px; padding: 36px 12px 12px; border: 1px solid rgba(127,127,127,.3);
+              border-radius: 8px; background: #fff; overflow-x: auto; }
+        @media (prefers-color-scheme: dark) { .mm { background: #15161A; } }
+        .mm-body svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+        .mm-body svg .node rect, .mm-body svg .cluster rect { rx: 8px; ry: 8px; }
+        .mm-bar { position: absolute; top: 6px; right: 6px; display: flex; gap: 6px; opacity: 0; transition: opacity .12s; }
+        .mm:hover .mm-bar, .mm:focus-within .mm-bar, .mm.mm-failed .mm-bar { opacity: 1; }
+        .mm-seg { display: flex; border: 1px solid rgba(127,127,127,.35); border-radius: 6px; overflow: hidden; }
+        .mm-bar button { font: 11.5px -apple-system, system-ui, sans-serif; color: inherit; background: transparent; border: 0;
+                         padding: 2px 9px; cursor: pointer; }
+        .mm-seg button + button { border-left: 1px solid rgba(127,127,127,.35); }
+        .mm-bar button[aria-pressed="true"] { background: rgba(127,127,127,.18); }
+        .mm-x { display: inline-flex; align-items: center; border: 1px solid rgba(127,127,127,.35) !important; border-radius: 6px; }
+        .mm-bar button:focus-visible { outline: 2px solid #0072B2; outline-offset: 1px; }
+        .mm-wait { height: 120px; display: flex; align-items: center; justify-content: center; gap: 8px; opacity: .75; }
+        .mm-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(127,127,127,.35);
+                   border-top-color: rgba(127,127,127,.9); animation: spin .8s linear infinite; }
+        @media (prefers-reduced-motion: reduce) { .mm-spin { animation: none; } }
+        .mm-src, .mm-lines { margin: 0; background: none; padding: 0; }
+        .mm-err { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; color: #A86F00; }
+        @media (prefers-color-scheme: dark) { .mm-err { color: #E9A21A; } }
+        .mm-ln { display: block; white-space: pre; }
+        .mm-no { display: inline-block; width: 2.2em; padding-right: 8px; text-align: right; opacity: .6; }
+        .mm-bad { background: rgba(233,162,26,.16); box-shadow: inset 3px 0 #A86F00; }
+        details.plan { margin: 0 0 8px; }
+        details.plan > summary { list-style: none; cursor: pointer; display: flex; align-items: baseline; gap: 8px; }
+        details.plan > summary::-webkit-details-marker { display: none; }
+        details.plan > summary::before { content: "▸"; display: inline-block; width: 10px; opacity: .6; transition: transform .12s; }
+        details.plan[open] > summary::before { transform: rotate(90deg); }
+        details.plan > summary h2 { display: inline; margin: 0; }
+        .plan-count { font-size: 12px; opacity: .7; }
+        details.plan > div { padding: 6px 0 0 18px; }
         </style>
         <script>\(asset("highlight.min.js"))</script>
         <script>\(asset("markdown-it.min.js"))</script>
         <script>\(asset("markdown-it-task-lists.min.js"))</script>
+        <script>\(asset("diagrams.js"))</script>
         </head><body><div id="root"></div>
         <script>
         function block(html) { return '<pre class="hljs"><code>' + html + '</code></pre>'; }
@@ -130,6 +192,7 @@ final class MarkdownView: NSView, WKNavigationDelegate {
             } catch (e) { return ''; }
           } });
         if (window.markdownitTaskLists) md.use(window.markdownitTaskLists);
+        if (window.mermaidFence) window.mermaidFence(md);
         const root = document.getElementById('root');
         function report() { window.webkit.messageHandlers.height.postMessage(root.getBoundingClientRect().height); }
         function render(src, mode) {
@@ -150,16 +213,17 @@ final class MarkdownView: NSView, WKNavigationDelegate {
               const done = () => { w.replaceWith(i); report(); };
               i.addEventListener('load', done); i.addEventListener('error', done);
             });
+            if (window.afterRender) window.afterRender(root);
           }
           report();
         }
         new ResizeObserver(report).observe(root);
         document.addEventListener('dblclick', e => {
-          if (!e.target.closest('a')) window.webkit.messageHandlers.edit.postMessage(1);
+          if (!e.target.closest('a, button, summary, .mm')) window.webkit.messageHandlers.edit.postMessage(1);
         });
         </script></body></html>
         """
-    }()
+    }
 }
 
 // The page fits its content, so vertical wheel events go to the scroll view around it.
@@ -175,6 +239,8 @@ private final class HeightRelay: NSObject, WKScriptMessageHandler {
     weak var view: MarkdownView?
     func userContentController(_ c: WKUserContentController, didReceive message: WKScriptMessage) {
         if message.name == "edit" { view?.doubleClicked() }
+        else if message.name == "mermaid" { view?.loadMermaid() }
+        else if message.name == "diagram" { view?.openDiagram(message.body) }
         else if let h = message.body as? Double { view?.reported(CGFloat(h)) }
     }
 }
