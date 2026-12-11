@@ -60,7 +60,8 @@ private extension String {
 final class ReviewBook {
     static let changed = Notification.Name("ReviewBook.changed")
 
-    private let sources: () -> [any ReviewSource]
+    /// The daemons. A test sets it on the shared book.
+    var sources: () -> [any ReviewSource]
     private let bus: ChangeBus
     private(set) var pages: [String: ReviewsPage] = [:]   // machine → page
     private var desks: [String: ReviewDesk] = [:]    // ReviewSummary.id → desk
@@ -268,6 +269,12 @@ final class ReviewBook {
         }
         desks[s.id] = d
         return d
+    }
+
+    /// For tests: drops the rows and the desks.
+    func clear() {
+        desks = [:]
+        set([:], health: [:])
     }
 
     /// For tests and `--uishots`: a desk with its data, and no reads.

@@ -165,7 +165,7 @@ final class Glyph: NSImageView {
 
 // A button that runs a closure. Styles: plain (bordered), primary (accent fill), link (accent text), ghost (muted text).
 final class ActionButton: NSButton {
-    enum Style { case plain, primary, link, ghost, danger }
+    enum Style { case plain, primary, link, ghost, danger, ok }
     var onClick: (() -> Void)?
     var idle: (title: String, image: NSImage?, enabled: Bool)?   // set while busy
     private var wanted = true
@@ -208,6 +208,9 @@ final class ActionButton: NSButton {
             if #available(macOS 14.0, *) {} else { contentTintColor = .white }
         case .danger:
             bezelStyle = .rounded; contentTintColor = Palette.bad
+        case .ok:
+            bezelStyle = .rounded; bezelColor = Palette.ok
+            contentTintColor = Palette.bg
         case .link, .ghost:
             let color = style == .link ? Palette.acc : Palette.mut
             isBordered = false
@@ -2529,7 +2532,8 @@ final class IconButton: NSButton {
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    private func show(_ s: String, _ c: NSColor) {
+    /// Shows another symbol in a color. A copy button keeps its own check.
+    func show(_ s: String, _ c: NSColor) {
         image = NSImage(systemSymbolName: s, accessibilityDescription: nil)?.withSymbolConfiguration(.init(pointSize: 12.5, weight: .medium))
         contentTintColor = c
     }

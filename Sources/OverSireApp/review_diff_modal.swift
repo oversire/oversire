@@ -17,12 +17,14 @@ final class DiffModal: NSView {
     private let diffSlot = NSView()
     private var withFiles: NSLayoutConstraint!
     private var noFiles: NSLayoutConstraint!
+    private var filesWidth: NSLayoutConstraint!
     private(set) weak var panel: DiffPanel?
     private(set) weak var files: NSView?
 
     /// Adds the large view on top of the window and moves the panel into it.
-    /// `files` is the file panel. It shows at the left of the diff.
-    static func show(_ panel: DiffPanel, files: NSView? = nil, in window: NSWindow, close: @escaping () -> Void) -> DiffModal {
+    /// `files` is the file panel. It shows at the left of the diff, `filesWidth` wide.
+    static func show(_ panel: DiffPanel, files: NSView? = nil, filesWidth: CGFloat = ReviewChangesTab.sideWidth, in window: NSWindow,
+                     close: @escaping () -> Void) -> DiffModal {
         let m = DiffModal(close: close)
         guard let root = window.contentView else { return m }
         root.addSubview(m)
@@ -31,7 +33,8 @@ final class DiffModal: NSView {
             // Below the toolbar of a full-size content view.
             m.topAnchor.constraint(equalTo: root.safeAreaLayoutGuide.topAnchor), m.bottomAnchor.constraint(equalTo: root.bottomAnchor),
         ])
-        m.hold(panel, files: files)
+        m.hold(panel, files: files, filesWidth: filesWidth)
+        PageToast.current?.raise()
         return m
     }
 
@@ -45,11 +48,12 @@ final class DiffModal: NSView {
             $0.translatesAutoresizingMaskIntoConstraints = false
             card.addSubview($0)
         }
+        filesWidth = filesSlot.widthAnchor.constraint(equalToConstant: ReviewChangesTab.sideWidth)
         withFiles = diffSlot.leadingAnchor.constraint(equalTo: rule.trailingAnchor)
         noFiles = diffSlot.leadingAnchor.constraint(equalTo: card.leadingAnchor)
         NSLayoutConstraint.activate([
             filesSlot.leadingAnchor.constraint(equalTo: card.leadingAnchor), filesSlot.topAnchor.constraint(equalTo: card.topAnchor),
-            filesSlot.bottomAnchor.constraint(equalTo: card.bottomAnchor), filesSlot.widthAnchor.constraint(equalToConstant: ReviewChangesTab.sideWidth),
+            filesSlot.bottomAnchor.constraint(equalTo: card.bottomAnchor), filesWidth,
             rule.leadingAnchor.constraint(equalTo: filesSlot.trailingAnchor), rule.widthAnchor.constraint(equalToConstant: 1),
             rule.topAnchor.constraint(equalTo: card.topAnchor), rule.bottomAnchor.constraint(equalTo: card.bottomAnchor),
             diffSlot.trailingAnchor.constraint(equalTo: card.trailingAnchor),
@@ -74,7 +78,8 @@ final class DiffModal: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     /// Moves the panel and the file panel into the card. A panel that is in place stays, with its focus and scroll position.
-    func hold(_ p: DiffPanel, files: NSView?) {
+    func hold(_ p: DiffPanel, files: NSView?, filesWidth width: CGFloat? = nil) {
+        if let width, filesWidth.constant != width { filesWidth.constant = width }
         if p.superview !== diffSlot {
             panel = p
             diffSlot.subviews.forEach { $0.removeFromSuperview() }

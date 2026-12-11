@@ -199,44 +199,7 @@ final class ReviewChangesTab {
             }
             let panel = self.diffPanel(desk)
             panel.update(file, diff: diff)
-            if desk.maximized {
-                let note = self.away ?? DiffAwayNote()
-                note.gone = { [weak self, weak desk] in
-                    // A rebuild puts the note back at once. Only a page that leaves the screen closes the large view.
-                    DispatchQueue.main.async {
-                        guard let self, self.away?.window == nil, let desk else { return }
-                        desk.maximized = false
-                        self.closeModal()
-                    }
-                }
-                self.away = note
-                pane.main.set(header: nil, body: note, place: "max")
-                if desk.maxFiles {
-                    pane.side.set(header: nil, body: EmptyNote("The files are in the large view. Press ⇧⌘M to restore.", symbol: "sidebar.left"), place: "files-away")
-                } else {
-                    pane.side.set(header: nil, fill: p.card, place: "files")
-                }
-                // A new page is not in its window yet. Then the large view shows on the next turn.
-                let show = { [weak self, weak desk, weak panel, weak p] in
-                    guard let self, let desk, let panel, desk.maximized else { return }
-                    let files: NSView? = desk.maxFiles ? p?.card : nil
-                    guard let w = self.window() else {
-                        desk.maximized = false
-                        return self.reload()
-                    }
-                    if let m = self.modal, m.window === w { return m.hold(panel, files: files) }
-                    self.closeModal()
-                    self.modal = DiffModal.show(panel, files: files, in: w) { [weak self, weak desk] in
-                        desk?.maximized = false
-                        self?.reload()
-                    }
-                }
-                if self.window() != nil { show() } else { DispatchQueue.main.async(execute: show) }
-            } else {
-                self.closeModal()
-                pane.side.set(header: nil, fill: p.card, place: "files")
-                pane.main.set(header: nil, fill: panel, place: file.id)
-            }
+            self.place(panel, desk: desk, files: p.card, in: pane, place: file.id)
             guard desk.reveal != nil else { return }
             DispatchQueue.main.async { [weak panel, weak desk] in
                 guard let panel, let desk, let r = desk.reveal, panel.table.reveal(r) else { return }
@@ -250,6 +213,48 @@ final class ReviewChangesTab {
             return pane
         })
         return out
+    }
+
+    /// Puts the file panel and the diff in the two panes. A maximized desk moves them into the large view.
+    /// `header` is the head of the diff pane in the page. `place` keeps the scroll position of the diff pane.
+    func place(_ panel: DiffPanel, desk: ReviewDesk, files: NSView, in pane: TwoPane, header: NSView? = nil, filesWidth: CGFloat = sideWidth, place: String) {
+        guard desk.maximized else {
+            closeModal()
+            pane.side.set(header: nil, fill: files, place: "files")
+            return pane.main.set(header: header, fill: panel, place: place)
+        }
+        let note = away ?? DiffAwayNote()
+        note.gone = { [weak self, weak desk] in
+            // A rebuild puts the note back at once. Only a page that leaves the screen closes the large view.
+            DispatchQueue.main.async {
+                guard let self, self.away?.window == nil, let desk else { return }
+                desk.maximized = false
+                self.closeModal()
+            }
+        }
+        away = note
+        pane.main.set(header: nil, body: note, place: "max")
+        if desk.maxFiles {
+            pane.side.set(header: nil, body: EmptyNote("The files are in the large view. Press ⇧⌘M to restore.", symbol: "sidebar.left"), place: "files-away")
+        } else {
+            pane.side.set(header: nil, fill: files, place: "files")
+        }
+        // A new page is not in its window yet. Then the large view shows on the next turn.
+        let show = { [weak self, weak desk, weak panel, weak files] in
+            guard let self, let desk, let panel, desk.maximized else { return }
+            let shown: NSView? = desk.maxFiles ? files : nil
+            guard let w = self.window() else {
+                desk.maximized = false
+                return self.reload()
+            }
+            if let m = self.modal, m.window === w { return m.hold(panel, files: shown, filesWidth: filesWidth) }
+            self.closeModal()
+            self.modal = DiffModal.show(panel, files: shown, filesWidth: filesWidth, in: w) { [weak self, weak desk] in
+                desk?.maximized = false
+                self?.reload()
+            }
+        }
+        if window() != nil { show() } else { DispatchQueue.main.async(execute: show) }
     }
 
     /// The width of the file panel, in the page and in the large view.

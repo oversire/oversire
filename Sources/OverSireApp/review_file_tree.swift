@@ -83,7 +83,7 @@ struct FileTree {
         let id: String
         let kind: Kind
         let name: String
-        let depth: Int
+        var depth: Int
         var file: ReviewFile?
         var files = 0
         var pending = 0

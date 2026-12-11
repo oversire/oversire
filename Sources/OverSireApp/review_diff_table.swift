@@ -6,6 +6,13 @@ import OverSireCore
 // The cells lay out by frame: the gutters and the mark keep a fixed width, and the row view draws the fill across the row.
 // The table keeps the text selection, the line pick, the hover "+" and a cursor row for the keyboard.
 
+/// The order of files across desks, for the epic Changes tab. `position` gives the place of the shown file and the count.
+struct DiffStepper {
+    let position: () -> (at: Int?, count: Int)
+    /// Opens the file `k` steps away.
+    let step: (Int) -> Void
+}
+
 /// The diff panel of one desk: the header and the table. It lives as long as the desk.
 final class DiffPanel: NSView {
     let desk: ReviewDesk
@@ -14,6 +21,8 @@ final class DiffPanel: NSView {
     var reload: () -> Void = {}
     /// Shows another file of the review.
     var open: (ReviewFile) -> Void = { _ in }
+    /// Steps over the files of other desks. Nil: the files of this desk.
+    var stepper: DiffStepper?
     private let head = NSView()
     let ruler = DiffRuler()
     private weak var counter: Chiplet?
@@ -154,6 +163,7 @@ final class DiffPanel: NSView {
 
     /// Opens the file `k` steps away. Beeps at the two ends.
     func step(_ k: Int) {
+        if let stepper { return stepper.step(k) }
         guard let id = desk.file, let next = steps.file(id, by: k), let f = desk.files.first(where: { $0.id == next }) else { return NSSound.beep() }
         open(f)
     }
@@ -309,15 +319,14 @@ final class DiffPanel: NSView {
             parts.append(chip)
         }
         if wide {
-            let order = steps.files
-            let at = order.firstIndex(of: f.id)
+            let (at, total) = stepper?.position() ?? { let order = steps.files; return (order.firstIndex(of: f.id), order.count) }()
             let back = IconButton("chevron.left", label: "Previous file", tip: "Previous file ⌥⇧↑") { [weak self] in self?.step(-1) }
             let next = IconButton("chevron.right", label: "Next file", tip: "Next file ⌥⇧↓") { [weak self] in self?.step(1) }
             back.isEnabled = (at ?? 0) > 0
-            next.isEnabled = at.map { $0 < order.count - 1 } ?? false
-            let count = NSTextField.text(at.map { "\($0 + 1) / \(order.count)" } ?? "– / \(order.count)", size: 11, color: Palette.mut, mono: true)
+            next.isEnabled = at.map { $0 < total - 1 } ?? false
+            let count = NSTextField.text(at.map { "\($0 + 1) / \(total)" } ?? "– / \(total)", size: 11, color: Palette.mut, mono: true)
             count.setContentCompressionResistancePriority(.required, for: .horizontal)
-            count.setAccessibilityLabel(at.map { "File \($0 + 1) of \(order.count)" } ?? "\(order.count) files")
+            count.setAccessibilityLabel(at.map { "File \($0 + 1) of \(total)" } ?? "\(total) files")
             parts.insert(back, at: 0)
             parts.insert(contentsOf: [count, next], at: 3)
         }

@@ -1,3 +1,4 @@
+import AppKit
 import OverSireCore
 import XCTest
 @testable import OverSireApp
@@ -110,6 +111,26 @@ final class ReviewFileTreeTests: XCTestCase {
         XCTAssertTrue(tree(f).rows(.tree).isEmpty)
         f.hidden = []
         XCTAssertEqual(names(tree(f).rows(.tree)), ["review", "  routes.go"], "one repo shows no repo row")
+    }
+
+    func testListRowsIndentByDepth() throws {
+        let desk = ReviewDesk(detail: ReviewDetail(summary: ReviewSummary(key: "K-1", kind: .code, machine: "mba", state: .ready, root: "/src", updatedAt: Date()),
+                                                   files: files, comments: []))
+        func inset(_ r: FileTree.Row, _ view: FileView) -> CGFloat {
+            let row = FilePanel.fileRow(r, desk: desk, view: view, answered: 0, selected: false, open: { _ in })
+            row.frame = NSRect(x: 0, y: 0, width: 300, height: 40)
+            row.layoutSubtreeIfNeeded()
+            return (row as? TreeRow)?.stack.frame.minX ?? -1
+        }
+        let deep = try XCTUnwrap(tree().rows(.tree).first { $0.kind == .file && $0.depth >= 2 })
+        var shallow = deep
+        shallow.depth = 0
+        XCTAssertEqual(inset(deep, .tree) - inset(shallow, .tree), CGFloat(deep.depth) * 14, accuracy: 0.5)
+        XCTAssertEqual(inset(shallow, .tree), 8, accuracy: 0.5)
+        XCTAssertEqual(inset(shallow, .list), 6, accuracy: 0.5)
+        var listed = deep
+        listed.depth = 2
+        XCTAssertEqual(inset(listed, .list), 6 + 28, accuracy: 0.5, "a list row under a ticket indents by its depth")
     }
 
     func testTheListHasAHeadForEachRepo() {

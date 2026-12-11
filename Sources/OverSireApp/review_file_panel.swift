@@ -15,12 +15,14 @@ final class SwitchChip: Box {
     private let color: NSColor
     private let flip: () -> Void
     private let name: String
+    private let noun: String
     private(set) var on = true
 
-    init(_ letter: String, _ name: String, color: NSColor, _ flip: @escaping () -> Void) {
+    init(_ letter: String, _ name: String, color: NSColor, noun: String = "files", _ flip: @escaping () -> Void) {
         self.color = color
         self.flip = flip
         self.name = name
+        self.noun = noun
         super.init(fill: Palette.raise, border: Palette.line, radius: 6)
         badge.stringValue = letter
         badge.alignment = .center
@@ -35,7 +37,7 @@ final class SwitchChip: Box {
         ])
         setAccessibilityElement(true)
         setAccessibilityRole(.checkBox)
-        toolTip = "Show \(name.lowercased()) files"
+        toolTip = "Show \(name.lowercased()) \(noun)"
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -50,7 +52,7 @@ final class SwitchChip: Box {
             .strikethroughStyle: on ? 0 : NSUnderlineStyle.single.rawValue,
         ])
         count.stringValue = "\(n)"
-        setAccessibilityLabel("\(name) files, \(n)")
+        setAccessibilityLabel("\(name) \(noun), \(n)")
         setAccessibilityValue(on ? 1 : 0)
         setAccessibilityValueDescription(on ? "shown" : "hidden")
     }
@@ -69,7 +71,7 @@ final class SwitchChip: Box {
 }
 
 /// A row of the tree. Left closes a folder, right opens it.
-final class TreeRow: Row {
+class TreeRow: Row {
     var fold: (open: Bool, toggle: () -> Void)?
 
     override func keyDown(with event: NSEvent) {
@@ -287,8 +289,13 @@ final class FilePanel: NSObject, NSSearchFieldDelegate {
                 let s = NSStackView(h: [t, Spacer()])
                 s.edgeInsets = NSEdgeInsets(top: 8, left: 6, bottom: 2, right: 6)
                 list.addFull(s)
-            case .part, .repo, .folder: list.addFull(folderRow(r, desk: desk))
-            case .file: list.addFull(fileRow(r, desk: desk, answered: answered[r.id] ?? 0))
+            case .part, .repo, .folder: list.addFull(Self.folderRow(r, desk: desk) { [weak self, weak desk] in
+                guard let desk else { return }
+                if desk.collapsed.contains(r.id) { desk.collapsed.remove(r.id) } else { desk.collapsed.insert(r.id) }
+                self?.changed()
+            })
+            case .file:
+                list.addFull(Self.fileRow(r, desk: desk, view: desk.view, answered: answered[r.id] ?? 0, selected: r.file?.id == desk.file) { [weak self] f in self?.open(f) })
             }
         }
         if rows.isEmpty, !desk.files.isEmpty {
@@ -305,12 +312,8 @@ final class FilePanel: NSObject, NSSearchFieldDelegate {
         return list
     }
 
-    private func folderRow(_ r: FileTree.Row, desk: ReviewDesk) -> NSView {
-        let toggle = { [weak self, weak desk] in
-            guard let desk else { return }
-            if desk.collapsed.contains(r.id) { desk.collapsed.remove(r.id) } else { desk.collapsed.insert(r.id) }
-            self?.changed()
-        }
+    /// The row of a part, a repo or a folder. `toggle` opens or closes it. A deeper row has more indent.
+    static func folderRow(_ r: FileTree.Row, desk: ReviewDesk, toggle: @escaping () -> Void) -> NSView {
         let repo = r.kind == .repo || r.kind == .part
         let name = NSTextField.text(r.name, size: repo ? 12 : 12.5, weight: repo ? .bold : .regular, color: repo ? Palette.fg : Palette.mut, mono: repo)
         name.lineBreakMode = .byTruncatingMiddle
@@ -332,18 +335,19 @@ final class FilePanel: NSObject, NSSearchFieldDelegate {
         return row
     }
 
-    private func fileRow(_ r: FileTree.Row, desk: ReviewDesk, answered: Int) -> NSView {
+    /// The row of a file. `selected` marks the file that the diff shows.
+    static func fileRow(_ r: FileTree.Row, desk: ReviewDesk, view: FileView, answered: Int, selected: Bool, open: @escaping (ReviewFile) -> Void) -> NSView {
         guard let f = r.file else { return NSView() }
         let deleted = f.status == .deleted
         let letter = NSTextField.text(f.status.rawValue, size: 11, weight: .bold, color: ReviewChangesTab.color(f.status), mono: true)
         let name = NSTextField.text("", size: 12.5)
-        name.attributedStringValue = NSAttributedString(string: desk.view == .list ? FileTree.base(f.path) : r.name, attributes: [
+        name.attributedStringValue = NSAttributedString(string: view == .list ? FileTree.base(f.path) : r.name, attributes: [
             .font: NSFont.systemFont(ofSize: 12.5), .foregroundColor: deleted ? Palette.mut : Palette.fg,
             .strikethroughStyle: deleted ? NSUnderlineStyle.single.rawValue : 0,
         ])
         name.lineBreakMode = .byTruncatingMiddle
         var title: NSView = name
-        if desk.view == .list {
+        if view == .list {
             let dir = ReviewChangesTab.split(f.path).dir
             title = NSStackView(v: [name] + (dir.isEmpty ? [] : [NSTextField.text(dir, size: 10.5, color: Palette.dim)]), spacing: 0)
         }
@@ -356,22 +360,20 @@ final class FilePanel: NSObject, NSSearchFieldDelegate {
         views.append(NSTextField.text(f.binary ? "bin" : deleted ? "−\(f.removed)" : "+\(f.added) −\(f.removed)", size: 10.5, color: Palette.dim, mono: true))
         let label = "\(ReviewChangesTab.word(f.status)) \(f.path), \(f.added) added, \(f.removed) removed"
             + (r.pending > 0 ? ", \(r.pending) pending comments" : "") + (answered > 0 ? ", \(answered) answered" : "") + (f.viewed ? ", viewed" : f.isStale ? ", changed since viewed" : "")
-        let row = TreeRow(views, height: desk.view == .list ? 34 : 26, inset: desk.view == .list ? 6 : 8 + CGFloat(r.depth) * 14, label: label) { [weak self] in
-            self?.open(f)
-        }
+        let row = TreeRow(views, height: view == .list ? 34 : 26, inset: (view == .list ? 6 : 8) + CGFloat(r.depth) * 14, label: label) { open(f) }
         row.stack.spacing = 5
-        row.selected = f.id == desk.file
-        row.identifier = NSUserInterfaceItemIdentifier(Self.rowID(f.id))
+        row.selected = selected
+        row.identifier = NSUserInterfaceItemIdentifier(rowID(f.id))
         row.copyID = f.path
-        row.menuItems = { [weak self, weak desk] in
-            guard let self, let desk else { return [] }
-            return self.menu(f, desk: desk)
+        row.menuItems = { [weak desk] in
+            guard let desk else { return [] }
+            return menu(f, desk: desk)
         }
         return row
     }
 
     /// The right-click menu of a file row.
-    private func menu(_ f: ReviewFile, desk: ReviewDesk) -> [NSMenuItem] {
+    static func menu(_ f: ReviewFile, desk: ReviewDesk) -> [NSMenuItem] {
         func item(_ title: String, _ symbol: String, key: String = "", mods: NSEvent.ModifierFlags = .command, _ run: @escaping () -> Void) -> NSMenuItem {
             let i = ClosureItem(title, run)
             i.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
@@ -414,7 +416,7 @@ final class FilePanel: NSObject, NSSearchFieldDelegate {
         return out
     }
 
-    private func badge(_ symbol: String, _ n: Int, _ color: NSColor) -> [NSView] {
+    private static func badge(_ symbol: String, _ n: Int, _ color: NSColor) -> [NSView] {
         let s = NSStackView(h: [Glyph(symbol, color: color, size: 9.5), NSTextField.text("\(n)", size: 11, weight: .semibold, color: color)], spacing: 2)
         s.setContentCompressionResistancePriority(.required, for: .horizontal)
         return [s]

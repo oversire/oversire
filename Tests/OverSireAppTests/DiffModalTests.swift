@@ -91,6 +91,28 @@ final class DiffModalTests: XCTestCase {
         XCTAssertTrue(v.superview === r.home, "dismiss leaves a view that is not in the card")
     }
 
+    func testTheFilesWidthFollowsTheHost() {
+        let r = rig()
+        let v = NSView()
+        r.home.addSubview(v)
+        let m = DiffModal.show(r.panel, files: v, filesWidth: 400, in: r.window) {}
+        r.window.layoutIfNeeded()
+        XCTAssertEqual(v.frame.width, 400, accuracy: 0.5)
+        m.hold(r.panel, files: v, filesWidth: 300)
+        r.window.layoutIfNeeded()
+        XCTAssertEqual(v.frame.width, 300, accuracy: 0.5)
+        m.dismiss()
+    }
+
+    func testAStepperStepsAcrossDesks() {
+        let r = rig()
+        var stepped: [Int] = []
+        r.panel.stepper = DiffStepper(position: { (at: 1, count: 4) }, step: { stepped.append($0) })
+        r.panel.step(1)
+        r.panel.step(-1)
+        XCTAssertEqual(stepped, [1, -1])
+    }
+
     // A row takes only the mouse up. Its mouse down goes up the responder chain.
     func testAPressOnAFileRowKeepsTheLargeView() {
         let r = rig()
