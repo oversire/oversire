@@ -68,7 +68,7 @@ enum RunsEntry: Hashable {
     func linkedKey(_ ws: WorkstreamIndex) -> String? {
         switch self {
         case .gh(_, let r): return ws.link(runId: r.id)?.key
-        case .verify(let r): return r.item
+        case .verify(let r): return r.item ?? ws.key(head: r.head)
         }
     }
 
@@ -189,7 +189,7 @@ final class RunsRow: TableRow {
             run.toolTip = sub.isEmpty ? what : what + "\n" + sub
             cells["state"] = VerifyLook.label(VerifyLook.run(r))
             cells["run"] = run
-            if let item = r.item {
+            if let item = e.linkedKey(data.workstreams) {
                 cells["item"] = Chiplet(item, color: Palette.fg, mono: true) { go(.item(item, .overview)) }
             } else {
                 cells["item"] = NSTextField.text("—", color: Palette.dim)

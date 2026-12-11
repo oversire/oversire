@@ -56,6 +56,18 @@ final class RunsEntryTests: XCTestCase {
         XCTAssertEqual(ids(.unlinked), ["b", "oversire/oversire#1", "trebi-ai/trebi#2"])
     }
 
+    func testVerifyRunWithNoItemLinksByHead() throws {
+        var r = try verify("vr_h", 1, item: nil)
+        r.head = "c98449ed"
+        let ws = WorkstreamIndex()
+        XCTAssertNil(RunsEntry.verify(r).linkedKey(ws))
+        ws.seed(checkouts: [Checkout(path: "/w/main", repo: "o/a", branch: "main", head: "c98449ed", key: nil, cardId: nil),
+                            Checkout(path: "/w/.wt/o-9/a", repo: "o/a", branch: "o-9/x", head: "c98449ed", key: "O-9", cardId: nil)])
+        XCTAssertEqual(RunsEntry.verify(r).linkedKey(ws), "O-9")
+        r.item = "O-1"
+        XCTAssertEqual(RunsEntry.verify(r).linkedKey(ws), "O-1")
+    }
+
     func testCountsCoverBothKinds() throws {
         let e = list([gh(1, 5, conclusion: "failure"), gh(2, 6)], verify: [try verify("a", 1, state: .running), try verify("b", 2), try verify("c", 3, state: .failed)])
         XCTAssertEqual(RunsEntry.counts(e, ws: WorkstreamIndex()), [5, 1, 2, 3, 2])

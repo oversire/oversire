@@ -105,6 +105,14 @@ final class WorkstreamIndex {
 
     func stream(_ key: String) -> Workstream? { streams[key.uppercased()] }
     func link(runId: String) -> (key: String, reason: LinkReason)? { runLinks[runId] }
+    /// Sets the checkouts. For tests.
+    func seed(checkouts: [Checkout]) { self.checkouts = checkouts }
+
+    /// The item of the worktree checkout at this commit, for a Verify run with no item.
+    func key(head: String?) -> String? {
+        guard let head, !head.isEmpty else { return nil }
+        return checkouts.first { $0.head == head && $0.key != nil }?.key
+    }
 
     // Joins everything. Cheap: no I/O. Call it after each data change.
     func rebuild(store: ProjectStore, agents: AgentIndex, runs: [(String, [Run])], prs: [(String, [ChangeRequest])]) {

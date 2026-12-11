@@ -171,9 +171,11 @@ public struct VerifyRequest: Codable, Hashable, Sendable {
     public var fresh: Bool?
     public var session: String?
     public var harness: String?
+    /// The ticket of the session that asks, from the ticket ledger.
+    public var item: String?
 
     public init(argv: [String], dir: String, env: [String: String]? = nil, full: Bool? = nil, fresh: Bool? = nil,
-                session: String? = nil, harness: String? = nil) {
+                session: String? = nil, harness: String? = nil, item: String? = nil) {
         self.argv = argv
         self.dir = dir
         self.env = env
@@ -181,6 +183,7 @@ public struct VerifyRequest: Codable, Hashable, Sendable {
         self.fresh = fresh
         self.session = session
         self.harness = harness
+        self.item = item
     }
 }
 
