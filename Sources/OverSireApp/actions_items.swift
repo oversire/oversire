@@ -475,13 +475,6 @@ struct ItemActions {
 }
 
 extension ProjectStore {
-    /// A snapshot by store key or by identifier.
-    func snapshot(_ key: String) -> ProjectSnapshot? {
-        snapshots[key] ?? snapshots.values.first { $0.summary.identifier.caseInsensitiveCompare(key) == .orderedSame }
-    }
-}
-
-extension ProjectStore {
     /// The tracker name of an item key or a project key. No match gives the names of all trackers.
     func trackerName(of key: String?) -> String {
         guard let key else { return ENV.trackerNames() }

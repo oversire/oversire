@@ -293,7 +293,7 @@ final class ProjectPage: Page, PlanHost {
 
     override var shownProjects: Set<String>? { snapshot.map { [$0.summary.ref.storeKey] } }
 
-    private var snapshot: ProjectSnapshot? { data.projectStore.snapshots.values.first { $0.summary.identifier.uppercased() == projectKey } }
+    private var snapshot: ProjectSnapshot? { data.projectStore.snapshot(projectKey) }
 
     override func sections() -> [PageSection]? {
         let store = data.projectStore
@@ -349,7 +349,7 @@ final class ProjectPage: Page, PlanHost {
             gear.toolTip = "Project settings (⌘,)"
             gear.setAccessibilityLabel("Project settings")
             actions.append(gear)
-            return PageHeader(snap.summary.title, updated: { [weak store] in store?.snapshots.values.first { $0.summary.identifier == ident }?.fetchedAt },
+            return PageHeader(snap.summary.title, updated: { [weak store] in store?.snapshot(ident)?.fetchedAt },
                               caption: { "\(open) open · updated \($0)" }, actions: actions)
         }
         let flags = [onlyMine, onlyAgent, onlyFailing, showSubItems, showDone]

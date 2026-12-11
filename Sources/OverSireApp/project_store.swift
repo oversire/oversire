@@ -240,12 +240,40 @@ final class ProjectStore {
         tracked = projects
         liveKeys = live
         PROJECT_ICONS.track(projects)
+        var pruned = false
         if !client {
             restartTimer()
             let keys = projects.map { $0.ref.storeKey }
+            pruned = prune(keeping: Set(keys))
             refresh(keys, force: limitUsed != nil && limitUsed != snapshotLimit) { _ in }
         }
-        if changed { publish(DataChange(.projects, origin: .event)) }
+        if changed || pruned { publish(DataChange(.projects, origin: .event)) }
+    }
+
+    /// Removes the snapshots and the derived state of untracked projects. An empty list prunes nothing. True when it removed a key.
+    private func prune(keeping keys: Set<String>) -> Bool {
+        guard !keys.isEmpty else { return false }
+        let stale = Set(snapshots.keys).union(polled.keys).subtracting(keys)
+        guard !stale.isEmpty else { return false }
+        for key in stale {
+            snapshots[key] = nil
+            polled[key] = nil
+            digests[key] = nil
+            errors[key] = nil
+            writeRetry[key] = nil
+            commentWant[key] = nil
+            commentAny[key] = nil
+            commentQueue[key] = nil
+            commentOrder.removeAll { $0 == key }
+            drop(localWrites.filter { $0.project == key }, rebuild: false)
+        }
+        madeItems = madeItems.filter { !stale.contains($0.value.project) }
+        save()
+        var e = LogEntry(level: .ok, area: .sync, job: "Prune projects", subject: nil, host: nil,
+                         message: "Removed \(stale.sorted().joined(separator: ", "))")
+        e.verbose = true
+        APP_LOG.write(e)
+        return true
     }
 
     func restartTimer() {
@@ -550,6 +578,15 @@ final class ProjectStore {
         tracked.first { $0.identifier.uppercased() == identifier.uppercased() }?.ref.storeKey
     }
 
+    /// A snapshot by store key or by identifier. A tracked project wins: it gives nil while it loads.
+    /// With no tracked project of that identifier, the newest snapshot wins.
+    func snapshot(_ key: String) -> ProjectSnapshot? {
+        if let exact = snapshots[key] { return exact }
+        if let tracked = self.key(identifier: key) { return snapshots[tracked] }
+        return snapshots.filter { $0.value.summary.identifier.caseInsensitiveCompare(key) == .orderedSame }
+            .max { ($0.value.fetchedAt, $0.key) < ($1.value.fetchedAt, $1.key) }?.value
+    }
+
     /// The projects by the age of their snapshot, the oldest first. A project with no snapshot goes first. Ties keep the order.
     static func oldestFirst(_ projects: [ProjectSummary], snapshots: [String: ProjectSnapshot]) -> [ProjectSummary] {
         projects.enumerated().sorted { a, b in
@@ -568,6 +605,8 @@ final class ProjectStore {
         var changed = Set<String>()
         switch read {
         case .fresh(var snap, let gone):
+            // A prune can come while the read runs.
+            guard tracked.contains(where: { $0.ref.storeKey == key }) else { break }
             errors[key] = nil
             let prior = snapshots[key]
             snap = ProjectStore.carried(snap, from: prior)
@@ -1794,8 +1833,10 @@ final class ProjectStore {
     func item(key: String) -> (key: String, snap: ProjectSnapshot, item: Item)? {
         if keyIndex == nil {
             var index: [String: (project: String, at: Int)] = [:]
-            for (pk, snap) in snapshots {
-                for (i, item) in snap.items.enumerated() where index[item.key.uppercased()] == nil {
+            let tracked = Set(self.tracked.map(\.ref.storeKey))
+            let order = snapshots.keys.sorted { (tracked.contains($0) ? 0 : 1, $0) < (tracked.contains($1) ? 0 : 1, $1) }
+            for pk in order {
+                for (i, item) in (snapshots[pk]?.items ?? []).enumerated() where index[item.key.uppercased()] == nil {
                     index[item.key.uppercased()] = (pk, i)
                 }
             }

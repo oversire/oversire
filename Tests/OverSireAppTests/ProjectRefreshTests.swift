@@ -147,6 +147,21 @@ final class ProjectRefreshTests: XCTestCase {
         return ProjectSummary(ref: ref, identifier: id.uppercased(), title: id, url: "https://x/\(id)", closed: false)
     }
 
+    func testReadOfAnUntrackedProjectStoresNothing() async throws {
+        let t = SlowTracker()
+        let store = try store(t)
+        let a = summary("a"), b = summary("b")
+        await MainActor.run { store.track([a], live: []) }
+        await until("the read of a runs", timeout: .seconds(2)) { t.blocked("a") == 1 }
+        await MainActor.run { store.track([b], live: []) }
+        t.release("a")
+        await until("the read of a ends", timeout: .seconds(2)) { !store.refreshing.contains(a.ref.storeKey) }
+        let stored = await MainActor.run { store.snapshots[a.ref.storeKey] }
+        XCTAssertNil(stored)
+        t.release("b")
+        await until("the read of b ends", timeout: .seconds(2)) { store.snapshots[b.ref.storeKey] != nil }
+    }
+
     /// A write waits for its own project only, not for the other projects of a poll.
     func testForcedUserRefreshTakesAProjectThatThePollDidNotRead() async throws {
         let t = SlowTracker()

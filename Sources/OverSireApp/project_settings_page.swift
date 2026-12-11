@@ -402,7 +402,7 @@ final class ProjectSettingsPage: Page {
         let choose = ActionButton("Choose…") { [weak self] in self?.chooseRoot() }
         let md = Self.claudeMDState(PROJECTS_CFG.orcaRoot(p), remote: data.agentIndex.remote)
         c2.add(field("Orca workspace", NSStackView(h: [root, choose], spacing: 6), help: "The folder that Orca opens for new sessions of this project." + (md.map { " Root CLAUDE.md: \($0)." } ?? "")))
-        let sample = data.projectStore.snapshots.values.first { $0.summary.identifier.uppercased() == key }?.items.first
+        let sample = data.projectStore.snapshot(key)?.items.first
         let branch = TextInput(l.branchTemplate ?? "", placeholder: ProjectLocalSettings.defaultBranch, label: "Branch name", mono: true) { [weak self] v in
             guard let self, v != (self.local.branchTemplate ?? "") else { return }
             self.editLocal { $0.branchTemplate = v.isEmpty ? nil : v }
@@ -877,7 +877,7 @@ final class ProjectSettingsPage: Page {
         var trailing: [NSView] = []
         if v.canEdit(.labels) { trailing.append(ActionButton("New label", symbol: "plus") { [weak self] in self?.newLabel() }) }
         let c = card("Labels", local: false, trailing: trailing)
-        let counts = Dictionary(grouping: data.projectStore.snapshots.values.first { $0.summary.identifier.uppercased() == key }?.items.flatMap(\.labels) ?? [], by: { $0 }).mapValues(\.count)
+        let counts = Dictionary(grouping: data.projectStore.snapshot(key)?.items.flatMap(\.labels) ?? [], by: { $0 }).mapValues(\.count)
         for o in v.settings.labels {
             c.add(Row([Glyph("circle.fill", color: ProjectIconStore.color(hex: o.color) ?? Palette.dim, size: 10), NSTextField.text(o.name, size: 12.5), Spacer(),
                        NSTextField.text(counts[o.name].map { "\($0) open items" } ?? "", size: 11.5, color: Palette.dim)], height: 32, label: o.name))

@@ -161,7 +161,7 @@ struct Search {
     private func local(_ d: AppData) -> Local {
         func hit(_ s: String?) -> Bool { s?.localizedCaseInsensitiveContains(query) == true }
         var l = Local()
-        let snaps = d.projectStore.snapshots.values.filter { project == nil || $0.summary.identifier == project }
+        let snaps = (project.map { [d.projectStore.snapshot($0)].compactMap { $0 } } ?? Array(d.projectStore.snapshots.values))
             .sorted { $0.summary.identifier < $1.summary.identifier }
         for s in snaps {
             for i in s.items where l.items.count < limit && (hit(i.key) || hit(i.title)) {

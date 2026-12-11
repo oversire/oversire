@@ -518,7 +518,7 @@ final class GroomAgent {
     /// The project key of a start key groom:<IDENTIFIER>.
     func project(of startKey: String) -> String? {
         let id = startKey.dropFirst(Self.keyPrefix.count).uppercased()
-        return store.snapshots.first { $0.value.summary.identifier.uppercased() == id }?.key
+        return store.snapshot(id)?.summary.ref.storeKey
     }
 
     // MARK: Review
