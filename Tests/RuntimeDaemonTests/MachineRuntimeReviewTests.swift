@@ -116,7 +116,8 @@ final class MachineRuntimeReviewTests: XCTestCase {
     func testSubmitMergeAndFix() async throws {
         let (rt, http) = runtime([.init(body: try fixture("review-round", "queued")), .init(body: try fixture("merge-result", "conflict")),
                                   .init(body: try fixture("merge-result", "merged")), .init(body: try fixture("review-round", "new-session-failed")),
-                                  .init(status: 409, body: Data(#"{"error":"a session of SLING-170 works"}"#.utf8))])
+                                  .init(status: 409, body: Data(#"{"error":"a session of SLING-170 works"}"#.utf8)),
+                                  .init(status: 204, body: Data()), .init(status: 404, body: Data(#"{"error":"SLING-170 has no approval."}"#.utf8))])
         let round = try await rt.submit("SLING-170", SubmitReview(kind: .code, verdict: .requestChanges, summary: "Two things.", postToTracker: true))
         XCTAssertEqual(round.delivery, .queued)
         let conflict = try await rt.merge("SLING-170", MergeRequest(removeGroup: true))
@@ -130,10 +131,16 @@ final class MachineRuntimeReviewTests: XCTestCase {
             _ = try await rt.merge("SLING-170", MergeRequest(removeGroup: false))
             XCTFail("a failed check must throw")
         } catch ProviderError.vendor(let code, _) { XCTAssertEqual(code, "409") }
+        try await rt.unapprove("SLING-170")
+        do {
+            try await rt.unapprove("SLING-170")
+            XCTFail("a missing approval must throw")
+        } catch is ProviderError {}
 
         XCTAssertEqual(http.requests.map(line), [
             "POST /v1/reviews/SLING-170/submit", "POST /v1/reviews/SLING-170/merge", "POST /v1/reviews/SLING-170/merge",
             "POST /v1/reviews/SLING-170/fix?kind=code", "POST /v1/reviews/SLING-170/merge",
+            "DELETE /v1/reviews/SLING-170/approval", "DELETE /v1/reviews/SLING-170/approval",
         ])
         XCTAssertEqual(http.body(0)["verdict"] as? String, "requestChanges")
         XCTAssertEqual(http.body(0)["postToTracker"] as? Bool, true)

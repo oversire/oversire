@@ -129,7 +129,7 @@ struct TimelineModel: Equatable {
         switch e.kind {
         case .promptSubmitted: return e.payload?["steer"] == .bool(true) ? .steer : nil
         case .reviewSubmitted: return .steer
-        case .questionAnswered, .reviewApproved, .itemShipped: return .decide
+        case .questionAnswered, .reviewApproved, .reviewUnapproved, .itemShipped: return .decide
         case .reviewReady: return .handoff
         case .ciCompleted:
             switch e.payload?["conclusion"]?.stringValue {

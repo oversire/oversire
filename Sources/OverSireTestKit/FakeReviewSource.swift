@@ -99,7 +99,7 @@ public final class FakeReviewSource: ReviewSource, @unchecked Sendable {
         s.parts = parts.map {
             let p = $0.summary
             return ReviewPart(key: p.key, root: p.root, group: p.group, state: p.state, round: p.round, pending: p.pending,
-                              unanswered: p.unanswered, session: p.session, note: p.note, readyAt: p.readyAt)
+                              unanswered: p.unanswered, session: p.session, note: p.note, readyAt: p.readyAt, approval: p.approval)
         }
         let states = parts.map(\.summary.state)
         s.state = states.contains(.conflict) ? .conflict : states.contains(.ready) ? .ready : states.contains(.waiting) ? .waiting : .merged
@@ -158,9 +158,16 @@ public final class FakeReviewSource: ReviewSource, @unchecked Sendable {
                 count += 1
             }
             let delivery: ReviewRound.Delivery
+            let code = (s.kind ?? .code) == .code
             if s.verdict == .approve {
                 delivery = .none
+                if code {
+                    if d.summary.state == .waiting { throw ProviderError.vendor(code: "409", message: "The agent works on \(key). Approve when it is done.") }
+                    if d.summary.state == .conflict { throw ProviderError.vendor(code: "409", message: "\(key) has a merge conflict. Fix it first.") }
+                    d.summary.approval = ReviewApproval(round: n, at: now(), heads: d.summary.repos.map { ReviewHead(repo: $0.name, sha: "f00d\($0.ahead)", dirty: $0.dirty) })
+                }
             } else {
+                d.summary.approval = nil
                 switch d.summary.session?.state {
                 case .idle?: delivery = .sent
                 case .working?: delivery = .queued
@@ -174,6 +181,13 @@ public final class FakeReviewSource: ReviewSource, @unchecked Sendable {
             d.rounds.append(r)
             d.summary.round = n
             return r
+        }
+    }
+
+    public func unapprove(_ key: String) async throws {
+        try change(key, .code, "unapprove") { d in
+            guard d.summary.approval != nil else { throw ProviderError.notFound }
+            d.summary.approval = nil
         }
     }
 

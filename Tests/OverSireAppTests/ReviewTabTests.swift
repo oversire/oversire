@@ -248,7 +248,8 @@ final class ReviewTabTests: XCTestCase {
         d.agent = { _ in spec }
         _ = await d.add(.code(repo: "oversire", path: "a.go", line: 3, side: .new), text: "one")
         _ = try await d.submit(.requestChanges, summary: nil, post: false)
-        _ = try await d.submit(.approve, summary: nil, post: false)
+        let other = await desk(src)
+        _ = try await other.submit(.approve, summary: nil, post: false)
         XCTAssertEqual(src.launches, [spec, nil], "no session known: the agent goes; an approve starts nothing")
     }
 
@@ -279,6 +280,64 @@ final class ReviewTabTests: XCTestCase {
         XCTAssertTrue(posts[0].contains("Plan review round 1 · Approve"), posts[0])
         XCTAssertTrue(posts[0].contains("Plan section \"Goal\""), posts[0])
         XCTAssertEqual(moves, ["P-1 todo"])
+    }
+
+    /// X-1 with the sub-items X-2 and X-3, in a folded desk.
+    private func foldedDesk(_ src: FakeReviewSource) async -> ReviewDesk {
+        func part(_ key: String) -> ReviewDetail {
+            let s = summary(key, ready: 1, repos: [repo("app", .fastForward)])
+            return ReviewDetail(summary: s, files: [ReviewFile(repo: "app", path: "\(key).go", status: .added, added: 1, removed: 0)])
+        }
+        src.seed([part("X-1"), part("X-2"), part("X-3")])
+        src.parents = ["X-2": "X-1", "X-3": "X-1"]
+        let d = ReviewDesk(summary: src.detail("X-1", kind: .code)!.summary, source: src, tracker: nil, bus: ChangeBus(schedule: { _, _ in }))
+        d.reviewFold = ReviewFold(on: true)
+        await d.load()
+        return d
+    }
+
+    func testSubmitKeysSendOnlyThatPart() async throws {
+        let src = FakeReviewSource(machine: "mba")
+        let d = await foldedDesk(src)
+        _ = try await d.submit(.approve, summary: nil, post: false, keys: ["X-3"])
+        XCTAssertEqual(src.calls.filter { $0.hasPrefix("submit") }, ["submit X-3"])
+        XCTAssertNotNil(d.parts.first { $0.key == "X-3" }?.approval)
+        XCTAssertNil(d.parts.first { $0.key == "X-2" }?.approval)
+    }
+
+    func testUnapproveCallsEachKeyAndThrowsTheFirstError() async throws {
+        let src = FakeReviewSource(machine: "mba")
+        let d = await foldedDesk(src)
+        _ = try await d.submit(.approve, summary: nil, post: false, keys: ["X-2", "X-3"])
+        try await d.unapprove(["X-2", "X-3"])
+        XCTAssertEqual(src.calls.filter { $0.hasPrefix("unapprove") }, ["unapprove X-2", "unapprove X-3"])
+        XCTAssertNil(d.parts.first { $0.key == "X-2" }?.approval)
+        do {
+            try await d.unapprove(["X-2", "X-3"])
+            XCTFail("no error")
+        } catch {
+            XCTAssertEqual(src.calls.filter { $0.hasPrefix("unapprove") }.count, 4, "the second key runs after the first error")
+        }
+    }
+
+    func testTheSheetBlocksApproveWhileTheAgentWorksOrAConflictStands() async throws {
+        for (state, text) in [(ReviewState.waiting, "The agent works on A-1. Approve when it is done."),
+                              (.conflict, "A-1 has a merge conflict. Fix it first.")] {
+            let src = FakeReviewSource(machine: "mba")
+            let s = summary("A-1", state: state, ready: 1, repos: [repo("oversire", .fastForward)])
+            src.seed([ReviewDetail(summary: s)])
+            let d = ReviewDesk(summary: s, source: src, tracker: nil, bus: ChangeBus(schedule: { _, _ in }))
+            await d.load()
+            let sheet = await MainActor.run { ReviewSubmitSheet(desk: d, verdict: .approve) { _ in } }
+            await MainActor.run {
+                XCTAssertEqual(sheet.target.stringValue, text)
+                XCTAssertEqual(sheet.sheet.primaryButton?.isEnabled, false)
+            }
+        }
+        let src = FakeReviewSource(machine: "mba")
+        let d = await desk(src)
+        let sheet = await MainActor.run { ReviewSubmitSheet(desk: d, verdict: .approve) { _ in } }
+        await MainActor.run { XCTAssertEqual(sheet.sheet.primaryButton?.isEnabled, true) }
     }
 
     func testAMergeWithSetDoneMovesTheItemToDone() async throws {

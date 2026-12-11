@@ -221,6 +221,12 @@ final class StatusJobTests: XCTestCase {
         XCTAssertEqual(StatusJob.decisions(Array(rows.prefix(1)), key: "A-1").map(\.id), ["q1"], "no turn row: each decision counts")
     }
 
+    func testAnUnapproveIsAHumanDecision() {
+        let rows = [row("t1", .turnEnded, t0, actor: .agent), row("u1", .reviewUnapproved, t0.addingTimeInterval(60)),
+                    row("u2", .reviewUnapproved, t0.addingTimeInterval(70), actor: .system)]
+        XCTAssertEqual(StatusJob.decisions(rows, key: "A-1").map(\.id), ["u1"])
+    }
+
     // OVERSIRE-410: a plan approval after a Blocked on you status puts it out of date and reads the session again.
     func testADecisionAfterTheStatusReadsTheSessionAgain() {
         var rows: [Event] = []

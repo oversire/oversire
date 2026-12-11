@@ -452,13 +452,14 @@ final class ReviewDesk {
 
     /// All pending comments become one round. The app writes the tracker parts: the round comment, and Todo for an approved plan.
     /// A folded review sends one round to each part (OVERSIRE-592). A failed part does not stop the others: the error is `PartialSubmit`.
-    func submit(_ verdict: ReviewVerdict, summary text: String?, post: Bool) async throws -> [ReviewRound] {
+    /// `only` sends to these keys and not to the keys of `submitKeys`.
+    func submit(_ verdict: ReviewVerdict, summary text: String?, post: Bool, keys only: [String]? = nil) async throws -> [ReviewRound] {
         guard let source else { throw ProviderError.transport("No daemon has this review.") }
         await clearError()
         let batch = pending
         let note = text?.trimmingCharacters(in: .whitespacesAndNewlines)
         let summary = note?.isEmpty == false ? note : nil
-        let keys = submitKeys(verdict)
+        let keys = only ?? submitKeys(verdict)
         var sent: [ReviewRound] = []
         var failed: [(key: String, error: Error)] = []
         for k in keys {
@@ -489,6 +490,17 @@ final class ReviewDesk {
             throw e
         }
         return sent
+    }
+
+    /// Withdraws the approval of each key. All keys run, then the first error throws.
+    func unapprove(_ keys: [String]) async throws {
+        guard let source else { throw ProviderError.transport("No daemon has this review.") }
+        var first: Error?
+        for k in keys {
+            do { try await source.unapprove(k) } catch { first = first ?? error }
+        }
+        await load(force: true)
+        if let first { throw first }
     }
 
     /// Merges each repo locally. `items` merges these parts of a folded review as all or none (OVERSIRE-592).

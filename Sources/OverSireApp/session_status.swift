@@ -196,7 +196,7 @@ final class StatusJob {
         let k = key.uppercased()
         let own = rows.filter { $0.item?.uppercased() == k }.sorted { ($0.at, $0.seq) < ($1.at, $1.seq) }
         let start = own.lastIndex { [.turnEnded, .turnInterrupted].contains($0.kind) }.map { $0 + 1 } ?? 0
-        return own[start...].filter { $0.actorType == .human && [.questionAnswered, .reviewApproved].contains($0.kind) }
+        return own[start...].filter { $0.actorType == .human && [.questionAnswered, .reviewApproved, .reviewUnapproved].contains($0.kind) }
     }
 
     func decisions(_ key: String) -> [Event] { Self.decisions(rows(key) ?? [], key: key) }

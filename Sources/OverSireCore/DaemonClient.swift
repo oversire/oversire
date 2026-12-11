@@ -401,6 +401,10 @@ public final class DaemonClient: Sendable {
         return try Self.decode(try await send(r))
     }
 
+    public func unapprove(_ key: String) async throws {
+        _ = try await send(try json("DELETE", Self.reviewPath(key, "/approval"), Optional<[String: String]>.none))
+    }
+
     public func merge(_ key: String, _ m: MergeRequest) async throws -> MergeResult {
         var r = try json("POST", Self.reviewPath(key, "/merge"), m)
         r.timeoutInterval = 120

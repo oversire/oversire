@@ -19,6 +19,8 @@ public protocol ReviewSource: Sendable {
     func markViewed(_ key: String, _ m: ViewedMark) async throws
     /// All pending comments become one round.
     func submit(_ key: String, _ s: SubmitReview) async throws -> ReviewRound
+    /// Withdraws the approval of a code review. 404: no approval. 409: merged.
+    func unapprove(_ key: String) async throws
     /// A conflict gives `merged` false. A failed check throws 409.
     func merge(_ key: String, _ r: MergeRequest) async throws -> MergeResult
     /// The owner app gives the state of the pull requests of a review in pull request mode. 404 for an unknown key.

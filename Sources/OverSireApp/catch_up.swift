@@ -133,7 +133,7 @@ struct CatchUpBuilder {
         c.lines = lines(c.fresh)
         c.lastWords = all.last { $0.actorType == .human && [.promptSubmitted, .reviewSubmitted, .commentCreated].contains($0.kind) }
             .map { CatchUp.Words(text: $0.summary, key: ($0.item ?? key).uppercased(), kind: $0.kind, at: $0.at) }
-        c.decided = all.filter { $0.actorType == .human && [.questionAnswered, .reviewApproved].contains($0.kind) }.suffix(4).map {
+        c.decided = all.filter { $0.actorType == .human && [.questionAnswered, .reviewApproved, .reviewUnapproved].contains($0.kind) }.suffix(4).map {
             CatchUp.Line(mark: "◆", text: $0.summary, at: $0.at, ids: [$0.id], reason: $0.payload?["question"]?.stringValue)
         }
         return c
@@ -179,7 +179,7 @@ struct CatchUpBuilder {
     private func openReview(_ rows: [Event]) -> Event? {
         guard let i = rows.lastIndex(where: { $0.kind == .reviewReady }) else { return nil }
         let after = rows[rows.index(after: i)...]
-        return after.contains { [.reviewSubmitted, .reviewApproved, .itemShipped, .prMerged].contains($0.kind) } ? nil : rows[i]
+        return after.contains { [.reviewSubmitted, .reviewApproved, .reviewUnapproved, .itemShipped, .prMerged].contains($0.kind) } ? nil : rows[i]
     }
 
     /// The last start row of the session with no end row after it.

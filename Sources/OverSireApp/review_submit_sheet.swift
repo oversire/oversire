@@ -8,11 +8,11 @@ import OverSireCore
 final class ReviewSubmitSheet {
     private let desk: ReviewDesk
     private let done: (ReviewVerdict) -> Void
-    private let sheet: DialogSheet
+    let sheet: DialogSheet
     private let summary: CommentField
     private var verdict: ReviewVerdict
     private let post: CheckBox
-    private let target: NSTextField
+    let target: NSTextField
     private let preview: NSTextField
     private let error: NSTextField
 
@@ -90,8 +90,20 @@ final class ReviewSubmitSheet {
                 ? "Approve goes to \(keys.joined(separator: ", ")). Approve opens the merge next."
                 : "One round each to the session\(keys.count == 1 ? "" : "s") of \(keys.joined(separator: ", "))."
         }
+        var blocked = false
+        if verdict == .approve, desk.kind == .code, !desk.folded {
+            switch desk.summary.state {
+            case .waiting:
+                target.stringValue = "The agent works on \(desk.key). Approve when it is done."
+                blocked = true
+            case .conflict:
+                target.stringValue = "\(desk.key) has a merge conflict. Fix it first."
+                blocked = true
+            default: break
+            }
+        }
         sheet.primaryButton?.title = button
-        sheet.primaryButton?.isEnabled = verdict == .approve || !desk.pending.isEmpty || !summary.stringValue.isEmpty
+        sheet.primaryButton?.isEnabled = !blocked && (verdict == .approve || !desk.pending.isEmpty || !summary.stringValue.isEmpty)
     }
 
     private func send() {
