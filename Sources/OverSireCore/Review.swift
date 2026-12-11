@@ -256,11 +256,13 @@ public struct ReviewPart: Codable, Hashable, Sendable, Identifiable {
     public var note: String?
     public var readyAt: Date?
     public var mergedAt: Date?
+    /// Code only. Nil when there is no approval.
+    public var approval: ReviewApproval?
 
     public var id: String { key }
 
     public init(key: String, root: String, group: String? = nil, state: ReviewState, round: Int = 0, pending: Int = 0, unanswered: Int = 0,
-                session: ReviewSession? = nil, note: String? = nil, readyAt: Date? = nil, mergedAt: Date? = nil) {
+                session: ReviewSession? = nil, note: String? = nil, readyAt: Date? = nil, mergedAt: Date? = nil, approval: ReviewApproval? = nil) {
         self.key = key
         self.root = root
         self.group = group
@@ -272,6 +274,41 @@ public struct ReviewPart: Codable, Hashable, Sendable, Identifiable {
         self.note = note
         self.readyAt = readyAt
         self.mergedAt = mergedAt
+        self.approval = approval
+    }
+}
+
+/// The tip of the branch of one repo at the time of an approval.
+public struct ReviewHead: Codable, Hashable, Sendable {
+    public var repo: String
+    /// Empty when the branch has no commit ahead.
+    public var sha: String
+    public var dirty: Bool
+
+    public init(repo: String, sha: String, dirty: Bool) {
+        self.repo = repo
+        self.sha = sha
+        self.dirty = dirty
+    }
+}
+
+/// The last approve round of a code review, while no later round came.
+public struct ReviewApproval: Codable, Hashable, Sendable {
+    public enum StaleCause: String, Codable, Sendable { case heads, worked }
+
+    public var round: Int
+    public var at: Date
+    public var heads: [ReviewHead]
+    /// The heads changed, or the agent worked after `at`.
+    public var stale: Bool
+    public var staleBy: StaleCause?
+
+    public init(round: Int, at: Date, heads: [ReviewHead] = [], stale: Bool = false, staleBy: StaleCause? = nil) {
+        self.round = round
+        self.at = at
+        self.heads = heads
+        self.stale = stale
+        self.staleBy = staleBy
     }
 }
 
@@ -303,6 +340,8 @@ public struct ReviewSummary: Codable, Hashable, Sendable, Identifiable {
     public var mergedAt: Date?
     /// The commits that a local merge put into each base.
     public var landed: [LandedRepo]?
+    /// Code only. Nil when there is no approval. Nil on a folded row: each part has its own.
+    public var approval: ReviewApproval?
 
     /// Unique across machines and kinds.
     public var id: String { "\(machine)/\(kind.rawValue)/\(key)" }
@@ -310,7 +349,8 @@ public struct ReviewSummary: Codable, Hashable, Sendable, Identifiable {
     public init(key: String, kind: ReviewKind, title: String? = nil, machine: String, state: ReviewState, round: Int = 0, pending: Int = 0,
                 unanswered: Int = 0, root: String, group: String? = nil, repos: [ReviewRepo] = [], subitems: [String] = [],
                 session: ReviewSession? = nil, note: String? = nil, readyAt: Date? = nil, updatedAt: Date, parts: [ReviewPart]? = nil,
-                mode: ReviewMode? = nil, prs: [ReviewPR]? = nil, mergedAt: Date? = nil, landed: [LandedRepo]? = nil) {
+                mode: ReviewMode? = nil, prs: [ReviewPR]? = nil, mergedAt: Date? = nil, landed: [LandedRepo]? = nil,
+                approval: ReviewApproval? = nil) {
         self.key = key
         self.kind = kind
         self.title = title
@@ -332,11 +372,14 @@ public struct ReviewSummary: Codable, Hashable, Sendable, Identifiable {
         self.prs = prs
         self.mergedAt = mergedAt
         self.landed = landed
+        self.approval = approval
     }
 
     /// The row holds the groups of sub-items.
     public var folded: Bool { !(parts ?? []).isEmpty }
     public func part(_ key: String) -> ReviewPart? { parts?.first { $0.key == key } }
+    /// The approval of a part, or of the row when part is nil.
+    public func approval(of part: String?) -> ReviewApproval? { part.map { self.part($0)?.approval } ?? approval }
 
     /// A merged review counts its landed repos when each one knows its files: the daemon sends no repos when the group is gone.
     private var landedRepos: [LandedRepo]? {

@@ -44,7 +44,7 @@ An `epic.*` row has the epic as its `parent_item`. The key of the epic is `Epic.
 | Domain | Kinds |
 |---|---|
 | agent | `session.started`, `session.ended`, `session.claimed`, `turn.started`, `turn.ended`, `turn.interrupted`, `wait.started`, `wait.ended`, `context.compacted`, `subagent.ended`, `review.ready`, `groom.applied`, `groom.undone`, `sweep.applied`, `worker.started`, `worker.answered`, `worker.nudged`, `worker.escalated`, `worker.done` |
-| human | `verify.finding.changed`, `verify.map.changed`, `prompt.submitted`*, `question.answered`, `review.submitted`, `review.approved`, `review.viewed`, `review.unviewed`, `item.shipped`, `plan.started`, `item.state_changed`, `item.areas_set`, `item.viewed`, `item.favorited`, `item.unfavorited`, `project.settings_changed`, `link.opened` |
+| human | `verify.finding.changed`, `verify.map.changed`, `prompt.submitted`*, `question.answered`, `review.submitted`, `review.approved`, `review.unapproved`, `review.viewed`, `review.unviewed`, `item.shipped`, `plan.started`, `item.state_changed`, `item.areas_set`, `item.viewed`, `item.favorited`, `item.unfavorited`, `project.settings_changed`, `link.opened` |
 | git | `worktree.added`, `worktree.removed`, `git.commit`, `git.rebase`, `git.reset`, `git.merge`, `git.push` |
 | ci | `ci.queued`, `ci.started`, `ci.completed`, `ci.rerun`, `ci.cancelled`, `ci.dispatched`, `ci.approved`, `ci.stuck`, `verify.run.ended`, `verify.status.posted`, `verify.toolchain.installed`, `verify.deps.installed` |
 | codehost | `pr.opened`, `pr.updated`, `pr.merged`, `pr.closed`, `release.published` |
