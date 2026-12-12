@@ -79,6 +79,39 @@ final class InterestPollerTests: XCTestCase {
         await p.stop()
     }
 
+    func testGoodPollWithNoChangeReportsRepo() async throws {
+        let (ci, clock) = (CountingCI(), ManualClock())
+        let reported = Locked<[String]>([])
+        let p = InterestPoller(providers: { _ in ci }, clock: clock, degraded: { false }, onPolled: { repo in reported.with { $0.append(repo) } })
+        _ = p.events()
+        await p.setWatches([watch("Acme/App")])
+        await eventually("first report") { reported.get().count == 1 }
+        XCTAssertEqual(reported.get(), ["Acme/App"])
+        try await clock.waitForSleepers()
+        clock.advance(by: .seconds(10))
+        await eventually("second report") { reported.get().count == 2 }
+        await p.stop()
+    }
+
+    func testFailedPollReportsNothing() async throws {
+        let (ci, clock) = (CountingCI(), ManualClock())
+        ci.fail.with { $0 = .rateLimited(retryAfter: nil) }
+        let reported = Locked<[String]>([])
+        let degraded = Locked(true)
+        let p = InterestPoller(providers: { _ in ci }, clock: clock, degraded: { degraded.get() },
+                               onPolled: { repo in reported.with { $0.append(repo) } })
+        _ = p.events()
+        await p.setWatches([watch()])
+        try await clock.waitForSleepers()
+        XCTAssertTrue(ci.interests.get().isEmpty, "a degraded pass does not poll")
+        degraded.with { $0 = false }
+        clock.advance(by: .seconds(10))
+        await eventually("failing poll") { ci.interests.get().count == 1 }
+        try await clock.waitForSleepers()
+        XCTAssertTrue(reported.get().isEmpty)
+        await p.stop()
+    }
+
     func testDegradedStops() async throws {
         let (ci, clock, degraded) = (CountingCI(), ManualClock(), Locked(true))
         let p = make(ci, clock, degraded: degraded)

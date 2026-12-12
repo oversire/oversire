@@ -48,6 +48,15 @@ final class CIStateBookTests: XCTestCase {
         XCTAssertEqual(try state(b).asOf, t0.addingTimeInterval(30))
     }
 
+    func testPolledCallsOnPolledOnlyForNonEmptyList() {
+        var calls = 0
+        let b = CIStateBook(quota: CITestQuota.make(), repos: { ["o/r"] }, info: { _ in nil }, clock: { [t0] in t0 }, onPolled: { calls += 1 })
+        b.polled(["o/r"], at: t0)
+        XCTAssertEqual(calls, 1)
+        b.polled([], at: t0)
+        XCTAssertEqual(calls, 1)
+    }
+
     func testSameStateGivesSameHash() {
         let b = book(CITestQuota.make())
         XCTAssertEqual(b.doc().hash, b.doc().hash)
