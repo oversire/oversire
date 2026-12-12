@@ -537,8 +537,21 @@ final class ActionCatalogTests: XCTestCase {
             _ = await d.actions.run(id, ActionArgs(.object(["key": .string("SLING-1")])))
         }
         XCTAssertEqual(seen.ids, ["review.openPR", "review.mergePR"])
-        XCTAssertFalse(d.actions.forwards("project.review"), "a client reads the review setting of its own Mac")
-        XCTAssertTrue(MemberCalls.local.contains("project.review"))
+        XCTAssertTrue(d.actions.forwards("project.review"), "a client reads the review setting of the home")
+        XCTAssertFalse(MemberCalls.local.contains("project.review"))
+    }
+
+    // OVERSIRE-826
+    func testClientForwardsProjectReview() async {
+        final class Seen: @unchecked Sendable { var calls: [MemberCallRequest] = [] }
+        let d = seeded()
+        let seen = Seen()
+        let data = JSONValue.object(["project": .string("SLING")])
+        d.actions.forward = { r in seen.calls.append(r); return AppCallResult(id: "m", status: .ok, summary: "line", data: data) }
+        let r = await d.actions.run("project.review", ActionArgs(.object(["project": .string("SLING")])))
+        XCTAssertEqual(r, .ok(summary: "line", data: data))
+        XCTAssertEqual(seen.calls.map(\.action), ["project.review"])
+        XCTAssertEqual(seen.calls.first?.args["project"], .string("SLING"))
     }
 
     func testClientMapsErrors() async {
@@ -576,6 +589,13 @@ final class ActionCatalogTests: XCTestCase {
         d.actions.forward = { _ in AppCallResult(id: "m", status: .notAllowed, summary: "The project is not loaded.") }
         let c = await d.actions.run("item.comment", ActionArgs(.object([:])))
         XCTAssertEqual(c, .notAllowed("The project is not loaded."))
+        // OVERSIRE-826: an older home runs project.review as a local action.
+        d.actions.forward = { _ in AppCallResult(id: "m", status: .notAllowed, summary: MemberCalls.localRefusal("project.review")) }
+        let e = await d.actions.run("project.review", ActionArgs(.object([:])))
+        XCTAssertEqual(e, .notAllowed(update))
+        d.actions.forward = { _ in AppCallResult(id: "m", status: .notAllowed, summary: MemberCalls.localRefusal("machine.mode")) }
+        let f = await d.actions.run("project.review", ActionArgs(.object([:])))
+        XCTAssertEqual(f, .notAllowed("machine.mode runs only on the Mac where you click it."))
     }
 
     // OVERSIRE-536

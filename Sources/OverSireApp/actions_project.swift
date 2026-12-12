@@ -296,6 +296,11 @@ struct ProjectActions {
         ]
     }
 
+    /// Reads the answer of project.review or project.setReview. It ignores landMerges.
+    static func review(from data: JSONValue) -> ProjectReview? {
+        try? MirrorCodec.value(ProjectReview.self, from: data)
+    }
+
     /// The answer of project.review and project.setReview. It also carries the old key landMerges for one release
     /// (OVERSIRE-789), so that an older CLI reads the setting.
     static func reviewData(_ r: ProjectReview) -> JSONValue? {

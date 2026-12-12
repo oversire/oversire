@@ -161,6 +161,8 @@ final class ProjectSettingsPage: Page {
     private var editingFact: String?    // a fact id, or "" for a new entry
     private var iconObserver: Any?
     private var defaultsFor: String?
+    // The review setting that the home gave. A client page shows it in place of its own disk.
+    private var homeReview: (project: String, state: HomeReview)?
     var testsView: TestMapsView?
     private var testsObserver: Any?
 
@@ -192,6 +194,12 @@ final class ProjectSettingsPage: Page {
     deinit {
         iconObserver.map(NotificationCenter.default.removeObserver)
         testsObserver.map(NotificationCenter.default.removeObserver)
+    }
+
+    // Opening the Review section reads the home again.
+    override func show(_ r: Route) {
+        if case .projectSettings(_, .review) = r, section != .review { homeReview = nil }
+        super.show(r)
     }
 
     override func build(_ col: NSStackView) {
@@ -591,10 +599,43 @@ final class ProjectSettingsPage: Page {
 
     private func review(_ body: NSStackView) {
         guard let p = project else { return }
-        loadGithubDefaults(p)
-        let r = PROJECTS_CFG.review(of: p, githubDefaults: ReviewDefaults.cached)
-        body.addFull(codeReview(p, r))
-        body.addFull(agentsGet(r))
+        guard data.actions.forwards("project.review") else {
+            loadGithubDefaults(p)
+            let r = PROJECTS_CFG.review(of: p, githubDefaults: ReviewDefaults.cached)
+            body.addFull(codeReview(p, r, home: nil))
+            body.addFull(agentsGet(r, machine: data.projectStore.events.machine()))
+            return
+        }
+        let home = data.actions.sourceName()
+        if homeReview?.project != p.identifier { loadHomeReview(p) }
+        switch homeReview?.state ?? .loading {
+        case .loading:
+            let c = card("Code review", local: true)
+            c.add(LoadingNote("Loading the review setting from \(home)"))
+            body.addFull(c)
+        case .failed(let text):
+            let c = card("Code review", local: true)
+            c.add(EmptyNote(text, symbol: "exclamationmark.triangle"))
+            c.add(NSStackView(h: [ActionButton("Retry", symbol: "arrow.clockwise") { [weak self] in
+                self?.homeReview = nil
+                self?.reload()
+            }, Spacer()], spacing: 6))
+            body.addFull(c)
+        case .loaded(let r):
+            body.addFull(codeReview(p, r, home: home))
+            body.addFull(agentsGet(r, machine: home))
+        }
+    }
+
+    /// Asks the home for the review setting. The answer comes with the default branches.
+    private func loadHomeReview(_ p: ProjectSummary) {
+        let id = p.identifier, home = data.actions.sourceName()
+        homeReview = (id, .loading)
+        data.actions.run("project.review", ["project": .string(id)]) { [weak self] r in
+            guard let self, self.project?.identifier == id else { return }
+            self.homeReview = (id, HomeReview.from(r, home: home))
+            self.reload()
+        }
     }
 
     private func epics(_ body: NSStackView, _ p: ProjectSummary) {
@@ -610,12 +651,17 @@ final class ProjectSettingsPage: Page {
     }
 
     private func saveReview(_ p: ProjectSummary, _ change: ReviewChange) {
-        change.save(project: p, events: data.projectStore.events, actor: .user)
-        Task { await REVIEWS.refresh() }
-        reload()
+        let home = data.actions.sourceName()
+        let sent = data.actions.forwards("project.setReview")
+        data.actions.click("project.setReview", change.args(project: p.identifier), in: view.window, done: { [weak self] r in
+            guard let self else { return }
+            if sent, case .ok = r { self.homeReview = (p.identifier, HomeReview.from(r, home: home)) }
+            Task { await REVIEWS.refresh() }
+            self.reload()
+        })
     }
 
-    private func codeReview(_ p: ProjectSummary, _ r: ProjectReview) -> Card {
+    private func codeReview(_ p: ProjectSummary, _ r: ProjectReview, home: String?) -> Card {
         let c = card("Code review", local: true)
         let modes: [(ReviewModeChoice, String)] = [(.auto, "Auto"), (.local, "In OverSire"), (.pr, "Pull request")]
         let why = r.detected.prefix(1).lowercased() + r.detected.dropFirst()
@@ -637,8 +683,12 @@ final class ProjectSettingsPage: Page {
             guard let self else { return }
             self.go(.projectSettings(self.key, .links))
         }
-        let list = r.repos.isEmpty ? r.detected : (r.repos.count == 1 ? "Repo: " : "Repos: ") + r.repos.map { $0.repo ?? $0.folder }.joined(separator: ", ") + "."
-        c.add(field("Workspace", NSStackView(h: [folder, shape, Spacer(), change], spacing: 8), help: list))
+        let repos = r.repos.isEmpty ? r.detected : (r.repos.count == 1 ? "Repo: " : "Repos: ") + r.repos.map { $0.repo ?? $0.folder }.joined(separator: ", ") + "."
+        let list = home.map { "On \($0): " + repos } ?? repos
+        var row: [NSView] = [folder]
+        if let home { row.append(Chiplet("On \(home)", symbol: "desktopcomputer", color: Palette.mut)) }
+        row += [shape, Spacer(), change]
+        c.add(field("Workspace", NSStackView(h: row, spacing: 8), help: list))
 
         let s = r.effective == .pr
         if s {
@@ -673,9 +723,8 @@ final class ProjectSettingsPage: Page {
     }
 
     /// The text that `oversire ticket skill` gives an agent for this project.
-    private func agentsGet(_ r: ProjectReview) -> Card {
+    private func agentsGet(_ r: ProjectReview, machine: String) -> Card {
         let c = Card(title: "What agents get", trailing: [Chiplet("From this setting", symbol: "text.badge.checkmark", color: Palette.mut)])
-        let machine = data.projectStore.events.machine()
         let folder = r.root.map { ($0 as NSString).expandingTildeInPath } ?? "unknown"
         let lines = ["$ oversire ticket skill", "...", "## This session", "- Machine: \(machine). Folder: \(folder).", r.line]
         let box = Box(fill: Palette.raise, border: Palette.line, radius: 6)

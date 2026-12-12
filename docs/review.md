@@ -161,6 +161,8 @@ Only the owner app does these steps. Another app does nothing.
 - `- Review: in OverSire. Ship merges locally. No push.`
 - `- Review: unknown. Set the workspace folder in Project settings › Links, or run: oversire project links --root DIR.`
 
+On a client, Project settings › Review shows the folder, the repos and the mode of the source app. A chip "On <source>" tells which Mac answered. A change on the page goes to the source app. When the source app is offline, the page shows a note and a Retry button. The page reads the source app again when you open the section, after a change and on Retry.
+
 The app call `project.review` gives the same line. The app call `project.setReview` changes the setting. The calls `project.links` and `project.setLinks` show and change the Links card: the GitHub links, the workspace folder and the branch template.
 
 ## Two Macs

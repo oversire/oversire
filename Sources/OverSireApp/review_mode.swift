@@ -1,4 +1,5 @@
 import Foundation
+import OverSireAssistant
 import OverSireCore
 
 /// What the review setting needs from the disk of this Mac. Tests give their own.
@@ -116,6 +117,24 @@ enum ReviewFlow {
     }
 }
 
+/// What a client page knows about the review setting of the home.
+enum HomeReview: Equatable {
+    case loading
+    case loaded(ProjectReview)
+    case failed(String)
+
+    /// The state that an answer of `project.review` or `project.setReview` gives.
+    static func from(_ r: ActionResult, home: String) -> HomeReview {
+        switch r {
+        case .ok(_, let data?, _):
+            if let review = ProjectActions.review(from: data) { return .loaded(review) }
+        case .failed(let m), .notAllowed(let m): return .failed(m)
+        case .ok: break
+        }
+        return .failed("Update OverSire on \(home) to use this.")
+    }
+}
+
 /// A change of the review setting. The `project.setReview` call and the settings page use it.
 struct ReviewChange {
     var mode: ReviewModeChoice?
@@ -124,6 +143,17 @@ struct ReviewChange {
     var merge: MergeMethod?
     var shipMerges: Bool?
     var cleanup: Bool?
+
+    /// The args of `project.setReview`. Only the set keys.
+    func args(project: String) -> [String: JSONValue] {
+        var out: [String: JSONValue] = ["project": .string(project)]
+        if let mode { out["mode"] = .string(mode.rawValue) }
+        if let bases { out["bases"] = .object(bases.mapValues { JSONValue.string($0) }) }
+        if let merge { out["merge"] = .string(merge.rawValue) }
+        if let shipMerges { out["shipMerges"] = .bool(shipMerges) }
+        if let cleanup { out["cleanup"] = .bool(cleanup) }
+        return out
+    }
 
     var isEmpty: Bool { mode == nil && bases == nil && merge == nil && shipMerges == nil && cleanup == nil }
 

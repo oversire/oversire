@@ -79,8 +79,21 @@ final class MemberCallsTests: XCTestCase {
         let r = await MemberCalls().handle(call("machine.mode"), actions: ActionList([spec])) { await log.add("flush") }
         XCTAssertEqual(r.status, .notAllowed)
         XCTAssertEqual(r.summary, "machine.mode runs only on the Mac where you click it.")
+        XCTAssertEqual(r.summary, MemberCalls.localRefusal("machine.mode"))
         let lines = await log.lines
         XCTAssertEqual(lines, [])
+    }
+
+    // OVERSIRE-826
+    func testProjectReviewRunsOnTheHome() async throws {
+        let review = ProjectReview(project: "SLING", mode: .pr, effective: .pr, detected: "d", root: "/w",
+                                   repos: [.init(folder: "w", repo: "o/w", base: "dev", githubDefault: "main")], line: "- Review: pull request.")
+        let spec = ActionSpec(id: "project.review", title: "Review setting", help: "", kind: .read) { _ in
+            .ok(summary: review.line, data: ProjectActions.reviewData(review))
+        }
+        let r = await MemberCalls().handle(call("project.review"), actions: ActionList([spec])) {}
+        XCTAssertEqual(r.status, .ok)
+        XCTAssertEqual(ProjectActions.review(from: try XCTUnwrap(r.data)), review)
     }
 
     // OVERSIRE-534

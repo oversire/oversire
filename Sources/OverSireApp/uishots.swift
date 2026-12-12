@@ -1376,6 +1376,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.planState(p, in: w)
         } else if p.hasPrefix("projectreview:") {
             // projectreview:pr or local: Project settings › Review, with the setting seeded in memory.
+            // projectreview:client and client-offline: a client of mbp. The home answers, or does not.
+            if p.hasPrefix("projectreview:client") { self.projectReviewClient(offline: p.hasSuffix("offline"), in: w); return }
             var l = PROJECTS_CFG.local("OVERSIRE")
             l.review.mode = p.hasSuffix("local") ? .local : .pr
             l.review.bases = ["oversire": "main", "cli": "dev"]
@@ -1435,7 +1437,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             clientLink = UIShots.clientSeed
         }
         if p.hasPrefix("startup:") { UIShots.endStartup() }
-        if p.hasPrefix("clicks:") { endClicks() }
+        if p.hasPrefix("clicks:") || p.hasPrefix("projectreview:client") { endClicks() }
         basketPanel?.orderOut(nil)
         basketPanel = nil
         sessionWindow?.orderOut(nil)
@@ -2210,6 +2212,25 @@ extension UIShots {
         g.setContentSize(size)
         g.orderFrontRegardless()
         return g
+    }
+
+    /// projectreview:client and projectreview:client-offline: Project settings › Review on a client. The data stays in memory.
+    func projectReviewClient(offline: Bool, in w: AppWindow) {
+        ClientWords.source = { "mbp" }
+        actions.sourceName = { "mbp" }
+        clientLink = .live(updated: UIShots.clientTime, items: 2140, repos: 38)
+        var r = ProjectReview(project: "OVERSIRE", mode: .pr, effective: .pr, detected: "The folder has a GitHub remote.",
+                              root: "~/Projects/oversire-workspace/oversire",
+                              repos: [.init(folder: "oversire", repo: "oversire/oversire", base: "main", githubDefault: "main")],
+                              line: "")
+        r.line = ReviewLine.render(r)
+        let answer = AppCallResult(id: "r1", status: .ok, summary: r.line, data: ProjectActions.reviewData(r))
+        actions.forward = { _ in
+            if offline { throw ProviderError.transport("offline") }
+            return answer
+        }
+        w.router.go(.projectSettings("OVERSIRE", .appearance))   // a fresh page
+        w.router.go(.projectSettings("OVERSIRE", .review))
     }
 
     func endClicks() {

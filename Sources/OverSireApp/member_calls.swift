@@ -14,14 +14,17 @@ struct MemberCalls {
     static let local: Set<String> = [
         "page.current", "page.navigate", "machine.list", "machine.mode", "cloud.status",
         "session.list", "session.history", "session.tail", "session.reveal", "item.favorite", "item.markRead",
-        "item.get", "item.list", "activity.list", "project.review", "pr.get", "pr.list", "run.get", "run.list", "insights.summary",
+        "item.get", "item.list", "activity.list", "pr.get", "pr.list", "run.get", "run.list", "insights.summary",
         "app.loginItem", "app.setLoginItem",
     ]
+
+    /// The refusal of a local action. Older homes send the same text.
+    static func localRefusal(_ action: String) -> String { "\(action) runs only on the Mac where you click it." }
 
     /// Runs the call. Then it sends the changes to the mirror, so the client finds them when it pulls.
     func handle(_ c: MemberCall, actions: any ActionCatalog, flush: () async -> Void) async -> AppCallResult {
         if Self.local.contains(c.action) {
-            return AppCallResult(id: c.id, status: .notAllowed, summary: "\(c.action) runs only on the Mac where you click it.")
+            return AppCallResult(id: c.id, status: .notAllowed, summary: Self.localRefusal(c.action))
         }
         let caller: ActionCaller
         if let cli = c.cli {

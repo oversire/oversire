@@ -68,8 +68,10 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
     }
 
     /// An old home refuses a new action or a new read word. The client tells the user to update it.
-    private func oldHome(_ refusal: String) -> String {
+    /// An older home also refuses an action that it ran only as a local one.
+    private func oldHome(_ refusal: String, action id: String) -> String {
         let old = (refusal.hasPrefix("No action ") && refusal.hasSuffix(".")) || refusal.hasPrefix("mirror.read has no read ")
+            || refusal == MemberCalls.localRefusal(id)
         return old ? "Update OverSire on \(sourceName()) to use this." : refusal
     }
 
@@ -81,7 +83,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
                 forwarded?()
                 return .ok(summary: r.summary, data: r.data)
             case .failed: return .failed(r.summary)
-            case .notAllowed: return .notAllowed(oldHome(r.summary))
+            case .notAllowed: return .notAllowed(oldHome(r.summary, action: id))
             }
         } catch let e as ProviderError {
             if case .transport = e { return .failed("\(sourceName()) is offline. Try again when it is back.") }

@@ -1,9 +1,29 @@
+import OverSireAssistant
 import OverSireCore
 import XCTest
 @testable import OverSireApp
 
 // OVERSIRE-617
 final class ReviewModeDetectTests: XCTestCase {
+    // OVERSIRE-826
+    func testHomeReviewFromAnswer() {
+        let r = ProjectReview(project: "SLING", mode: .pr, effective: .pr, detected: "d", root: "/w", line: "l")
+        let update = "Update OverSire on mbp to use this."
+        XCTAssertEqual(HomeReview.from(.ok(summary: "l", data: ProjectActions.reviewData(r)), home: "mbp"), .loaded(r))
+        XCTAssertEqual(HomeReview.from(.ok(summary: "l"), home: "mbp"), .failed(update))
+        XCTAssertEqual(HomeReview.from(.ok(summary: "l", data: .object(["x": .int(1)])), home: "mbp"), .failed(update))
+        XCTAssertEqual(HomeReview.from(.failed("mbp is offline. Try again when it is back."), home: "mbp"), .failed("mbp is offline. Try again when it is back."))
+        XCTAssertEqual(HomeReview.from(.notAllowed(update), home: "mbp"), .failed(update))
+    }
+
+    func testChangeArgs() {
+        XCTAssertEqual(ReviewChange(mode: .pr).args(project: "SLING"), ["project": .string("SLING"), "mode": .string("pr")])
+        let all = ReviewChange(mode: .local, bases: ["w": "dev"], merge: .rebase, shipMerges: false, cleanup: true).args(project: "SLING")
+        XCTAssertEqual(all, ["project": .string("SLING"), "mode": .string("local"), "bases": .object(["w": .string("dev")]),
+                             "merge": .string("rebase"), "shipMerges": .bool(false), "cleanup": .bool(true)])
+        XCTAssertEqual(ReviewChange().args(project: "SLING"), ["project": .string("SLING")])
+    }
+
     func testGitRootIsPR() {
         let d = ReviewModeDetect.detect(root: "/w/app", exists: { $0 == "/w/app" || $0 == "/w/app/.git" })
         XCTAssertEqual(d.mode, .pr)

@@ -11,6 +11,17 @@ final class ProjectActionsTests: XCTestCase {
         return await spec.perform(ActionArgs(.object(args)))
     }
 
+    // OVERSIRE-826
+    func testReviewDataRoundTrip() throws {
+        let r = ProjectReview(project: "SLING", mode: .auto, effective: .pr, detected: "d", root: "/w",
+                              repos: [.init(folder: "w", repo: "o/w", base: "dev", githubDefault: "main")],
+                              merge: .rebase, shipMerges: false, cleanup: false, line: "- Review: pull request.")
+        let data = try XCTUnwrap(ProjectActions.reviewData(r))
+        XCTAssertEqual(data.object?["landMerges"], .bool(false))
+        XCTAssertEqual(ProjectActions.review(from: data), r)
+        XCTAssertNil(ProjectActions.review(from: .object(["x": .int(1)])))
+    }
+
     func testSetNorthStarSavesAndRecords() async throws {
         let rig = try await EpicRig()
         let text = "One quiet place that shows where all my work stands."

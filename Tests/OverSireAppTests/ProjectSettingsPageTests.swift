@@ -240,4 +240,142 @@ final class ProjectSettingsPageTests: XCTestCase {
         let none = texts(reviewPage(.auto, root: nil).view)
         XCTAssertTrue(none.contains { $0.contains("- Review: unknown. Set the workspace folder in Project settings › Links, or run: oversire project links --root DIR.") })
     }
+
+    // MARK: Review on a client (OVERSIRE-826)
+
+    private func buttons(_ v: NSView) -> [ActionButton] {
+        ((v as? ActionButton).map { [$0] } ?? []) + v.subviews.flatMap(buttons)
+    }
+
+    private final class Calls: @unchecked Sendable { var sent: [MemberCallRequest] = [] }
+
+    private let homeReview = ProjectReview(project: "SLING", mode: .pr, effective: .pr, detected: "The workspace folder is one git repo.",
+                                           root: "/Users/mbp/w", repos: [.init(folder: "w", repo: "o/w", base: "dev", githubDefault: "main")],
+                                           line: "- Review: pull request. Base: dev. Merge: squash. Ship merges: yes.")
+
+    /// A page in client mode. `forward` is the home. The local config has no folder: the disk of this Mac must not show.
+    @MainActor
+    private func clientReviewPage(_ forward: @escaping @Sendable (MemberCallRequest) async throws -> AppCallResult) -> (ProjectSettingsPage, TestAppData) {
+        PROJECTS_CFG.setLocal("SLING", ProjectLocalSettings())
+        let data = TestAppData(trackers: NoTrackers())
+        let summary = ProjectSummary(ref: ref, identifier: "SLING", title: "Sling", url: "", closed: false)
+        data.projectStore.seed(ProjectSnapshot(summary: summary, statusOptions: [], items: [], fetchedAt: Date()))
+        data.projectStore.track([summary], live: [])
+        data.actions.sourceName = { "mbp" }
+        data.actions.forward = forward
+        let page = ProjectSettingsPage(.projectSettings("SLING", .review), data: data, router: Router())
+        _ = page.view
+        return (page, data)
+    }
+
+    private func answer(_ r: ProjectReview) -> AppCallResult {
+        AppCallResult(id: "m", status: .ok, summary: r.line, data: ProjectActions.reviewData(r))
+    }
+
+    @MainActor
+    private func shows(_ page: ProjectSettingsPage, _ text: String) async -> Bool {
+        await Wait.until(timeout: .seconds(3)) { await MainActor.run { self.texts(page.view).contains { $0.contains(text) } } }
+    }
+
+    @MainActor
+    func testClientReviewShowsTheHomeSetting() async {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        let r = homeReview
+        let (page, _) = clientReviewPage { [self] _ in answer(r) }
+        let shown = await shows(page, "Merge method")
+        XCTAssertTrue(shown)
+        let t = texts(page.view)
+        XCTAssertTrue(t.contains("On mbp"), "\(t)")
+        XCTAssertTrue(t.contains("1 git repo"))
+        XCTAssertTrue(t.contains("/Users/mbp/w"))
+        XCTAssertTrue(t.contains { $0.contains("- Machine: mbp.") })
+        XCTAssertFalse(t.contains { $0.contains("not on this Mac") })
+    }
+
+    @MainActor
+    func testClientReviewOfflineShowsANote() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        let calls = Calls()
+        let (page, _) = clientReviewPage { calls.sent.append($0); throw ProviderError.transport("down") }
+        let shown = await shows(page, "mbp is offline. Try again when it is back.")
+        XCTAssertTrue(shown)
+        XCTAssertFalse(texts(page.view).contains { $0.contains("0 repos") })
+        XCTAssertEqual(calls.sent.map(\.action), ["project.review"])
+        let retry = try XCTUnwrap(buttons(page.view).first { $0.title == "Retry" })
+        retry.onClick?()
+        let again = await Wait.until(timeout: .seconds(3)) { calls.sent.count == 2 }
+        XCTAssertTrue(again, "Retry asks the home again")
+    }
+
+    @MainActor
+    func testClientReviewOldHomeAsksForAnUpdate() async {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        let (page, _) = clientReviewPage { _ in AppCallResult(id: "m", status: .notAllowed, summary: MemberCalls.localRefusal("project.review")) }
+        let shown = await shows(page, "Update OverSire on mbp to use this.")
+        XCTAssertTrue(shown)
+        XCTAssertNotNil(buttons(page.view).first { $0.title == "Retry" })
+        XCTAssertFalse(texts(page.view).contains("Merge method"))
+    }
+
+    @MainActor
+    func testClientReviewChangeGoesToTheHome() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        let calls = Calls()
+        var next = homeReview
+        next.mode = .local
+        next.effective = .local
+        let before = homeReview, after = next
+        let (page, _) = clientReviewPage { [self] r in
+            calls.sent.append(r)
+            return answer(r.action == "project.setReview" ? after : before)
+        }
+        let shown = await shows(page, "Merge method")
+        XCTAssertTrue(shown)
+        let seg = try XCTUnwrap(segmented(page.view).first { $0.accessibilityLabel() == "Review in" })
+        seg.selectedSegment = 1
+        seg.sendAction(seg.action, to: seg.target)
+        let sent = await Wait.until(timeout: .seconds(3)) { calls.sent.contains { $0.action == "project.setReview" } }
+        XCTAssertTrue(sent)
+        let set = try XCTUnwrap(calls.sent.first { $0.action == "project.setReview" })
+        XCTAssertEqual(set.args["project"], .string("SLING"))
+        XCTAssertEqual(set.args["mode"], .string("local"))
+        let changed = await Wait.until(timeout: .seconds(3)) { await MainActor.run { !self.texts(page.view).contains("Merge method") } }
+        XCTAssertTrue(changed, "the page shows the answer of the home")
+        XCTAssertEqual(PROJECTS_CFG.local("SLING").review.mode, .auto, "the client config does not change")
+    }
+
+    @MainActor
+    func testClientReviewReadsAgainOnOpen() async {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        let calls = Calls()
+        let r = homeReview
+        let (page, _) = clientReviewPage { [self] in calls.sent.append($0); return answer(r) }
+        let first = await Wait.until(timeout: .seconds(3)) { calls.sent.count == 1 }
+        XCTAssertTrue(first)
+        page.show(.projectSettings("SLING", .links))
+        page.show(.projectSettings("SLING", .review))
+        let second = await Wait.until(timeout: .seconds(3)) { calls.sent.count == 2 }
+        XCTAssertTrue(second, "opening the Review section asks the home again")
+    }
+
+    @MainActor
+    func testReviewChangeInFullModeSavesHere() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        let page = reviewPage(.local)
+        let seg = try XCTUnwrap(segmented(page.view).first { $0.accessibilityLabel() == "Review in" })
+        seg.selectedSegment = 2
+        seg.sendAction(seg.action, to: seg.target)
+        let saved2 = await Wait.until(timeout: .seconds(3)) { await MainActor.run { PROJECTS_CFG.local("SLING").review.mode == .pr } }
+        XCTAssertTrue(saved2, "Full mode saves on this Mac")
+    }
+
+    private func segmented(_ v: NSView) -> [NSSegmentedControl] {
+        ((v as? NSSegmentedControl).map { [$0] } ?? []) + v.subviews.flatMap(segmented)
+    }
 }
