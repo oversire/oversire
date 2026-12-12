@@ -313,4 +313,65 @@ final class RelationCacheTests: XCTestCase {
         XCTAssertEqual(got.total, 6)
         XCTAssertEqual(got.failed, 1)
     }
+
+    // MARK: Items that move to another project (OVERSIRE-825)
+
+    @MainActor
+    func testForgetDropsKeysThatLeftTheProject() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("relations-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let fake = FakeTracker()
+        let a = try await fake.create(ItemDraft(title: "Stays"), in: fake.project)
+        let b = try await fake.create(ItemDraft(title: "Moves"), in: fake.project)
+        let disk = RelationDisk(folder: folder)
+        let p = fake.project.storeKey
+        var refs = [a.key.uppercased(): a, b.key.uppercased(): b]
+        let clock = ManualSchedule()
+        let cache = RelationCache(tracker: { _ in fake }, ref: { refs[$0.uppercased()] }, schedule: clock.schedule, disk: disk, project: { _ in p })
+        cache.load([a.key, b.key])
+        await cache.read(a.key)?.settled()
+        await cache.read(b.key)?.settled()
+        clock.advance(1)
+        XCTAssertEqual(Set(disk.load(project: p).keys), [a.key.uppercased(), b.key.uppercased()])
+
+        refs[b.key.uppercased()] = nil
+        cache.forget(project: p, keeping: [a.key.uppercased()])
+        clock.advance(1)
+        XCTAssertEqual(Set(disk.load(project: p).keys), [a.key.uppercased()], "the moved key leaves the disk file")
+        XCTAssertNil(cache.read(b.key), "and the memory")
+        XCTAssertNotNil(cache.relations(a.key))
+    }
+
+    @MainActor
+    func testRefreshByIdReloadsAnItemThatPointsToAMovedItem() async throws {
+        let fake = FakeTracker()
+        let a = try await fake.create(ItemDraft(title: "Moves"), in: fake.project)
+        let b = try await fake.create(ItemDraft(title: "Waits"), in: fake.project)
+        try await fake.apply(RelationPatch(add: [ItemRelation(kind: .blockedBy, item: a)]), to: b)
+        let cache = RelationCache(tracker: { _ in fake }, ref: { $0.uppercased() == b.key.uppercased() ? b : nil })
+        cache.load([b.key])
+        await cache.read(b.key)?.settled()
+        XCTAssertEqual(cache.relations(b.key)?.map(\.item.key), [a.key])
+
+        let moved = ItemRef(project: a.project, id: a.id, key: "DCE-9", url: a.url)
+        try await fake.apply(RelationPatch(remove: [ItemRelation(kind: .blockedBy, item: a)]), to: b)
+        try await fake.apply(RelationPatch(add: [ItemRelation(kind: .blockedBy, item: moved)]), to: b)
+        let reads = fake.relationReads
+        cache.refresh(changed: ["DCE-9"])
+        XCTAssertEqual(fake.relationReads, reads, "the new key alone does not match the old relation")
+        cache.refresh(changed: ["DCE-9"], ids: [a.id])
+        await cache.read(b.key)?.settled()
+        XCTAssertEqual(cache.relations(b.key)?.map(\.item.key), ["DCE-9"])
+    }
+
+    @MainActor
+    func testLoadedReadsAMissingKey() async throws {
+        let r = try await rig()
+        XCTAssertNil(r.cache.relations(r.key))
+        await r.cache.loaded(r.key)
+        XCTAssertEqual(r.cache.relations(r.key)?.isEmpty, true)
+        let reads = r.fake.relationReads
+        await r.cache.loaded(r.key)
+        XCTAssertEqual(r.fake.relationReads, reads, "a loaded key does not read again")
+    }
 }

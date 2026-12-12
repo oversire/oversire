@@ -167,6 +167,7 @@ struct WorkContext {
     /// The facts plus the tracker timeline and the failed jobs. At most `maxJobRuns` job calls.
     func load(key: String) async -> WorkFacts {
         let data = data
+        await data.projectStore.relations.loaded(key)
         var f = await MainActor.run { facts(key) }
         let timeline: [ActivityEntry] = await withCheckedContinuation { c in
             DispatchQueue.main.async {

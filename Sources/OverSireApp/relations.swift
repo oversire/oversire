@@ -215,11 +215,44 @@ final class RelationCache {
     }
 
     /// After a project refresh: loads again each cached key that changed or that relates to a changed item.
+    /// `ids` match a related item by id, so an item that moved to another project and has a new key matches too.
     /// A failed key that changed loads again too.
-    func refresh(changed: Set<String>) {
+    func refresh(changed: Set<String>, ids: Set<String> = []) {
         let up = Set(changed.map { $0.uppercased() })
-        let stale = reads.filter { k, r in up.contains(k) || (r.value ?? []).contains { up.contains($0.item.key.uppercased()) } }.map(\.key)
+        let stale = reads.filter { k, r in
+            up.contains(k) || (r.value ?? []).contains { up.contains($0.item.key.uppercased()) || ids.contains($0.item.id) }
+        }.map(\.key)
         load(stale, force: true, priority: .background)
+    }
+
+    /// After a project read: drops the disk entries and the reads of the keys that left the project, for example
+    /// an item that moved to another project and has a new key.
+    func forget(project p: String, keeping keys: Set<String>) {
+        var f = stored(p)
+        let gone = f.keys.filter { !keys.contains($0) }
+        guard !gone.isEmpty else { return }
+        for k in gone {
+            f[k] = nil
+            guard !seeded.contains(k), ref(k) == nil else { continue }
+            reads[k] = nil
+            primed.remove(k)
+            readFrom[k] = nil
+        }
+        files[p] = f
+        dirty.insert(p)
+        notify()
+        guard disk != nil, !flushDue else { return }
+        flushDue = true
+        schedule(1) { [weak self] in self?.flush() }
+    }
+
+    /// Reads the relations of a key that has none yet, and waits for the read to end. Main thread.
+    @MainActor
+    func loaded(_ key: String) async {
+        let k = key.uppercased()
+        guard relations(k) == nil, supports(k) else { return }
+        load([k])
+        await reads[k]?.settled()
     }
 
     /// Writes the patch, then loads the item and the other items again.

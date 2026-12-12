@@ -602,7 +602,7 @@ final class ProjectStore {
         owner[key] = nil
         reads[key] = nil
         var projects: Set<String> = force ? [key] : []
-        var changed = Set<String>()
+        var changed = Set<String>(), changedIds = Set<String>()
         switch read {
         case .fresh(var snap, let gone):
             // A prune can come while the read runs.
@@ -613,12 +613,14 @@ final class ProjectStore {
             let old = Dictionary((prior?.items ?? []).map { ($0.id, $0.activityAt) }, uniquingKeysWith: { a, _ in a })
             let moved = snap.items.filter { old[$0.id] != $0.activityAt }
             changed = Set(moved.map(\.key))
+            changedIds = Set(moved.map(\.id))
             let away = prior.map { now().timeIntervalSince($0.fetchedAt) > awayAfter } ?? false
             if away { snap = ProjectStore.settled(snap) }
             let before = digest(of: key)
             let covered = started.map { s in localWrites.filter { $0.project == key && $0.at <= s } } ?? []
             absorb(snap, gone: gone, away: away ? Set(moved.map(\.id)) : nil)
             drop(covered)
+            relations.forget(project: key, keeping: Set(snap.items.map { $0.key.uppercased() } + (snap.index ?? []).compactMap { $0.key?.uppercased() }))
             if before != digest(of: key) { projects.insert(key) }
             save()
             queueComments(key, prior: away ? nil : prior, started: started)
@@ -633,7 +635,7 @@ final class ProjectStore {
         case .taken, .timedOut:
             break
         }
-        relations.refresh(changed: changed)
+        relations.refresh(changed: changed, ids: changedIds)
         publish(projects.isEmpty ? nil : DataChange([.projects, .intake], projects: projects, origin: force ? .user : .poll))
         runAgain([key])
         pumpComments()
