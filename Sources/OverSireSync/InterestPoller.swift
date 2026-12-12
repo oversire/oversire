@@ -18,6 +18,7 @@ public actor InterestPoller: EventSource {
     private let clock: any Clock<Duration>
     private let now: @Sendable () -> Date
     private let degraded: @Sendable () async -> Bool
+    private let onPolled: @Sendable (String) -> Void
     private var entries: [String: Entry] = [:]
     private var hooked: Set<String> = []
     private var loops: [String: Task<Void, Never>] = [:]
@@ -29,15 +30,18 @@ public actor InterestPoller: EventSource {
     private var generation = 0
 
     /// `providers` gives the CI adapter of a repo, or nil when it cannot poll one commit (the repo keeps the normal poll).
+    /// `onPolled` gets the repo after each good poll, also when nothing changed.
     public init(providers: @escaping @Sendable (String) -> (any CommitPolling)?, interval: Duration = PollIntervals().active,
                 guardInterval: Duration = .seconds(60), clock: any Clock<Duration> = ContinuousClock(),
-                now: @escaping @Sendable () -> Date = Date.init, degraded: @escaping @Sendable () async -> Bool) {
+                now: @escaping @Sendable () -> Date = Date.init, degraded: @escaping @Sendable () async -> Bool,
+                onPolled: @escaping @Sendable (String) -> Void = { _ in }) {
         self.providers = providers
         self.interval = interval
         self.guardInterval = guardInterval
         self.clock = clock
         self.now = now
         self.degraded = degraded
+        self.onPolled = onPolled
     }
 
     public nonisolated func events() -> AsyncStream<ProviderEvent> {
@@ -172,6 +176,7 @@ public actor InterestPoller: EventSource {
             e.holdUntil = page.retryAfter.map { now().addingTimeInterval($0.seconds) }
             entries[key] = e
             errors[key] = nil
+            onPolled(target.repo)
         } catch is CancellationError {
             return
         } catch {

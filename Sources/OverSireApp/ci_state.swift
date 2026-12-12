@@ -8,21 +8,25 @@ final class CIStateBook {
     private let repos: () -> [String]
     private let info: (String) -> (name: String, capabilities: Set<Capability>)?
     private let clock: () -> Date
+    private let onPolled: () -> Void
     private var polledAt: [String: Date] = [:]
     private var asOf: Date
 
     init(quota: CIQuota, repos: @escaping () -> [String], info: @escaping (String) -> (name: String, capabilities: Set<Capability>)?,
-         clock: @escaping () -> Date = Date.init) {
+         clock: @escaping () -> Date = Date.init, onPolled: @escaping () -> Void = {}) {
         self.quota = quota
         self.repos = repos
         self.info = info
         self.clock = clock
+        self.onPolled = onPolled
         asOf = clock()
     }
 
     /// The repos with a good runs fetch, or with a webhook hint that the app applied. A repo that is not here keeps its old time.
     func polled(_ repos: [String], at: Date) {
+        guard !repos.isEmpty else { return }
         for r in repos { polledAt[r] = at }
+        onPolled()
     }
 
     func changed() { asOf = clock() }

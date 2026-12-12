@@ -329,7 +329,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         CIChecksKeeper(reader: REPO_CLIENT, quota: ciQuota, touch: { [weak self] repos in self?.touchMirror(.ciChecks, repos) })
     }
     lazy var ciState: CIStateBook = MainActor.assumeIsolated {
-        CIStateBook(quota: ciQuota, repos: { REPOS }, info: { REPO_CLIENT.ciInfo($0) })
+        CIStateBook(quota: ciQuota, repos: { REPOS }, info: { REPO_CLIENT.ciInfo($0) },
+                    onPolled: { [weak self] in self?.touchMirror(.ciState, nil) })
     }
     /// The features of the home daemon, from its last `whoami`.
     var homeFeatures: Set<String> = []
@@ -1862,6 +1863,10 @@ extension GHActionsBar: RelaySink {
     func relayPolled(_ account: AccountID) {
         guard ENV.descriptor(account)?.layer == .ci else { return }
         MainActor.assumeIsolated { ciState.polled(REPOS.filter { repoOwner($0) == account.id }, at: Date()) }
+    }
+
+    func relayRepoPolled(_ repo: String) {
+        MainActor.assumeIsolated { ciState.polled([repo], at: Date()) }
     }
 
     func relayStateChanged() {

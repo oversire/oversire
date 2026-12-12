@@ -19,10 +19,13 @@ protocol RelaySink: AnyObject {
     func relayFeedChanged(_ account: AccountID, live: Bool)
     /// A poll of the account worked, also when nothing changed.
     func relayPolled(_ account: AccountID)
+    /// An interest poll of one repo worked. It does no refresh.
+    func relayRepoPolled(_ repo: String)
 }
 
 extension RelaySink {
     func relayPolled(_ account: AccountID) {}
+    func relayRepoPolled(_ repo: String) {}
 }
 
 // Splits a batch of events into a repo refresh and a project refresh.
@@ -236,7 +239,7 @@ final class LiveSync {
         if kinds.contains(.cloud) { cloud = makeCloud(generation: gen) } else { useCloud(nil) }
         let daemons = makeDaemons(p.links, generation: gen)
         let feeds = kinds.contains(.feeds) ? makeFeeds(p.accounts, generation: gen) : []
-        let interest = kinds.contains(.polling) ? makeInterestPoller() : nil
+        let interest = kinds.contains(.polling) ? makeInterestPoller(generation: gen) : nil
         self.interest = interest
         watchFeed = interest.map { poller in
             CIWatchFeed(poller: poller, tracked: { REPOS }, leads: { [weak self] in self?.group?.owner.leads == true })
@@ -385,7 +388,7 @@ final class LiveSync {
     }
 
     /// One interest poller. A repo whose CI adapter cannot poll one commit keeps the normal poll.
-    private func makeInterestPoller() -> InterestPoller {
+    private func makeInterestPoller(generation gen: Int) -> InterestPoller {
         var byRepo: [String: any CommitPolling] = [:]
         for repo in REPOS {
             byRepo[repo.lowercased()] = ENV.pollers(repos: [repo]).lazy.compactMap { $0 as? any CommitPolling }
@@ -394,6 +397,11 @@ final class LiveSync {
         let adapters = byRepo
         return InterestPoller(providers: { adapters[$0.lowercased()] }, degraded: { [weak self] in
             await MainActor.run { self?.ciDegraded() ?? false }
+        }, onPolled: { repo in
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.generation == gen else { return }
+                self.sink?.relayRepoPolled(repo)
+            }
         })
     }
 
