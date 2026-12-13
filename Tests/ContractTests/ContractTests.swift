@@ -238,6 +238,9 @@ final class ContractTests: XCTestCase {
         "agent-account-ack-result": roundTrip(AgentAccountAckResult.self),
         "agent-limit-levels": roundTrip(AgentLimitLevels.self),
         "agent-account-report": roundTrip(AgentAccountReport.self),
+        "approval-settings": roundTrip(ApprovalSettings.self),
+        "approval-activity": roundTrip(ApprovalActivity.self),
+        "keep-going-switch": roundTrip(KeepGoingSwitch.self),
     ]
 
     // Schema file → x-oversire-schema. store.json is 2: QueueLane lost lastStarted and error.
@@ -253,7 +256,7 @@ final class ContractTests: XCTestCase {
         "link.json": 1,
         "verify-run.json": 1, "test-map.json": 1, "verify-finding.json": 1, "ci-stats.json": 1, "verify-stats.json": 1,
         "verify-findings-ai.json": 1, "cli-access.json": 1, "alerts.json": 1,
-        "agent-account.json": 1,
+        "agent-account.json": 1, "approvals.json": 1,
     ]
 
     static func roundTrip<T: Codable>(_: T.Type) -> @Sendable (Data) throws -> Data {
@@ -432,6 +435,21 @@ final class ContractTests: XCTestCase {
         let data = try enc.encode(AlertSettings.defaults)
         let want = try Data(contentsOf: Self.root.appendingPathComponent("fixtures/alert-settings/defaults.json"))
         XCTAssertEqual(String(decoding: try canonical(data), as: UTF8.self), String(decoding: try canonical(want), as: UTF8.self))
+    }
+
+    func testApprovalSettingsDefaults() throws {
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        let data = try enc.encode(ApprovalSettings.defaults)
+        let want = try Data(contentsOf: Self.root.appendingPathComponent("fixtures/approval-settings/defaults.json"))
+        XCTAssertEqual(String(decoding: try canonical(data), as: UTF8.self), String(decoding: try canonical(want), as: UTF8.self))
+    }
+
+    func testKeepGoingReasonKeepsAnUnknownValue() throws {
+        let p = try JSONDecoder().decode(KeepGoingPlan.self, from: Data(#"{"state":"skipped","reason":"later"}"#.utf8))
+        XCTAssertEqual(p.reason?.rawValue, "later")
+        XCTAssertEqual(String(decoding: try canonical(try JSONEncoder().encode(p)), as: UTF8.self),
+                       String(decoding: try canonical(Data(#"{"state":"skipped","reason":"later"}"#.utf8)), as: UTF8.self))
     }
 
     func testAgentLimitLevelsDefaults() throws {

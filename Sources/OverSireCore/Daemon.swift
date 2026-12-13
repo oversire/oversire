@@ -52,13 +52,30 @@ public struct DaemonSession: Codable, Hashable, Sendable, Identifiable {
     public var view: View?              // nil: chat for the oversire runtime, terminal for the others
     public var overseer: String?        // LaunchRequest.overseer of the start
     public var account: AgentAccountID? // nil: not known yet, or the harness gives no account
+    public var auto: Auto?              // nil: the daemon has no data (an old daemon)
+
+    /// The automatic answers of the session (approvals.json).
+    public struct Auto: Codable, Hashable, Sendable {
+        /// false: the session switch is off.
+        public var keepGoing: Bool
+        public var allowed: Int?
+        public var answered: Int?
+        public var inRow: Int?
+
+        public init(keepGoing: Bool, allowed: Int? = nil, answered: Int? = nil, inRow: Int? = nil) {
+            self.keepGoing = keepGoing
+            self.allowed = allowed
+            self.answered = answered
+            self.inRow = inRow
+        }
+    }
 
     public init(id: String, machine: MachineName, runtime: String, harness: String, workspace: String? = nil,
                 terminal: String? = nil, harnessSession: String? = nil, cwd: String, repo: String? = nil, branch: String? = nil,
                 state: State, reason: Reason? = nil, question: QuestionID? = nil, prompt: String? = nil,
                 lastMessage: String? = nil, stateSince: Date, startedAt: Date? = nil, updatedAt: Date, sources: [String], key: String? = nil,
                 model: String? = nil, effort: String? = nil, profile: String? = nil, view: View? = nil,
-                overseer: String? = nil, account: AgentAccountID? = nil) {
+                overseer: String? = nil, account: AgentAccountID? = nil, auto: Auto? = nil) {
         self.id = id
         self.machine = machine
         self.runtime = runtime
@@ -85,6 +102,7 @@ public struct DaemonSession: Codable, Hashable, Sendable, Identifiable {
         self.view = view
         self.overseer = overseer
         self.account = account
+        self.auto = auto
     }
 }
 
@@ -278,7 +296,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public var home: MachineName?
     public var device: String?              // set only on a call with a credential
     public var update: DaemonUpdate?
-    public var features: [String]?          // launch-env, agent-secrets, app-calls, mirror, member-calls, mirror-ci, ci, ci-history, ci-redirect, ci-stats, verify, verify-findings, verify-findings-ai, links, cloud-alerts
+    public var features: [String]?          // launch-env, agent-secrets, app-calls, mirror, member-calls, mirror-ci, ci, ci-history, ci-redirect, ci-stats, verify, verify-findings, verify-findings-ai, links, cloud-alerts, approvals, keep-going
     public var listen: Listen
     public var alerts: DaemonAlerts?
 
@@ -300,6 +318,8 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let testMaps = "test-maps"
     public static let appOpen = "app-open"
     public static let cloudAlerts = "cloud-alerts"
+    public static let approvals = "approvals"
+    public static let keepGoing = "keep-going"
 
     public func has(_ feature: String) -> Bool { features?.contains(feature) ?? false }
 
@@ -745,9 +765,10 @@ public struct DaemonQuestion: Codable, Hashable, Sendable, Identifiable {
     public var source: Source
     public var askedAt: Date
     public var expiresAt: Date?             // permissions only
+    public var keepGoing: KeepGoingPlan?    // nil: Keep going is off, or the daemon has no plan
 
     public init(id: QuestionID, session: String, terminal: String? = nil, harness: String, via: Via, items: [QuestionItem],
-                answerable: Bool, source: Source, askedAt: Date, expiresAt: Date? = nil) {
+                answerable: Bool, source: Source, askedAt: Date, expiresAt: Date? = nil, keepGoing: KeepGoingPlan? = nil) {
         self.id = id
         self.session = session
         self.terminal = terminal
@@ -758,6 +779,7 @@ public struct DaemonQuestion: Codable, Hashable, Sendable, Identifiable {
         self.source = source
         self.askedAt = askedAt
         self.expiresAt = expiresAt
+        self.keepGoing = keepGoing
     }
 }
 

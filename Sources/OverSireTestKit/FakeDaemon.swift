@@ -40,6 +40,8 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     private var _secrets: [String: (value: String, at: Date)] = [:]   // "scope/agent/key"
     private var _agentAccounts: AgentAccountsPage?
     private var _agentAckRequests: [AgentAccountAckRequest] = []
+    private var _approvals: ApprovalSettings?
+    private var _approvalActivity: ApprovalActivity?
     private var sockets: [FakeDaemonSocket] = []
 
     /// The credential that a call must carry. nil: no check (loopback).
@@ -112,6 +114,10 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     public var agentAccounts: AgentAccountsPage? { get { with { _agentAccounts } } set { with { _agentAccounts = newValue } } }
     /// The bodies of POST /v1/agent-accounts/ack.
     public var agentAckRequests: [AgentAccountAckRequest] { with { _agentAckRequests } }
+    /// GET and PUT /v1/approvals/settings. nil gives 404, like an old daemon. A PUT needs the current revision, else 409.
+    public var approvals: ApprovalSettings? { get { with { _approvals } } set { with { _approvals = newValue } } }
+    /// GET /v1/approvals/activity. nil: an empty answer when `approvals` is set.
+    public var approvalActivity: ApprovalActivity? { get { with { _approvalActivity } } set { with { _approvalActivity = newValue } } }
     /// The time of the lease routes.
     public var now: @Sendable () -> Date = Date.init
     /// POST /v1/group/requests/{id}/approve and deny calls.
@@ -242,6 +248,24 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
             guard l.warnAt < l.highAt else { return (400, Data(#"{"error":"warnAt must be below highAt"}"#.utf8)) }
             _agentAccounts?.levels = AgentLimitLevels(warnAt: l.warnAt, highAt: l.highAt)
             return try ok(_agentAccounts!.levels)
+        case ("GET", ["v1", "approvals", "settings"]): return try _approvals.map(ok) ?? missing
+        case ("PUT", ["v1", "approvals", "settings"]): return try putApprovals(body)
+        case ("GET", ["v1", "approvals", "activity"]):
+            guard _approvals != nil else { return missing }
+            return try ok(_approvalActivity ?? ApprovalActivity(since: now(), counts: [:], answered: 0, recent: []))
+        case ("POST", let p) where p.count == 4 && p[1] == "questions" && p[3] == "hold":
+            guard let i = _questions.firstIndex(where: { $0.id.rawValue == p[2] }) else { return missing }
+            let old = _questions[i].keepGoing
+            let plan = KeepGoingPlan(state: .held, reply: old?.reply, inRow: old?.inRow, limit: old?.limit, reason: .held)
+            _questions[i].keepGoing = plan
+            return try ok(plan)
+        case ("PUT", let p) where p.count == 4 && p[1] == "sessions" && p[3] == "keep-going":
+            guard let i = _sessions.firstIndex(where: { $0.id == p[2] }) else { return missing }
+            let on = try Self.decoder.decode(KeepGoingSwitch.self, from: body ?? Data()).on
+            var auto = _sessions[i].auto ?? DaemonSession.Auto(keepGoing: on, allowed: 0, answered: 0, inRow: 0)
+            auto.keepGoing = on
+            _sessions[i].auto = auto
+            return try ok(auto)
         case ("POST", ["v1", "update"]):
             if URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "hint" && $0.value == "1" }) == true {
                 return (202, Data(#"{"ok":true}"#.utf8))
@@ -368,6 +392,21 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
             for s in _sessions where !known.contains(s.id) { addRows(Self.startRows(s)) }
             return res
         }
+    }
+
+    // Runs under the lock.
+    private func putApprovals(_ body: Data?) throws -> (Int, Data) {
+        guard let current = _approvals else { return missing }
+        var s = try DaemonClient.decode(body ?? Data()) as ApprovalSettings
+        guard s.revision == current.revision else { return (409, try Self.encoder.encode(current)) }
+        guard [0, 120, 300, 600].contains(s.keepGoing.afterSec), [0, 1, 3, 5].contains(s.keepGoing.limit) else {
+            return (400, Data(#"{"error":"keepGoing.afterSec or keepGoing.limit is not allowed"}"#.utf8))
+        }
+        s.revision = current.revision + 1
+        s.updatedAt = now()
+        s.updatedBy = "fake"
+        _approvals = s
+        return try ok(s)
     }
 
     // Runs under the lock. One ack for each window at Warn or higher, at the level of the request. An undo removes them.
