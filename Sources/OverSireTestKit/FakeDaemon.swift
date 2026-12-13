@@ -38,6 +38,8 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     private var _links: [String: String] = [:]
     private var _watches: [CIWatch] = []
     private var _secrets: [String: (value: String, at: Date)] = [:]   // "scope/agent/key"
+    private var _agentAccounts: AgentAccountsPage?
+    private var _agentAckRequests: [AgentAccountAckRequest] = []
     private var sockets: [FakeDaemonSocket] = []
 
     /// The credential that a call must carry. nil: no check (loopback).
@@ -106,6 +108,10 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     public var leases: [String: Lease] { get { with { _leases } } set { with { _leases = newValue } } }
     /// GET /v1/agents/{agent}/models, by agent. A missing agent gives 404.
     public var models: [String: AgentModels] { get { with { _models } } set { with { _models = newValue } } }
+    /// GET /v1/agent-accounts. nil gives 404, like an old home.
+    public var agentAccounts: AgentAccountsPage? { get { with { _agentAccounts } } set { with { _agentAccounts = newValue } } }
+    /// The bodies of POST /v1/agent-accounts/ack.
+    public var agentAckRequests: [AgentAccountAckRequest] { with { _agentAckRequests } }
     /// The time of the lease routes.
     public var now: @Sendable () -> Date = Date.init
     /// POST /v1/group/requests/{id}/approve and deny calls.
@@ -226,6 +232,16 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
                 return AgentSecretKey(scope: f[0], agent: f[1], key: f[2], setAt: _secrets[k]!.at)
             }
             return try ok(AgentSecretList(secrets: keys))
+        case ("GET", ["v1", "agent-accounts"]): return try _agentAccounts.map(ok) ?? missing
+        case ("POST", ["v1", "agent-accounts", "ack"]):
+            guard _agentAccounts != nil else { return missing }
+            return try ackAgentAccounts(try DaemonClient.decode(body ?? Data()))
+        case ("PUT", ["v1", "agent-accounts", "levels"]):
+            guard _agentAccounts != nil else { return missing }
+            let l = try DaemonClient.decode(body ?? Data()) as AgentLimitLevels
+            guard l.warnAt < l.highAt else { return (400, Data(#"{"error":"warnAt must be below highAt"}"#.utf8)) }
+            _agentAccounts?.levels = AgentLimitLevels(warnAt: l.warnAt, highAt: l.highAt)
+            return try ok(_agentAccounts!.levels)
         case ("POST", ["v1", "update"]):
             if URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains(where: { $0.name == "hint" && $0.value == "1" }) == true {
                 return (202, Data(#"{"ok":true}"#.utf8))
@@ -352,6 +368,38 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
             for s in _sessions where !known.contains(s.id) { addRows(Self.startRows(s)) }
             return res
         }
+    }
+
+    // Runs under the lock. One ack for each window at Warn or higher, at the level of the request. An undo removes them.
+    private func ackAgentAccounts(_ r: AgentAccountAckRequest) throws -> (Int, Data) {
+        _agentAckRequests.append(r)
+        guard var page = _agentAccounts else { return missing }
+        if let id = r.account, !page.accounts.contains(where: { $0.id == id }) {
+            return (404, try JSONSerialization.data(withJSONObject: ["error": "No agent account \(id.rawValue)."]))
+        }
+        let ids = Set(r.account.map { [$0] } ?? page.accounts.map(\.id))
+        let hit = { (a: AgentAccountAck) in ids.contains(a.account) && (r.window == nil || a.window == r.window) }
+        if r.undo == true {
+            let removed = page.acks.filter(hit)
+            page.acks.removeAll(where: hit)
+            _agentAccounts = page
+            return try ok(AgentAccountAckResult(acks: removed))
+        }
+        var added: [AgentAccountAck] = []
+        for a in page.accounts where ids.contains(a.id) {
+            var windows = (a.limits?.windows ?? []).filter { $0.level.rank >= AgentLimitLevel.warn.rank }
+            if windows.isEmpty, a.limits?.rejected == true, a.level.rank >= AgentLimitLevel.warn.rank {
+                windows = [AgentLimitWindow(key: "rejected", minutes: 0, usedPercent: 0, level: a.level)]
+            }
+            for w in windows where r.window == nil || w.ref == r.window {
+                added.append(AgentAccountAck(account: a.id, window: w.ref, level: r.level ?? w.level, resetsAt: w.resetsAt,
+                                             by: r.via ?? "cli", at: now()))
+            }
+        }
+        page.acks.removeAll { a in added.contains { $0.account == a.account && $0.window == a.window } }
+        page.acks += added
+        _agentAccounts = page
+        return try ok(AgentAccountAckResult(acks: added))
     }
 
     // Runs under the lock.

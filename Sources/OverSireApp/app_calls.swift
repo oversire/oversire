@@ -96,6 +96,10 @@ final class AppCalls: @unchecked Sendable {
         "machine.setHome": "copy of `group home`",
         "runbook.markDone": "copy of `step done`",
         "session.list": "copy of `session ls`",
+        // Agent limits (OVERSIRE-844)
+        "limits.show": "copy of `limits`",
+        "limits.ack": "copy of `limits ack`",
+        "limits.setLevels": "copy of `limits levels`",
         // F-SES sessions and questions
         // F-RB runbooks
         // F-RT runtimes, workspaces and worktrees

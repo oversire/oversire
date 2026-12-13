@@ -307,6 +307,26 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         if case .success(let h) = g.secretsHome() { return h.client }
         return nil
     }
+    /// The home daemon for the agent limits: the group home, else the daemon of this Mac.
+    func limitsHome() -> LimitsBook.Home {
+        guard let g = relay.group else {
+            guard let l = machineHub.links.first(where: \.local) else { return .noDaemon }
+            return .ok(machine: l.machine, client: l.client(http: DaemonTransport.shared))
+        }
+        switch g.secretsHome() {
+        case .success(let h): return .ok(machine: h.machine, client: h.client)
+        case .failure(.noHome): return .noDaemon
+        case .failure(.homeOffline(let m)): return .offline(m)
+        }
+    }
+    /// The live sessions of each daemon that answers. A daemon that fails gives none.
+    func liveDaemonSessions() async -> [DaemonSession] {
+        let clients = await MainActor.run { machineHub.active.filter { machineHub.isLive($0.machine) }.map { $0.client(http: DaemonTransport.shared) } }
+        return await withTaskGroup(of: [DaemonSession].self) { group in
+            for c in clients { group.addTask { (try? await c.sessions().sessions) ?? [] } }
+            return await group.reduce(into: []) { $0 += $1 }
+        }
+    }
     var agentPlaces: AgentPlaces {
         relay.group?.places(sessions: MACHINES.sessions) ?? AgentPlaces(this: ProcessInfo.processInfo.hostName.components(separatedBy: ".").first ?? "Mac")
     }
@@ -474,6 +494,17 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
         NotificationCenter.default.addObserver(forName: VerifyBook.changed, object: VERIFY, queue: .main) { [weak self] _ in self?.updateIcon() }
         VERIFY.start()
+        MainActor.assumeIsolated {
+            LIMITS.home = { [weak self] in self?.limitsHome() ?? .noDaemon }
+            LIMITS.sessions = { [weak self] in await self?.liveDaemonSessions() ?? [] }
+            LIMITS.via = { [weak self] in "app@" + (self?.relay.group?.selfName ?? ProcessInfo.processInfo.hostName.components(separatedBy: ".").first ?? "Mac") }
+            LIMITS.paired = { [weak self] in self.map { $0.machineHub.read && !$0.machineHub.links.isEmpty } ?? false }
+        }
+        NotificationCenter.default.addObserver(forName: LimitsBook.changed, object: nil, queue: .main) { [weak self] _ in self?.updateIcon() }
+        NotificationCenter.default.addObserver(forName: MachineHub.changed, object: machineHub, queue: .main) { _ in
+            MainActor.assumeIsolated { LIMITS.linksChanged() }
+        }
+        if !UIShots.shooting { MainActor.assumeIsolated { LIMITS.start() } }
         REVIEWS.tracker = actions
         NotificationCenter.default.addObserver(forName: ReviewBook.changed, object: REVIEWS, queue: .main) { [weak self] _ in self?.updateIcon() }
         REVIEWS.start()

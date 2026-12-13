@@ -65,7 +65,7 @@ extension DaemonClient {
         try await get("/v1/ci/workflows" + Self.query(["repo": repo]))
     }
 
-    private static func errorText(_ data: Data) -> String? {
+    static func errorText(_ data: Data) -> String? {
         struct Body: Decodable { let error: String }
         return (try? JSONDecoder().decode(Body.self, from: data))?.error
     }

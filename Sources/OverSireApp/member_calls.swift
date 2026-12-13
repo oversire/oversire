@@ -18,6 +18,8 @@ struct MemberCalls {
         "app.loginItem", "app.setLoginItem",
         // They call the cloud with the device token of this Mac, as the Cloud alerts section does.
         "alerts.show", "alerts.history", "alerts.set", "alerts.channelAdd", "alerts.channelTest", "alerts.channelRemove",
+        // They call the home daemon with the link of this Mac.
+        "limits.show", "limits.ack", "limits.setLevels",
     ]
 
     /// The refusal of a local action. Older homes send the same text.
