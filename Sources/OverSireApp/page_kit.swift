@@ -1362,9 +1362,12 @@ func settingsChanged() {
 // A segmented control for one choice of a few.
 final class Segmented: NSSegmentedControl {
     private let onPick: (Int) -> Void
+    private let saves: Bool
 
-    init(_ labels: [String], selected: Int, label: String, enabled: Bool = true, onPick: @escaping (Int) -> Void) {
+    /// `saves` false: a pick does not change config.json.
+    init(_ labels: [String], selected: Int, label: String, enabled: Bool = true, saves: Bool = true, onPick: @escaping (Int) -> Void) {
         self.onPick = onPick
+        self.saves = saves
         super.init(frame: .zero)
         segmentCount = labels.count
         for (i, l) in labels.enumerated() { setLabel(l, forSegment: i) }
@@ -1384,7 +1387,7 @@ final class Segmented: NSSegmentedControl {
 
     @objc private func picked() {
         onPick(selectedSegment)
-        settingsChanged()
+        if saves { settingsChanged() }
     }
 }
 

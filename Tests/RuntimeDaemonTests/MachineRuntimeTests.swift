@@ -65,6 +65,65 @@ final class MachineRuntimeTests: XCTestCase {
         XCTAssertTrue(r.passed, r.description)
     }
 
+    // MARK: Keep going
+
+    func testQuestionCarriesKeepGoing() throws {
+        let rt = local(FakeDaemon())
+        let q = try contract(DaemonQuestion.self, "daemon-question", "turn-keep-going")
+        let s = SessionRef(workspace: WorkspaceRef(account: rt.account, id: "wt-1"), id: "term_1")
+        let out = rt.question(q, session: s)
+        XCTAssertEqual(out.keepGoing?.state, .planned)
+        XCTAssertEqual(out.keepGoing?.reply, "Yes, continue.")
+        XCTAssertNil(rt.question(try contract(DaemonQuestion.self, "daemon-question", "turn"), session: s).keepGoing)
+    }
+
+    func testHoldCallsTheRoute() async throws {
+        let d = FakeDaemon()
+        let q = try contract(DaemonQuestion.self, "daemon-question", "turn-keep-going")
+        d.questions = [q]
+        let rt = local(d)
+        let s = SessionRef(workspace: WorkspaceRef(account: rt.account, id: "wt-1"), id: "term_1")
+        let sq = rt.question(q, session: s)
+        try await rt.holdKeepGoing(sq)
+        XCTAssertEqual(d.questions.first?.keepGoing?.state, .held)
+        do {
+            try await rt.holdKeepGoing(SessionQuestion(id: "orca:other:1", session: s, origin: .session, items: [], via: .turn, askedAt: at))
+            XCTFail("no error")
+        } catch ProviderError.notFound {}
+    }
+
+    func testSetKeepGoingNeedsTheFeature() async throws {
+        let d = FakeDaemon()
+        var s = try contract(DaemonSession.self, "daemon-session", "keep-going")
+        s.auto = DaemonSession.Auto(keepGoing: true, allowed: 1, answered: 0, inRow: 0)
+        d.sessions = [s]
+        let rt = local(d)
+        do {
+            _ = try await rt.setKeepGoing(session: s.id, on: false)
+            XCTFail("no error")
+        } catch ProviderError.vendor(let code, _) {
+            XCTAssertEqual(code, MachineRuntime.noKeepGoing)
+        }
+        var info = d.info
+        info.features = [DaemonInfo.keepGoing]
+        d.info = info
+        let auto = try await rt.setKeepGoing(session: s.id, on: false)
+        XCTAssertFalse(auto.keepGoing)
+        XCTAssertEqual(d.sessions.first?.auto?.keepGoing, false)
+    }
+
+    func testAgentSessionCarriesAuto() async throws {
+        let d = FakeDaemon()
+        d.runtime.workspaces = try contract(DaemonWorkspacesPage.self, "daemon-workspaces-page", "two").workspaces
+        var s = try contract(DaemonSession.self, "daemon-session", "orca-working")
+        s.workspace = "r-towertail::/Users/ada/orca/workspaces/towertail/TOWERTAIL-2"
+        s.auto = DaemonSession.Auto(keepGoing: true, allowed: 41, answered: 2, inRow: 1)
+        d.sessions = [s]
+        let ws = try await local(d).workspaces()
+        XCTAssertEqual(ws[0].agents.first?.auto, s.auto)
+        XCTAssertEqual(ws[0].agents.first?.machine, "mba")
+    }
+
     // MARK: Capabilities
 
     func testCapabilitiesComeFromTheReachableRuntimes() async throws {
@@ -117,7 +176,8 @@ final class MachineRuntimeTests: XCTestCase {
         XCTAssertEqual(w.kind, .worktree)
         XCTAssertEqual(ws[1].kind, .folder)
         XCTAssertEqual(w.agents, [AgentSession(phase: .working, since: s.stateSince, card: w.id, paneKey: "tab-3:leaf-1",
-                                               agent: AgentName(rawValue: s.harness), repo: "towertail", prompt: s.prompt, message: s.lastMessage)],
+                                               agent: AgentName(rawValue: s.harness), repo: "towertail", prompt: s.prompt, message: s.lastMessage,
+                                               machine: "mba")],
                        "a session of another runtime is not an agent of the workspace")
         let terms = try await rt.sessions(WorkspaceRef(account: rt.account, id: w.id))
         XCTAssertEqual(terms, [RuntimeSession(ref: SessionRef(workspace: WorkspaceRef(account: rt.account, id: w.id), id: "term_7c1e"),

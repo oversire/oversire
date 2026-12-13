@@ -117,4 +117,56 @@ final class QuestionCardTests: XCTestCase {
         XCTAssertEqual(QuestionCard.span(65 * 60), "1 h 5 min")
         XCTAssertEqual(QuestionCard.span(120 * 60), "2 h")
     }
+
+    // MARK: Keep going
+
+    private let t0 = Date(timeIntervalSince1970: 1_797_000_000)
+
+    @MainActor
+    private func keepCard(_ plan: KeepGoingPlan?, now: Date? = nil, hold: (() -> Void)? = nil) -> QuestionCard {
+        let q = SessionQuestion(id: "daemon:mba:turn:1", session: session, origin: .session, items: [.init(id: "q", text: "Shall I go on?", kind: .free)],
+                                via: .turn, askedAt: t0, keepGoing: plan)
+        var a = QuestionCard.Actions()
+        a.hold = hold
+        let at = now ?? t0
+        return QuestionCard(QuestionBoard.Entry(question: q, state: .open, firstSeen: t0), place: QuestionPlace(runtime: "OverSire daemon", host: "mba"),
+                            checkedAt: nil, now: { at }, actions: a)
+    }
+
+    func testKeepGoingCountdownText() {
+        let p = KeepGoingPlan(state: .planned, answerAt: t0.addingTimeInterval(102), reply: "Yes, continue.")
+        XCTAssertEqual(QuestionCard.keepGoingText(p, now: t0), "Keep going answers \"Yes, continue.\" in 1:42")
+        XCTAssertEqual(QuestionCard.keepGoingText(p, now: t0.addingTimeInterval(97)), "Keep going answers \"Yes, continue.\" in 0:05")
+        XCTAssertEqual(QuestionCard.keepGoingText(p, now: t0.addingTimeInterval(500)), "Keep going answers \"Yes, continue.\" in 0:00")
+    }
+
+    func testHeldText() {
+        for p in [KeepGoingPlan(state: .held, reason: .held), KeepGoingPlan(state: .skipped, reason: .choice)] {
+            XCTAssertEqual(QuestionCard.keepGoingText(p, now: t0), "Keep going does not answer this question. It waits for you.")
+        }
+    }
+
+    func testStoppedText() {
+        XCTAssertEqual(QuestionCard.keepGoingText(KeepGoingPlan(state: .stopped, inRow: 3, limit: 3), now: t0),
+                       "Keep going answered 3 times in a row. It stops here and waits for you.")
+    }
+
+    @MainActor
+    func testWaitForMeCallsHold() throws {
+        var held = 0
+        let plan = KeepGoingPlan(state: .planned, answerAt: t0.addingTimeInterval(120), reply: "Yes, continue.")
+        let c = keepCard(plan) { held += 1 }
+        let button = try XCTUnwrap(c.descendant { ($0 as? NSButton)?.title == "Wait for me" } as? NSButton)
+        button.performClick(nil)
+        XCTAssertEqual(held, 1)
+        XCTAssertFalse(button.isEnabled)
+    }
+
+    @MainActor
+    func testNoHoldButtonWithoutAPlanOrAction() {
+        let plan = KeepGoingPlan(state: .planned, answerAt: t0.addingTimeInterval(120))
+        XCTAssertNil(keepCard(plan).descendant { ($0 as? NSButton)?.title == "Wait for me" })
+        XCTAssertNil(keepCard(nil, hold: {}).descendant { ($0 as? NSButton)?.title == "Wait for me" })
+        XCTAssertNil(keepCard(KeepGoingPlan(state: .held), hold: {}).descendant { ($0 as? NSButton)?.title == "Wait for me" })
+    }
 }

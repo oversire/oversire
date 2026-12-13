@@ -5,10 +5,13 @@ import OverSireCore
 // A switch with a title and a note. It saves the config when it flips.
 final class SwitchRow: Row {
     private let flip: (Bool) -> Void
+    private let saves: Bool
 
-    /// `noteLines`: a long note wraps to this many lines.
-    init(_ title: String, note: String? = nil, noteLines: Int = 1, on: Bool, enabled: Bool = true, actions: [NSView] = [], _ flip: @escaping (Bool) -> Void) {
+    /// `noteLines`: a long note wraps to this many lines. `saves` false: the switch does not change config.json.
+    init(_ title: String, note: String? = nil, noteLines: Int = 1, on: Bool, enabled: Bool = true, actions: [NSView] = [], saves: Bool = true,
+         _ flip: @escaping (Bool) -> Void) {
         self.flip = flip
+        self.saves = saves
         let sw = NSSwitch()
         sw.state = on ? .on : .off
         sw.isEnabled = enabled
@@ -24,6 +27,7 @@ final class SwitchRow: Row {
 
     @objc private func changed(_ sw: NSSwitch) {
         flip(sw.state == .on)
+        guard saves else { return }
         saveConfig()
         ChangeBus.shared.post(.config())
     }
@@ -105,14 +109,18 @@ final class SettingsPage: Page, NSTextFieldDelegate {
                 repos.identifier = SettingsAnchor.repos.id
                 body.addFull(repos)
             case .linking: linking(body); writeBack(body)
-            case .runbooks: break
+            case .runbooks, .approvals: break
             }
         case .agents:
-            let runbooks = tab == .runbooks
-            let strip = TabStrip(["Agents and queue", "Runbooks"], selected: runbooks ? 1 : 0)
-            strip.onSelect = { [weak self] i in self?.go(.settings(.agents, tab: i == 1 ? .runbooks : nil)) }
+            let tabs: [Route.SettingsTab?] = [nil, .approvals, .runbooks]
+            let strip = TabStrip(["Agents and queue", "Approvals", "Runbooks"], selected: tabs.firstIndex(of: tab) ?? 0)
+            strip.onSelect = { [weak self] i in self?.go(.settings(.agents, tab: tabs[i])) }
             body.addArrangedSubview(strip)
-            if runbooks { self.runbooks(body) } else { agents(body) }
+            switch tab {
+            case .runbooks: runbooks(body)
+            case .approvals: approvals(body)
+            default: agents(body)
+            }
         case .machines: machines(body)
         case .ai: ai(body)
         case .notifications: notifications(body)
@@ -159,7 +167,8 @@ final class SettingsPage: Page, NSTextFieldDelegate {
         return l
     }
 
-    private static let sharedAnchors: Set<SettingsAnchor> = [.projects, .refresh, .repos, .linking, .writeback, .sessions, .queue, .worktrees, .planner, .use]
+    private static let sharedAnchors: Set<SettingsAnchor> = [.projects, .refresh, .repos, .linking, .writeback, .sessions, .queue, .worktrees, .planner, .use,
+                                                          .approvals, .alwaysAsk, .keepGoing]
 
     /// Turns off the controls of the shared sections. Their rows stay in view with the data of the last read.
     private func lockShared(_ body: NSStackView) {
@@ -200,8 +209,9 @@ final class SettingsPage: Page, NSTextFieldDelegate {
                 var cells: [NSView] = [Glyph(p.symbol, size: 13), NSTextField.text(p.title, size: 12.5, weight: p == page ? .semibold : .regular), Spacer()]
                 if n > 0 { cells.append(NSTextField.text("▲ \(n)", size: 11.5, weight: .semibold, color: Palette.warn)) }
                 let r = Row(cells, height: 32, label: n > 0 ? "\(p.title), \(n) problem\(n == 1 ? "" : "s")" : p.title) { [weak self] in self?.go(.settings(p)) }
-                r.selected = p == page
+                r.selected = p == page && !(p == .agents && tab == .approvals)
                 nav.add(r)
+                if p == .agents, page == .agents { nav.add(approvalsNav()) }
             }
         } else if hits.isEmpty {
             nav.add(Padded(NSTextField.text("No setting matches.", size: 12, color: Palette.dim), vertical: 10, side: 12))
@@ -212,6 +222,18 @@ final class SettingsPage: Page, NSTextFieldDelegate {
                 nav.add(r)
             }
         }
+    }
+
+    // The row of the Approvals tab, under Agents and queue.
+    private func approvalsNav() -> Row {
+        let on = tab == .approvals
+        let indent = NSView()
+        indent.translatesAutoresizingMaskIntoConstraints = false
+        indent.widthAnchor.constraint(equalToConstant: 21).isActive = true
+        let r = Row([indent, NSTextField.text("Approvals", size: 12.5, weight: on ? .semibold : .regular), Spacer()], height: 30,
+                    label: "Approvals, in Agents and queue") { [weak self] in self?.go(.settings(.agents, tab: .approvals)) }
+        r.selected = on
+        return r
     }
 
     private func open(_ e: SettingsIndex.Entry) {

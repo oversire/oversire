@@ -58,6 +58,8 @@ final class SettingsRouteTests: XCTestCase {
         XCTAssertEqual(open("oversire://settings/agents#queue"), .settings(.agents, anchor: "queue"))
         XCTAssertEqual(open("oversire://settings/agents/queue"), .settings(.agents, anchor: "queue"))
         XCTAssertEqual(open("oversire://settings/agents/runbooks"), .settings(.agents, tab: .runbooks))
+        XCTAssertEqual(open("oversire://settings/agents/approvals"), .settings(.agents, tab: .approvals))
+        XCTAssertEqual(open("oversire://settings/agents/approvals/keep-going"), .settings(.agents, tab: .approvals, anchor: "keep-going"))
         XCTAssertEqual(open("oversire://settings/projects/runbooks"), .settings(.projects, anchor: "runbooks"), "a tab of another page is an anchor")
         XCTAssertEqual(open("oversire://settings/repos#problems"), .settings(.projects, tab: .repos, anchor: "problems"))
     }
@@ -71,6 +73,7 @@ final class SettingsRouteTests: XCTestCase {
             XCTAssertEqual(Route(path: r.path), r, r.path)
         }
         XCTAssertEqual(Route.settings(.projects, tab: .repos).path, "settings/projects/repos")
+        XCTAssertEqual(Route.settings(.agents, tab: .approvals).path, "settings/agents/approvals")
     }
 
     func testTabChangeReplacesTheHistoryEntry() {

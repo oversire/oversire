@@ -146,6 +146,12 @@ final class AgentIndex: NSObject {
         watches[key.uppercased()] = watch
     }
 
+    /// `--uishots`: takes a seeded session away.
+    func unseed(_ key: String) {
+        agents[key.uppercased()] = nil
+        watches[key.uppercased()] = nil
+    }
+
     init(writes: StoreWrites? = nil) {
         self.writes = writes
         super.init()

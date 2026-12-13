@@ -26,9 +26,9 @@ public enum AskGroup: String, Codable, Hashable, Sendable, CaseIterable {
         case .push: "Push and release"
         case .deploy: "Deploy"
         case .merge: "Merge"
-        case .deleteWork: "Delete work"
-        case .system: "System changes"
-        case .secrets: "Secrets"
+        case .deleteWork: "Delete or reset work"
+        case .system: "Change the system"
+        case .secrets: "Read secrets"
         }
     }
 }

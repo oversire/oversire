@@ -25,6 +25,7 @@ final class GlanceVC: NSViewController {
     private let foot = NSStackView(h: [], spacing: 8)
     private var observation: ChangeBus.Observation?
     private var needsCount = 0
+    private var countdownTimer: Timer?
     private lazy var commands = RowCommander(data: data, go: open)
 
     init(data: AppData, open: @escaping (Route) -> Void) {
@@ -77,6 +78,8 @@ final class GlanceVC: NSViewController {
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
+        countdownTimer?.invalidate()
+        countdownTimer = nil
         if GlanceVC.tab == .limits { LIMITS.closed() }
     }
 
@@ -84,6 +87,7 @@ final class GlanceVC: NSViewController {
         GlanceVC.tab = GlanceVC.shown(GlanceVC.tab, showLimits: showLimits)
         let needs = NeedsYou.collect(data)
         header(needs.count)
+        followCountdown(GlanceVC.tab == .now && needs.contains { $0.keepGoing?.state == .planned })
         body.arrangedSubviews.forEach { $0.removeFromSuperview() }
         switch GlanceVC.tab {
         case .now: now(needs)
@@ -100,6 +104,17 @@ final class GlanceVC: NSViewController {
         foot.addArrangedSubview(Spacer())
         foot.addArrangedSubview(ActionButton("Refresh", symbol: "arrow.clockwise") { [weak self] in self?.data.refresh(force: true, completion: nil) })
         foot.addArrangedSubview(ActionButton("", symbol: "gearshape") { [weak self] in self?.open(.settings(.general, anchor: "menubar")) }.labeled("Settings"))
+    }
+
+    // The "Keep going in m:ss" text moves each 10 s while a plan counts down.
+    private func followCountdown(_ on: Bool) {
+        guard on, view.window != nil else {
+            countdownTimer?.invalidate()
+            countdownTimer = nil
+            return
+        }
+        guard countdownTimer == nil else { return }
+        countdownTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in self?.rebuild() }
     }
 
     private func header(_ needs: Int) {
@@ -296,10 +311,13 @@ final class GlanceVC: NSViewController {
         let msg = a.message?.replacingOccurrences(of: "\n", with: " ")
         let st = data.statusJob.item(key)
         let tone = st?.tone ?? Tone(a.phase)
-        let sub = [key, st?.label ?? a.label(), a.phase == .waiting ? msg : nil].compactMap { $0 }.joined(separator: " · ")
+        let sub = [key, st?.label ?? a.label(), a.phase == .waiting ? msg : nil, Self.autoCounts(a.auto)].compactMap { $0 }.joined(separator: " · ")
         let row = Row([Glyph(tone), TwoLine(title, sub)], height: 40,
                       label: "\(tone.word): \(title), \(sub)") { [weak self] in self?.open(.item(key, .overview)) }
         row.toolTip = st.map(\.tip)
+        if a.phase == .working, let auto = a.auto, let id = a.paneKey, let machine = a.machine {
+            row.stack.addArrangedSubview(keepGoingSwitch(auto, session: id, machine: machine))
+        }
         if let url = data.projectStore.item(key: key)?.item.url { row.itemActions(url: url, key: key, tracker: data.projectStore.trackerName(of: key)) }
         if a.card != nil {
             row.stack.addArrangedSubview(orcaButton(key))
@@ -308,8 +326,45 @@ final class GlanceVC: NSViewController {
         return row
     }
 
+    /// "✓ 41 commands allowed by rule · 2 go on questions answered", or nil when both counts are 0.
+    static func autoCounts(_ a: DaemonSession.Auto?) -> String? {
+        let allowed = a?.allowed ?? 0, answered = a?.answered ?? 0
+        let parts = [allowed > 0 ? "\(allowed) command\(allowed == 1 ? "" : "s") allowed by rule" : nil,
+                     answered > 0 ? "\(answered) go on question\(answered == 1 ? "" : "s") answered" : nil].compactMap { $0 }
+        return parts.isEmpty ? nil : "✓ " + parts.joined(separator: " · ")
+    }
+
+    /// The tooltip of the session switch.
+    static func keepGoingHelp(on: Bool, afterSec: Int?) -> String {
+        guard on else { return "Off. Each request and each question waits for you." }
+        let after = afterSec.map { $0 == 0 ? "at once" : "after \($0 / 60) min" } ?? "after the delay"
+        return "Bash and edits by your rules, and go on questions \(after). Until the session ends."
+    }
+
+    private func keepGoingSwitch(_ auto: DaemonSession.Auto, session id: String, machine: String) -> NSView {
+        let label = "Keep going for this session"
+        let after = APPROVALS.settings?.keepGoing.afterSec
+        let sw = ClosureSwitch(on: auto.keepGoing, label: label) { [weak self] on in
+            guard let rt = ENV.machines?.runtime(machine) else { return }
+            Task {
+                do { _ = try await rt.setKeepGoing(session: id, on: on) } catch {
+                    let why = (error as? ProviderError)?.message ?? error.localizedDescription
+                    await MainActor.run { AlertConfirm.tell("Keep going did not change", info: why, in: NSApp.keyWindow) }
+                }
+                await MainActor.run { self?.data.agentIndex.poll() }
+            }
+        }
+        sw.toolTip = Self.keepGoingHelp(on: auto.keepGoing, afterSec: after)
+        return sw
+    }
+
     // The link buttons go before the action and Snooze of the row.
     private func needsRow(_ n: NeedsYou) -> NSView {
+        var n = n
+        if let p = n.keepGoing, p.state == .planned, p.answerAt != nil {
+            let left = Int(max(0, p.answerAt!.timeIntervalSinceNow.rounded(.up)))
+            n.reason = "Keep going in \(left / 60):\(String(format: "%02d", left % 60)) · " + n.reason
+        }
         if n.kind == .runsStuck {
             let tone = n.tone
             return Row([Glyph(tone), TwoLine(n.reason, n.detail), Spacer(), Glyph("chevron.right", color: Palette.dim, size: 11)], height: 44,

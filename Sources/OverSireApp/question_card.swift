@@ -61,6 +61,8 @@ final class QuestionCard: Card, NSTextFieldDelegate {
         var reveal: (() -> Void)?
         var dismiss: () -> Void = {}
         var stop: (() -> Void)?
+        /// Wait for me: Keep going does not answer this question.
+        var hold: (() -> Void)?
         /// Each change of the draft, so a page rebuild keeps it.
         var draft: (QuestionDraft) -> Void = { _ in }
     }
@@ -80,6 +82,8 @@ final class QuestionCard: Card, NSTextFieldDelegate {
     private var optionRows: [String: NSStackView] = [:]
     private var fields: [String: NSTextField] = [:]
     private let dash = CAShapeLayer()
+    private var countdown: NSTextField?
+    private var timer: Timer?
 
     /// `step`: the runbook step of the session.
     init(_ e: QuestionBoard.Entry, place: QuestionPlace, checkedAt: Date?, draft: QuestionDraft = QuestionDraft(), now: @escaping () -> Date = Date.init,
@@ -162,6 +166,7 @@ final class QuestionCard: Card, NSTextFieldDelegate {
         fields = [:]
         sendButton = nil
         checked = nil
+        countdown = nil
         style()
         add(header())
         switch entry.state {
@@ -174,6 +179,7 @@ final class QuestionCard: Card, NSTextFieldDelegate {
                                      size: 12, color: Palette.mut, lines: 2))
             }
             for (i, item) in question.items.enumerated() { add(block(item, index: i)) }
+            if let k = keepGoingRow() { add(k) }
             if let error = entry.error { add(NSTextField.text("Could not send: \(error)", size: 12, color: Palette.bad, lines: 3)) }
             add(footer())
         case .answeredHere(let a, _):
@@ -191,8 +197,72 @@ final class QuestionCard: Card, NSTextFieldDelegate {
             add(result(Tone(symbol: "minus.circle", color: Palette.dim, word: "Gone"),
                        title: "The question is gone. The session stopped, or you pressed Esc in \(place.runtime).", lines: [], pill: nil, dismiss: true))
         }
+        updateTimer()
         let n = question.items.count
         setAccessibilityLabel("\(askedWord), \(n) question\(n == 1 ? "" : "s"), \(stateWord)")
+    }
+
+    // MARK: Keep going
+
+    /// The line of Keep going on an open question, or nil.
+    static func keepGoingText(_ p: KeepGoingPlan, now: Date) -> String? {
+        switch p.state {
+        case .planned:
+            guard let at = p.answerAt else { return nil }
+            let left = max(0, Int(at.timeIntervalSince(now).rounded(.up)))
+            return "Keep going answers \"\(p.reply ?? "Yes, continue.")\" in \(left / 60):\(String(format: "%02d", left % 60))"
+        case .held, .skipped:
+            return "Keep going does not answer this question. It waits for you."
+        case .stopped:
+            let n = p.inRow ?? p.limit ?? 0
+            return "Keep going answered \(n) time\(n == 1 ? "" : "s") in a row. It stops here and waits for you."
+        }
+    }
+
+    private func keepGoingRow() -> NSView? {
+        guard let p = question.keepGoing, entry.state == .open, let text = Self.keepGoingText(p, now: now()) else { return nil }
+        let planned = p.state == .planned
+        let label = NSTextField.text(text, size: 12.5, weight: planned ? .semibold : .regular, color: planned ? Palette.acc : Palette.mut, lines: 2)
+        label.setContentHuggingPriority(.init(1), for: .horizontal)
+        label.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        var views: [NSView] = [Glyph(planned ? "timer" : p.state == .stopped ? "stop.circle" : "pause.circle", color: planned ? Palette.acc : Palette.mut, size: 13), label]
+        if planned {
+            countdown = label
+            if let hold = actions.hold {
+                views.append(Spacer())
+                let b = ActionButton("Wait for me") { [weak self] in
+                    self?.holdButton?.isEnabled = false
+                    hold()
+                }
+                holdButton = b
+                views.append(b)
+            }
+        }
+        let row = NSStackView(h: views, spacing: 8)
+        row.setAccessibilityElement(true)
+        row.setAccessibilityRole(.group)
+        row.setAccessibilityLabel(text)
+        return row
+    }
+
+    private var holdButton: ActionButton?
+
+    /// Moves the countdown. The timer calls it each second.
+    func tick() {
+        guard let p = question.keepGoing, p.state == .planned, let text = Self.keepGoingText(p, now: now()) else { return }
+        countdown?.stringValue = text
+    }
+
+    private func updateTimer() {
+        timer?.invalidate()
+        timer = nil
+        guard countdown != nil, window != nil else { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in self?.tick() }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        updateTimer()
     }
 
     private var stateWord: String {

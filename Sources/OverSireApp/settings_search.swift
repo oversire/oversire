@@ -6,6 +6,7 @@ enum SettingsAnchor: String, CaseIterable {
     case services, vendors, live
     case projects, refresh, repos, linking, writeback
     case sessions, queue, limits, worktrees, agentCI = "agent-ci", agentPR = "agent-pr", planner, runbooks
+    case approvals, alwaysAsk = "always-ask", keepGoing = "keep-going"
     case mode, thisMac = "this-mac", joinOnly = "join-only", found, machines, verify, runtimes, hooks, daemon
     case engine, localCLI = "local-cli", apiKey = "api-key", use, assistant, cloudAI = "cloud-ai"
     case cloudAlerts = "cloud-alerts", alertChannels = "alert-channels", recentAlerts = "recent-alerts"
@@ -36,6 +37,9 @@ enum SettingsAnchor: String, CaseIterable {
         case .agentPR: return "Pull requests"
         case .planner: return "Intake and planner"
         case .runbooks: return "Runbooks"
+        case .approvals: return "Approvals"
+        case .alwaysAsk: return "Always ask me"
+        case .keepGoing: return "Keep going"
         case .mode: return "Mode"
         case .thisMac: return "This Mac"
         case .joinOnly: return "Use other machines only"
@@ -70,7 +74,7 @@ enum SettingsAnchor: String, CaseIterable {
         case .appearance, .menubar, .runs, .capture, .startup, .shortcuts: return .general
         case .services, .vendors, .live: return .accounts
         case .projects, .refresh, .repos, .linking, .writeback: return .projects
-        case .sessions, .queue, .limits, .worktrees, .agentCI, .agentPR, .planner, .runbooks: return .agents
+        case .sessions, .queue, .limits, .worktrees, .agentCI, .agentPR, .planner, .runbooks, .approvals, .alwaysAsk, .keepGoing: return .agents
         case .mode, .thisMac, .joinOnly, .found, .machines, .verify, .runtimes, .hooks, .daemon: return .machines
         case .engine, .localCLI, .apiKey, .use, .assistant, .cloudAI: return .ai
         case .cloudAlerts, .alertChannels, .recentAlerts, .ci, .tracker, .mentions, .oversire, .overrides: return .notifications
@@ -84,6 +88,7 @@ enum SettingsAnchor: String, CaseIterable {
         case .repos: return .repos
         case .linking, .writeback: return .linking
         case .runbooks: return .runbooks
+        case .approvals, .alwaysAsk, .keepGoing: return .approvals
         default: return nil
         }
     }
@@ -178,6 +183,14 @@ struct SettingsIndex {
         Entry("New session prompt", .sessions, "template intake files paths"),
         Entry("Auto start", .queue, "next item"),
         Entry("Levels", .limits, "limit limits warn high percent plan quota agent account"),
+        Entry("Approve tool calls by rule", .approvals, "approve allow auto prompt permission yes bash edit worktree"),
+        Entry("Push and release", .alwaysAsk, "always ask push release publish tag git gh npm"),
+        Entry("Deploy", .alwaysAsk, "always ask wrangler terraform"),
+        Entry("Merge", .alwaysAsk, "always ask pull request pr review"),
+        Entry("Delete or reset work", .alwaysAsk, "always ask rm reset clean"),
+        Entry("Change the system", .alwaysAsk, "always ask sudo brew launchctl"),
+        Entry("Read secrets", .alwaysAsk, "always ask env keychain bitwarden infisical password"),
+        Entry("Answer go on questions for me", .keepGoing, "keep going continue go on yes question answer delay reply stop"),
         Entry("Runbook steps", .runbooks, "runbook step review gate pause fix rounds prompt plan implement"),
         Entry("Default runbook of a project", .projects, "runbook full small"),
         Entry("AI checks on quiet sessions", .queue, "done stuck"),

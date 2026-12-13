@@ -51,6 +51,15 @@ final class SettingsIndexTests: XCTestCase {
         XCTAssertTrue(SettingsIndex.entries.contains { $0.title == "Tabs" && $0.keywords.contains("limits") })
     }
 
+    func testKeepGoingFindsTheAnchor() {
+        XCTAssertEqual(SettingsAnchor.keepGoing.route, .settings(.agents, tab: .approvals, anchor: "keep-going"))
+        for q in ["keep going", "go on", "continue"] {
+            XCTAssertEqual(SettingsIndex.search(q).first?.anchor, .keepGoing, q)
+        }
+        XCTAssertEqual(SettingsIndex.search("deploy").first?.anchor, .alwaysAsk)
+        XCTAssertEqual(SettingsIndex.search("approve").first?.anchor, .approvals)
+    }
+
     func testVendorSearch() {
         XCTAssertEqual(SettingsAnchor.vendors.page, .accounts)
         XCTAssertEqual(SettingsIndex.search("plane-cli").first?.title, "Install a vendor CLI")

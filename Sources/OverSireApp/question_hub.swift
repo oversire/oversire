@@ -160,6 +160,7 @@ final class QuestionHub {
         a.dismiss = { [weak self] in self?.dismiss(id) }
         a.draft = { [weak self] d in self?.lock.withLock { self?.drafts[id] = d } }
         a.stop = stop
+        if channel(e.question) is any KeepGoingHolding { a.hold = { [weak self] in self?.hold(e.question) } }
         if channel(e.question) is any Revealing { a.reveal = { [weak self] in self?.reveal(e.question) } }
         return QuestionCard(e, place: place(e.question), checkedAt: checkedAt(e.question), draft: lock.withLock { drafts[id] } ?? QuestionDraft(),
                             step: step(e.question), actions: a)
@@ -178,6 +179,18 @@ final class QuestionHub {
                 why = (error as? ProviderError)?.message ?? error.localizedDescription
             }
             DispatchQueue.main.async { done?(why) }
+        }
+    }
+
+    /// Wait for me: the daemon keeps the question for the user. The board reads again at once.
+    func hold(_ q: SessionQuestion) {
+        guard let c = channel(q) as? any KeepGoingHolding else { return }
+        Task {
+            do { try await c.holdKeepGoing(q) } catch ProviderError.notFound {} catch {
+                log.error("Keep going hold failed: \(String(describing: error), privacy: .public)")
+                await MainActor.run { AlertConfirm.tell("Keep going did not stop", info: (error as? ProviderError)?.message ?? error.localizedDescription, in: NSApp.keyWindow) }
+            }
+            self.board?.poke()
         }
     }
 

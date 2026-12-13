@@ -21,11 +21,13 @@ public struct AgentSession: Hashable, Sendable {
     public var effort: String?
     public var view: DaemonSession.View?   // the view that the daemon gives; nil: the default of the runtime
     public var overseer: String?    // the session id of the Claude session that oversees this session
+    public var auto: DaemonSession.Auto?   // the automatic answers; nil: the daemon gives no data
+    public var machine: String?     // the machine of the daemon that gave the session
 
     public init(phase: Phase, since: Date, card: String? = nil, paneKey: String? = nil, agent: AgentName = .claude,
                 repo: String = "", prompt: String? = nil, message: String? = nil, key: String? = nil, startedAt: Date? = nil,
                 profile: String? = nil, model: String? = nil, effort: String? = nil, view: DaemonSession.View? = nil,
-                overseer: String? = nil) {
+                overseer: String? = nil, auto: DaemonSession.Auto? = nil, machine: String? = nil) {
         self.phase = phase
         self.since = since
         self.card = card
@@ -41,6 +43,8 @@ public struct AgentSession: Hashable, Sendable {
         self.effort = effort
         self.view = view
         self.overseer = overseer
+        self.auto = auto
+        self.machine = machine
     }
 
     /// The session waits, or its turn ended with a question.

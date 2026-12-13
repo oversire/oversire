@@ -423,19 +423,20 @@ struct NeedsYou: Equatable {
 
     let kind: Kind
     let key: String
-    let reason: String
+    var reason: String
     let at: Date
     let route: Route
     var act: Act?
     var watched = false   // a session works on the failed run
     var more: [Act] = []  // the buttons after the action
     var detail: String? = nil   // the second line of a panel row
+    var keepGoing: KeepGoingPlan? = nil   // the plan of a question
 
     /// The id holds the time, so a new event of the same item shows again after a snooze.
     var id: String { "\(kind)|\(key)|\(Int(at.timeIntervalSince1970))" }
 
     /// Changes when the row must update.
-    var rowHash: Int { PageRow.hash([id, reason, detail, String(describing: route), act.map { String(describing: $0) }, watched, String(describing: more)]) }
+    var rowHash: Int { PageRow.hash([id, reason, detail, String(describing: route), act.map { String(describing: $0) }, watched, String(describing: more), keepGoing?.answerAt]) }
 
     var tone: Tone {
         switch kind {
@@ -591,7 +592,7 @@ struct NeedsYou: Equatable {
             let route: Route = hub.origin(q).isIntake ? .intake(key?.split(separator: "-").first.map(String.init))
                 : key.map { .item($0, .session) } ?? .work(.worktrees)
             return NeedsYou(kind: q.via == .permission ? .permission : .question, key: key ?? "Session", reason: "\(text) · \(hub.place(q).text)",
-                            at: q.askedAt, route: route, act: q.answerable ? .answer : .answerInOrca(e.id))
+                            at: q.askedAt, route: route, act: q.answerable ? .answer : .answerInOrca(e.id), keepGoing: q.keepGoing)
         }
     }
 

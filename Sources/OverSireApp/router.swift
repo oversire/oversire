@@ -52,18 +52,19 @@ enum Route: Equatable {
     // The tabs of the Projects and repos page.
     enum SettingsTab: String, CaseIterable {
         case projects, repos, linking
-        case runbooks
+        case approvals, runbooks
 
         var title: String {
             switch self {
             case .projects: return "Projects"
             case .repos: return "Repos"
             case .linking: return "Linking and write-back"
+            case .approvals: return "Approvals"
             case .runbooks: return "Runbooks"
             }
         }
 
-        var page: SettingsPage { self == .runbooks ? .agents : .projects }
+        var page: SettingsPage { self == .runbooks || self == .approvals ? .agents : .projects }
 
         static func of(_ page: SettingsPage) -> [SettingsTab] { allCases.filter { $0.page == page } }
     }

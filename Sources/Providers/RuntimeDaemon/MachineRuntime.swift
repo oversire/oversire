@@ -95,7 +95,8 @@ public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, Workspace
             let agents = (byWorkspace[w.id] ?? []).filter { $0.runtime == w.runtime }.map { s in
                 AgentSession(phase: Self.phase(s), since: s.stateSince, card: w.id, paneKey: s.id, agent: AgentName(rawValue: s.harness),
                              repo: repo, prompt: s.prompt, message: s.lastMessage, key: s.key, startedAt: s.startedAt,
-                             profile: s.profile, model: s.model, effort: s.effort, view: s.view, overseer: s.overseer)
+                             profile: s.profile, model: s.model, effort: s.effort, view: s.view, overseer: s.overseer,
+                             auto: s.auto, machine: machine)
             }
             return Workspace(id: w.id, repo: repo, path: w.path, name: w.name ?? "", comment: w.comment, liveTerminals: w.liveTerminals,
                              lastActivity: w.lastActivity, agents: agents, kind: Self.kind(w.kind), branch: w.branch ?? "")
@@ -126,6 +127,7 @@ public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, Workspace
     /// The error codes of a start with env on an old daemon.
     public static let noLaunchEnv = "no_launch_env"
     public static let noAgentSecrets = "no_agent_secrets"
+    public static let noKeepGoing = "no_keep_going"
 
     /// An old daemon drops the env with no word. A start with env asks it first (OVERSIRE-399).
     func checkEnv(plain: Bool, secrets: Bool) async throws {
@@ -137,6 +139,15 @@ public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, Workspace
         if !me.has(DaemonInfo.launchEnv) {
             throw ProviderError.vendor(code: Self.noLaunchEnv, message: "\(machine) does not know agent env. Update oversire on \(machine).")
         }
+    }
+
+    /// Turns Keep going on or off for one session. A daemon without the feature gives `noKeepGoing`.
+    public func setKeepGoing(session id: String, on: Bool) async throws -> DaemonSession.Auto {
+        let me = try await client.whoami()
+        guard me.has(DaemonInfo.keepGoing) else {
+            throw ProviderError.vendor(code: Self.noKeepGoing, message: "\(machine) has no Keep going. Update oversire on \(machine).")
+        }
+        return try await client.setKeepGoing(session: id, on: on)
     }
 
     // MARK: SessionIO

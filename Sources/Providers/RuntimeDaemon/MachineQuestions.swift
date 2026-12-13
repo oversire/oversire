@@ -48,7 +48,7 @@ extension MachineRuntime: QuestionChannel {
         case .waiting: via = .waiting
         }
         return SessionQuestion(id: questionID(q.id), session: session, origin: .session, round: 1, items: q.items,
-                               via: q.answerable ? via : .waiting, askedAt: q.askedAt, expiresAt: q.expiresAt)
+                               via: q.answerable ? via : .waiting, askedAt: q.askedAt, expiresAt: q.expiresAt, keepGoing: q.keepGoing)
     }
 
     public func answer(_ q: SessionQuestion, _ a: QuestionAnswer) async throws -> AnswerResult {
@@ -76,5 +76,12 @@ extension MachineRuntime: QuestionChannel {
 
     func daemonID(_ id: QuestionID) -> String? {
         id.rawValue.hasPrefix(questionPrefix) ? String(id.rawValue.dropFirst(questionPrefix.count)) : nil
+    }
+}
+
+extension MachineRuntime: KeepGoingHolding {
+    public func holdKeepGoing(_ q: SessionQuestion) async throws {
+        guard let id = daemonID(q.id) else { throw ProviderError.notFound }
+        _ = try await client.holdKeepGoing(question: id)
     }
 }

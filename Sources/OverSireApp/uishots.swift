@@ -1393,6 +1393,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.glance = self.alertsScene(p, in: w)
         } else if UIShots.limitScenes.contains(p) {
             self.glance = self.limitsScene(p, in: w)
+        } else if UIShots.approvalScenes.contains(p) {
+            self.glance = self.approvalsScene(p, in: w)
         } else if UIShots.settingsClientScenes.contains(p) {
             self.settingsClientScene(p, in: w)
         } else if UIShots.vendorScenes.contains(p) {
@@ -1444,6 +1446,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         }
         if p.hasPrefix("startup:") { UIShots.endStartup() }
         if UIShots.limitScenes.contains(p) { endLimits() }
+        if UIShots.approvalScenes.contains(p) { endApprovals() }
         if p.hasPrefix("clicks:") || p.hasPrefix("projectreview:client") { endClicks() }
         basketPanel?.orderOut(nil)
         basketPanel = nil

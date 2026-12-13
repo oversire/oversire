@@ -43,9 +43,10 @@ public struct SessionQuestion: Identifiable, Hashable, Sendable, Codable {
     public let via: Via
     public let askedAt: Date
     public let expiresAt: Date?         // permissions only
+    public let keepGoing: KeepGoingPlan?    // nil: Keep going is off, or the daemon has no plan
 
     public init(id: QuestionID, session: SessionRef, origin: Origin, round: Int = 1, items: [QuestionItem], via: Via,
-                askedAt: Date, expiresAt: Date? = nil) {
+                askedAt: Date, expiresAt: Date? = nil, keepGoing: KeepGoingPlan? = nil) {
         self.id = id
         self.session = session
         self.origin = origin
@@ -54,6 +55,7 @@ public struct SessionQuestion: Identifiable, Hashable, Sendable, Codable {
         self.via = via
         self.askedAt = askedAt
         self.expiresAt = expiresAt
+        self.keepGoing = keepGoing
     }
 
     /// False when the runtime cannot answer it exactly. The card then shows "Open in Orca".
@@ -190,6 +192,12 @@ public protocol QuestionChannel: AgentRuntime {
     var changes: AsyncStream<Void>? { get }
     /// True when the id is one of this channel's. Two channels can share an account (Orca and a daemon of one machine).
     func owns(_ id: QuestionID) -> Bool
+}
+
+/// A channel whose daemon can keep a question for the user: the Wait for me button of Keep going.
+public protocol KeepGoingHolding: QuestionChannel {
+    /// A question that is gone throws `ProviderError.notFound`.
+    func holdKeepGoing(_ q: SessionQuestion) async throws
 }
 
 extension QuestionChannel {

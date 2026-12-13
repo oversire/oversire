@@ -99,8 +99,9 @@ extension SettingsPage {
     }
 
     /// A section with its own head: the title, tags such as CLOUD, and an action at the right.
-    private func alertSection(_ anchor: SettingsAnchor, tags: [String] = [], action: NSView? = nil, _ rows: [NSView], note: String? = nil) -> NSView {
-        var head: [NSView] = [NSTextField.text(anchor.title.uppercased(), size: 11, weight: .semibold, color: Palette.dim)]
+    func alertSection(_ anchor: SettingsAnchor?, title name: String? = nil, tags: [String] = [], action: NSView? = nil, _ rows: [NSView], note: String? = nil) -> NSView {
+        let name = name ?? anchor?.title ?? ""
+        var head: [NSView] = [NSTextField.text(name.uppercased(), size: 11, weight: .semibold, color: Palette.dim)]
         for t in tags {
             let c = Chiplet(t, color: Palette.acc, fill: .clear)
             c.border = Palette.acc.withAlphaComponent(0.5)
@@ -112,14 +113,14 @@ extension SettingsPage {
         let title = NSStackView(h: head, spacing: 6)
         title.setAccessibilityElement(true)
         title.setAccessibilityRole(.staticText)
-        title.setAccessibilityLabel(anchor.title)
+        title.setAccessibilityLabel(name)
         let card = ListCard()
         rows.forEach { card.add($0) }
         let v = NSStackView(v: [], spacing: 6)
         v.addFull(title)
         v.addFull(card)
         if let note { v.addFull(NSTextField.text(note, size: 11.5, color: Palette.dim, lines: 3)) }
-        v.identifier = anchor.id
+        v.identifier = anchor?.id
         return v
     }
 
