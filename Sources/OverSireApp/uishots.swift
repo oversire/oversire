@@ -160,6 +160,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     /// True in a `--uishots` run. Pages then keep view choices in memory, not in the user defaults.
     static var shooting = false
     static let cloud = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_CLOUD"].map { $0 == "1" }
+    // OVERSIRE_UISHOTS_ALERTS=on, free, nocloud or paused: Settings › Notifications › Cloud alerts reads fakes (uishots_alerts.swift).
+    static var alerts = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_ALERTS"]
     // OVERSIRE_UISHOTS_COMMANDS=1: Settings › Agents and queue shows the open Agents card: custom agents, one custom command and one bad draft.
     static let commands = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_COMMANDS"] == "1"
     // OVERSIRE_UISHOTS_PLANNER=1: a vision, relations, areas, a queue lane and a plan change in the OVERSIRE project.
@@ -1387,6 +1389,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.clicksScene(String(p.dropFirst(7)), in: w)
         } else if p.hasPrefix("link:") {
             self.linkScene(String(p.dropFirst(5)), theme: theme.rawValue, in: w)
+        } else if UIShots.alertScenes.contains(p) {
+            self.glance = self.alertsScene(p, in: w)
         } else if UIShots.settingsClientScenes.contains(p) {
             self.settingsClientScene(p, in: w)
         } else if UIShots.vendorScenes.contains(p) {

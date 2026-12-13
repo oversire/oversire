@@ -16,6 +16,8 @@ struct MemberCalls {
         "session.list", "session.history", "session.tail", "session.reveal", "item.favorite", "item.markRead",
         "item.get", "item.list", "activity.list", "pr.get", "pr.list", "run.get", "run.list", "insights.summary",
         "app.loginItem", "app.setLoginItem",
+        // They call the cloud with the device token of this Mac, as the Cloud alerts section does.
+        "alerts.show", "alerts.history", "alerts.set", "alerts.channelAdd", "alerts.channelTest", "alerts.channelRemove",
     ]
 
     /// The refusal of a local action. Older homes send the same text.

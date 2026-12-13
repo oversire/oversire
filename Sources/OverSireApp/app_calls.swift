@@ -36,6 +36,7 @@ final class AppCalls: @unchecked Sendable {
         "machine.sessions", "session.read", "order.get", "question.answerRemote",
         // F-MISC project, item, people, insights, groom, intake and daemon
         "work.context", "item.favorite", "intake.triageAll", "people.get", "project.updateSettings", "insights.summary", "cloud.status", "groom.undo",
+        "alerts.show", "alerts.history",
         "app.loginItem",
     ]
 
@@ -56,6 +57,7 @@ final class AppCalls: @unchecked Sendable {
         "session.ask", "order.start",
         // F-MISC project, item, people, insights, groom, intake and daemon
         "item.markRead", "intake.delete", "item.closeSubItems",
+        "alerts.set", "alerts.channelAdd", "alerts.channelTest", "alerts.channelRemove",
         "app.setLoginItem",
     ]
 

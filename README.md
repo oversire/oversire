@@ -344,6 +344,15 @@ The runner is the [oversire CLI](https://github.com/oversire/cli) with the role 
 A runner without Orca can use its own runtime, `oversire`. It starts a coding agent CLI in a git worktree for each item. **Work › Worktrees** shows these runner sessions. When an agent asks for a permission, the page shows the request with **Allow** and **Deny**. No answer before the time limit is a deny.
 - **Disconnect:** **Disconnect** deletes the token from the Keychain. The webhooks stay, because other Macs can use them.
 
+### Cloud alerts
+
+A paid plan of OverSire Cloud can send an alert to your phone when an agent waits for you too long. Open **Settings › Notifications › Cloud alerts**. Set the delay and the requests that make an alert: approvals, questions, plan approvals and questions at the end of a turn. Then add a channel. Now only Discord webhooks are available. **Send test** sends a test message before you add the channel. The home daemon of your machines tells the cloud about each wait. The app links the home daemon to the cloud one time, with a reporter code. Without a paid plan, the section only tells what it does.
+
+- **Privacy:** an alert holds only the kind of request, the repo, the item, the machine and the agent. The request text goes in the alert only when you turn on **Put the request text in the alert**.
+- **Webhook URL:** the cloud seals the URL in its vault. The Mac does not keep it. The app shows only the start and the end of the URL.
+- **Recent alerts** shows the alerts of the last 7 days. A channel that answers 404 or 401 stops. **Add again** opens the sheet with its name.
+- **CLI:** `oversire alerts show` and `oversire alerts history` show the state. Only a human can change the settings or the channels with `oversire alerts set` and `oversire alerts channel add|test|remove`. The webhook URL comes on stdin.
+
 ## Using the PRs tab
 
 Switch to the **PRs** tab to see pull requests where your review is requested.

@@ -301,6 +301,12 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     private func localDaemon() -> DaemonClient? {
         machineHub.links.first(where: \.local)?.client(http: DaemonTransport.shared)
     }
+    /// The home daemon for the cloud alerts: the group home, else the daemon of this Mac. Nil: the home is offline.
+    func alertsHome() -> DaemonClient? {
+        guard let g = relay.group else { return localDaemon() }
+        if case .success(let h) = g.secretsHome() { return h.client }
+        return nil
+    }
     var agentPlaces: AgentPlaces {
         relay.group?.places(sessions: MACHINES.sessions) ?? AgentPlaces(this: ProcessInfo.processInfo.hostName.components(separatedBy: ".").first ?? "Mac")
     }

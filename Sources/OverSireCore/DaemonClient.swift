@@ -50,6 +50,10 @@ public final class DaemonClient: Sendable {
 
     public func group() async throws -> Group { try await get("/v1/group") }
 
+    /// Member route. The home daemon pairs with the hub as the reporter of the cloud alerts.
+    /// Errors: `vendor` with code "409" (this daemon is not the home) or "502" (the hub refused the code).
+    public func linkAlerts(_ l: AlertsLink) async throws -> DaemonAlerts { try await post("/v1/alerts/link", l) }
+
     /// Member route. The daemon installs a newer CLI and then restarts. A download can take minutes.
     public func update() async throws -> DaemonUpdate {
         var r = try json("POST", "/v1/update", Optional<[String: String]>.none)

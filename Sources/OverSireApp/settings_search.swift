@@ -8,6 +8,7 @@ enum SettingsAnchor: String, CaseIterable {
     case sessions, queue, worktrees, agentCI = "agent-ci", agentPR = "agent-pr", planner, runbooks
     case mode, thisMac = "this-mac", joinOnly = "join-only", found, machines, verify, runtimes, hooks, daemon
     case engine, localCLI = "local-cli", apiKey = "api-key", use, assistant, cloudAI = "cloud-ai"
+    case cloudAlerts = "cloud-alerts", alertChannels = "alert-channels", recentAlerts = "recent-alerts"
     case ci, tracker, mentions, oversire, overrides
     case problems, log, logSettings = "log-settings"
 
@@ -49,6 +50,9 @@ enum SettingsAnchor: String, CaseIterable {
         case .use: return "Use AI for"
         case .assistant: return "Assistant"
         case .cloudAI: return "Cloud AI"
+        case .cloudAlerts: return "Cloud alerts"
+        case .alertChannels: return "Channels"
+        case .recentAlerts: return "Recent alerts"
         case .ci: return "CI runs"
         case .tracker: return "Tracker items"
         case .mentions: return "Agents and mentions"
@@ -68,7 +72,7 @@ enum SettingsAnchor: String, CaseIterable {
         case .sessions, .queue, .worktrees, .agentCI, .agentPR, .planner, .runbooks: return .agents
         case .mode, .thisMac, .joinOnly, .found, .machines, .verify, .runtimes, .hooks, .daemon: return .machines
         case .engine, .localCLI, .apiKey, .use, .assistant, .cloudAI: return .ai
-        case .ci, .tracker, .mentions, .oversire, .overrides: return .notifications
+        case .cloudAlerts, .alertChannels, .recentAlerts, .ci, .tracker, .mentions, .oversire, .overrides: return .notifications
         case .problems, .log, .logSettings: return .logs
         }
     }
@@ -218,6 +222,13 @@ struct SettingsIndex {
         Entry("Assistant shortcut", .assistant, "chat hotkey ⌘J"),
         Entry("Keep chats", .assistant, "chat retention history delete"),
         Entry("Credits", .cloudAI, "usage cloud"),
+        Entry("Send cloud alerts", .cloudAlerts, "phone discord paid plan alert waiting session"),
+        Entry("Alert after", .cloudAlerts, "alert after delay minutes wait"),
+        Entry("Alert for", .cloudAlerts, "approvals questions plan permission"),
+        Entry("Put the request text in the alert", .cloudAlerts, "privacy question command text"),
+        Entry("Add channel", .alertChannels, "discord webhook url slack"),
+        Entry("Send test", .alertChannels, "discord webhook test"),
+        Entry("Alert history", .recentAlerts, "recent sent not sent discord 7 days"),
         Entry("Started", .ci, "run alert"),
         Entry("Passed", .ci, "run success alert"),
         Entry("Failed", .ci, "run failure alert flaky"),

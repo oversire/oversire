@@ -45,6 +45,7 @@ final class ScopeRow: Row {
 // Settings › Notifications: all alerts in one place. A project can override them.
 extension SettingsPage {
     func notifications(_ b: NSStackView) {
+        cloudAlertsSections(b)
         b.addFull(section(.ci, [Padded(ChipGroup([
             .init("Started", on: NOTIFICATIONS.started) { NOTIFICATIONS.started = $0 },
             .init("Passed", on: NOTIFICATIONS.succeeded) { NOTIFICATIONS.succeeded = $0 },
