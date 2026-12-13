@@ -276,8 +276,9 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public var home: MachineName?
     public var device: String?              // set only on a call with a credential
     public var update: DaemonUpdate?
-    public var features: [String]?          // launch-env, agent-secrets, app-calls, mirror, member-calls, mirror-ci, ci, ci-history, ci-redirect, ci-stats, verify, verify-findings, verify-findings-ai, links
+    public var features: [String]?          // launch-env, agent-secrets, app-calls, mirror, member-calls, mirror-ci, ci, ci-history, ci-redirect, ci-stats, verify, verify-findings, verify-findings-ai, links, cloud-alerts
     public var listen: Listen
+    public var alerts: DaemonAlerts?
 
     public static let launchEnv = "launch-env"
     public static let agentSecrets = "agent-secrets"
@@ -296,12 +297,13 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let links = "links"
     public static let testMaps = "test-maps"
     public static let appOpen = "app-open"
+    public static let cloudAlerts = "cloud-alerts"
 
     public func has(_ feature: String) -> Bool { features?.contains(feature) ?? false }
 
     public init(machine: MachineName, version: String, contract: Int, roles: [String], runtimes: [ProviderID],
                 harnesses: [HarnessHooks], group: String? = nil, home: MachineName? = nil, device: String? = nil,
-                update: DaemonUpdate? = nil, features: [String]? = nil, listen: Listen) {
+                update: DaemonUpdate? = nil, features: [String]? = nil, listen: Listen, alerts: DaemonAlerts? = nil) {
         self.machine = machine
         self.version = version
         self.contract = contract
@@ -314,6 +316,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
         self.update = update
         self.features = features
         self.listen = listen
+        self.alerts = alerts
     }
 }
 

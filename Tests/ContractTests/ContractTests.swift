@@ -218,6 +218,19 @@ final class ContractTests: XCTestCase {
         "verify-note": roundTrip(VerifyNote.self),
         "ci-stats": roundTrip(CIStats.self),
         "verify-stats": roundTrip(VerifyStats.self),
+        "alert-settings": roundTrip(AlertSettings.self),
+        "alert-settings-patch": roundTrip(AlertSettingsPatch.self),
+        "notifier-kind": roundTrip(NotifierKind.self),
+        "alert-channel": roundTrip(AlertChannel.self),
+        "alert-channel-add": roundTrip(AlertChannelAdd.self),
+        "alert-channel-test": roundTrip(AlertChannelTest.self),
+        "alert-test-result": roundTrip(AlertTestResult.self),
+        "alerts-state": roundTrip(AlertsState.self),
+        "alert-history-page": roundTrip(AlertHistoryPage.self),
+        "wait-report": roundTrip(WaitReport.self),
+        "wait-report-answer": roundTrip(WaitReportAnswer.self),
+        "alert-outcome": roundTrip(AlertOutcome.self),
+        "alerts-link": roundTrip(AlertsLink.self),
     ]
 
     // Schema file → x-oversire-schema. store.json is 2: QueueLane lost lastStarted and error.
@@ -232,7 +245,7 @@ final class ContractTests: XCTestCase {
         "event.json": 1, "event-kinds.json": 1, "app-call.json": 2, "mirror.json": 1, "ci.json": 1,
         "link.json": 1,
         "verify-run.json": 1, "test-map.json": 1, "verify-finding.json": 1, "ci-stats.json": 1, "verify-stats.json": 1,
-        "verify-findings-ai.json": 1, "cli-access.json": 1,
+        "verify-findings-ai.json": 1, "cli-access.json": 1, "alerts.json": 1,
     ]
 
     static func roundTrip<T: Codable>(_: T.Type) -> @Sendable (Data) throws -> Data {
@@ -387,7 +400,7 @@ final class ContractTests: XCTestCase {
         let catalog = try EventCatalog.load(contract: Self.root)
         let dir = Self.root.appendingPathComponent("fixtures/event")
         let names = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".json") }
-        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json"]
+        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json", "wait.started-turn-end.json"]
         XCTAssertEqual(Set(names).subtracting(special), Set(catalog.kinds.keys.map { "\($0).json" }), "one fixture for each kind")
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
@@ -397,6 +410,20 @@ final class ContractTests: XCTestCase {
             if !special.contains(name) { XCTAssertEqual("\(e.kind.rawValue).json", name) }
         }
         XCTAssertFalse(catalog.problems(EventDraft(id: "x:1", at: Date(), kind: "made.up", actorType: .human, actor: "a", via: "cli", summary: "")).isEmpty)
+    }
+
+    func testAlertRequestKeepsAnUnknownValue() throws {
+        let r = try JSONDecoder().decode(AlertRequest.self, from: Data(#""later""#.utf8))
+        XCTAssertEqual(r.rawValue, "later")
+        XCTAssertEqual(String(decoding: try JSONEncoder().encode(r), as: UTF8.self), #""later""#)
+    }
+
+    func testAlertSettingsDefaults() throws {
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        let data = try enc.encode(AlertSettings.defaults)
+        let want = try Data(contentsOf: Self.root.appendingPathComponent("fixtures/alert-settings/defaults.json"))
+        XCTAssertEqual(String(decoding: try canonical(data), as: UTF8.self), String(decoding: try canonical(want), as: UTF8.self))
     }
 
     func testCIStatsFixturesDecode() throws {

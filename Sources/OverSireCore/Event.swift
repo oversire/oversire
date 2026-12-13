@@ -276,6 +276,12 @@ extension Event {
         public static let verifyFindingOpened: Kind = "verify.finding.opened"
         public static let verifyFindingChanged: Kind = "verify.finding.changed"
         public static let verifyMapChanged: Kind = "verify.map.changed"
+        public static let alertSent: Kind = "alert.sent"
+        public static let alertSkipped: Kind = "alert.skipped"
+        public static let alertChannelAdded: Kind = "alert.channel_added"
+        public static let alertChannelRemoved: Kind = "alert.channel_removed"
+        public static let alertChannelTested: Kind = "alert.channel_tested"
+        public static let alertChannelPaused: Kind = "alert.channel_paused"
     }
 
     /// The answer of GET /v1/items/{key}/events (event.json EventPage).

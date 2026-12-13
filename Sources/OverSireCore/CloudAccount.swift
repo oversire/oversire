@@ -3,8 +3,8 @@ import Foundation
 // ─── OverSire Cloud account and device pairing ──────────────────────────────
 // The JSON form is in the $defs of Contract/schema/account.json.
 
-/// A client shows the state. A runner does work orders.
-public enum DeviceRole: String, Codable, Sendable, CaseIterable { case client, runner }
+/// A client shows the state. A runner does work orders. A reporter is the home daemon: it only reports waits for cloud alerts.
+public enum DeviceRole: String, Codable, Sendable, CaseIterable { case client, runner, reporter }
 
 public struct OverSireAccount: Hashable, Codable, Sendable {
     public let id: String
