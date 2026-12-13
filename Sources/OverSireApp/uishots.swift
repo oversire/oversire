@@ -1391,6 +1391,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.linkScene(String(p.dropFirst(5)), theme: theme.rawValue, in: w)
         } else if UIShots.alertScenes.contains(p) {
             self.glance = self.alertsScene(p, in: w)
+        } else if UIShots.limitScenes.contains(p) {
+            self.glance = self.limitsScene(p, in: w)
         } else if UIShots.settingsClientScenes.contains(p) {
             self.settingsClientScene(p, in: w)
         } else if UIShots.vendorScenes.contains(p) {
@@ -1441,6 +1443,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             clientLink = UIShots.clientSeed
         }
         if p.hasPrefix("startup:") { UIShots.endStartup() }
+        if UIShots.limitScenes.contains(p) { endLimits() }
         if p.hasPrefix("clicks:") || p.hasPrefix("projectreview:client") { endClicks() }
         basketPanel?.orderOut(nil)
         basketPanel = nil
@@ -1804,24 +1807,28 @@ extension UIShots {
         return g
     }
 
-    // The menu bar icon at 4x: no problem, a problem, a problem on a failed run, stuck runs (the dot, no pulse) and Verify waits.
+    // The menu bar icon at 4x: no problem, a problem, a problem on a failed run, stuck runs (the dot, no pulse), Verify waits
+    // and an agent account at High (with the dot) or Reached.
     static func menuIconSample() -> NSWindow {
         let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let g = NSWindow(contentRect: NSRect(x: 1360, y: 200, width: 700, height: 150), styleMask: [.borderless], backing: .buffered, defer: false)
+        let g = NSWindow(contentRect: NSRect(x: 1360, y: 200, width: 940, height: 150), styleMask: [.borderless], backing: .buffered, defer: false)
         let bg = Box(fill: dark ? NSColor(white: 0.17, alpha: 1) : NSColor(white: 0.92, alpha: 1), border: nil, radius: 0)
-        let cells = [("No problem", C_SUCCESS, "checkmark", false, false, false), ("Problem open", C_SUCCESS, "checkmark", true, false, false),
-                     ("Failed run and problem", C_FAILURE, "xmark", true, false, false), ("Stuck runs", C_SUCCESS, "checkmark", false, true, false),
-                     ("Tests wait", C_SUCCESS, "checkmark", false, false, true)]
-            .map { title, color, badge, mark, dot, wait -> NSView in
-                let img = NSImageView(image: statusBadgedIcon(loadGHIcon(), color: color, badge: badge, dot: dot, problem: mark, wait: wait))
-                img.imageScaling = .scaleProportionallyUpOrDown
-                img.widthAnchor.constraint(equalToConstant: 72).isActive = true
-                img.heightAnchor.constraint(equalToConstant: 72).isActive = true
-                let v = NSStackView(v: [img, NSTextField.text(title, size: 11.5, color: Palette.mut)], spacing: 8)
-                v.alignment = .centerX
-                return v
-            }
-        let row = NSStackView(h: cells, spacing: 40)
+        let cells: [(String, NSColor, String, Bool, Bool, Bool, AgentLimitLevel?)] = [
+            ("No problem", C_SUCCESS, "checkmark", false, false, false, nil), ("Problem open", C_SUCCESS, "checkmark", true, false, false, nil),
+            ("Failed run and problem", C_FAILURE, "xmark", true, false, false, nil), ("Stuck runs", C_SUCCESS, "checkmark", false, true, false, nil),
+            ("Tests wait", C_SUCCESS, "checkmark", false, false, true, nil), ("Limits high", C_SUCCESS, "checkmark", false, true, false, .high),
+            ("Limits reached", C_FAILURE, "xmark", false, false, false, .reached),
+        ]
+        let views = cells.map { title, color, badge, mark, dot, wait, limit -> NSView in
+            let img = NSImageView(image: statusBadgedIcon(loadGHIcon(), color: color, badge: badge, dot: dot, problem: mark, wait: wait, limit: limit))
+            img.imageScaling = .scaleProportionallyUpOrDown
+            img.widthAnchor.constraint(equalToConstant: 72).isActive = true
+            img.heightAnchor.constraint(equalToConstant: 72).isActive = true
+            let v = NSStackView(v: [img, NSTextField.text(title, size: 11.5, color: Palette.mut)], spacing: 8)
+            v.alignment = .centerX
+            return v
+        }
+        let row = NSStackView(h: views, spacing: 40)
         bg.addSubview(row)
         row.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([row.centerXAnchor.constraint(equalTo: bg.centerXAnchor), row.centerYAnchor.constraint(equalTo: bg.centerYAnchor)])

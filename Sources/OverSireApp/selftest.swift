@@ -115,6 +115,27 @@ private func selfTestRunsIcon() {
     check(Badge("main", maxChars: 15).subviews.compactMap { $0 as? NSTextField }.first?.stringValue == "main", "short branch is not cut")
 }
 
+// The limits board, the tab label, the light label and the light mark (OVERSIRE-844).
+private func selfTestLimits() {
+    let now = Date()
+    let week = AgentLimitWindow(key: .weekly, minutes: 10080, usedPercent: 93, resetsAt: now.addingTimeInterval(3 * 86400), level: .high,
+                                fullAt: now.addingTimeInterval(6 * 3600))
+    let codex = AgentAccount(id: "acct-codex", harness: "codex", login: .subscription, plan: "plus", origins: [.login(machine: "mbp", home: "user")],
+                             machines: ["mbp"], limits: AgentLimits(rejected: false, windows: [week]), level: .high, readAt: now, source: .session)
+    var page = AgentAccountsPage(accounts: [codex], acks: [], levels: .defaults, home: "mbp")
+    let board = AgentLimitsBoard(page: page, sessions: [], now: now)
+    check(board.worstOpen == .high, "limits: the open level is high")
+    check(board.tabLabel == "Limits ◆", "limits: tab label \(board.tabLabel)")
+    let icon = MenuIconState(runs: [], waitingAgents: 0, unread: 0, unreadDot: false, limitMark: board.lightMark, limitText: board.lightText)
+    check(icon.label.contains("Codex week high"), "limits: light label \(icon.label)")
+    let base = NSImage(size: NSSize(width: 18, height: 18))
+    check(statusBadgedIcon(base, color: C_SUCCESS, badge: nil, limit: .high).tiffRepresentation != statusBadgedIcon(base, color: C_SUCCESS, badge: nil).tiffRepresentation,
+          "limits: the mark changes the icon")
+    page.acks = [AgentAccountAck(account: codex.id, window: week.ref, level: .high, resetsAt: week.resetsAt, by: "selftest", at: now)]
+    let acked = AgentLimitsBoard(page: page, sessions: [], now: now)
+    check(acked.worstOpen == nil && acked.lightMark == nil, "limits: an acknowledge removes the mark")
+}
+
 private func selfTestRunLists() {
     check(Badge("dependabot/npm/lodash-4.17", maxChars: 15).subviews.compactMap { $0 as? NSTextField }.first?.stringValue == "dependa\u{2026}sh-4.17", "long branch keeps both ends")
     func dispatch(_ wf: String, _ sha: String) -> Run {
@@ -988,6 +1009,7 @@ private func selfTestSessionPrompts() {
 func runSelfTest() {
     let report = selfTestReport()
     selfTestRunsIcon()
+    selfTestLimits()
     selfTestRunLists()
     selfTestRunMerge()
     selfTestCloudMisc()

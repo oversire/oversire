@@ -129,4 +129,20 @@ final class LimitsTabTests: XCTestCase {
         XCTAssertEqual(buttons(bar).filter { $0.title == "Refresh" }.count, 1)
         XCTAssertEqual(vc.tabBar?.toolTip(forSegment: Tab.visible.firstIndex(of: .limits)!), vc.limits.board.tabHelp)
     }
+
+    func testShotScenesMatchTheArtboard() throws {
+        let now = LimitsFixture.t0
+        let sessions = UIShots.limitsSessions(now: now)
+        let mixed = AgentLimitsBoard(page: try XCTUnwrap(UIShots.limitsPage("limits-mixed", now: now)), sessions: sessions, now: now)
+        XCTAssertEqual(mixed.cards.map { [$0.harness, $0.plan ?? ""] }, [["Codex", "Plus"], ["Claude", "Max"], ["Claude", "Pro"], ["grok", "API key"]])
+        XCTAssertEqual(mixed.tabLabel, "Limits ◆")
+        XCTAssertEqual(mixed.cards.map(\.sessions.count), [1, 3, 0, 1])
+        XCTAssertEqual(mixed.noLimitsText, "Gemini, OpenCode and Cursor read no limits.")
+        let acked = AgentLimitsBoard(page: try XCTUnwrap(UIShots.limitsPage("limits-acked", now: now)), sessions: sessions, now: now)
+        XCTAssertEqual(acked.tabLabel, "Limits")
+        XCTAssertEqual(acked.cards.prefix(2).map(\.state), [.acknowledged, .acknowledged])
+        let empty = AgentLimitsBoard(page: try XCTUnwrap(UIShots.limitsPage("limits-empty", now: now)), sessions: [], now: now)
+        XCTAssertTrue(empty.cards.isEmpty)
+        XCTAssertNil(UIShots.limitsPage("limits-nodaemon", now: now))
+    }
 }

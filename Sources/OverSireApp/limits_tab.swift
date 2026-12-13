@@ -76,6 +76,9 @@ private func limitButton(_ title: String, id: String, link: Bool = false, color:
     return b
 }
 
+/// The height of a wrapping label. The cell keeps 2 pt on each side.
+private func wrapHeight(_ s: String, font: NSFont, width: CGFloat) -> CGFloat { textHeight(s, font: font, width: width - 4) + 2 }
+
 private func limitLabel(_ s: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor, mono: Bool = false) -> NSTextField {
     let l = NSTextField.text(s, size: size, weight: weight, color: color, mono: mono)
     l.translatesAutoresizingMaskIntoConstraints = true
@@ -100,7 +103,7 @@ final class LimitsHeaderRow: Flipped {
         if canAckAll {
             let b = limitButton("Acknowledge all", id: "limits-ack-all", link: true, ackAll)
             b.setAccessibilityLabel("Acknowledge all accounts")
-            b.frame.origin = NSPoint(x: right - b.frame.width, y: 8)
+            b.frame.origin = NSPoint(x: right - b.frame.width, y: 7)
             right = b.frame.minX - 8
             addSubview(b)
         }
@@ -215,7 +218,7 @@ final class LimitCard: Flipped {
 
         if let note = c.note {
             let font = NSFont.systemFont(ofSize: 11.5)
-            let h = textHeight(note, font: font, width: inner - indent)
+            let h = wrapHeight(note, font: font, width: inner - indent)
             let l = NSTextField(wrappingLabelWithString: note)
             l.font = font; l.textColor = Palette.dim
             l.frame = NSRect(x: indent, y: y, width: inner - indent, height: h)
@@ -270,7 +273,7 @@ final class LimitsNoticeRow: Flipped {
         let font = NSFont.systemFont(ofSize: 12)
         let buttonW: CGFloat = button == nil ? 0 : 110
         let textW = w - 42 - 16 - buttonW
-        let h = max(52, textHeight(text, font: font, width: textW) + 24)
+        let h = max(52, wrapHeight(text, font: font, width: textW) + 24)
         super.init(frame: NSRect(x: 0, y: 0, width: w, height: h))
         let iv = NSImageView(frame: NSRect(x: 16, y: (h - 20) / 2, width: 20, height: 20))
         iv.image = NSImage(systemSymbolName: icon, accessibilityDescription: nil)
@@ -279,7 +282,7 @@ final class LimitsNoticeRow: Flipped {
         addSubview(iv)
         let l = NSTextField(wrappingLabelWithString: text)
         l.font = font; l.textColor = .secondaryLabelColor
-        let th = textHeight(text, font: font, width: textW)
+        let th = wrapHeight(text, font: font, width: textW)
         l.frame = NSRect(x: 42, y: (h - th) / 2, width: textW, height: th)
         addSubview(l)
         if let button {
@@ -302,7 +305,7 @@ final class LimitsNoteRow: Flipped {
         addSubview(sep)
         var y: CGFloat = 14
         for t in lines {
-            let h = textHeight(t, font: font, width: textW)
+            let h = wrapHeight(t, font: font, width: textW)
             let l = NSTextField(wrappingLabelWithString: t)
             l.font = font; l.textColor = Palette.dim
             l.frame = NSRect(x: 16, y: y, width: textW, height: h)
