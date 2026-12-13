@@ -282,6 +282,10 @@ extension Event {
         public static let alertChannelRemoved: Kind = "alert.channel_removed"
         public static let alertChannelTested: Kind = "alert.channel_tested"
         public static let alertChannelPaused: Kind = "alert.channel_paused"
+        public static let limitsWarned: Kind = "limits.warned"
+        public static let limitsReached: Kind = "limits.reached"
+        public static let limitsReset: Kind = "limits.reset"
+        public static let limitsAcknowledged: Kind = "limits.acknowledged"
     }
 
     /// The answer of GET /v1/items/{key}/events (event.json EventPage).

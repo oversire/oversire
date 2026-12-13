@@ -24,6 +24,7 @@ Each side has its own types. Both sides run the same fixture files in their test
   - `test-map.json`: `TestMap`, `TestMapSuite`, `TestMapUnit`, `TestMapRule`, `TestMapProposal`, `TestMapRevision`. The test map of a repo.
   - `verify-finding.json`: `VerifyFinding`, `VerifyEvidence`, `VerifyFindingPatch`, `VerifyFindingsPage`, `VerifyFindingFrame`. The findings of the Verify detectors.
   - `alerts.json`: `AlertSettings`, `AlertSettingsPatch`, `NotifierKind`, `AlertChannel`, `AlertChannelAdd`, `AlertChannelTest`, `AlertTestResult`, `AlertsState`, `AlertHistoryPage`, `WaitReport`, `WaitReportAnswer`, `AlertOutcome`, `AlertsLink`, `DaemonAlerts`. Cloud alerts: the settings and the channels, the wait reports of the home daemon, and the history.
+  - `agent-account.json`: `AgentAccountID`, `AgentLogin`, `AgentLimitLevel`, `AgentAccountSource`, `AgentAccountOrigin`, `AgentLimitWindowKey`, `WindowRef`, `AgentLimitWindow`, `AgentLimits`, `AgentAccountError`, `AgentAccount`, `AgentAccountAck`, `AgentAccountAckRequest`, `AgentAccountAckResult`, `AgentLimitLevels`, `AgentAccountsPage`, `AgentAccountReport`. The plan limits of the agent accounts of the group. Not `account.json`.
 - `fixtures/<type>/<case>.json`: sample values. The folder name is the type.
 - `prompts/<taskKind>.md`: the prompt of each AI task kind. `prompts/README.md` has the format.
 

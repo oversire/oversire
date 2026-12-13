@@ -231,6 +231,13 @@ final class ContractTests: XCTestCase {
         "wait-report-answer": roundTrip(WaitReportAnswer.self),
         "alert-outcome": roundTrip(AlertOutcome.self),
         "alerts-link": roundTrip(AlertsLink.self),
+        "agent-account": roundTrip(AgentAccount.self),
+        "agent-accounts-page": roundTrip(AgentAccountsPage.self),
+        "agent-account-ack": roundTrip(AgentAccountAck.self),
+        "agent-account-ack-request": roundTrip(AgentAccountAckRequest.self),
+        "agent-account-ack-result": roundTrip(AgentAccountAckResult.self),
+        "agent-limit-levels": roundTrip(AgentLimitLevels.self),
+        "agent-account-report": roundTrip(AgentAccountReport.self),
     ]
 
     // Schema file → x-oversire-schema. store.json is 2: QueueLane lost lastStarted and error.
@@ -246,6 +253,7 @@ final class ContractTests: XCTestCase {
         "link.json": 1,
         "verify-run.json": 1, "test-map.json": 1, "verify-finding.json": 1, "ci-stats.json": 1, "verify-stats.json": 1,
         "verify-findings-ai.json": 1, "cli-access.json": 1, "alerts.json": 1,
+        "agent-account.json": 1,
     ]
 
     static func roundTrip<T: Codable>(_: T.Type) -> @Sendable (Data) throws -> Data {
@@ -424,6 +432,39 @@ final class ContractTests: XCTestCase {
         let data = try enc.encode(AlertSettings.defaults)
         let want = try Data(contentsOf: Self.root.appendingPathComponent("fixtures/alert-settings/defaults.json"))
         XCTAssertEqual(String(decoding: try canonical(data), as: UTF8.self), String(decoding: try canonical(want), as: UTF8.self))
+    }
+
+    func testAgentLimitLevelsDefaults() throws {
+        let data = try JSONEncoder().encode(AgentLimitLevels.defaults)
+        let want = try Data(contentsOf: Self.root.appendingPathComponent("fixtures/agent-limit-levels/defaults.json"))
+        XCTAssertEqual(String(decoding: try canonical(data), as: UTF8.self), String(decoding: try canonical(want), as: UTF8.self))
+    }
+
+    func testAgentLimitWindowRef() throws {
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let a = try dec.decode(AgentAccount.self, from: Data(contentsOf: Self.root.appendingPathComponent("fixtures/agent-account/claude-max-warn.json")))
+        XCTAssertEqual(a.limits?.windows.map(\.ref), ["five_hour", "weekly", "weekly/opus"])
+    }
+
+    func testAgentLimitLevelOrder() {
+        XCTAssertEqual(AgentLimitLevel.allCases.sorted { $0.rank < $1.rank }, [.unknown, .ok, .warn, .high, .reached])
+    }
+
+    func testAgentLoginKeepsAnUnknownValue() throws {
+        let l = try JSONDecoder().decode(AgentLogin.self, from: Data(#""sso""#.utf8))
+        XCTAssertEqual(l.rawValue, "sso")
+        XCTAssertEqual(String(decoding: try JSONEncoder().encode(l), as: UTF8.self), #""sso""#)
+    }
+
+    func testDaemonSessionAccount() throws {
+        let dir = Self.root.appendingPathComponent("fixtures/daemon-session")
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let with = try dec.decode(DaemonSession.self, from: Data(contentsOf: dir.appendingPathComponent("with-account.json")))
+        XCTAssertEqual(with.account, "claude-7c1e9a40b25d3f8e3f2a")
+        let without = try dec.decode(DaemonSession.self, from: Data(contentsOf: dir.appendingPathComponent("cli-done.json")))
+        XCTAssertNil(without.account)
     }
 
     func testCIStatsFixturesDecode() throws {
