@@ -135,6 +135,51 @@ final class AgentLimitsBoardTests: XCTestCase {
         XCTAssertEqual(board(p).lightText, "Claude 5 h reached")
     }
 
+    func testSmallTabLabelMarksOnlyHighOrReached() throws {
+        var p = try page()
+        p.accounts = [p.accounts[0]]
+        p.acks = []
+        XCTAssertEqual(board(p).smallTabLabel, "Limits", "warn shows only on its card")
+        p.accounts.removeAll()
+        p.accounts.append(try account("codex-plus-high"))
+        XCTAssertEqual(board(p).smallTabLabel, "Limits ◆")
+        p.accounts.append(try account("reached-rejected"))
+        XCTAssertEqual(board(p).smallTabLabel, "Limits ■")
+        let all = board(p)
+        p.acks = all.cards.flatMap { c in
+            c.windows.filter(\.open).map { w in
+                let src = p.accounts.first { $0.id == c.id }?.limits?.windows.first { $0.ref == w.id }
+                return AgentAccountAck(account: c.id, window: w.id, level: w.level, resetsAt: src?.resetsAt, by: "Sam Lee", at: now)
+            }
+        }
+        XCTAssertEqual(board(p).smallTabLabel, "Limits", "an acknowledged level shows no mark")
+    }
+
+    func testResetShortDropsTheWord() throws {
+        let rows = board(try page()).cards.flatMap(\.windows)
+        for r in rows {
+            XCTAssertFalse(r.resetShort.hasPrefix("resets "), r.resetText)
+            XCTAssertTrue(r.resetText.hasSuffix(r.resetShort), r.resetText)
+        }
+        XCTAssertTrue(rows.contains { $0.resetText.hasPrefix("resets ") })
+    }
+
+    func testNoNumbersLine() throws {
+        var p = try page()
+        XCTAssertTrue(board(p).noNumbers.isEmpty)
+        XCTAssertNil(board(p).noNumbersText)
+        p.accounts.append(try account("read-failed"))
+        let one = board(p)
+        XCTAssertEqual(one.noNumbers.count, 1)
+        let c = try XCTUnwrap(one.noNumbers.first)
+        XCTAssertEqual(one.noNumbersText, "No numbers: \(c.harness) (\(c.meta))")
+        p.accounts.append(try account("api-key-unavailable"))
+        let two = board(p)
+        XCTAssertEqual(two.noNumbers.count, 2)
+        XCTAssertEqual(two.noNumbersText, "No numbers: " + two.noNumbers.map { "\($0.harness) (\($0.meta))" }.joined(separator: " · "))
+        XCTAssertFalse(two.noNumbersText!.contains("Gemini"), "unsupported accounts go to the other line")
+    }
+
     func testLightText() throws {
         var p = try page()
         p.accounts.removeAll { $0.level == .reached }

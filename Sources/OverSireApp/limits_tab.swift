@@ -18,45 +18,59 @@ extension TabVC {
     static let limitsAckNote = "Acknowledge removes the mark from the tab and the menu bar light. "
         + "The mark comes back when the account goes to a higher level, or when the window resets and reaches the level again."
 
-    func buildLimitsContent(_ w: CGFloat) -> [NSView] {
-        let book = limits
-        let board = book.board
-        let machines: (title: String, run: () -> Void) = ("Machines ›", { (NSApp.delegate as? GHActionsBar)?.open(.settings(.machines)) })
-        switch book.status {
-        case .noDaemon:
-            return [LimitsNoticeRow(book.status.text ?? "", icon: "desktopcomputer", button: machines, w: w)]
-        case .oldHome:
-            return [LimitsNoticeRow(book.status.text ?? "", icon: "arrow.up.circle", button: machines, w: w)]
-        case .homeOffline where book.page == nil:
-            return [LimitsNoticeRow(book.status.text ?? "", icon: "wifi.slash", button: nil, w: w)]
-        case .failed where book.page == nil:
-            return [LimitsNoticeRow(book.status.text ?? "", icon: "exclamationmark.triangle", button: nil, w: w)]
-        case .idle where book.page == nil, .loading where book.page == nil:
-            return [LoadingRow(w: w)]
-        default:
-            break
-        }
+    func buildLimitsContent(_ w: CGFloat) -> [NSView] { limitsRows(limits, w: w, small: false) }
+}
 
-        var problem: String?
-        switch book.status {
-        case .homeOffline, .failed: problem = book.status.text
-        default: problem = book.lastError
-        }
-        var rows: [NSView] = [
-            LimitsHeaderRow(count: board.cards.count, readAt: board.readAt ?? book.loadedAt, home: board.home, status: book.status,
-                            error: problem, canAckAll: board.worstOpen != nil, w: w) { Task { _ = await book.acknowledgeAll() } },
-        ]
-        for c in board.cards {
-            rows.append(LimitCard(c, w: w, ack: { Task { _ = await book.acknowledge(c.id) } }, undo: { Task { _ = await book.undo(c.id) } }))
-        }
-        if board.cards.isEmpty {
-            rows.append(LimitsNoticeRow("No agent account yet. OverSire adds one when a Mac of the group runs a session or has a harness login.",
-                                        icon: "person.2", button: nil, w: w))
-        }
-        let lines = (board.cards.isEmpty ? [] : [Self.limitsAckNote]) + [board.noLimitsText].compactMap { $0 }
-        if !lines.isEmpty { rows.append(LimitsNoteRow(lines: lines, w: w)) }
-        return rows
+/// The rows of a Limits tab. `small` is the small popover: short cards, no sessions, and one line for the accounts with no numbers.
+@MainActor
+func limitsRows(_ book: LimitsBook, w: CGFloat, small: Bool) -> [NSView] {
+    let board = book.board
+    let inset: CGFloat = small ? 4 : 16
+    let machines: (title: String, run: () -> Void) = ("Machines ›", { (NSApp.delegate as? GHActionsBar)?.open(.settings(.machines)) })
+    switch book.status {
+    case .noDaemon:
+        return [LimitsNoticeRow(book.status.text ?? "", icon: "desktopcomputer", button: machines, w: w)]
+    case .oldHome:
+        return [LimitsNoticeRow(book.status.text ?? "", icon: "arrow.up.circle", button: machines, w: w)]
+    case .homeOffline where book.page == nil:
+        return [LimitsNoticeRow(book.status.text ?? "", icon: "wifi.slash", button: nil, w: w)]
+    case .failed where book.page == nil:
+        return [LimitsNoticeRow(book.status.text ?? "", icon: "exclamationmark.triangle", button: nil, w: w)]
+    case .idle where book.page == nil, .loading where book.page == nil:
+        return [LoadingRow(w: w)]
+    default:
+        break
     }
+
+    var problem: String?
+    switch book.status {
+    case .homeOffline, .failed: problem = book.status.text
+    default: problem = book.lastError
+    }
+    let cards = small ? board.cards.filter { !$0.windows.isEmpty } : board.cards
+    var rows: [NSView] = [
+        LimitsHeaderRow(count: board.cards.count, readAt: board.readAt ?? book.loadedAt, home: small ? nil : board.home, status: book.status,
+                        error: problem, canAckAll: board.worstOpen != nil, w: w, inset: inset) { Task { _ = await book.acknowledgeAll() } },
+    ]
+    for c in cards {
+        let ack: () -> Void = { Task { _ = await book.acknowledge(c.id) } }
+        let undo: () -> Void = { Task { _ = await book.undo(c.id) } }
+        rows.append(small ? LimitMiniCard(c, w: w, ack: ack, undo: undo) : LimitCard(c, w: w, ack: ack, undo: undo))
+    }
+    if board.cards.isEmpty {
+        rows.append(LimitsNoticeRow("No agent account yet. OverSire adds one when a Mac of the group runs a session or has a harness login.",
+                                    icon: "person.2", button: nil, w: w))
+    }
+    var lines: [String] = []
+    if small {
+        lines = [board.noNumbersText, board.noLimitsText].compactMap { $0 }
+    } else {
+        lines = (board.cards.isEmpty ? [] : [TabVC.limitsAckNote]) + [board.noLimitsText].compactMap { $0 }
+    }
+    let link: (title: String, run: () -> Void)? = small
+        ? ("Levels in Settings ›", { (NSApp.delegate as? GHActionsBar)?.open(.settings(.agents, anchor: "limits")) }) : nil
+    if !lines.isEmpty || link != nil { rows.append(LimitsNoteRow(lines: lines, w: w, inset: inset, link: link)) }
+    return rows
 }
 
 /// A small button of a frame-based row.
@@ -90,16 +104,16 @@ private func limitLabel(_ s: String, size: CGFloat, weight: NSFont.Weight = .reg
 /// "AGENT ACCOUNTS · 4", the read time and the home, and "Acknowledge all". A second line tells an offline home or a failed change.
 final class LimitsHeaderRow: Flipped {
     init(count: Int, readAt: Date?, home: MachineName?, status: LimitsBook.Status, error: String?, canAckAll: Bool, w: CGFloat,
-         ackAll: @escaping () -> Void) {
+         inset: CGFloat = 16, ackAll: @escaping () -> Void) {
         super.init(frame: NSRect(x: 0, y: 0, width: w, height: error == nil ? 34 : 54))
         let title = limitLabel("AGENT ACCOUNTS · \(count)", size: 11, weight: .semibold, color: Palette.dim)
         title.attributedStringValue = NSAttributedString(string: title.stringValue, attributes: [
             .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: Palette.dim, .kern: 0.6,
         ])
         title.sizeToFit()
-        title.frame.origin = NSPoint(x: 16, y: 10)
+        title.frame.origin = NSPoint(x: inset, y: 10)
         addSubview(title)
-        var right = w - 16
+        var right = w - inset
         if canAckAll {
             let b = limitButton("Acknowledge all", id: "limits-ack-all", link: true, ackAll)
             b.setAccessibilityLabel("Acknowledge all accounts")
@@ -117,7 +131,7 @@ final class LimitsHeaderRow: Flipped {
         addSubview(stamp)
         if let error {
             let line = limitLabel("▲ " + error, size: 11.5, color: Palette.warn)
-            line.frame = NSRect(x: 16, y: 32, width: w - 32, height: 16)
+            line.frame = NSRect(x: inset, y: 32, width: w - 2 * inset, height: 16)
             line.toolTip = error
             addSubview(line)
         }
@@ -239,6 +253,94 @@ final class LimitCard: Flipped {
     required init?(coder: NSCoder) { fatalError() }
 }
 
+/// The short card of the small popover: the head line and one line for each window. No sessions and no note.
+final class LimitMiniCard: Flipped {
+    let card: AgentLimitsBoard.Card
+
+    init(_ c: AgentLimitsBoard.Card, w: CGFloat, ack: @escaping () -> Void, undo: @escaping () -> Void) {
+        card = c
+        let pad: CGFloat = 10, inner = w - 2 * pad
+        super.init(frame: NSRect(x: 0, y: 0, width: w, height: 0))
+        let box = Box(fill: Palette.panel, border: c.state == .open ? limitColor(c.openLevel ?? c.level).withAlphaComponent(0.4) : Palette.line, radius: 9)
+        box.translatesAutoresizingMaskIntoConstraints = true
+        let body = Flipped(frame: .zero)
+        var y: CGFloat = 8
+
+        let levelW: CGFloat = 64
+        let level = limitLabel("\(c.level.mark) \(c.level.word)", size: 11.5, weight: .bold,
+                               color: c.state == .acknowledged ? Palette.mut : limitColor(c.level))
+        level.frame = NSRect(x: 0, y: y + 2, width: levelW, height: 16)
+        body.addSubview(level)
+        let name = limitLabel(c.harness, size: 13, weight: .semibold, color: Palette.fg)
+        name.frame.origin = NSPoint(x: levelW + 6, y: y)
+        body.addSubview(name)
+        var x = name.frame.maxX + 7
+        if let plan = c.plan {
+            let pill = Badge(plan)
+            pill.frame.origin = NSPoint(x: x, y: y + 1)
+            body.addSubview(pill)
+            x = pill.frame.maxX + 7
+        }
+        var right = inner
+        let who = [c.harness, c.plan].compactMap { $0 }.joined(separator: " ")
+        switch c.state {
+        case .open:
+            let b = limitButton("Acknowledge", id: "limits-ack-\(c.id.rawValue)", ack)
+            b.setAccessibilityLabel("Acknowledge \(who) at \((c.openLevel ?? c.level).word)")
+            b.frame.origin = NSPoint(x: right - b.frame.width, y: y)
+            right = b.frame.minX - 7
+            body.addSubview(b)
+        case .acknowledged:
+            let b = limitButton("✓ Undo", id: "limits-ack-\(c.id.rawValue)", link: true, color: Palette.dim, undo)
+            b.setAccessibilityLabel("Undo acknowledge of \(who) at \(c.level.word)")
+            b.toolTip = "Acknowledged"
+            b.frame.origin = NSPoint(x: right - b.frame.width, y: y)
+            right = b.frame.minX - 7
+            body.addSubview(b)
+        case .quiet:
+            break
+        }
+        let meta = limitLabel(c.meta, size: 11, color: Palette.dim)
+        meta.frame = NSRect(x: x, y: y + 2, width: max(0, right - x), height: 16)
+        meta.toolTip = c.metaHelp
+        body.addSubview(meta)
+        y += 26
+
+        let resetW: CGFloat = 84, pctW: CGFloat = 52, gap: CGFloat = 8
+        let barX = levelW + gap, barW = max(40, inner - barX - gap - pctW - gap - resetW)
+        for r in c.windows {
+            let title = limitLabel(r.title, size: 11, color: Palette.mut)
+            title.frame = NSRect(x: 0, y: y, width: levelW, height: 16)
+            body.addSubview(title)
+            let bar = UsageBar(r.fraction, color: r.below ? Palette.dim : limitColor(r.level), width: barW)
+            bar.translatesAutoresizingMaskIntoConstraints = true
+            bar.frame = NSRect(x: barX, y: y + 5, width: barW, height: 6)
+            body.addSubview(bar)
+            let pct = limitLabel(r.percentText, size: 11, color: !r.below && r.level.alerts ? limitColor(r.level) : Palette.mut, mono: true)
+            pct.alignment = .right
+            pct.frame = NSRect(x: barX + barW + gap, y: y, width: pctW, height: 16)
+            body.addSubview(pct)
+            let help = [r.resetText, r.fullText].compactMap { $0 }.joined(separator: " · ")
+            let reset = limitLabel(r.resetShort, size: 10.5, color: Palette.dim)
+            reset.frame = NSRect(x: inner - resetW, y: y + 1, width: resetW, height: 15)
+            reset.toolTip = help
+            body.addSubview(reset)
+            y += 19
+        }
+        y += 5
+
+        box.frame = NSRect(x: 0, y: 3, width: w, height: y)
+        body.frame = NSRect(x: pad, y: 0, width: inner, height: y)
+        box.addSubview(body)
+        addSubview(box)
+        frame.size.height = y + 6
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(c.voice)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+
 /// A session on the account: the state as a shape and the item with the machine.
 final class LimitSessionChip: Box {
     init(_ s: AgentLimitsBoard.SessionChip) {
@@ -294,13 +396,13 @@ final class LimitsNoticeRow: Flipped {
     required init?(coder: NSCoder) { fatalError() }
 }
 
-/// The small print under the cards.
+/// The small print under the cards, and an optional link.
 final class LimitsNoteRow: Flipped {
-    init(lines: [String], w: CGFloat) {
+    init(lines: [String], w: CGFloat, inset: CGFloat = 16, link: (title: String, run: () -> Void)? = nil) {
         let font = NSFont.systemFont(ofSize: 11)
-        let textW = w - 32
+        let textW = w - 2 * inset
         super.init(frame: NSRect(x: 0, y: 0, width: w, height: 0))
-        let sep = NSBox(frame: NSRect(x: 16, y: 6, width: w - 32, height: 1))
+        let sep = NSBox(frame: NSRect(x: inset, y: 6, width: w - 2 * inset, height: 1))
         sep.boxType = .separator
         addSubview(sep)
         var y: CGFloat = 14
@@ -308,9 +410,15 @@ final class LimitsNoteRow: Flipped {
             let h = wrapHeight(t, font: font, width: textW)
             let l = NSTextField(wrappingLabelWithString: t)
             l.font = font; l.textColor = Palette.dim
-            l.frame = NSRect(x: 16, y: y, width: textW, height: h)
+            l.frame = NSRect(x: inset, y: y, width: textW, height: h)
             addSubview(l)
             y += h + 3
+        }
+        if let link {
+            let b = limitButton(link.title, id: "limits-levels", link: true, link.run)
+            b.frame.origin = NSPoint(x: inset - 3, y: y)
+            addSubview(b)
+            y += b.frame.height + 3
         }
         frame.size.height = y + 10
     }

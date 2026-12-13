@@ -4,14 +4,18 @@ import OverSireCore
 // The agent limits scenes of --uishots (OVERSIRE-844). The book is frozen: it makes no network call.
 extension UIShots {
     /// limits-mixed, -acked, -empty, -nodaemon and -oldhome: the Limits tab. settings-limits: the Levels row.
-    static let limitScenes: Set<String> = ["limits-mixed", "limits-acked", "limits-empty", "limits-nodaemon", "limits-oldhome", "settings-limits"]
+    /// small-limits-mixed, -acked and -nodaemon: the Limits tab of the small popover (OVERSIRE-855).
+    static let limitScenes: Set<String> = ["limits-mixed", "limits-acked", "limits-empty", "limits-nodaemon", "limits-oldhome", "settings-limits",
+                                           "small-limits-mixed", "small-limits-acked", "small-limits-nodaemon"]
 
     /// The value of TABS.limits before the first limits scene.
     private static var savedLimitsTab: Bool??
 
     /// Returns the window of the panel, else nil.
     func limitsScene(_ scene: String, in w: AppWindow) -> NSWindow? {
-        MainActor.assumeIsolated {
+        let small = scene.hasPrefix("small-")
+        let scene = small ? String(scene.dropFirst(6)) : scene
+        return MainActor.assumeIsolated {
             if UIShots.savedLimitsTab == nil { UIShots.savedLimitsTab = .some(TABS.limits) }
             TABS.limits = true
             let status: LimitsBook.Status
@@ -25,6 +29,15 @@ extension UIShots {
                 w.router.go(.settings(.general))
                 w.router.go(SettingsAnchor.limits.route)
                 return nil
+            }
+            if small {
+                GlanceVC.tab = .limits
+                let g = NSWindow(contentRect: NSRect(origin: NSPoint(x: 1360, y: 200), size: GlanceVC.size), styleMask: [.borderless],
+                                 backing: .buffered, defer: false)
+                g.appearance = NSApp.appearance
+                g.contentViewController = GlanceVC(data: self) { w.router.go($0) }
+                g.orderFrontRegardless()
+                return g
             }
             let vc = TabVC(grouped: [], prGrouped: [], updated: Date(), loading: false, tab: .limits, repo: nil)
             // The layer colors resolve at build time, as in makeTabVC.
@@ -45,6 +58,7 @@ extension UIShots {
             if let saved = UIShots.savedLimitsTab { TABS.limits = saved }
             UIShots.savedLimitsTab = nil
             LIMITS.set(page: nil, sessions: [], status: .idle)
+            GlanceVC.tab = .now
         }
     }
 

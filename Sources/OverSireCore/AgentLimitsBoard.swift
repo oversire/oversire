@@ -70,6 +70,9 @@ public struct AgentLimitsBoard: Hashable, Sendable {
         public let resetText: String
         public let fullText: String?
         public let open: Bool
+
+        /// The reset with no "resets" word, for a narrow column: "in 1 h 12 m", "Wed 19:01".
+        public var resetShort: String { resetText.hasPrefix("resets ") ? String(resetText.dropFirst(7)) : resetText }
     }
 
     public struct SessionChip: Hashable, Sendable, Identifiable {
@@ -158,6 +161,19 @@ public struct AgentLimitsBoard: Hashable, Sendable {
     }
 
     public var tabLabel: String { worstOpen.map { "Limits \($0.mark)" } ?? "Limits" }
+
+    /// The tab of the small popover: a mark only at High or Reached, as the menu bar light.
+    public var smallTabLabel: String { lightMark.map { "Limits \($0.mark)" } ?? "Limits" }
+
+    /// The cards with no window. The small popover lists them in one line.
+    public var noNumbers: [Card] { cards.filter { $0.windows.isEmpty } }
+
+    /// "No numbers: Codex (login on mbp) · Claude (token shared/claude-btd)".
+    public var noNumbersText: String? {
+        let c = noNumbers
+        guard !c.isEmpty else { return nil }
+        return "No numbers: " + c.map { "\($0.harness) (\($0.meta))" }.joined(separator: " · ")
+    }
 
     public var tabHelp: String {
         let open = cards.filter { $0.openLevel != nil }

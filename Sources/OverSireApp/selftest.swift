@@ -126,6 +126,8 @@ private func selfTestLimits() {
     let board = AgentLimitsBoard(page: page, sessions: [], now: now)
     check(board.worstOpen == .high, "limits: the open level is high")
     check(board.tabLabel == "Limits ◆", "limits: tab label \(board.tabLabel)")
+    check(board.smallTabLabel == "Limits ◆", "limits: small tab label \(board.smallTabLabel)")
+    check(GlanceVC.tabs(showLimits: true).last == .limits && !GlanceVC.tabs(showLimits: false).contains(.limits), "limits: the small popover tab")
     let icon = MenuIconState(runs: [], waitingAgents: 0, unread: 0, unreadDot: false, limitMark: board.lightMark, limitText: board.lightText)
     check(icon.label.contains("Codex week high"), "limits: light label \(icon.label)")
     let base = NSImage(size: NSSize(width: 18, height: 18))

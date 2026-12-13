@@ -1,15 +1,21 @@
 import Cocoa
 import OverSireCore
 
-// The small menu bar popover: Now, Runs and Work. A row opens the window at its page.
+// The small menu bar popover: Now, Runs, Work and Limits. A row opens the window at its page.
 final class GlanceVC: NSViewController {
     enum Tab: Int, CaseIterable {
-        case now, runs, work
-        var title: String { ["Now", "Runs", "Work"][rawValue] }
+        case now, runs, work, limits
+        var title: String { ["Now", "Runs", "Work", "Limits"][rawValue] }
     }
 
+    /// Limits shows with the same rule as the full popover.
+    static func tabs(showLimits: Bool) -> [Tab] { showLimits ? Tab.allCases : [.now, .runs, .work] }
+
+    /// The stored tab, or Now when that tab does not show.
+    static func shown(_ tab: Tab, showLimits: Bool) -> Tab { tabs(showLimits: showLimits).contains(tab) ? tab : .now }
+
     static let size = NSSize(width: 420, height: 560)
-    static let watches: DataDomains = [.runs, .prs, .agents, .questions, .queue, .projects, .intake, .summaries, .planner, .config, .runbooks]
+    static let watches: DataDomains = [.runs, .prs, .agents, .questions, .queue, .projects, .intake, .summaries, .planner, .config, .runbooks, .limits]
     static var tab = Tab.now
 
     private let data: AppData
@@ -62,7 +68,20 @@ final class GlanceVC: NSViewController {
         }
     }
 
+    private var showLimits: Bool { TABS.showsLimits(paired: LIMITS.paired()) }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        if GlanceVC.tab == .limits { LIMITS.opened() }
+    }
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        if GlanceVC.tab == .limits { LIMITS.closed() }
+    }
+
     func rebuild() {
+        GlanceVC.tab = GlanceVC.shown(GlanceVC.tab, showLimits: showLimits)
         let needs = NeedsYou.collect(data)
         header(needs.count)
         body.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -70,6 +89,7 @@ final class GlanceVC: NSViewController {
         case .now: now(needs)
         case .runs: runs()
         case .work: work()
+        case .limits: limits()
         }
 
         foot.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -85,8 +105,16 @@ final class GlanceVC: NSViewController {
     private func header(_ needs: Int) {
         needsCount = needs
         head.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let strip = TabStrip(Tab.allCases.map(\.title), selected: GlanceVC.tab.rawValue, counts: [needs == 0 ? nil : needs, nil, nil])
-        strip.onSelect = { [weak self] i in self?.select(Tab(rawValue: i) ?? .now) }
+        let tabs = GlanceVC.tabs(showLimits: showLimits)
+        let board = LIMITS.board
+        let strip = TabStrip(tabs: tabs.map { t in
+            switch t {
+            case .now: return TabStrip.Tab(title: t.title, count: needs == 0 ? nil : needs)
+            case .limits: return TabStrip.Tab(title: board.smallTabLabel, label: board.tabHelp)
+            default: return TabStrip.Tab(title: t.title)
+            }
+        }, selected: tabs.firstIndex(of: GlanceVC.tab) ?? 0)
+        strip.onSelect = { [weak self] i in self?.select(i < tabs.count ? tabs[i] : .now) }
         head.addArrangedSubview(strip)
         head.addArrangedSubview(Spacer())
         head.addArrangedSubview(ActionButton("Ask", symbol: "sparkles") { (NSApp.delegate as? GHActionsBar)?.askAssistant() }.labeled("Ask the assistant"))
@@ -96,6 +124,8 @@ final class GlanceVC: NSViewController {
     // The strip and a spinner show at once. The tab builds on the next run loop turn, so the click does not wait for it.
     private func select(_ tab: Tab) {
         guard tab != GlanceVC.tab else { return }
+        if GlanceVC.tab == .limits { LIMITS.closed() }
+        if tab == .limits { LIMITS.opened() }
         GlanceVC.tab = tab
         header(needsCount)
         body.arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -175,6 +205,16 @@ final class GlanceVC: NSViewController {
                        Spacer(), Glyph("chevron.right", color: Palette.dim, size: 11)],
                       height: 40, label: "Intake, \(intake) items wait") { [weak self] in self?.open(.intake(nil)) }
         section("Intake", count: nil, [row], empty: "")
+    }
+
+    /// The rows are frame-based views. Each keeps its height in the stack.
+    private func limits() {
+        let w = GlanceVC.size.width - 20
+        for row in limitsRows(LIMITS, w: w, small: true) {
+            row.translatesAutoresizingMaskIntoConstraints = false
+            row.heightAnchor.constraint(equalToConstant: row.frame.height).isActive = true
+            body.addFull(row)
+        }
     }
 
     // MARK: Rows
