@@ -139,15 +139,16 @@ extension SettingsPage {
     }
 }
 
-/// Reloads the page when the cloud alerts change. It goes with the views of one build.
+/// Reloads the page when a notification posts, by default a change of the cloud alerts. It goes with the views of one build.
 final class AlertsWatch: NSView {
     private var observer: Any?
 
-    init(_ changed: @escaping () -> Void) {
+    /// Nil watches the cloud alerts.
+    init(_ name: Notification.Name? = nil, _ changed: @escaping () -> Void) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         isHidden = true
-        observer = NotificationCenter.default.addObserver(forName: CloudAlerts.changed, object: nil, queue: .main) { _ in changed() }
+        observer = NotificationCenter.default.addObserver(forName: name ?? CloudAlerts.changed, object: nil, queue: .main) { _ in changed() }
     }
     required init?(coder: NSCoder) { fatalError() }
     deinit { observer.map(NotificationCenter.default.removeObserver) }

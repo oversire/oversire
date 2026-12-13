@@ -44,6 +44,13 @@ final class SettingsIndexTests: XCTestCase {
         }
     }
 
+    func testLimitsAreFound() {
+        XCTAssertEqual(SettingsAnchor.limits.page, .agents)
+        XCTAssertEqual(SettingsIndex.search("warn").first?.anchor, .limits)
+        XCTAssertEqual(SettingsIndex.search("limits").first?.anchor, .limits)
+        XCTAssertTrue(SettingsIndex.entries.contains { $0.title == "Tabs" && $0.keywords.contains("limits") })
+    }
+
     func testVendorSearch() {
         XCTAssertEqual(SettingsAnchor.vendors.page, .accounts)
         XCTAssertEqual(SettingsIndex.search("plane-cli").first?.title, "Install a vendor CLI")

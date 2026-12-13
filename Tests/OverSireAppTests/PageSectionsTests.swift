@@ -163,6 +163,30 @@ final class PopoverReconcileTests: XCTestCase {
         XCTAssertEqual(vc.builds, 2)
     }
 
+    @MainActor
+    func testLimitsChangeRebuildsOnlyTheLimitsTab() throws {
+        let saved = TABS
+        defer { TABS = saved }
+        TABS.limits = true
+        let clock = ManualSchedule()
+        let bus = ChangeBus(schedule: clock.schedule)
+        let book = LimitsBook(clock: { LimitsFixture.t0 }, bus: bus)
+        func make(_ tab: Tab) -> TabVC {
+            let vc = TabVC(grouped: [], prGrouped: [], updated: Date(), loading: false, tab: tab, repo: nil, bus: bus)
+            vc.limits = book
+            _ = vc.view
+            return vc
+        }
+        let limits = make(.limits), actions = make(.actions)
+        let i = try XCTUnwrap(Tab.visible.firstIndex(of: .limits))
+        XCTAssertEqual(actions.tabBar?.label(forSegment: i), "Limits")
+        book.set(page: try LimitsTabTests.page(), sessions: [], status: .ok, frozen: true)
+        clock.advance(1)
+        XCTAssertEqual(limits.builds, 2)
+        XCTAssertEqual(actions.builds, 1)
+        XCTAssertEqual(actions.tabBar?.label(forSegment: i), "Limits ■")
+    }
+
     func testPollWithNoChangeDoesNotRebuild() {
         let vc = panel(ChangeBus(schedule: { _, _ in }))
         vc.update(grouped: [], prGrouped: [], updated: Date(), loading: false)

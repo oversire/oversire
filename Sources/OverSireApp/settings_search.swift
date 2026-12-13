@@ -5,7 +5,7 @@ enum SettingsAnchor: String, CaseIterable {
     case appearance, menubar, runs, capture, startup, shortcuts
     case services, vendors, live
     case projects, refresh, repos, linking, writeback
-    case sessions, queue, worktrees, agentCI = "agent-ci", agentPR = "agent-pr", planner, runbooks
+    case sessions, queue, limits, worktrees, agentCI = "agent-ci", agentPR = "agent-pr", planner, runbooks
     case mode, thisMac = "this-mac", joinOnly = "join-only", found, machines, verify, runtimes, hooks, daemon
     case engine, localCLI = "local-cli", apiKey = "api-key", use, assistant, cloudAI = "cloud-ai"
     case cloudAlerts = "cloud-alerts", alertChannels = "alert-channels", recentAlerts = "recent-alerts"
@@ -30,6 +30,7 @@ enum SettingsAnchor: String, CaseIterable {
         case .writeback: return "Write back to the tracker"
         case .sessions: return "New sessions"
         case .queue: return "Queue"
+        case .limits: return "Limits"
         case .worktrees: return "Worktrees"
         case .agentCI: return "CI"
         case .agentPR: return "Pull requests"
@@ -69,7 +70,7 @@ enum SettingsAnchor: String, CaseIterable {
         case .appearance, .menubar, .runs, .capture, .startup, .shortcuts: return .general
         case .services, .vendors, .live: return .accounts
         case .projects, .refresh, .repos, .linking, .writeback: return .projects
-        case .sessions, .queue, .worktrees, .agentCI, .agentPR, .planner, .runbooks: return .agents
+        case .sessions, .queue, .limits, .worktrees, .agentCI, .agentPR, .planner, .runbooks: return .agents
         case .mode, .thisMac, .joinOnly, .found, .machines, .verify, .runtimes, .hooks, .daemon: return .machines
         case .engine, .localCLI, .apiKey, .use, .assistant, .cloudAI: return .ai
         case .cloudAlerts, .alertChannels, .recentAlerts, .ci, .tracker, .mentions, .oversire, .overrides: return .notifications
@@ -111,7 +112,7 @@ struct SettingsIndex {
         Entry("Theme", .appearance, "dark light system color"),
         Entry("Show OverSire in", .appearance, "dock menu bar icon"),
         Entry("Small popover", .menubar, "compact size"),
-        Entry("Tabs", .menubar, "runs pull requests projects insights"),
+        Entry("Tabs", .menubar, "runs pull requests projects insights limits"),
         Entry("Blue dot on the menu bar icon", .menubar, "badge unread"),
         Entry("One row per workflow", .runs, "actions group"),
         Entry("Menu bar view", .runs, "by project activity board panel"),
@@ -176,6 +177,7 @@ struct SettingsIndex {
         Entry("Snap basket prompt", .sessions, "template screenshot"),
         Entry("New session prompt", .sessions, "template intake files paths"),
         Entry("Auto start", .queue, "next item"),
+        Entry("Levels", .limits, "limit limits warn high percent plan quota agent account"),
         Entry("Runbook steps", .runbooks, "runbook step review gate pause fix rounds prompt plan implement"),
         Entry("Default runbook of a project", .projects, "runbook full small"),
         Entry("AI checks on quiet sessions", .queue, "done stuck"),

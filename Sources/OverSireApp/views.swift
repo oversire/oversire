@@ -282,3 +282,31 @@ class Dot: NSView {
     }
     required init?(coder: NSCoder) { fatalError() }
 }
+
+// A thin bar for the use of one plan window. The percent text goes next to it.
+final class UsageBar: NSView {
+    private let fraction: CGFloat
+    private let color: NSColor
+
+    init(_ fraction: Double, color: NSColor, width: CGFloat = 70) {
+        self.fraction = CGFloat(min(1, max(0, fraction)))
+        self.color = color
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: width).isActive = true
+        heightAnchor.constraint(equalToConstant: 6).isActive = true
+        setAccessibilityElement(false)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let clip = NSBezierPath(roundedRect: bounds, xRadius: 3, yRadius: 3)
+            Palette.raise.setFill()
+            clip.fill()
+            clip.addClip()
+            color.setFill()
+            NSRect(x: 0, y: 0, width: bounds.width * fraction, height: bounds.height).fill()
+        }
+    }
+}

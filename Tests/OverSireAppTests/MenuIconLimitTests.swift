@@ -1,0 +1,32 @@
+import OverSireCore
+import XCTest
+@testable import OverSireApp
+
+@MainActor
+final class MenuIconLimitTests: XCTestCase {
+    private func state(_ mark: AgentLimitLevel?, _ text: String? = nil) -> MenuIconState {
+        MenuIconState(runs: [], waitingAgents: 0, unread: 0, unreadDot: false, limitMark: mark, limitText: text, now: LimitsFixture.t0)
+    }
+
+    func testHighAddsTheTextToTheLabel() {
+        XCTAssertTrue(state(.high, "Codex week high").label.hasSuffix(" · Codex week high"))
+        XCTAssertFalse(state(nil).label.contains("·"))
+    }
+
+    func testTheMarkChangesTheState() {
+        XCTAssertNotEqual(state(.high), state(nil))
+        XCTAssertNotEqual(state(.high), state(.reached))
+        XCTAssertEqual(state(.high), state(.high))
+    }
+
+    func testHighAndReachedDrawDifferentIcons() {
+        let base = loadGHIcon()
+        func tiff(_ l: AgentLimitLevel?) -> Data? { statusBadgedIcon(base, color: C_SUCCESS, badge: "checkmark", limit: l).tiffRepresentation }
+        let none = tiff(nil), high = tiff(.high), reached = tiff(.reached)
+        XCTAssertNotNil(none)
+        XCTAssertNotEqual(high, none)
+        XCTAssertNotEqual(reached, none)
+        XCTAssertNotEqual(high, reached)
+        XCTAssertEqual(tiff(.warn), none)
+    }
+}

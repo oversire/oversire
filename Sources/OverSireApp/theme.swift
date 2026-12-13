@@ -86,6 +86,16 @@ struct Tone {
         }
     }
 
+    init(_ s: DaemonSession.State) {
+        switch s {
+        case .starting: self = Tone(symbol: "hourglass", color: Palette.run, word: "Starting")
+        case .working: self = .working
+        case .waiting: self = .waiting
+        case .done: self = .done
+        case .failed: self = Tone(symbol: "xmark.octagon.fill", color: Palette.bad, word: "Failed")
+        }
+    }
+
     init(_ run: Run) {
         if run.isFailure && IGNORED.contains(run) { self = Tone(symbol: "xmark.circle", color: Palette.dim, word: "Ignored"); return }
         self.init(status: run.status, conclusion: run.conclusion)

@@ -1244,6 +1244,8 @@ struct TabVisibility: Codable {
     var actions = true
     var prs = true
     var insights = true
+    /// Nil follows the pairing: the Limits tab shows when the Mac is paired with a daemon.
+    var limits: Bool?
 
     init() {}
 
@@ -1252,7 +1254,10 @@ struct TabVisibility: Codable {
         actions = try c.decodeIfPresent(Bool.self, forKey: .actions) ?? true
         prs = try c.decodeIfPresent(Bool.self, forKey: .prs) ?? true
         insights = try c.decodeIfPresent(Bool.self, forKey: .insights) ?? true
+        limits = try c.decodeIfPresent(Bool.self, forKey: .limits)
     }
+
+    func showsLimits(paired: Bool) -> Bool { limits ?? paired }
 }
 
 let CONFIG_DIR  = NSString(string: "~/.config/oversire").expandingTildeInPath

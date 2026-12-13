@@ -17,10 +17,12 @@ struct MenuIconState: Equatable {
     let problems: Int
     /// The Verify runs that wait for a slot longer than 2 minutes. They give the hourglass mark.
     let verifyWaits: Int
+    /// An agent account at High or Reached that nobody acknowledged. It gives the ◆ or ■ mark.
+    let limitMark: AgentLimitLevel?
 
     /// `runbooks`: the runs that wait for the user, at a gate or paused. `reviews`: the reviews where it is your turn.
     init(runs: [(String, [Run])], waitingAgents: Int, unread: Int, unreadDot: Bool, problems: Int = 0, questions: Int = 0, runbooks: Int = 0,
-         reviews: Int = 0, verifyWaits: Int = 0, now: Date = Date()) {
+         reviews: Int = 0, verifyWaits: Int = 0, limitMark: AgentLimitLevel? = nil, limitText: String? = nil, now: Date = Date()) {
         let (c, b, l) = overallStatus(runs, now: now)
         color = c; badge = b
         active = hasActive(runs, now: now)
@@ -35,6 +37,8 @@ struct MenuIconState: Equatable {
         if problems > 0 { text += " · \(problems) problem\(problems == 1 ? "" : "s")" }
         self.verifyWaits = verifyWaits
         if verifyWaits > 0 { text += " · \(verifyWaits) test\(verifyWaits == 1 ? "" : "s") wait\(verifyWaits == 1 ? "s" : "") > 2 min" }
+        self.limitMark = limitMark
+        if let limitText { text += " · " + limitText }
         label = text
     }
 }
@@ -89,7 +93,8 @@ func tintedIcon(_ base: NSImage?, _ color: NSColor) -> NSImage {
 
 // Menu bar icon: the ring with a status glyph (check / cross / hourglass) as its light.
 // The shape conveys state independently of the tint colour. Without a glyph, a plain light shows.
-func statusBadgedIcon(_ base: NSImage?, color: NSColor, badge: String?, dot: Bool = false, problem: Bool = false, wait: Bool = false) -> NSImage {
+func statusBadgedIcon(_ base: NSImage?, color: NSColor, badge: String?, dot: Bool = false, problem: Bool = false, wait: Bool = false,
+                      limit: AgentLimitLevel? = nil) -> NSImage {
     guard let base = base else { return NSImage() }
     let sz = base.size
     let img = NSImage(size: sz, flipped: false) { rect in
@@ -162,6 +167,32 @@ func statusBadgedIcon(_ base: NSImage?, color: NSColor, badge: String?, dot: Boo
             }
             C_QUEUED.setFill()
             glass.fill()
+        }
+        // A vermillion ◆ (High) or ■ (Reached) at the upper left for an agent account near its limit.
+        if limit == .high || limit == .reached {
+            let s: CGFloat = 6
+            let r = NSRect(x: 0, y: sz.height - s, width: s, height: s)
+            let mark: NSBezierPath
+            if limit == .reached {
+                mark = NSBezierPath(rect: r.insetBy(dx: 0.5, dy: 0.5))
+            } else {
+                mark = NSBezierPath()
+                mark.move(to: NSPoint(x: r.midX, y: r.maxY))
+                mark.line(to: NSPoint(x: r.maxX, y: r.midY))
+                mark.line(to: NSPoint(x: r.midX, y: r.minY))
+                mark.line(to: NSPoint(x: r.minX, y: r.midY))
+                mark.close()
+            }
+            if let ctx = NSGraphicsContext.current?.cgContext {
+                ctx.saveGState()
+                ctx.setBlendMode(.destinationOut)
+                NSColor.black.setStroke()
+                mark.lineWidth = 2.4
+                mark.stroke()
+                ctx.restoreGState()
+            }
+            C_FAILURE.setFill()
+            mark.fill()
         }
         return true
     }

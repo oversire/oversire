@@ -4,7 +4,7 @@ import OverSireCore
 // ─── Tab View ────────────────────────────────────────────────────────────────
 
 enum Tab: Int, CaseIterable {
-    case actions, prs, projects, insights
+    case actions, prs, projects, insights, limits
 
     var title: String {
         switch self {
@@ -12,6 +12,7 @@ enum Tab: Int, CaseIterable {
         case .prs: return "PRs"
         case .projects: return "Projects"
         case .insights: return "Insights"
+        case .limits: return "Limits"
         }
     }
 
@@ -21,6 +22,7 @@ enum Tab: Int, CaseIterable {
         case .prs: return TABS.prs
         case .projects: return PROJECTS_CFG.showTab
         case .insights: return TABS.insights
+        case .limits: return TABS.showsLimits(paired: MainActor.assumeIsolated { LIMITS.paired() })
         }
     }
 
@@ -59,6 +61,9 @@ class TabVC: NSViewController {
     var scrollView: NSScrollView!
     var doc: Flipped!
     var footerView: NSView!
+    /// The agent accounts. Tests set their own book.
+    lazy var limits: LimitsBook = LIMITS
+    private(set) var tabBar: NSSegmentedControl?
     private var observation: ChangeBus.Observation?
     private var builtAt = Date.distantPast
     private var builtError: String?
@@ -89,16 +94,14 @@ class TabVC: NSViewController {
         topBar.layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.9).cgColor
 
         let tabs = Tab.visible
-        let unread = (NSApp.delegate as? GHActionsBar)?.projectStore.unreadCount() ?? 0
-        let labels = tabs.map { tab -> String in
-            if tab == .projects && unread > 0 { return "Projects \(unread)" }
-            return tab.title
-        }
+        let labels = Self.labels(tabs, unread: unreadCount, limits: limits.board)
         let seg = NSSegmentedControl(labels: labels, trackingMode: .selectOne, target: self, action: #selector(tabChanged(_:)))
         seg.selectedSegment = tabs.firstIndex(of: selectedTab) ?? 0
         seg.frame = NSRect(x: 8, y: 6, width: min(420, w - 200), height: 24)
         seg.font = .systemFont(ofSize: 11, weight: .medium)
+        if let i = tabs.firstIndex(of: .limits) { seg.setToolTip(limits.board.tabHelp, forSegment: i) }
         topBar.addSubview(seg)
+        tabBar = seg
         buildFilterPopup(in: topBar, w: w)
         container.addSubview(topBar)
         if showsSubBar { container.addSubview(subBar(w)) }
@@ -125,6 +128,30 @@ class TabVC: NSViewController {
         rebuildContent()
     }
 
+    private var unreadCount: Int { (NSApp.delegate as? GHActionsBar)?.projectStore.unreadCount() ?? 0 }
+
+    /// The segment labels: "Projects 3" with unread items, "Limits ◆" with an open limit level.
+    static func labels(_ tabs: [Tab], unread: Int, limits: AgentLimitsBoard) -> [String] {
+        tabs.map { tab in
+            switch tab {
+            case .projects where unread > 0: return "Projects \(unread)"
+            case .limits: return limits.tabLabel
+            default: return tab.title
+            }
+        }
+    }
+
+    /// Sets the segment labels and the Limits tooltip again, with no rebuild. The tab count can change with the pairing.
+    func updateTabLabels() {
+        guard let seg = tabBar else { return }
+        let tabs = Tab.visible
+        let labels = Self.labels(tabs, unread: unreadCount, limits: limits.board)
+        if seg.segmentCount != labels.count { seg.segmentCount = labels.count }
+        for (i, l) in labels.enumerated() where seg.label(forSegment: i) != l { seg.setLabel(l, forSegment: i) }
+        for (i, t) in tabs.enumerated() { seg.setToolTip(t == .limits ? limits.board.tabHelp : nil, forSegment: i) }
+        seg.selectedSegment = tabs.firstIndex(of: selectedTab) ?? 0
+    }
+
     /// The data of the open tab. A change outside it does not rebuild the panel.
     var watches: DataDomains {
         switch selectedTab {
@@ -132,6 +159,7 @@ class TabVC: NSViewController {
         case .prs: return [.prs, .runs, .config]
         case .projects: return [.projects, .intake, .agents, .summaries, .questions, .config]
         case .insights: return [.runs, .config]
+        case .limits: return [.limits, .config]
         }
     }
 
@@ -147,6 +175,7 @@ class TabVC: NSViewController {
 
     /// One coalesced change of the bus.
     func receive(_ c: DataChange) {
+        if isViewLoaded, c.touches([.limits], repos: nil, projects: nil, items: nil) { updateTabLabels() }
         let repos = selectedTab == .actions ? selectedRepo.map { Set([$0]) } : nil
         guard isViewLoaded, c.touches(watches, repos: repos, projects: nil, items: nil) else { return }
         refresh()
@@ -164,6 +193,8 @@ class TabVC: NSViewController {
         func row(_ id: String?) -> NSView? { id.flatMap { id in doc.subviews.first { $0.identifier?.rawValue == id } } }
         var top = scrollView.contentView.bounds.origin.y
         let anchorOffset = row(anchor).map { $0.frame.minY - top }
+        // A Limits button keeps the keyboard focus over a rebuild. Acknowledge and Undo share an id.
+        let focus = selectedTab == .limits ? (view.window?.firstResponder as? NSView)?.identifier : nil
         builds += 1
         builtAt = Date()
         builtError = lastFetchError
@@ -183,6 +214,8 @@ class TabVC: NSViewController {
                 rows = buildPRContent(w)
             case .insights:
                 rows = buildInsightsContent(w)
+            case .limits:
+                rows = buildLimitsContent(w)
             }
 
             var y: CGFloat = 0
@@ -197,6 +230,11 @@ class TabVC: NSViewController {
         }
         scrollView.contentView.scroll(to: NSPoint(x: 0, y: min(max(0, top), max(0, doc.frame.height - visH))))
         scrollView.reflectScrolledClipView(scrollView.contentView)
+        if selectedTab == .limits, let window = view.window {
+            window.recalculateKeyViewLoop()
+            func find(_ v: NSView) -> NSView? { v.identifier == focus ? v : v.subviews.lazy.compactMap(find).first }
+            if focus != nil, let v = find(doc) { window.makeFirstResponder(v) }
+        }
     }
 
     // Resize the scroll area / footer / popover to fit the content, so inline
@@ -223,10 +261,16 @@ class TabVC: NSViewController {
 
     override func viewDidAppear() {
         super.viewDidAppear()
+        if selectedTab == .limits { limits.opened() }
         guard keyMonitor == nil else { return }
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
-            guard let self, e.window == self.view.window, self.sheet == nil, self.selectedTab == .projects else { return e }
+            guard let self, e.window == self.view.window, self.sheet == nil, [.projects, .limits].contains(self.selectedTab) else { return e }
             let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask)
+            if self.selectedTab == .limits {
+                guard mods == .command, e.charactersIgnoringModifiers?.lowercased() == "r" else { return e }
+                self.refreshLimits()
+                return nil
+            }
             if e.keyCode == 53, self.view.window?.firstResponder === self.searchField?.currentEditor(), !self.projectQuery.isEmpty {
                 self.searchField?.stringValue = ""
                 self.projectQuery = ""
@@ -245,6 +289,7 @@ class TabVC: NSViewController {
 
     override func viewWillDisappear() {
         super.viewWillDisappear()
+        if selectedTab == .limits { limits.closed() }
         if let m = keyMonitor { NSEvent.removeMonitor(m); keyMonitor = nil }
     }
 
@@ -288,6 +333,15 @@ class TabVC: NSViewController {
 
 
     func buildFilterPopup(in topBar: NSView, w: CGFloat) {
+        if selectedTab == .limits {
+            let b = NSButton(title: "Refresh", target: self, action: #selector(refreshLimits))
+            b.bezelStyle = .inline; b.font = .systemFont(ofSize: 11)
+            b.frame = NSRect(x: w - 96, y: 6, width: 84, height: 24)
+            b.toolTip = "Read the limits again (⌘R)"
+            b.setAccessibilityLabel("Read the limits again")
+            topBar.addSubview(b)
+            return
+        }
         let popup = NSPopUpButton(frame: NSRect(x: w - 188, y: 6, width: 176, height: 24), pullsDown: false)
         popup.font = .systemFont(ofSize: 11)
         if selectedTab == .projects {
@@ -415,6 +469,11 @@ class TabVC: NSViewController {
         projectQuery = sender.stringValue
         (NSApp.delegate as? GHActionsBar)?.projectQuery = projectQuery
         rebuildContent()
+    }
+    /// ⌘R or Refresh: home reads the limits from the vendors again.
+    @objc func refreshLimits() {
+        let book = limits
+        Task { await book.refresh(force: true) }
     }
     @objc func newItem() { presentNewItem(target: selectedProject, prefill: nil) }
     @objc func toggleAssigned(_ sender: NSButton) {

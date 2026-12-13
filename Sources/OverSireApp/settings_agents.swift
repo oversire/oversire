@@ -15,6 +15,7 @@ extension SettingsPage {
         orcaStatus(b)
         newSessions(b)
         queue(b)
+        limits(b)
         worktrees(b)
         ci(b)
         pullRequests(b)
@@ -87,6 +88,52 @@ extension SettingsPage {
             out += r.runtimes.map { AgentCommandsCard.User(name: "Runner \(r.device) · \($0.rawValue)", terminal: $0.rawValue == "orca") }
         }
         return out
+    }
+
+    /// The last refusal of the home daemon for the Levels row.
+    static var levelsError: String?
+
+    // The Warn and High steps of the agent accounts. They live on the home daemon, so all Macs use them.
+    private func limits(_ b: NSStackView) {
+        let book = LIMITS
+        if book.status == .idle { book.refreshSoon() }
+        let levels = book.page?.levels ?? .defaults
+        let warn = LimitsBook.steps(LimitsBook.warnSteps, keeping: levels.warnAt)
+        let high = LimitsBook.steps(LimitsBook.highSteps, keeping: levels.highAt)
+        let home = book.page?.home?.rawValue
+        var note: String
+        if book.page != nil {
+            note = "The tab mark and the menu bar light use these steps. They live on the home daemon" + (home.map { " \($0)." } ?? ".")
+        } else if book.status == .idle || book.status == .loading {
+            note = "OverSire reads the steps from the home daemon."
+        } else {
+            note = book.status.text ?? ""
+        }
+        if let e = Self.levelsError { note = "▲ " + e }
+        let enabled = book.page != nil
+        func set(warnAt: Int, highAt: Int) {
+            Task { @MainActor [weak self] in
+                Self.levelsError = await book.setLevels(warnAt: warnAt, highAt: highAt)
+                self?.reloadSoon()
+            }
+        }
+        let warnPick = PopUp(warn.map { "\($0)%" }, selected: warn.firstIndex(of: levels.warnAt) ?? 0, label: "Warn at") { i in
+            set(warnAt: warn[i], highAt: levels.highAt)
+        }
+        let highPick = PopUp(high.map { "\($0)%" }, selected: high.firstIndex(of: levels.highAt) ?? 0, label: "High at") { i in
+            set(warnAt: levels.warnAt, highAt: high[i])
+        }
+        warnPick.isEnabled = enabled
+        highPick.isEnabled = enabled
+        let text = TwoLine("Levels", subView: NSTextField.text(note, size: 11.5, color: Palette.dim, lines: 2))
+        text.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        b.addArrangedSubview(AlertsWatch(LimitsBook.changed) { [weak self] in self?.reloadSoon() })
+        b.addFull(section(.limits, [
+            Row([text, Spacer(),
+                 NSTextField.text("▲ Warn at", size: 12, color: Palette.mut), warnPick,
+                 NSTextField.text("◆ High at", size: 12, color: Palette.mut), highPick],
+                height: 52, label: "Levels"),
+        ]))
     }
 
     private func queue(_ b: NSStackView) {

@@ -47,13 +47,15 @@ extension SettingsPage {
 
     private func popoverTabs() -> NSView {
         // The last tab that is on cannot go off.
-        let on = [TABS.actions, TABS.prs, PROJECTS_CFG.showTab, TABS.insights].filter { $0 }.count
+        let limits = TABS.showsLimits(paired: LIMITS.paired())
+        let on = [TABS.actions, TABS.prs, PROJECTS_CFG.showTab, TABS.insights, limits].filter { $0 }.count
         let keep = { (now: Bool) in now && on == 1 }
         return ChipGroup([
             .init("Runs", on: TABS.actions) { if !keep(TABS.actions) { TABS.actions = $0 } },
             .init("Pull requests", on: TABS.prs) { if !keep(TABS.prs) { TABS.prs = $0 } },
             .init("Projects", on: PROJECTS_CFG.showTab) { if !keep(PROJECTS_CFG.showTab) { PROJECTS_CFG.showTab = $0 } },
             .init("Insights", on: TABS.insights) { if !keep(TABS.insights) { TABS.insights = $0 } },
+            .init("Limits", on: limits) { if !keep(limits) { TABS.limits = $0 } },
         ], label: "Popover tabs")
     }
 
