@@ -336,19 +336,36 @@ final class ClosureSwitch: NSSwitch {
 
 /// One line of Recent: the time, a word with a shape, the text and the reason.
 final class RecentRowView: Row {
+    private let command: NSTextField
+    private let why: NSTextField
+
     init(_ r: RecentRow) {
         let when = NSTextField.text(r.at, size: 12, color: Palette.dim, mono: true)
         when.widthAnchor.constraint(equalToConstant: 44).isActive = true
         let tone = r.what.tone
         let what = NSStackView(h: [Glyph(tone, size: 11), NSTextField.text(r.what.word, size: 11, weight: .bold, color: tone.color)], spacing: 4)
         what.widthAnchor.constraint(equalToConstant: 118).isActive = true
-        let text = NSStackView(v: [NSTextField.text(r.text, size: 12.5, mono: true), NSTextField.text(r.why, size: 12, color: Palette.mut)], spacing: 2)
+        command = NSTextField.text(r.text, size: 12.5, lines: 2, mono: true)
+        why = NSTextField.text(r.why, size: 12, color: Palette.mut, lines: 2)
+        let text = NSStackView(v: [command, why], spacing: 2)
         text.setContentHuggingPriority(.init(1), for: .horizontal)
         text.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         super.init([when, what, text], height: 52, label: "\(r.what.tone.word), \(r.at), \(r.text), \(r.why)")
         stack.alignment = .top
+        text.widthAnchor.constraint(greaterThanOrEqualToConstant: 120).isActive = true
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    // Wrap at the width that the text column really has.
+    override func layout() {
+        super.layout()
+        let w = max(0, bounds.width - 2 * 14 - 44 - 118 - 2 * 10)
+        if command.preferredMaxLayoutWidth != w {
+            command.preferredMaxLayoutWidth = w
+            why.preferredMaxLayoutWidth = w
+            invalidateIntrinsicContentSize()
+        }
+    }
 }
 
 extension SettingsPage {

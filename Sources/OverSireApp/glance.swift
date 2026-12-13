@@ -311,10 +311,13 @@ final class GlanceVC: NSViewController {
         let msg = a.message?.replacingOccurrences(of: "\n", with: " ")
         let st = data.statusJob.item(key)
         let tone = st?.tone ?? Tone(a.phase)
-        let sub = [key, st?.label ?? a.label(), a.phase == .waiting ? msg : nil, Self.autoCounts(a.auto)].compactMap { $0 }.joined(separator: " · ")
-        let row = Row([Glyph(tone), TwoLine(title, sub)], height: 40,
-                      label: "\(tone.word): \(title), \(sub)") { [weak self] in self?.open(.item(key, .overview)) }
-        row.toolTip = st.map(\.tip)
+        let base = [key, st?.label ?? a.label(), a.phase == .waiting ? msg : nil].compactMap { $0 }
+        let sub = (base + [Self.autoCounts(a.auto, short: true)].compactMap { $0 }).joined(separator: " · ")
+        let longCounts = Self.autoCounts(a.auto)
+        let row = Row([Glyph(tone), TwoLine(title, sub), Spacer()], height: 40,
+                      label: "\(tone.word): \(title), \((base + [longCounts].compactMap { $0 }).joined(separator: " · "))") { [weak self] in self?.open(.item(key, .overview)) }
+        let tips = [st?.tip, longCounts].compactMap { $0 }
+        row.toolTip = tips.isEmpty ? nil : tips.joined(separator: "\n")
         if a.phase == .working, let auto = a.auto, let id = a.paneKey, let machine = a.machine {
             row.stack.addArrangedSubview(keepGoingSwitch(auto, session: id, machine: machine))
         }
@@ -327,8 +330,12 @@ final class GlanceVC: NSViewController {
     }
 
     /// "✓ 41 commands allowed by rule · 2 go on questions answered", or nil when both counts are 0.
-    static func autoCounts(_ a: DaemonSession.Auto?) -> String? {
+    static func autoCounts(_ a: DaemonSession.Auto?, short: Bool = false) -> String? {
         let allowed = a?.allowed ?? 0, answered = a?.answered ?? 0
+        if short {
+            let parts = [allowed > 0 ? "\(allowed)" : nil, answered > 0 ? "\(answered) answered" : nil].compactMap { $0 }
+            return parts.isEmpty ? nil : "✓ " + parts.joined(separator: " · ")
+        }
         let parts = [allowed > 0 ? "\(allowed) command\(allowed == 1 ? "" : "s") allowed by rule" : nil,
                      answered > 0 ? "\(answered) go on question\(answered == 1 ? "" : "s") answered" : nil].compactMap { $0 }
         return parts.isEmpty ? nil : "✓ " + parts.joined(separator: " · ")
