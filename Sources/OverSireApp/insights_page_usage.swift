@@ -8,6 +8,8 @@ import OverSireCore
 extension InsightsPage {
     /// The machines of the group. Tests and `--uishots` set their own.
     nonisolated(unsafe) static var machineNames: () -> [String] = { MainActor.assumeIsolated { ENV.machines?.active.map(\.machine) ?? [] } }
+    /// Names for `--uishots`. They win over the tracker names.
+    nonisolated(unsafe) static var nameOverrides: (project: [String: String], item: [String: String]) = ([:], [:])
     /// The tab of an epic that a row opens.
     static let epicTab: Route.EpicTab = .overview
 
@@ -19,11 +21,13 @@ extension InsightsPage {
 
     /// The name of the tracker project of a key prefix, for example "oversire" gives "OverSire".
     private func projectName(_ key: String) -> String {
-        snaps.first { $0.summary.identifier.lowercased() == key.lowercased() }?.summary.title ?? key.uppercased()
+        Self.nameOverrides.project[key.lowercased()]
+            ?? snaps.first { $0.summary.identifier.lowercased() == key.lowercased() }?.summary.title ?? key.uppercased()
     }
 
     /// An item as "KEY · title", an epic as its title.
     private func itemName(_ key: String) -> String? {
+        if let n = Self.nameOverrides.item[key.uppercased()] { return n }
         if let (_, _, item) = data.projectStore.item(key: key) { return key + " · " + item.title }
         for s in snaps { if let e = (s.epics ?? []).first(where: { $0.eventKey.caseInsensitiveCompare(key) == .orderedSame }) { return e.title } }
         return nil
@@ -129,8 +133,10 @@ extension InsightsPage {
         if bars.isEmpty { c.add(NSTextField.text("No data.", size: 12, color: Palette.dim)) }
         for b in bars {
             let none = b.tokens == 0 && b.phase != nil
-            let value = measure == .cost ? (UsageFormat.cost(b.cost) ?? "–") : UsageFormat.tokens(b.tokens)
-            let second = extra ? (measure == .cost ? UsageFormat.tokens(b.tokens) : UsageFormat.cost(b.cost) ?? "–") : nil
+            var money = UsageFormat.cost(b.cost) ?? "–"
+            if b.cost == .notPriced { money = "—" }
+            let value = measure == .cost ? money : UsageFormat.tokens(b.tokens)
+            let second = extra ? (measure == .cost ? UsageFormat.tokens(b.tokens) : money) : nil
             let fill = b.dim ? Palette.dim : color(b)
             c.add(UsageBarRow(name: b.name, fraction: top > 0 ? b.value(measure) / top : 0, value: none ? "—" : value, extra: second, color: fill,
                               hatch: b.phase.map { PhaseLook.of($0).hatch } ?? false, dim: b.dim || none, note: none ? "none yet" : nil))

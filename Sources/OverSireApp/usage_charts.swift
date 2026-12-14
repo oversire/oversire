@@ -513,7 +513,7 @@ final class StackedDayBars: NSView {
             var y = bottom
             for (k, ser) in series.enumerated() {
                 let v = d.value(measure, k)
-                guard v > 0 else { continue }
+                guard CGFloat(v) * scale >= 0.5 else { continue }
                 let h = max(1, CGFloat(v) * scale - 1)
                 drawSeries(ser, in: NSRect(x: s.midX - bw / 2, y: y, width: bw, height: h), radius: 1.5)
                 y += h + 1
