@@ -8,7 +8,7 @@ enum Route: Equatable {
     enum WorkTab: String, CaseIterable { case items, epics, review, worktrees, lanes }
     enum ItemTab: String, CaseIterable { case overview, plan, runbook, session, changes, subitems, usage, activity }
     enum EpicTab: String, CaseIterable { case overview, steps, items, changes, usage, timeline }
-    enum InsightsTab: String, CaseIterable { case overview, ci, load, findings }
+    enum InsightsTab: String, CaseIterable { case overview, ci, load, findings, usage }
     enum SettingsPage: String, CaseIterable {
         case general, accounts, projects, agents, machines, ai, notifications, logs
 
@@ -276,7 +276,7 @@ enum Route: Equatable {
     static let samples: [Route] = [
         .home, .intake(nil), .intake("SLING"), .intakeItem("FRITZ", "i1"), .activity, .work(.items), .work(.epics), .work(.review), .work(.worktrees), .work(.lanes), .runs(.all), .runs(.unlinked),
         .run(repo: "oversire/oversire", id: "123"), .verifyRun("v6"), .prs, .insights(.overview), .insights(.ci), .insights(.ci, focus: "oversire/cli"),
-        .insights(.load), .insights(.findings), .insights(.findings, focus: UIShots.findingID), .settings(.ai), .settings(.general), .settings(.accounts), .settings(.agents),
+        .insights(.load), .insights(.findings), .insights(.usage), .insights(.findings, focus: UIShots.findingID), .settings(.ai), .settings(.general), .settings(.accounts), .settings(.agents),
         .settings(.projects, tab: .repos), .settings(.agents, tab: .queue),
         .project("FRITZ"), .projectSettings("FRITZ", .appearance), .projectSettings("OVERSIRE", .tests), .item("FRITZ-17", .overview), .item("FRITZ-17", .session),
         .item("FRITZ-17", .changes), .item("FRITZ-17", .usage), .item("OVERSIRE-349", .plan), .epic("OVERSIRE", UIShots.epicID.rawValue, .overview),

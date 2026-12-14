@@ -8,7 +8,7 @@ final class InsightsPage: Page {
     static let daysKey = "insightsDays"
 
     private var org: String? = UserDefaults.standard.string(forKey: InsightsPage.orgKey)
-    private var days: Int = UserDefaults.standard.integer(forKey: InsightsPage.daysKey) == 30 ? 30 : 7
+    var days: Int = UserDefaults.standard.integer(forKey: InsightsPage.daysKey) == 30 ? 30 : 7
     private var repo: String?
     private var filter: VerifyFindingState?
     /// The finding that the arrow keys picked in the list.
@@ -16,6 +16,10 @@ final class InsightsPage: Page {
     private var stats: (key: String, ci: CIStats?, load: VerifyStats?, error: String?)?
     private var loading: String?
     private var keyMonitor: Any?
+    var usageProject: String? = UserDefaults.standard.string(forKey: "insightsUsageProject")
+    var usageMachine: String? = UserDefaults.standard.string(forKey: "insightsUsageMachine")
+    var usageSegment = UsageSegment.saved
+    var usageMeasure = UsageMeasure.saved
 
     private var insights: InsightsData { data.insights }
     var tab: Route.InsightsTab { if case .insights(let t, _) = route { return t }; return .overview }
@@ -24,7 +28,9 @@ final class InsightsPage: Page {
     /// True when the home daemon gives the stats of the tabs.
     var hasStats: Bool { insights.available.contains(DaemonInfo.ciStats) }
 
-    override var watches: DataDomains { [.runs, .config, .verify, .runbooks] }
+    override var watches: DataDomains { [.runs, .config, .verify, .runbooks, .usage] }
+
+    override var parts: [PagePart] { tab == .usage ? usageQueries.all.map { USAGE.part($0, title: "Token usage") } : [] }
 
     /// The fix flow of the finding buttons. Tests and `--uishots` set their own.
     lazy var flow: FindingFlow = MainActor.assumeIsolated { FindingFlow(fixer: FindingFixer(data: data), page: self) }
@@ -58,6 +64,7 @@ final class InsightsPage: Page {
                 let badge = Pill(Tone(symbol: "exclamationmark.circle.fill", color: Palette.warn, word: "New"), text: "\(newCount)")
                 badge.setAccessibilityElement(false)
                 return TabStrip.Tab(title: "Findings", trail: [badge], label: "Findings, \(newCount) new finding\(newCount == 1 ? "" : "s")")
+            case .usage: return TabStrip.Tab(title: "Usage")
             }
         }
     }
@@ -110,7 +117,8 @@ final class InsightsPage: Page {
 
     // The stats load here, not in `sections()`: the window calls `sections()` for each change.
     override func reload(reason: String) {
-        if tab != .findings, hasStats, stats?.key != statsKey, loading != statsKey { load() }
+        if tab == .usage { usageQueries.all.forEach { USAGE.load($0) } }
+        if tab != .findings, tab != .usage, hasStats, stats?.key != statsKey, loading != statsKey { load() }
         if tab == .findings, let id = focus, insights.findings.first(where: { $0.id == id })?.state == .new { insights.open(id) }
         super.reload(reason: reason)
     }
@@ -155,7 +163,7 @@ final class InsightsPage: Page {
         let tab = self.tab, newCount = insights.newCount, orgs = self.orgs, org = self.org, days = self.days
         let legacy = tab == .overview && !hasStats
         let top = [
-            PageRow("header", orgs, org, days, legacy) { [unowned self] in self.header(orgs: orgs, legacy: legacy) },
+            PageRow("header", orgs, org, days, legacy, tab.rawValue, usageProject, usageMachine, tab == .usage ? Self.machineNames() : []) { [unowned self] in self.header(orgs: orgs, legacy: legacy) },
             PageRow("tabs", tab.rawValue, newCount) { [weak self] in
                 let all = Route.InsightsTab.allCases
                 let strip = TabStrip(tabs: InsightsPage.tabs(newCount: newCount), selected: all.firstIndex(of: tab) ?? 0)
@@ -188,6 +196,7 @@ final class InsightsPage: Page {
                 self?.reload()
             }
         }
+        if tab == .usage { return usageRows() }
         if legacy { return [PageRow("legacy", legacyPrint()) { [unowned self] in self.legacyView() }] }
         guard let s = stats, s.key == statsKey else {
             return [PageRow("loading", statsKey) { LoadingNote("Loading the stats of the home daemon") }]
@@ -201,7 +210,7 @@ final class InsightsPage: Page {
         case .load:
             guard let load = s.load else { return [errorRow("The home daemon gave no test load stats. Verify runs give them.")] }
             return InsightsLoad.rows(stats: load)
-        case .findings: return []
+        case .findings, .usage: return []
         }
     }
 
@@ -221,6 +230,10 @@ final class InsightsPage: Page {
         if let p = stats?.ci?.previousDays, p < days { caption += " The period before has \(p) of \(days) days." }
         if legacy { caption = "Last 7 days against the 7 days before. OverSire logs each finished run it sees." }
         var actions: [NSView] = [chip, seg]
+        if tab == .usage {
+            caption = "Last \(days) days against the \(days) days before. Tokens of all agents of the group."
+            actions = usageActions() + [seg]
+        }
         if legacy { actions = legacyActions() + actions }
         return PageHeader("Insights", caption: caption, actions: actions)
     }
