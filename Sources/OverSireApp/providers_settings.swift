@@ -13,9 +13,6 @@ final class ProvidersForm {
     var status: (text: String, error: Bool)?
     var testing = false
     var fields: [String: NSControl] = [:]
-    /// The probe result of each account: the name of the user, or the error.
-    var probes: [AccountID: Result<String, ProviderError>] = [:]
-    var probing: Set<AccountID> = []
 
     func close() {
         layer = nil
@@ -170,17 +167,18 @@ extension SettingsPage {
                                      pollMinutes: PROJECTS_CFG.pollMinutes)
         if let feedWord { detail.append(feedWord) }
         var errors: [String] = [], who: [String] = []
+        let probes = ACCOUNT_DESK.probes, probing = ACCOUNT_DESK.probing
         for a in list {
-            switch form.probes[a.account] {
+            switch probes[a.account] {
             case .success(let n)?: who.append("\(a.account.id): \(n)")
             case .failure(let e)?: errors.append("\(a.account.id): \(e.message)")
             case nil:
                 if let e = ENV.error(a.account) { errors.append("\(a.account.id): \(e)") }
-                else if !form.probing.contains(a.account) { probe(a.account) }
+                else if !probing.contains(a.account) { probe(a.account) }
             }
         }
         let status: Pill
-        if list.contains(where: { form.probing.contains($0.account) }) { status = Pill(.running, text: "Testing") }
+        if list.contains(where: { probing.contains($0.account) }) { status = Pill(.running, text: "Testing") }
         else if !errors.isEmpty { status = Pill(.bad, text: list.count == 1 ? "Failed" : "\(errors.count) failed") }
         else if who.count == list.count { status = Pill(.ok, text: "OK") }
         else { status = Pill(.queued, text: "Not tested") }
@@ -229,15 +227,10 @@ extension SettingsPage {
     }
 
     private func probe(_ id: AccountID) {
-        guard let p = ENV.provider(id) else { reload(); return }
-        form.probing.insert(id)
+        guard !ACCOUNT_DESK.probing.contains(id) else { return }
+        ACCOUNT_DESK.markChecking(id)
         Task { @MainActor [weak self] in
-            let r: Result<String, ProviderError>
-            do { r = .success(try await p.probe().person.name) } catch {
-                r = .failure(error as? ProviderError ?? .transport(error.localizedDescription))
-            }
-            SettingsPage.providersForm.probing.remove(id)
-            SettingsPage.providersForm.probes[id] = r
+            _ = await ACCOUNT_DESK.check(AccountDesk.name(id))
             self?.reloadSoon()
         }
     }
@@ -249,15 +242,12 @@ extension SettingsPage {
                                            : "OverSire deletes its secrets from the Keychain and stops to read this account.",
                                        buttons: ["Remove", "Cancel"]))
         guard r.button == 0 else { return }
-        ENV.remove(a.account)
-        form.probes[a.account] = nil
-        accountsChanged()
-    }
-
-    private func accountsChanged() {
-        saveConfig()
-        NotificationCenter.default.post(name: AppEnvironment.changed, object: nil)
-        reload()
+        Task { @MainActor [weak self] in
+            if case .failure(let e) = await ACCOUNT_DESK.remove(AccountDesk.name(a.account), actor: .user) {
+                AlertConfirm.tell("Remove did not work", info: e.message, in: NSApp.keyWindow)
+            }
+            self?.reload()
+        }
     }
 
     // MARK: Form
@@ -322,46 +312,24 @@ extension SettingsPage {
 
     private func submit(_ d: ProviderDescriptor) {
         form.keep()
-        let missing = d.fields.filter { $0.required && $0.kind != .secret && (form.values[$0.key] ?? "").isEmpty }
-            + d.fields.filter { $0.required && $0.kind == .secret && form.editing == nil && (form.values[$0.key] ?? "").isEmpty }
-        if !missing.isEmpty {
-            form.status = ("Fill in " + missing.map(\.label).joined(separator: ", ") + ".", true)
-            reload(); return
-        }
-        if let bad = d.fields.first(where: { $0.kind == .url && !(form.values[$0.key] ?? "").isEmpty
-                                             && !(form.values[$0.key]!.hasPrefix("https://") || form.values[$0.key]!.hasPrefix("http://")) }) {
-            form.status = ("\(bad.label) must start with https://", true)
-            reload(); return
-        }
         let secretFields = d.fields.filter { $0.kind == .secret }.map(\.key)
-        let typed = form.values.filter { secretFields.contains($0.key) }
-        var values = form.values.filter { !secretFields.contains($0.key) }
-        for (k, v) in values where v.hasSuffix("/") && d.fields.first(where: { $0.key == k })?.kind == .url { values[k] = String(v.dropLast()) }
-        let old = form.editing.flatMap { id in ENV.accounts.first { $0.account == id } }
-        var stored: [String: String] = [:]
-        for k in secretFields { stored[k] = old.map { AppEnvironment.secretKey($0.account, field: k) } }
-        let trial = AccountConfig(account: AccountID(provider: d.id, id: d.fields.lazy.compactMap { values[$0.key] }.first { !$0.isEmpty } ?? "new"),
-                                  values: values, secretKeys: secretFields.map { "FORM_" + $0 })
-        let io = ENV.io(d.id, secrets: FormSecrets(typed: typed, stored: stored, base: ENV.secrets))
-        let editing = form.editing
+        let plainFields = d.fields.filter { $0.kind != .secret }.map(\.key)
+        let draft = VendorAccountDraft(provider: d.id, values: form.values.filter { plainFields.contains($0.key) },
+                                       secrets: form.values.filter { secretFields.contains($0.key) },
+                                       replace: form.editing != nil, replacing: form.editing)
         form.testing = true
         form.status = ("Testing…", false)
         reload()
         Task { @MainActor [weak self] in
             let f = SettingsPage.providersForm
+            let r = await ACCOUNT_DESK.add(draft, actor: .user)
             f.testing = false
-            do {
-                let p = try d.make(trial, io)
-                let who = try await p.probe().person.name
-                ENV.save(AccountConfig(account: p.account, values: values), secrets: typed, replacing: editing)
-                f.close()
-                f.probes[p.account] = .success(who)
-                self?.accountsChanged()
-            } catch {
-                let e = error as? ProviderError ?? .transport(error.localizedDescription)
-                f.status = ("\(e.message). Nothing was saved.", true)
-                self?.reload()
+            switch r {
+            case .success: f.close()
+            case .failure(.probe(let e)): f.status = ("\(e.message). Nothing was saved.", true)
+            case .failure(let e): f.status = (e.message, true)
             }
+            self?.reload()
         }
     }
 }

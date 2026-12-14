@@ -23,7 +23,7 @@ enum VendorCallError: Error, Equatable {
             return "\(id) is \(names.joined(separator: " or ")). Give --account <provider>:<id>."
         case .noCLI(let tracker): return "\(tracker) has no vendor CLI in OverSire."
         case .unusable(let b): return b.problem ?? "OverSire can run \(b.binary)."
-        case .noToken(let account): return "The Keychain has no token for \(account). Add it in Settings › Providers."
+        case .noToken(let account): return "The Keychain has no token for \(account). Add it with oversire vendor account add, or in Settings › Accounts and sync."
         case .badFolder(let p): return "The working folder \(p) does not exist."
         case .refused(let r): return r.message
         case .unknownVendor(let name, let known):
@@ -295,10 +295,7 @@ final class VendorCalls: @unchecked Sendable {
     /// `<provider>:<id>` or `<id>`. An id can hold a colon (a Big Timer server with a port).
     private func matchAccount(_ name: String) -> Result<AccountConfig, VendorCallError> {
         let all = world.accounts()
-        let matches = all.filter { c in
-            let id = c.account.id.lowercased(), provider = c.account.provider.rawValue.lowercased(), n = name.lowercased()
-            return n == id || n == "\(provider):\(id)"
-        }
+        let matches = all.filter { AccountDesk.matches(name, $0) }
         let withCLI = matches.filter { world.descriptor($0.account.provider)?.cli != nil }
         switch (matches.count, withCLI.count) {
         case (0, _): return .failure(.unknownAccount(name))

@@ -431,4 +431,10 @@ final class MemberCallsTests: XCTestCase {
         let bad = await read(rig.d, ["what": .string("groomChanged"), "project": .string("NOPE")])
         XCTAssertEqual(bad, .notAllowed("OverSire has no loaded project NOPE."))
     }
+
+    // OVERSIRE-889
+    func testAccountActionsAreLocal() {
+        for id in ["vendorAccount.add", "vendorAccount.remove"] { XCTAssertTrue(MemberCalls.local.contains(id), id) }
+        for id in ["vendorAccount.list", "vendorAccount.check"] { XCTAssertFalse(MemberCalls.local.contains(id), id) }
+    }
 }

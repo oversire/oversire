@@ -40,6 +40,8 @@ final class AppCalls: @unchecked Sendable {
         "app.loginItem",
         // Agents and accounts (OVERSIRE-887). An agent can read, save, test and check. A person removes, imports and sets secrets.
         "agent.list", "agent.get", "agent.save", "agent.test", "account.list", "account.get", "account.save", "account.check", "account.importScan",
+        // F-ACC vendor and cloud accounts (OVERSIRE-889)
+        "vendorAccount.list", "vendorAccount.check",
     ]
 
     /// Run from the CLI only when no agent runs the call (`call.agent == nil`).
@@ -63,6 +65,8 @@ final class AppCalls: @unchecked Sendable {
         "app.setLoginItem",
         // Agents and accounts (OVERSIRE-887)
         "agent.remove", "account.remove", "account.import",
+        // F-ACC vendor and cloud accounts (OVERSIRE-889)
+        "vendorAccount.add", "vendorAccount.remove",
     ]
 
     /// The `.outward` ids of `allowed`. An agent right guards each one. An `.outward` id without a right goes in `humanOnly`.

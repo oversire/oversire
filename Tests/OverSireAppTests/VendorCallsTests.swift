@@ -307,11 +307,17 @@ final class VendorCallsTests: XCTestCase {
         XCTAssertEqual(runner.launches.first?.exe, "/usr/local/bin/gh")
     }
 
+    func testNoTokenNamesTheCommand() async {
+        let (calls, _, _) = rig(world(token: nil))
+        let r = await calls.handle(call(project: "OVERSIRE"))
+        XCTAssertTrue(r.summary.contains("oversire vendor account add"), r.summary)
+    }
+
     func testNoToken() async {
         let (calls, runner, _) = rig(world(token: nil))
         let r = await calls.handle(call(project: "OVERSIRE"))
         XCTAssertEqual(r.status, .notAllowed)
-        XCTAssertEqual(r.summary, "The Keychain has no token for plane:ocral. Add it in Settings › Providers.")
+        XCTAssertEqual(r.summary, "The Keychain has no token for plane:ocral. Add it with oversire vendor account add, or in Settings › Accounts and sync.")
         XCTAssertTrue(runner.launches.isEmpty)
         let (c2, r2, _) = rig(world(token: nil))
         let ok = await c2.handle(call(account: "github:oversire", args: ["pr", "list"]))

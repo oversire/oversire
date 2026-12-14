@@ -56,7 +56,7 @@ public static let descriptor = ProviderDescriptor(
 }
 ```
 
-- `fields` are the inputs on the Providers page. The page keeps a `.secret` field in the Keychain. `config.secretKeys` holds its key, and `env.secrets` reads it. The other fields are in `config.values`.
+- `fields` are the inputs on the Providers page. The page keeps a `.secret` field in the Keychain. `config.secretKeys` holds its key, and `env.secrets` reads it. The other fields are in `config.values`. `oversire vendor account add` uses the same fields: each other field is a `--field KEY=VALUE`, and the first `.secret` field gets the token on stdin. It supports the tracker layer only.
 - `symbol` is an SF Symbol name.
 - `auth` tells the user how to sign in: `.token`, `.cli("gh")`, `.localApp` or `.cloudApp`.
 - The template init takes `token: String?` and does not check it. Change the init to match your `make`, as in the example.

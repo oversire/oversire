@@ -1097,7 +1097,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         ACCOUNTS.removeAll { $0.account.provider == .bigtimer }
         ACCOUNTS.append(AccountConfig(account: a, values: ["server": "https://bt.example.com"]))
         ENV.load(ACCOUNTS)
-        SettingsPage.providersForm.probes[a] = .success("Ada Lovelace")
+        ACCOUNT_DESK.seed(a, .success("Ada Lovelace"))
         let s: LiveFeedState
         switch state {
         case "connecting": s = .connecting

@@ -67,12 +67,19 @@ The home daemon writes the `limits.*` rows of the agent accounts (`agent-account
 - A refused call with no window at 100%: the window with the highest `usedPercent` becomes `reached`. With no windows, the window ref is `rejected`, and `<resetsAt>` is the Unix seconds of the first refused read.
 - A change of the levels writes `settings.changed` with `section: limits`, `keys` from `warnAt` and `highAt`, and `from` (the Mac of the change).
 
-The home daemon and the app write the rows of the agents and the defined accounts (`agents.json`, `store.json`). `agent.changed` has the actor type `human` or `agent`. Its `action` is `created`, `saved` or `moved`, and `fields` names the fields that changed. `agent.removed` replaces the old `agent.changed` with `action: removed`. An old row keeps that value. `account.changed` has `action` `created`, `saved` or `imported`. `account.removed` and `account.secret_set` have the actor type `human`.
+The home daemon and the app write the rows of the agents and the defined accounts (`agents.json`, `store.json`). `agent.changed` has the actor type `human` or `agent`. Its `action` is `created`, `saved` or `moved`, and `fields` names the fields that changed. `agent.removed` replaces the old `agent.changed` with `action: removed`. An old row keeps that value. `account.changed` has `action` `created`, `saved`, `imported` or `loggedIn`. `account.removed` and `account.secret_set` have the actor type `human`.
 
 - The id of `agent.changed` from the daemon is `daemon:agent:<name>:<unix ms>`. The app keeps `app:agent:<name>:<s>`. The id of `agent.removed` is `daemon:agent:<name>:rm:<ms>`.
 - The id of `account.changed` is `account:<id>:<ms>`, of `account.removed` `account:<id>:rm:<ms>`, and of `account.secret_set` `secret:account/<id>/<KEY>:<ms>`.
 - No row holds a secret value, a base URL with a query, or a script path. `importedFrom` holds the script name only.
 - `secret.resolved` has `account` when the start uses a defined account. `session.started` has `definedAccount`.
+
+`account.changed` and `account.removed` have an optional `scope`: `agent`, `vendor` or `cloud`. A row with no `scope` is an `agent` row. `harness` is only in the rows of the `agent` scope. `secret` (boolean) tells that the change set a secret. `device` is the cloud device of a `cloud` row.
+
+- The app writes the rows of the `vendor` scope for a Plane or Big Timer account: from Settings › Accounts and sync and from `oversire vendor account add|rm`. The actor is the person.
+- The id is `app:<machine>:-:account:<unix ms>` for `account.changed` and `app:<machine>:-:account-rm:<unix ms>` for `account.removed`. `account` is `<provider>:<id>`, for example `plane:acme`. `provider` is the provider id. `fields` names the non-secret fields that the change sets.
+- `action` is `created` for a new account and `saved` for a replace. `secret` is `true` when the token is new.
+- No row holds a token, a pairing code or a device token. `vendor account check` and `vendor account ls` write no row.
 
 The home daemon writes `price.changed` when a rate card or the pricing of an account changes (`prices.json`, `store.json`). Its actor type is `human` or `agent`. The daemon writes it with the actor `oversire` (type system) and `reason: account-removed` when it removes the pricing of a removed account. `target` is `card` or `account`. `action` is `created`, `saved`, `imported`, `removed` or `reset`. `models` names the models with a new, changed or removed row. `fields` names the changed fields.
 

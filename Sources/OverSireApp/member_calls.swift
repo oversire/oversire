@@ -24,6 +24,8 @@ struct MemberCalls {
         // They use the store and the daemon of this Mac.
         "agent.list", "agent.get", "agent.save", "agent.remove", "agent.test",
         "account.list", "account.get", "account.save", "account.remove", "account.check", "account.importScan", "account.import",
+        // They hold a token or change the Keychain of this Mac.
+        "vendorAccount.add", "vendorAccount.remove",
     ]
 
     /// The refusal of a local action. Older homes send the same text.

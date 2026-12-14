@@ -359,4 +359,36 @@ final class AppCallsTests: XCTestCase {
         XCTAssertEqual(r.map(\.status), [.notAllowed])
         XCTAssertEqual(service.registers, 0)
     }
+
+    // OVERSIRE-889
+    @MainActor
+    func testAgentCannotAddVendorAccount() async {
+        let rig = AccountDeskRig()
+        let desk = rig.desk
+        let specs = VendorAccountActions(link: ActionLink(TestAppData()), desk: { desk }).specs
+        for id in ["vendorAccount.add", "vendorAccount.remove"] {
+            let posted = Posted()
+            let calls = AppCalls(catalog: ActionList(specs)) { await posted.add($0) }
+            await calls.handle(AppCall(id: "a", action: id, args: .object(["provider": .string("plane"), "account": .string("acme"), "token": .string("x")]), agent: "claude s1"))
+            let r = await posted.results
+            XCTAssertEqual(r.map(\.status), [.notAllowed], id)
+            XCTAssertTrue(r.first?.summary.hasPrefix("An agent cannot run \(id)") == true, id)
+        }
+        XCTAssertEqual([rig.state.saved.count, rig.state.removed.count], [0, 0])
+    }
+
+    @MainActor
+    func testAgentCanListAndCheck() async {
+        let rig = AccountDeskRig()
+        let desk = rig.desk
+        rig.state.accounts = [AccountDeskRig.acme]
+        let specs = VendorAccountActions(link: ActionLink(TestAppData()), desk: { desk }).specs
+        for (id, args) in [("vendorAccount.list", [:]), ("vendorAccount.check", ["account": JSONValue.string("acme")])] {
+            let posted = Posted()
+            let calls = AppCalls(catalog: ActionList(specs)) { await posted.add($0) }
+            await calls.handle(AppCall(id: "a", action: id, args: .object(args), agent: "claude s1"))
+            let r = await posted.results
+            XCTAssertEqual(r.map(\.status), [.ok], id)
+        }
+    }
 }

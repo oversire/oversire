@@ -1,6 +1,6 @@
 import Foundation
 
-// The wire types of the app calls vendor.run, vendor.list, vendor.skill, vendor.install and vendor.remove (app-call.json).
+// The wire types of the app calls vendor.run, vendor.list, vendor.skill, vendor.install, vendor.remove and vendorAccount.* (app-call.json).
 
 /// The args of vendor.run. Set `project` or `account`.
 public struct VendorRunArgs: Codable, Hashable, Sendable {
@@ -73,6 +73,55 @@ public struct VendorCLIRow: Codable, Hashable, Sendable {
         self.projects = projects
         self.ownVersion = ownVersion
         self.job = job
+    }
+}
+
+/// One row of the data of vendorAccount.list. `id` is `<provider>:<id>`. `values` has the fields that are not secret.
+/// `secret` is `set`, `missing` or `gh`. `state` is `ok`, `failed`, `checking` or `notChecked`. No field holds a token.
+public struct VendorAccountRow: Codable, Hashable, Sendable {
+    public var id: String
+    public var provider: String
+    public var displayName: String
+    public var layer: String
+    public var values: [String: String]
+    public var auth: [String]
+    public var secret: String
+    public var state: String
+    public var user: String?
+    public var error: String?
+    public var projects: [String]
+    /// The live feed state of an account that has a feed.
+    public var live: String?
+
+    public init(id: String, provider: String, displayName: String, layer: String, values: [String: String], auth: [String],
+                secret: String, state: String, user: String? = nil, error: String? = nil, projects: [String], live: String? = nil) {
+        self.id = id
+        self.provider = provider
+        self.displayName = displayName
+        self.layer = layer
+        self.values = values
+        self.auth = auth
+        self.secret = secret
+        self.state = state
+        self.user = user
+        self.error = error
+        self.projects = projects
+        self.live = live
+    }
+}
+
+/// The args of vendorAccount.add. `token` is a secret.
+public struct VendorAccountAddArgs: Codable, Hashable, Sendable {
+    public var provider: String
+    public var values: [String: String]
+    public var token: String
+    public var replace: Bool?
+
+    public init(provider: String, values: [String: String], token: String, replace: Bool? = nil) {
+        self.provider = provider
+        self.values = values
+        self.token = token
+        self.replace = replace
     }
 }
 
