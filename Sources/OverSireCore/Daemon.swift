@@ -52,6 +52,7 @@ public struct DaemonSession: Codable, Hashable, Sendable, Identifiable {
     public var view: View?              // nil: chat for the oversire runtime, terminal for the others
     public var overseer: String?        // LaunchRequest.overseer of the start
     public var account: AgentAccountID? // nil: not known yet, or the harness gives no account
+    public var definedAccount: String?  // LaunchRequest.definedAccount of the start
     public var auto: Auto?              // nil: the daemon has no data (an old daemon)
 
     /// The automatic answers of the session (approvals.json).
@@ -75,7 +76,7 @@ public struct DaemonSession: Codable, Hashable, Sendable, Identifiable {
                 state: State, reason: Reason? = nil, question: QuestionID? = nil, prompt: String? = nil,
                 lastMessage: String? = nil, stateSince: Date, startedAt: Date? = nil, updatedAt: Date, sources: [String], key: String? = nil,
                 model: String? = nil, effort: String? = nil, profile: String? = nil, view: View? = nil,
-                overseer: String? = nil, account: AgentAccountID? = nil, auto: Auto? = nil) {
+                overseer: String? = nil, account: AgentAccountID? = nil, definedAccount: String? = nil, auto: Auto? = nil) {
         self.id = id
         self.machine = machine
         self.runtime = runtime
@@ -102,6 +103,7 @@ public struct DaemonSession: Codable, Hashable, Sendable, Identifiable {
         self.view = view
         self.overseer = overseer
         self.account = account
+        self.definedAccount = definedAccount
         self.auto = auto
     }
 }

@@ -57,16 +57,21 @@ public struct AgentLaunchSpec: Codable, Hashable, Sendable {
     public var model: String?
     public var effort: String?
     public var profile: String
+    public var definedAccount: String?
+    public var mode: String?
     public var env: [String: String]?
     public var envSecrets: [String: AgentSecretRef]?
 
     public init(cli: String, command: String? = nil, model: String? = nil, effort: String? = nil, profile: String,
+                definedAccount: String? = nil, mode: String? = nil,
                 env: [String: String]? = nil, envSecrets: [String: AgentSecretRef]? = nil) {
         self.cli = cli
         self.command = command
         self.model = model
         self.effort = effort
         self.profile = profile
+        self.definedAccount = definedAccount
+        self.mode = mode
         self.env = env
         self.envSecrets = envSecrets
     }

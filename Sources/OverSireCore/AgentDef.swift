@@ -28,16 +28,40 @@ public struct AgentSecretRef: Codable, Hashable, Sendable {
     }
 }
 
+/// The permission mode of an agent. Open set.
+public struct AgentMode: RawRepresentable, Codable, Hashable, Sendable, ExpressibleByStringLiteral, CustomStringConvertible {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public init(from decoder: Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+    public var description: String { rawValue }
+
+    public static let ask: AgentMode = "ask"
+    public static let plan: AgentMode = "plan"
+    public static let acceptEdits: AgentMode = "acceptEdits"
+    public static let skip: AgentMode = "skip"
+    public static let all: [AgentMode] = [.ask, .plan, .acceptEdits, .skip]
+}
+
 /// A shared agent in the home store (OVERSIRE-399). The id is the name. The id `*` holds the env for all agents.
 public struct AgentDef: StoreRecord {
     public static let collection = "agents"
     public static let allAgents = "*"
+    public static let maxFlags = 20
+    public static let maxFlag = 200
 
     public var name: String
     public var cli: String?          // a Harness raw value; nil: terminal only
-    public var command: String?      // nil: the default of the CLI
+    public var command: String?      // nil: the derived command (harness, mode, flags)
+    public var account: String?      // an AgentAccountDef id; nil: the login of the Mac for the harness
     public var model: String?        // nil: Auto
     public var effort: String?       // nil: Auto
+    public var mode: AgentMode?      // nil: the default of the harness
+    public var flags: [String]?      // extra flags of the derived command
     public var runsOn: [String]?     // machine names; nil: any machine
     public var env: [EnvVar]
     public var updatedAt: Date
@@ -45,13 +69,17 @@ public struct AgentDef: StoreRecord {
 
     public var id: String { name }
 
-    public init(name: String, cli: String? = nil, command: String? = nil, model: String? = nil, effort: String? = nil,
-                runsOn: [String]? = nil, env: [EnvVar] = [], updatedAt: Date = Date(), updatedBy: String? = nil) {
+    public init(name: String, cli: String? = nil, command: String? = nil, account: String? = nil, model: String? = nil,
+                effort: String? = nil, mode: AgentMode? = nil, flags: [String]? = nil, runsOn: [String]? = nil,
+                env: [EnvVar] = [], updatedAt: Date = Date(), updatedBy: String? = nil) {
         self.name = name
         self.cli = cli
         self.command = command
+        self.account = account
         self.model = model
         self.effort = effort
+        self.mode = mode
+        self.flags = flags
         self.runsOn = runsOn
         self.env = env
         self.updatedAt = updatedAt
@@ -66,6 +94,49 @@ public struct AgentDef: StoreRecord {
         a.updatedAt = .distantPast; a.updatedBy = nil
         b.updatedAt = .distantPast; b.updatedBy = nil
         return a == b
+    }
+}
+
+/// The derived start command of an agent: harness, `-n {name}`, the flags of the mode, then the flags of the agent.
+/// The Go form is wire.AgentDef.Command. The fixtures agent-command/ keep the two equal.
+public enum AgentCommand {
+    /// The saved command, else the derived one. A mode that the harness does not have adds no flag.
+    public static func derived(_ d: AgentDef) -> LaunchCommand {
+        if let c = d.command, !c.isEmpty { return LaunchCommand(c) }
+        let harness = d.cli ?? d.name
+        var parts = [LaunchCommand.defaultFor(AgentName(rawValue: harness)).template]
+        if let m = d.mode, let f = modeFlags(harness: harness, mode: m) { parts += f }
+        parts += d.flags ?? []
+        return LaunchCommand(parts.joined(separator: " "))
+    }
+
+    /// The flags of a mode. nil: the harness has no such mode, or OverSire does not know the harness.
+    public static func modeFlags(harness: String, mode: AgentMode) -> [String]? {
+        switch (harness, mode) {
+        case ("claude", .ask): ["--permission-mode", "manual"]
+        case ("claude", .plan): ["--permission-mode", "plan"]
+        case ("claude", .acceptEdits): ["--permission-mode", "acceptEdits"]
+        case ("claude", .skip): ["--dangerously-skip-permissions"]
+        case ("codex", .ask): ["--ask-for-approval", "on-request"]
+        case ("codex", .skip): ["--dangerously-bypass-approvals-and-sandbox"]
+        default: nil
+        }
+    }
+
+    /// The problems of the flags, one line each. A flag has no control character and no shell operator.
+    public static func flagProblems(_ flags: [String]) -> [String] {
+        var out: [String] = []
+        if flags.count > AgentDef.maxFlags { out.append("An agent has at most \(AgentDef.maxFlags) flags.") }
+        for f in flags {
+            if f.isEmpty || f.count > AgentDef.maxFlag {
+                out.append("A flag has 1 to \(AgentDef.maxFlag) characters.")
+            } else if f.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) {
+                out.append("The flag \(f) has a control character.")
+            } else if let op = LaunchCommand.shellOperators.first(where: { f.contains($0) }) {
+                out.append("The flag \(f) has the shell operator \(op).")
+            }
+        }
+        return out
     }
 }
 
@@ -217,11 +288,14 @@ public struct AgentSecretList: Codable, Hashable, Sendable {
 public struct AgentSecretResolve: Codable, Hashable, Sendable {
     public var order: String?
     public var machine: String
+    /// The defined account of the session. Home adds the env of the account to the answer.
+    public var account: String?
     public var refs: [String: AgentSecretRef]
 
-    public init(order: String? = nil, machine: String, refs: [String: AgentSecretRef]) {
+    public init(order: String? = nil, machine: String, account: String? = nil, refs: [String: AgentSecretRef]) {
         self.order = order
         self.machine = machine
+        self.account = account
         self.refs = refs
     }
 }

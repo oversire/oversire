@@ -44,7 +44,7 @@ An `epic.*` row has the epic as its `parent_item`. The key of the epic is `Epic.
 | Domain | Kinds |
 |---|---|
 | agent | `session.started`, `session.ended`, `session.claimed`, `turn.started`, `turn.ended`, `turn.interrupted`, `wait.started`, `wait.ended`, `context.compacted`, `subagent.ended`, `review.ready`, `groom.applied`, `groom.undone`, `sweep.applied`, `worker.started`, `worker.answered`, `worker.nudged`, `worker.escalated`, `worker.done` |
-| human | `verify.finding.changed`, `verify.map.changed`, `prompt.submitted`*, `question.answered`, `review.submitted`, `review.approved`, `review.unapproved`, `review.viewed`, `review.unviewed`, `item.shipped`, `plan.started`, `item.state_changed`, `item.areas_set`, `item.viewed`, `item.favorited`, `item.unfavorited`, `project.settings_changed`, `link.opened`, `alert.channel_added`, `alert.channel_removed`, `alert.channel_tested`, `limits.acknowledged` |
+| human | `agent.changed`, `agent.removed`, `account.changed`, `account.removed`, `account.secret_set`, `verify.finding.changed`, `verify.map.changed`, `prompt.submitted`*, `question.answered`, `review.submitted`, `review.approved`, `review.unapproved`, `review.viewed`, `review.unviewed`, `item.shipped`, `plan.started`, `item.state_changed`, `item.areas_set`, `item.viewed`, `item.favorited`, `item.unfavorited`, `project.settings_changed`, `link.opened`, `alert.channel_added`, `alert.channel_removed`, `alert.channel_tested`, `limits.acknowledged` |
 | git | `worktree.added`, `worktree.removed`, `git.commit`, `git.rebase`, `git.reset`, `git.merge`, `git.push` |
 | ci | `ci.queued`, `ci.started`, `ci.completed`, `ci.rerun`, `ci.cancelled`, `ci.dispatched`, `ci.approved`, `ci.stuck`, `verify.run.ended`, `verify.status.posted`, `verify.toolchain.installed`, `verify.deps.installed` |
 | codehost | `pr.opened`, `pr.updated`, `pr.merged`, `pr.closed`, `release.published` |
@@ -66,6 +66,13 @@ The home daemon writes the `limits.*` rows of the agent accounts (`agent-account
 - Home writes one row when a window goes up to a new level. A jump of two levels in one read writes one row, for the new level only.
 - A refused call with no window at 100%: the window with the highest `usedPercent` becomes `reached`. With no windows, the window ref is `rejected`, and `<resetsAt>` is the Unix seconds of the first refused read.
 - A change of the levels writes `settings.changed` with `section: limits`, `keys` from `warnAt` and `highAt`, and `from` (the Mac of the change).
+
+The home daemon and the app write the rows of the agents and the defined accounts (`agents.json`, `store.json`). `agent.changed` has the actor type `human` or `agent`. Its `action` is `created`, `saved` or `moved`, and `fields` names the fields that changed. `agent.removed` replaces the old `agent.changed` with `action: removed`. An old row keeps that value. `account.changed` has `action` `created`, `saved` or `imported`. `account.removed` and `account.secret_set` have the actor type `human`.
+
+- The id of `agent.changed` from the daemon is `daemon:agent:<name>:<unix ms>`. The app keeps `app:agent:<name>:<s>`. The id of `agent.removed` is `daemon:agent:<name>:rm:<ms>`.
+- The id of `account.changed` is `account:<id>:<ms>`, of `account.removed` `account:<id>:rm:<ms>`, and of `account.secret_set` `secret:account/<id>/<KEY>:<ms>`.
+- No row holds a secret value, a base URL with a query, or a script path. `importedFrom` holds the script name only.
+- `secret.resolved` has `account` when the start uses a defined account. `session.started` has `definedAccount`.
 
 The row `review.ready` has `mode` and the list `prs` (repo, number, url, state) for a review in pull request mode. An agent that opens or merges a PR through an app call (`review.openPR`, `review.mergePR`) writes `pr.opened`, `pr.updated` or `pr.merged` at once, with the agent as the actor. The later poll row has the same id and is a repeat. An epic that the automation closes writes `epic.closed` with the actor `epic-auto-close` (type system) and the payload `reason: all-items-done`. A change of the Epic auto-close setting writes `project.settings_changed` with the field `epicAutoClose`.
 

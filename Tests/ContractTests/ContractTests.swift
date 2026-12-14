@@ -246,7 +246,17 @@ final class ContractTests: XCTestCase {
         "approval-settings": roundTrip(ApprovalSettings.self),
         "approval-activity": roundTrip(ApprovalActivity.self),
         "keep-going-switch": roundTrip(KeepGoingSwitch.self),
+        "agent-account-def": roundTrip(AgentAccountDef.self),
+        "agent-account-view": roundTrip(AgentAccountView.self),
+        "agent-account-check": roundTrip(AgentAccountCheck.self),
+        "agent-account-import-plan": roundTrip(AgentAccountImportPlan.self),
+        "agent-account-import-result": roundTrip(AgentAccountImportResult.self),
+        "agent-list": roundTrip(AgentList.self),
+        "agent-test-result": roundTrip(AgentTestResult.self),
     ]
+
+    // Fixture folders that hold test cases, not a wire type.
+    static let caseFolders: Set<String> = ["claude-screens", "agent-account-env", "agent-command"]
 
     // Schema file → x-oversire-schema. store.json is 2: QueueLane lost lastStarted and error.
     // jobs.json and suggestion.json are 2: the job kind and the proposal type sequence became plan.
@@ -261,7 +271,7 @@ final class ContractTests: XCTestCase {
         "link.json": 1,
         "verify-run.json": 1, "test-map.json": 1, "verify-finding.json": 1, "ci-stats.json": 1, "verify-stats.json": 1,
         "verify-findings-ai.json": 1, "cli-access.json": 1, "alerts.json": 1,
-        "agent-account.json": 1, "approvals.json": 1, "token-usage.json": 1,
+        "agent-account.json": 1, "approvals.json": 1, "token-usage.json": 1, "agents.json": 1,
     ]
 
     static func roundTrip<T: Codable>(_: T.Type) -> @Sendable (Data) throws -> Data {
@@ -282,9 +292,9 @@ final class ContractTests: XCTestCase {
 
     func testFixturesRoundTrip() throws {
         let fm = FileManager.default
-        // claude-screens holds terminal screens for the parsers, not a wire type.
+        // claude-screens holds terminal screens for the parsers. agent-account-env and agent-command hold test cases.
         let folders = try fm.contentsOfDirectory(atPath: Self.root.appendingPathComponent("fixtures").path)
-            .filter { !$0.hasPrefix(".") && $0 != "claude-screens" }
+            .filter { !$0.hasPrefix(".") && !Self.caseFolders.contains($0) }
         XCTAssertFalse(folders.isEmpty)
         var count = 0
         for folder in folders.sorted() {
@@ -416,7 +426,7 @@ final class ContractTests: XCTestCase {
         let catalog = try EventCatalog.load(contract: Self.root)
         let dir = Self.root.appendingPathComponent("fixtures/event")
         let names = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".json") }
-        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json", "wait.started-turn-end.json"]
+        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json", "wait.started-turn-end.json", "agent.changed-cli.json", "account.changed-imported.json", "secret.resolved-account.json", "session.started-defined-account.json"]
         XCTAssertEqual(Set(names).subtracting(special), Set(catalog.kinds.keys.map { "\($0).json" }), "one fixture for each kind")
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601

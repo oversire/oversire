@@ -169,10 +169,12 @@ public struct AgentAccount: Codable, Hashable, Sendable, Identifiable {
     public var readAt: Date
     public var source: AgentAccountSource
     public var error: AgentAccountError?
+    /// The id of the defined account (AgentAccountDef) that this account matches.
+    public var defined: String?
 
     public init(id: AgentAccountID, harness: String, login: AgentLogin, plan: String? = nil, origins: [AgentAccountOrigin],
                 machines: [MachineName], limits: AgentLimits? = nil, level: AgentLimitLevel, readAt: Date,
-                source: AgentAccountSource, error: AgentAccountError? = nil) {
+                source: AgentAccountSource, error: AgentAccountError? = nil, defined: String? = nil) {
         self.id = id
         self.harness = harness
         self.login = login
@@ -184,6 +186,7 @@ public struct AgentAccount: Codable, Hashable, Sendable, Identifiable {
         self.readAt = readAt
         self.source = source
         self.error = error
+        self.defined = defined
     }
 }
 
@@ -253,12 +256,16 @@ public struct AgentAccountsPage: Codable, Hashable, Sendable {
     public var acks: [AgentAccountAck]
     public var levels: AgentLimitLevels
     public var home: MachineName?
+    /// The defined accounts. nil: home has no feature agent-defs.
+    public var defined: [AgentAccountView]?
 
-    public init(accounts: [AgentAccount], acks: [AgentAccountAck], levels: AgentLimitLevels, home: MachineName? = nil) {
+    public init(accounts: [AgentAccount], acks: [AgentAccountAck], levels: AgentLimitLevels, home: MachineName? = nil,
+                defined: [AgentAccountView]? = nil) {
         self.accounts = accounts
         self.acks = acks
         self.levels = levels
         self.home = home
+        self.defined = defined
     }
 }
 

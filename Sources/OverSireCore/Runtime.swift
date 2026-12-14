@@ -199,6 +199,8 @@ public struct LaunchRequest: Hashable, Sendable, Codable {
     public var model: String?            // the vendor model id; nil: the CLI default
     public var effort: String?           // low, medium, high, max; nil: the CLI default
     public var profile: String?          // the OverSire agent name, display only; agent stays the base CLI
+    public var definedAccount: String?   // the AgentAccountDef id of the agent; home adds its env at the start
+    public var mode: String?             // the permission mode of the agent (AgentMode raw value)
     public var env: [String: String]?    // plain env of the agent process
     public var envSecrets: [String: AgentSecretRef]?   // secret env: the runner gets the values from home
     public var overseer: String?         // the session id of the Claude session that oversees the agent
@@ -207,6 +209,7 @@ public struct LaunchRequest: Hashable, Sendable, Codable {
                 agent: AgentName, prompt: String, environment: String? = nil, command: String? = nil, title: String? = nil,
                 baseBranch: String? = nil, inPlace: Bool? = nil, key: String? = nil,
                 model: String? = nil, effort: String? = nil, profile: String? = nil,
+                definedAccount: String? = nil, mode: String? = nil,
                 env: [String: String]? = nil, envSecrets: [String: AgentSecretRef]? = nil,
                 overseer: String? = nil) {
         self.repo = repo
@@ -225,6 +228,8 @@ public struct LaunchRequest: Hashable, Sendable, Codable {
         self.model = model
         self.effort = effort
         self.profile = profile
+        self.definedAccount = definedAccount
+        self.mode = mode
         self.env = env
         self.envSecrets = envSecrets
         self.overseer = overseer
