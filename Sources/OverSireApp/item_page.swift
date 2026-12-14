@@ -58,6 +58,11 @@ final class ItemPage: Page, NSTextFieldDelegate {
     private var note: (Tone, String)?
     private var cleanupOff: Set<String> = []   // safe cleanup lines that the user unchecked
     private var activitySource = Source.all
+    /// The Usage tab (OVERSIRE-892): the account filter, the epic share switch, the measure and the accounts of the last page.
+    var usageAccount: String?
+    var usageEpicShare = UserDefaults.standard.bool(forKey: "usageEpicShare")
+    var usageMeasure = UsageMeasure.saved
+    var usageAccounts: [String] = []
     /// Your last look of the item on this Mac before this visit, and the time of this visit (OVERSIRE-383).
     private var localLook: Date?
     private var openedAt = Date()
@@ -174,7 +179,8 @@ final class ItemPage: Page, NSTextFieldDelegate {
         var d: DataDomains = [.projects, .agents, .questions, .queue, .summaries, .config, .intake, .runbooks, .reviews]
         switch tab {
         case .overview: d.formUnion([.relations, .planner, .runs, .prs, .events])
-        case .activity: d.formUnion([.runs, .prs, .events])
+        case .activity: d.formUnion([.runs, .prs, .events, .usage])
+        case .usage: d.formUnion([.usage, .events])
         case .session: d.formUnion([.runs, .prs])
         case .runbook, .subitems, .plan, .changes: break
         }
@@ -201,6 +207,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
             loadReview()
             if tab == .overview || tab == .activity { JOURNAL.load(item.key) }
             if tab == .activity, let p = item.parentId.flatMap({ snap.key(of: $0) }) { JOURNAL.load(p) }
+            if tab == .usage { usageQueries(item: item, snap: snap).forEach { USAGE.load($0) } }
             if tab == .overview, let (snap, cu) = catchUp(), let rows = JOURNAL.rows(key) {
                 RECAPS.want(key, title: item.title, since: cu.since, rows: cu.fresh.isEmpty ? [] : rows.filter { r in cu.fresh.contains { $0.id == r.id } },
                             open: !snap.isClosed(item.statusOptionId))
@@ -241,6 +248,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         case .session: rows = session(stream: stream)
         case .subitems: rows = subItems(snap: snap, item: item)
         case .activity: rows = activity(item: item, stream: stream)
+        case .usage: rows = usageRows(snap: snap, item: item)
         case .plan: rows = reviewRows(.plan) { planTab.rows($0) }
         case .changes: rows = reviewRows(.code) { changesTab.rows($0) }
         }
@@ -276,6 +284,10 @@ final class ItemPage: Page, NSTextFieldDelegate {
             if let desk = reviewDesk(tab == .plan ? .plan : .code) {
                 out += desk.parts(file: desk.files.first { $0.id == desk.file }) + [REVIEWS.part(machine: desk.summary.machine)]
             }
+        case .usage:
+            if let (_, snap, item) = data.projectStore.item(key: key) {
+                out += usageQueries(item: item, snap: snap).map { USAGE.part($0, title: "Token usage") }
+            }
         case .session, .subitems: break
         }
         return out
@@ -292,6 +304,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
 
     /// A sub-item key as the focus of the Changes tab shows only the files of that sub-item.
     override func focus(_ id: String) {
+        if tab == .usage, id.hasPrefix("usage-agent:"), revealAgent(id) { return }
         if tab == .changes, let desk = reviewDesk(.code), desk.summary.part(id) != nil {
             desk.filter.item = id
             reload()
@@ -371,6 +384,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
                 case .session: return sessionTab
                 case .changes: return Self.reviewTab("Changes", code, count: code?.fileCount)
                 case .subitems: return sub
+                case .usage: return TabStrip.Tab(title: "Usage")
                 case .activity: return TabStrip.Tab(title: "Timeline")
                 }
             }, selected: tabs.firstIndex(of: tab) ?? 0)

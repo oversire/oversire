@@ -99,11 +99,16 @@ final class StatTable: Card {
         var label: String
         var group = false
         var onClick: (() -> Void)?
+        /// Nil: `StatTable.height`. A two-line cell needs more.
+        var height: CGFloat?
+        /// The identifier of the row view. A page finds the row with it.
+        var id: String?
     }
 
     static let height: CGFloat = 32
 
-    init(title: String?, trailing: [NSView] = [], columns: [Column], lines: [Line], empty: String = "No data in this period.") {
+    /// `footer` is a total row under a line.
+    init(title: String?, trailing: [NSView] = [], columns: [Column], lines: [Line], footer: Line? = nil, empty: String = "No data in this period.") {
         super.init(title: title, trailing: trailing, padding: 10, spacing: 0)
         let head = Self.line(columns.map { NSTextField.text($0.title, size: 11, weight: .semibold, color: Palette.dim) }, columns: columns)
         let headRow = Row(head, height: 26, inset: 8)
@@ -111,9 +116,16 @@ final class StatTable: Card {
         add(headRow)
         if lines.isEmpty { add(Padded(NSTextField.text(empty, size: 12.5, color: Palette.dim), vertical: 8, side: 8)) }
         for l in lines {
-            let row = Row(Self.line(l.cells, columns: columns), height: Self.height, inset: 8, label: l.label, onClick: l.onClick)
+            let row = Row(Self.line(l.cells, columns: columns), height: l.height ?? Self.height, inset: 8, label: l.label, onClick: l.onClick)
             if l.group { row.restFill = Palette.raise }
+            l.id.map { row.identifier = NSUserInterfaceItemIdentifier($0) }
             add(row)
+        }
+        if let f = footer {
+            let rule = Box(fill: Palette.line, border: nil, radius: 0)
+            rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
+            add(rule)
+            add(Row(Self.line(f.cells, columns: columns), height: f.height ?? Self.height, inset: 8, label: f.label, onClick: f.onClick))
         }
     }
     required init?(coder: NSCoder) { fatalError() }

@@ -26,20 +26,21 @@ struct DataDomains: OptionSet, Sendable, Hashable {
     static let events = DataDomains(rawValue: 1 << 16)
     static let verify = DataDomains(rawValue: 1 << 17)
     static let limits = DataDomains(rawValue: 1 << 18)
+    static let usage = DataDomains(rawValue: 1 << 19)
 
-    static let all = DataDomains(rawValue: (1 << 19) - 1)
+    static let all = DataDomains(rawValue: (1 << 20) - 1)
 
     /// The domains whose keys are repos, store keys or item keys.
     static let byRepo: DataDomains = [.runs, .prs]
     static let byProject: DataDomains = [.projects, .intake]
-    static let byItem: DataDomains = [.agents, .relations, .summaries, .runbooks, .reviews, .events]
+    static let byItem: DataDomains = [.agents, .relations, .summaries, .runbooks, .reviews, .events, .usage]
 
     var names: [String] {
         let all: [(DataDomains, String)] = [(.runs, "runs"), (.prs, "prs"), (.projects, "projects"), (.agents, "agents"), (.queue, "queue"),
                                             (.relations, "relations"), (.stats, "stats"), (.questions, "questions"), (.intake, "intake"),
                                             (.summaries, "summaries"), (.planner, "planner"), (.logs, "logs"), (.connection, "connection"),
                                             (.config, "config"), (.runbooks, "runbooks"), (.reviews, "reviews"), (.events, "events"),
-                                            (.verify, "verify"), (.limits, "limits")]
+                                            (.verify, "verify"), (.limits, "limits"), (.usage, "usage")]
         return all.filter { contains($0.0) }.map(\.1)
     }
 }
