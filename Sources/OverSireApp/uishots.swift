@@ -52,7 +52,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     lazy var projectCatalog = ProjectCatalog(trackers: ENV, path: UIShots.tmp + "/plane-cache.json")
     lazy var agentCatalog: AgentCatalog = {
         let c = AgentCatalog(writes: writes)
-        c.record = { _, _ in }
+        c.record = { _, _, _, _ in }
         c.machine = { "mba" }
         return c
     }()

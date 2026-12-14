@@ -38,6 +38,8 @@ final class AppCalls: @unchecked Sendable {
         "work.context", "item.favorite", "intake.triageAll", "people.get", "project.updateSettings", "insights.summary", "cloud.status", "groom.undo",
         "alerts.show", "alerts.history",
         "app.loginItem",
+        // Agents and accounts (OVERSIRE-887). An agent can read, save, test and check. A person removes, imports and sets secrets.
+        "agent.list", "agent.get", "agent.save", "agent.test", "account.list", "account.get", "account.save", "account.check", "account.importScan",
     ]
 
     /// Run from the CLI only when no agent runs the call (`call.agent == nil`).
@@ -59,6 +61,8 @@ final class AppCalls: @unchecked Sendable {
         "item.markRead", "intake.delete", "item.closeSubItems",
         "alerts.set", "alerts.channelAdd", "alerts.channelTest", "alerts.channelRemove",
         "app.setLoginItem",
+        // Agents and accounts (OVERSIRE-887)
+        "agent.remove", "account.remove", "account.import",
     ]
 
     /// The `.outward` ids of `allowed`. An agent right guards each one. An `.outward` id without a right goes in `humanOnly`.
@@ -97,9 +101,9 @@ final class AppCalls: @unchecked Sendable {
         "runbook.markDone": "copy of `step done`",
         "session.list": "copy of `session ls`",
         // Agent limits (OVERSIRE-844)
-        "limits.show": "copy of `limits`",
-        "limits.ack": "copy of `limits ack`",
-        "limits.setLevels": "copy of `limits levels`",
+        "limits.show": "copy of `agent account limits`",
+        "limits.ack": "copy of `agent account limits ack`",
+        "limits.setLevels": "copy of `agent account limits levels`",
         // F-SES sessions and questions
         // F-RB runbooks
         // F-RT runtimes, workspaces and worktrees

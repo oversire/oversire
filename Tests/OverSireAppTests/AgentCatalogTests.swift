@@ -7,59 +7,23 @@ import OverSireTestKit
 /// Shared agents in the home store, agents of one Mac, the env of a start and the secrets on home (OVERSIRE-399).
 @MainActor
 final class AgentCatalogTests: XCTestCase {
-    private var root: URL!
-    private let hub = FakeStoreHub()
-    private let at = Date(timeIntervalSince1970: 1_793_650_000)
-
-    private final class App {
-        let store: SyncedStore
-        let writes: StoreWrites
-        let catalog: AgentCatalog
-        var cfg = RuntimeConfig()
-        var events: [(String, [String: JSONValue])] = []
-
-        init(store: SyncedStore, name: String, at: Date) {
-            self.store = store
-            writes = StoreWrites(store: store)
-            catalog = AgentCatalog(writes: writes)
-            catalog.config = { [unowned self] in self.cfg }
-            catalog.setConfig = { [unowned self] in self.cfg = $0 }
-            catalog.machine = { name }
-            catalog.now = { at }
-            catalog.record = { [unowned self] s, p in self.events.append((s, p)) }
-        }
-    }
+    private var rig = CatalogRig()
+    private typealias App = CatalogRig.App
+    private let at = CatalogRig.at
 
     override func setUp() async throws {
-        root = FileManager.default.temporaryDirectory.appendingPathComponent("agent-catalog-\(UUID().uuidString)")
+        rig = CatalogRig()
         RuntimeConfig.shared = SharedAgents()
     }
 
     override func tearDown() async throws {
         RuntimeConfig.shared = SharedAgents()
-        try? FileManager.default.removeItem(at: root)
+        rig.cleanUp()
     }
 
-    private func app(_ name: String) throws -> App {
-        let dir = root.appendingPathComponent(name)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let store = SyncedStore(local: LocalStore(dir: dir.appendingPathComponent("store")), replication: hub.replication(), device: name,
-                                dir: dir.appendingPathComponent("sync"), cursors: CursorStore(url: dir.appendingPathComponent("cursors.json")),
-                                autoSync: false)
-        return App(store: store, name: name, at: at)
-    }
+    private func app(_ name: String) throws -> App { try rig.app(name) }
 
-    /// Waits for the queued writes, sends them, and reads them in `to` as the watch of a remote change does.
-    private func sync(_ from: App, _ to: App, until: @escaping () -> Bool) async throws {
-        for _ in 0..<100 {
-            await from.store.sync()
-            await to.store.sync()
-            to.writes.changed(AgentDef.collection)
-            if until() { return }
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
-        XCTFail("no sync")
-    }
+    private func sync(_ from: App, _ to: App, until: @escaping () -> Bool) async throws { try await rig.sync(from, to, until: until) }
 
     private let maxDef = AgentDef(name: "claude-max", cli: "claude", model: "claude-opus-5-5", effort: "max",
                                   env: [EnvVar(key: "PLANE_ITEM", value: "{KEY}"), EnvVar(key: "PLANE_API_TOKEN", secret: true)])
@@ -69,7 +33,8 @@ final class AgentCatalogTests: XCTestCase {
     func testASharedAgentReachesTheOtherMac() async throws {
         let mba = try app("mba"), mini = try app("mini")
         try mba.catalog.save(maxDef, scope: .shared)
-        XCTAssertEqual(mba.events.last?.1, ["agent": .string("claude-max"), "scope": .string("shared"), "action": .string("saved")])
+        XCTAssertEqual(mba.events.last?.1, ["agent": .string("claude-max"), "scope": .string("shared"), "action": .string("created"),
+                                             "fields": .array(["cli", "model", "effort", "env"].map(JSONValue.string))])
 
         try await sync(mba, mini) { mini.catalog.shared.count == 1 }
         let got = try XCTUnwrap(mini.catalog.shared.first)
@@ -140,7 +105,8 @@ final class AgentCatalogTests: XCTestCase {
         XCTAssertThrowsError(try mba.catalog.duplicate("claude-max", scope: .shared, as: "claude-fast"))
         mba.catalog.remove("claude-fast", scope: .shared)
         XCTAssertEqual(mba.catalog.shared.map(\.name), ["claude-max"])
-        XCTAssertEqual(mba.events.last?.1["action"], .string("removed"))
+        XCTAssertEqual(mba.kinds.last, .agentRemoved)
+        XCTAssertEqual(mba.events.last?.1, ["agent": .string("claude-fast"), "scope": .string("shared")])
     }
 
     func testTheShareOffer() throws {
@@ -228,6 +194,93 @@ final class AgentCatalogTests: XCTestCase {
         let l = mba.cfg.launch("pi-fast", name: "ENG-4", key: "ENG-4", title: "t", device: "app-1")
         XCTAssertEqual(l.cli, "pi")
         XCTAssertEqual(l.command, "pi --fast -n ENG-4")
+    }
+
+    // MARK: Accounts, mode and flags (OVERSIRE-887)
+
+    private let zai = AgentAccountDef(id: "claude:zai", harness: "claude", provider: .zai, login: .apiKey, secretKey: "ANTHROPIC_AUTH_TOKEN",
+                                      models: ["default": "glm-4.6"], env: [EnvVar(key: "API_TIMEOUT_MS", value: "3000000")])
+    private let glm = AgentDef(name: "glm", cli: "claude", account: "claude:zai", model: "glm-4.6", mode: .skip, flags: ["--verbose"])
+
+    func testSaveKeepsAccountModeFlags() async throws {
+        let mba = try app("mba"), mini = try app("mini")
+        try mba.catalog.accounts.save(zai)
+        try mba.catalog.save(glm, scope: .shared)
+        XCTAssertEqual(mba.kinds, [.accountChanged, .agentChanged])
+        XCTAssertEqual(mba.events.last?.1, ["agent": .string("glm"), "scope": .string("shared"), "action": .string("created"),
+                                             "fields": .array(["cli", "account", "model", "mode", "flags"].map(JSONValue.string)),
+                                             "account": .string("claude:zai")])
+
+        try await sync(mba, mini) { mini.catalog.shared.count == 1 && mini.catalog.accounts.accounts.count == 1 }
+        let got = try XCTUnwrap(mini.catalog.shared.first).def
+        XCTAssertEqual([got.account, got.mode?.rawValue, got.flags?.first], ["claude:zai", "skip", "--verbose"])
+        let l = mini.cfg.launch("glm", name: "ENG-4", key: "ENG-4", title: "t", device: "app-1")
+        XCTAssertEqual(l.command, "claude -n ENG-4 --dangerously-skip-permissions --verbose")
+        XCTAssertEqual(l.definedAccount, "claude:zai")
+        XCTAssertEqual(l.mode, "skip")
+        XCTAssertEqual(l.model, "glm-4.6")
+    }
+
+    func testSaveRefusesABadAccountOrFlag() throws {
+        let mba = try app("mba")
+        try mba.catalog.accounts.save(zai)
+        func refuses(_ d: AgentDef, _ e: CatalogError, scope: CatalogAgent.Scope = .shared) {
+            XCTAssertThrowsError(try mba.catalog.save(d, scope: scope)) { XCTAssertEqual($0 as? CatalogError, e) }
+        }
+        refuses(AgentDef(name: "a", cli: "claude", account: "claude:none"), .noAccount("claude:none"))
+        refuses(AgentDef(name: "a", cli: "codex", account: "claude:zai"), .accountHarness(account: "claude:zai", harness: "codex"))
+        refuses(AgentDef(name: "a", cli: "claude", account: "claude:zai", env: [EnvVar(key: "ANTHROPIC_BASE_URL", value: "x")]),
+                .accountKey(key: "ANTHROPIC_BASE_URL", account: "claude:zai"))
+        refuses(AgentDef(name: "a", cli: "claude", flags: ["--x; rm"]), .flags(["The flag --x; rm has the shell operator ;."]))
+        refuses(AgentDef(name: "a", cli: "claude", mode: "later"), .mode("later"))
+        refuses(AgentDef(name: "a", cli: "claude", account: "claude:zai"), .localFields, scope: .local)
+        XCTAssertTrue(mba.events.filter { $0.1["agent"] != nil }.isEmpty)
+        try mba.catalog.save(AgentDef(name: "a", cli: "claude", flags: []), scope: .shared)
+        XCTAssertNil(mba.catalog.shared.first?.def.flags, "an empty list is no list")
+    }
+
+    func testOldHomeRefusesNewFields() throws {
+        let mba = try app("mba")
+        try mba.catalog.accounts.save(zai)
+        try mba.catalog.save(glm, scope: .shared)
+        mba.home = .old("mini")
+        XCTAssertThrowsError(try mba.catalog.accounts.save(AgentAccountDef(id: "claude:btd", harness: "claude", provider: .anthropic, login: .oauth,
+                                                                          secretKey: "CLAUDE_CODE_OAUTH_TOKEN"))) {
+            XCTAssertEqual($0.localizedDescription, "Update the daemon on mini.")
+        }
+        var changed = glm
+        changed.mode = .plan
+        XCTAssertThrowsError(try mba.catalog.save(changed, scope: .shared)) { XCTAssertEqual($0 as? CatalogError, .oldHome("mini")) }
+        XCTAssertEqual(mba.catalog.shared.first?.def.mode, .skip)
+
+        changed = glm
+        changed.model = "glm-5"
+        XCTAssertNoThrow(try mba.catalog.save(changed, scope: .shared), "the new fields did not change")
+        XCTAssertNoThrow(try mba.catalog.save(AgentDef(name: "plain", cli: "codex", model: "gpt-5.5"), scope: .shared))
+
+        mba.home = .unknown
+        XCTAssertThrowsError(try mba.catalog.save(AgentDef(name: "x", cli: "claude", mode: .plan), scope: .shared)) {
+            XCTAssertEqual($0 as? CatalogError, .homeUnknown)
+        }
+    }
+
+    func testRemoveWritesAgentRemoved() throws {
+        let mba = try app("mba")
+        try mba.catalog.accounts.save(zai)
+        try mba.catalog.save(glm, scope: .shared)
+        mba.catalog.remove("glm", scope: .shared, by: EventActor(type: .human, name: "ada", via: "cli"))
+        XCTAssertEqual(mba.kinds.last, .agentRemoved)
+        XCTAssertEqual(mba.events.last?.0, "Agent glm removed (shared)")
+        XCTAssertEqual(mba.events.last?.1, ["agent": .string("glm"), "scope": .string("shared")])
+        XCTAssertEqual(mba.actors.last, EventActor(type: .human, name: "ada", via: "cli"))
+        XCTAssertTrue(mba.catalog.shared.isEmpty)
+    }
+
+    func testAnAgentCallerIsTheActor() throws {
+        let mba = try app("mba")
+        let by = EventActor(type: .agent, name: "claude/s1")
+        try mba.catalog.save(maxDef, scope: .shared, by: by)
+        XCTAssertEqual(mba.actors.last, by)
     }
 
     // MARK: Secrets

@@ -16,17 +16,74 @@ struct CatalogAgent: Equatable {
     var name: String { def.name }
 }
 
+/// What the app knows about the home daemon for the fields that an old home refuses (OVERSIRE-887).
+enum HomeDefs: Equatable {
+    case yes
+    /// The home machine has no feature agent-defs.
+    case old(String)
+    /// The app did not read the features of the home yet.
+    case unknown
+
+    func check() throws {
+        switch self {
+        case .yes: return
+        case .old(let m): throw CatalogError.oldHome(m)
+        case .unknown: throw CatalogError.homeUnknown
+        }
+    }
+}
+
 enum CatalogError: LocalizedError, Equatable {
     case env([EnvProblem])
     case exists(String)
     case missing(String)
+    case flags([String])
+    case mode(String)
+    case noAccount(String)
+    case accountHarness(account: String, harness: String)
+    case accountKey(key: String, account: String)
+    case oldHome(String)
+    case homeUnknown
+    case localFields
+    case account([AgentAccountProblem])
+    case accountInUse(id: String, agents: [String])
+    case missingAccount(String)
 
     var errorDescription: String? {
         switch self {
         case .env(let p): return p.map(\.description).joined(separator: " ")
         case .exists(let n): return "An agent with the name \(n) is in this list. Use another name."
         case .missing(let n): return "No agent \(n)."
+        case .flags(let p): return p.joined(separator: " ")
+        case .mode(let m): return "Unknown mode \(m). Use \(AgentMode.all.map(\.rawValue).joined(separator: ", "))."
+        case .noAccount(let id): return "No account \(id). Add the account first."
+        case .accountHarness(let a, let h): return "The account \(a) is not for \(h)."
+        case .accountKey(let k, let a): return "The account \(a) sets \(k) already. Remove the env row of the agent."
+        case .oldHome(let m): return "Update the daemon on \(m)."
+        case .homeUnknown: return "OverSire cannot read the daemon on the home Mac. Try again when it is online."
+        case .localFields: return "An agent of this Mac only has no account, mode or flags. Make the agent shared."
+        case .account(let p): return p.map(\.description).joined(separator: " ")
+        case .accountInUse(let id, let agents): return "\(id) is in use by \(agents.joined(separator: ", ")). Change these agents first."
+        case .missingAccount(let id): return "No account \(id)."
         }
+    }
+}
+
+extension AgentDef {
+    /// The names of the fields that differ from `old`. No `old`: the fields that have a value.
+    func changedFields(from old: AgentDef?) -> [String] {
+        let o = old ?? AgentDef(name: name)
+        var out: [String] = []
+        if cli != o.cli { out.append("cli") }
+        if command != o.command { out.append("command") }
+        if account != o.account { out.append("account") }
+        if model != o.model { out.append("model") }
+        if effort != o.effort { out.append("effort") }
+        if mode != o.mode { out.append("mode") }
+        if flags != o.flags { out.append("flags") }
+        if runsOn != o.runsOn { out.append("runsOn") }
+        if env != o.env { out.append("env") }
+        return out
     }
 }
 
@@ -43,9 +100,17 @@ final class AgentCatalog {
     /// The machine name for "edited on".
     var machine: () -> String = { ProcessInfo.processInfo.hostName.components(separatedBy: ".").first ?? "Mac" }
     var now: () -> Date = Date.init
-    var record: (_ summary: String, _ payload: [String: JSONValue]) -> Void = { s, p in
-        EVENTS.action(.agentChanged, item: nil, verb: "agent", s, payload: p)
+    var record: (_ kind: Event.Kind, _ summary: String, _ payload: [String: JSONValue], _ by: EventActor) -> Void = { kind, s, p, by in
+        let who = p["agent"]?.string ?? p["account"]?.string ?? "-"
+        EVENTS.action(kind, item: nil, verb: "\(kind.rawValue):\(who)", s, payload: p, actorType: by.type, actor: by.name, via: by.via)
     }
+    /// Whether the home daemon takes the new fields and the collection agent-accounts. The app sets it from the home features.
+    var homeDefs: () -> HomeDefs = { .unknown }
+    /// Reads the home features again. An action calls it when `homeDefs` is unknown.
+    var refreshHome: () async -> Void = {}
+
+    /// The defined accounts of the home store.
+    private(set) lazy var accounts = AccountCatalog(owner: self, writes: writes)
 
     init(writes: StoreWrites) {
         self.writes = writes
@@ -81,6 +146,11 @@ final class AgentCatalog {
 
     var agents: [CatalogAgent] { shared + local }
 
+    /// The shared records, with no env record.
+    var sharedDefs: [AgentDef] { records.values.filter { $0.name != AgentDef.allAgents } }
+
+    func sharedDef(_ name: String) -> AgentDef? { records[name] }
+
     /// The env for all agents: the shared record `*`.
     var allEnv: [EnvVar] { records[AgentDef.allAgents]?.env ?? [] }
 
@@ -105,20 +175,27 @@ final class AgentCatalog {
 
     // MARK: Changes
 
-    /// Saves the agent in the list. The env must have no errors. A shared save with no change writes nothing.
-    func save(_ d: AgentDef, scope: CatalogAgent.Scope) throws {
+    /// Saves the agent in the list. The env, the flags and the account must have no errors.
+    /// The account, the mode and the flags need a home with the feature agent-defs.
+    /// A shared save with no change writes nothing. `action` replaces created or saved in the event.
+    func save(_ d: AgentDef, scope: CatalogAgent.Scope, by: EventActor = .user, action: String? = nil) throws {
+        var d = d
+        if d.flags?.isEmpty == true { d.flags = nil }
         let errors = AgentEnv.errors(d.env)
         guard errors.isEmpty else { throw CatalogError.env(errors) }
+        let old = agent(d.name, scope: scope)
+        try checkFields(d, old: old, scope: scope)
         switch scope {
         case .shared:
-            if let old = records[d.name], old.sameDefinition(as: d) { return }
+            if let old, old.sameDefinition(as: d) { return }
             put(d)
         case .local:
             var cfg = config()
             cfg.setLocal(d)
             setConfig(cfg)
         }
-        changed(d.name, scope, "saved")
+        let verb = action ?? (old == nil && d.name != AgentDef.allAgents ? "created" : "saved")
+        changed(d.name, scope, verb, fields: d.changedFields(from: old), account: d.account, by: by)
     }
 
     /// Saves the env for all agents.
@@ -126,7 +203,7 @@ final class AgentCatalog {
         try save(AgentDef(name: AgentDef.allAgents, env: env), scope: .shared)
     }
 
-    func remove(_ name: String, scope: CatalogAgent.Scope) {
+    func remove(_ name: String, scope: CatalogAgent.Scope, by: EventActor = .user) {
         switch scope {
         case .shared:
             guard records.removeValue(forKey: name) != nil else { return }
@@ -138,7 +215,9 @@ final class AgentCatalog {
             cfg.remove(name)
             setConfig(cfg)
         }
-        changed(name, scope, "removed")
+        let label = name == AgentDef.allAgents ? "The env for all agents" : "Agent \(name)"
+        record(.agentRemoved, "\(label) removed (\(scope.rawValue))", ["agent": .string(name), "scope": .string(scope.rawValue)], by)
+        post()
     }
 
     /// Moves a local agent to the shared list. A secret value stays under the scope of this Mac:
@@ -211,16 +290,36 @@ final class AgentCatalog {
             && d.runsOn == nil && d.env.isEmpty
     }
 
-    private func changed(_ name: String, _ scope: CatalogAgent.Scope, _ action: String) {
+    private func changed(_ name: String, _ scope: CatalogAgent.Scope, _ action: String, fields: [String]? = nil, account: String? = nil,
+                         by: EventActor = .user) {
         let label = name == AgentDef.allAgents ? "The env for all agents" : "Agent \(name)"
-        record("\(label) \(action) (\(scope.rawValue))", ["agent": .string(name), "scope": .string(scope.rawValue), "action": .string(action)])
+        var p: [String: JSONValue] = ["agent": .string(name), "scope": .string(scope.rawValue), "action": .string(action)]
+        if let fields, !fields.isEmpty { p["fields"] = .array(fields.map(JSONValue.string)) }
+        if let account { p["account"] = .string(account) }
+        record(.agentChanged, "\(label) \(action) (\(scope.rawValue))", p, by)
         post()
+    }
+
+    private func checkFields(_ d: AgentDef, old: AgentDef?, scope: CatalogAgent.Scope) throws {
+        let problems = AgentCommand.flagProblems(d.flags ?? [])
+        guard problems.isEmpty else { throw CatalogError.flags(problems) }
+        if let m = d.mode, !AgentMode.all.contains(m) { throw CatalogError.mode(m.rawValue) }
+        if let id = d.account {
+            guard let a = accounts.account(id) else { throw CatalogError.noAccount(id) }
+            let harness = d.cli ?? d.name
+            guard a.harness == harness else { throw CatalogError.accountHarness(account: id, harness: harness) }
+            let taken = Set(a.envPreview().map(\.key))
+            if let row = d.env.first(where: { taken.contains($0.key) }) { throw CatalogError.accountKey(key: row.key, account: id) }
+        }
+        guard d.account != nil || d.mode != nil || d.flags != nil else { return }
+        if scope == .local { throw CatalogError.localFields }
+        if d.account != old?.account || d.mode != old?.mode || d.flags != old?.flags { try homeDefs().check() }
     }
 
     /// RuntimeConfig reads the shared agents for each start.
     private func publish() { RuntimeConfig.shared = SharedAgents(Array(records.values)) }
 
-    private func post() { NotificationCenter.default.post(name: Self.changed, object: self) }
+    func post() { NotificationCenter.default.post(name: Self.changed, object: self) }
 }
 
 /// The secret env values on the home daemon. The app sets, replaces and removes them. It never reads a value back.
@@ -255,6 +354,27 @@ final class AgentSecrets {
 
     func remove(_ agent: String, scope: CatalogAgent.Scope, key: String) async throws {
         try await home().get().client.removeAgentSecret(scope: self.scope(scope), agent: agent, key: key)
+    }
+
+    static let accountScope = "account"
+
+    /// The secret of a defined account. The scope is `account` and the agent is the account id.
+    func set(account: String, key: String, value: String) async throws {
+        try await home().get().client.setAgentSecret(scope: Self.accountScope, agent: account, key: key, value: value)
+    }
+
+    func remove(account: String, key: String) async throws {
+        try await home().get().client.removeAgentSecret(scope: Self.accountScope, agent: account, key: key)
+    }
+
+    /// The keys of one account on home. A key has no value here.
+    func keys(of account: String) async throws -> [AgentSecretKey] {
+        try await list().keys.filter { $0.scope == Self.accountScope && $0.agent == account }
+    }
+
+    /// Removes the secrets of an account that left the list.
+    func drop(account: String) async throws {
+        for k in try await keys(of: account) { try await remove(account: account, key: k.key) }
     }
 
     /// The keys on home, with the machine name. A key has no value here.

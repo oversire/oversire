@@ -721,7 +721,7 @@ struct AgentProfile: Codable, Equatable {
     var model = ""          // empty: Auto, the default of the CLI
     var effort = ""         // empty: Auto
 
-    static let efforts = ["", "low", "medium", "high", "max"]
+    static let efforts = ["", "low", "medium", "high", "xhigh", "max"]
     /// The CLIs with no effort flag.
     static let noEffort: Set<String> = ["opencode", "opencode2", "gemini", "cursor"]
 
@@ -772,6 +772,8 @@ struct AgentLaunch: Equatable {
     var env: [String: String] = [:]
     var envSecrets: [String: AgentSecretRef] = [:]
     var runsOn: [String]?   // nil: any machine
+    var definedAccount: String?   // the AgentAccountDef id; home adds its env at the start
+    var mode: String?
 
     /// Only the terminal runtime can start an agent with no base CLI.
     var terminalOnly: Bool { RuntimeConfig.baseCLI(cli) == nil }
@@ -789,7 +791,7 @@ struct AgentLaunch: Equatable {
     /// The runbook form of the start. `command` is the resolved command of the step.
     func spec(command: String?) -> AgentLaunchSpec {
         AgentLaunchSpec(cli: cli, command: command, model: model, effort: effort, profile: profile,
-                        env: env.isEmpty ? nil : env, envSecrets: envSecrets.isEmpty ? nil : envSecrets)
+                        definedAccount: definedAccount, mode: mode, env: env.isEmpty ? nil : env, envSecrets: envSecrets.isEmpty ? nil : envSecrets)
     }
 
     /// nil: the agent can run on the machine. Else the reason, for the start menu and the error.
@@ -813,6 +815,8 @@ extension LaunchRequest {
     mutating func applyEnv(_ l: AgentLaunch) {
         env = l.env.isEmpty ? nil : l.env
         envSecrets = l.envSecrets.isEmpty ? nil : l.envSecrets
+        definedAccount = l.definedAccount
+        mode = l.mode
     }
 }
 
@@ -854,6 +858,10 @@ struct RuntimeConfig: Codable, Equatable {
     var runbookNote: String?
     /// The Fix runbook went into the saved runbooks one time (OVERSIRE-640).
     var fixRunbookAdded = true
+    /// The agent that Intake starts. Its command is the Intake command.
+    var intakeAgent = RuntimeConfig.intakeKey
+    /// The local agents moved to the home store one time (OVERSIRE-887).
+    var agentsMigrated = false
 
     init() { runbooks = defaultRunbooks }
 
@@ -871,6 +879,8 @@ struct RuntimeConfig: Codable, Equatable {
         sessionFilesPrompt = try c.decodeIfPresent(String.self, forKey: .sessionFilesPrompt) ?? SessionPrompt.filesDefault
         refinePrompt = SessionPrompt.migrate(refine: try c.decodeIfPresent(String.self, forKey: .refinePrompt) ?? SessionPrompt.refineDefault)
         runbookNote = try c.decodeIfPresent(String.self, forKey: .runbookNote)
+        intakeAgent = try c.decodeIfPresent(String.self, forKey: .intakeAgent) ?? Self.intakeKey
+        agentsMigrated = try c.decodeIfPresent(Bool.self, forKey: .agentsMigrated) ?? false
         if let saved = try c.decodeIfPresent([Runbook].self, forKey: .runbooks) {
             let m = Self.migrate(saved, defaults: defaultRunbooks)
             if let n = m.note { runbookNote = n }
@@ -968,16 +978,17 @@ struct RuntimeConfig: Codable, Equatable {
         return AgentLaunch(profile: agent, cli: p.cli ?? c.program, model: p.cli == nil || p.model.isEmpty ? nil : p.model,
                            effort: p.hasEffort && !p.effort.isEmpty ? p.effort : nil,
                            command: try? c.resolve(name: name, key: key, title: title),
-                           env: e.env, envSecrets: e.secrets, runsOn: shared?.runsOn ?? runsOn[agent])
+                           env: e.env, envSecrets: e.secrets, runsOn: shared?.runsOn ?? runsOn[agent],
+                           definedAccount: shared?.account, mode: shared?.mode?.rawValue)
     }
 
     func command(for agent: String) -> LaunchCommand {
         if let s = saved(agent) { return s }
-        if let t = sharedDef(agent)?.command, let c = Self.valid(t, agent) { return c }
+        if let d = sharedDef(agent), let c = Self.valid(AgentCommand.derived(d).template, agent) { return c }
         return defaultCommand(agent)
     }
 
-    var intakeCommand: LaunchCommand { saved(Self.intakeKey) ?? .intakeDefault }
+    var intakeCommand: LaunchCommand { command(for: intakeAgent) }
 
     func defaultCommand(_ key: String) -> LaunchCommand {
         key == Self.intakeKey ? .intakeDefault : .defaultFor(AgentName(rawValue: profiles[key]?.cli ?? sharedDef(key)?.cli ?? key))

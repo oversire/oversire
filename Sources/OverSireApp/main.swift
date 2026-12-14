@@ -289,11 +289,28 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     }()
     lazy var itemSummaries = ItemSummaries(path: ITEM_SUMMARIES_PATH)
     lazy var aiOutputs = AIOutputBook(writes: STORE_WRITES)
+    lazy var homeDefsFeed = HomeFeatures { [weak self] in self?.relay.group?.secretsHome() ?? .failure(.noHome) }
     lazy var agentCatalog: AgentCatalog = {
         let c = AgentCatalog(writes: STORE_WRITES)
         c.machine = { [weak self] in self?.relay.group?.selfName ?? ProcessInfo.processInfo.hostName.components(separatedBy: ".").first ?? "Mac" }
+        c.homeDefs = { [weak self] in self?.homeDefsFeed.defs ?? .unknown }
+        c.refreshHome = { [weak self] in await self?.homeDefsFeed.refresh(force: true) }
         return c
     }()
+    /// Reads the home features and moves the local agents to the home store, one time.
+    func watchAgentDefs() {
+        let run: () -> Void = { [weak self] in
+            guard let self else { return }
+            Task {
+                await self.homeDefsFeed.settle(self.agentCatalog) {
+                    guard let synced = STORE_WRITES.store as? SyncedStore else { return true }
+                    return await synced.lastSync != nil
+                }
+            }
+        }
+        for delay in [3.0, 20, 90] { DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: run) }
+        NotificationCenter.default.addObserver(forName: MachineHub.changed, object: machineHub, queue: .main) { _ in run() }
+    }
     lazy var agentSecrets = AgentSecrets { [weak self] in self?.relay.group?.secretsHome() ?? .failure(.noHome) }
     /// With no group, the daemon of this Mac is the home.
     lazy var testMaps = TestMapBook(home: { [weak self] in await self?.relay.group?.mirrorHome() ?? self?.localDaemon() },
@@ -1365,6 +1382,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         itemSummaries.mayAct = may
         statusJob.mayAct = may
         _ = agentCatalog
+        watchAgentDefs()
         itemSummaries.outputs = aiOutputs
         ciAssist.outputs = aiOutputs
         statusJob.outputs = aiOutputs

@@ -82,6 +82,94 @@ final class AgentProfileTests: XCTestCase {
         XCTAssertTrue(term.terminalOnly)
     }
 
+    // MARK: Account and mode (OVERSIRE-887)
+
+    private let glm = AgentDef(name: "glm", cli: "claude", account: "claude:zai", model: "glm-4.6", mode: .plan, flags: ["--verbose"])
+
+    func testLaunchCarriesAccountAndMode() {
+        RuntimeConfig.shared = SharedAgents([glm])
+        defer { RuntimeConfig.shared = SharedAgents() }
+        let r = RuntimeConfig()
+        let l = r.launch("glm", name: "x", key: "X-1", title: "t")
+        XCTAssertEqual(l.definedAccount, "claude:zai")
+        XCTAssertEqual(l.mode, "plan")
+        XCTAssertEqual(l.command, "claude -n x --permission-mode plan --verbose")
+        XCTAssertEqual(l.model, "glm-4.6")
+
+        var req = LaunchRequest(repo: "/r", agent: .claude, prompt: "p")
+        req.apply(l)
+        XCTAssertEqual([req.definedAccount, req.mode], ["claude:zai", "plan"])
+        var env = LaunchRequest(repo: "/r", agent: .claude, prompt: "p", command: "claude -n x")
+        env.applyEnv(l)
+        XCTAssertEqual([env.definedAccount, env.mode], ["claude:zai", "plan"])
+        XCTAssertEqual(env.command, "claude -n x", "applyEnv keeps the own command")
+        let spec = l.spec(command: l.command)
+        XCTAssertEqual([spec.definedAccount, spec.mode], ["claude:zai", "plan"])
+
+        let plain = r.launch("claude", name: "x", key: "X-1", title: "t")
+        XCTAssertNil(plain.definedAccount)
+        XCTAssertNil(plain.mode)
+        var none = LaunchRequest(repo: "/r", agent: .claude, prompt: "p")
+        none.apply(plain)
+        XCTAssertNil(none.definedAccount)
+        let json = String(decoding: (try? JSONEncoder().encode(none)) ?? Data(), as: UTF8.self)
+        XCTAssertFalse(json.contains("definedAccount") || json.contains("mode"), "an old daemon gets no new field")
+    }
+
+    func testDerivedCommandFixtures() throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Contract/fixtures/agent-command")
+        let names = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".json") }.sorted()
+        XCTAssertGreaterThanOrEqual(names.count, 6)
+        struct Case: Decodable { var def: AgentDef; var command: String }
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        defer { RuntimeConfig.shared = SharedAgents() }
+        for name in names {
+            let c = try dec.decode(Case.self, from: Data(contentsOf: dir.appendingPathComponent(name)))
+            RuntimeConfig.shared = SharedAgents([c.def])
+            XCTAssertEqual(RuntimeConfig().command(for: c.def.name).template, c.command, name)
+        }
+    }
+
+    func testTheEffortListHasXhigh() {
+        XCTAssertEqual(AgentProfile.efforts, ["", "low", "medium", "high", "xhigh", "max"])
+        XCTAssertEqual(AgentProfile(cli: "claude", effort: "xhigh").flags(for: LaunchCommand("claude")), ["--effort", "xhigh"])
+    }
+
+    func testOldDaemonRefusesAccount() async throws {
+        RuntimeConfig.shared = SharedAgents([glm, AgentDef(name: "planner", cli: "claude", mode: .plan)])
+        defer { RuntimeConfig.shared = SharedAgents() }
+        let d = FakeDaemon()
+        let rt = MachineRuntime(machine: "mba", client: DaemonClient(base: DaemonClient.loopback, token: nil, http: d), pause: { _ in })
+        try await rt.refresh()
+        let cfg = RuntimeConfig()
+        func request(_ agent: String) -> LaunchRequest {
+            var r = LaunchRequest(repo: "/r", name: "X-1", agent: .claude, prompt: "Go")
+            r.apply(cfg.launch(agent, name: "X-1", key: "X-1", title: "t"))
+            return r
+        }
+
+        do {
+            _ = try await rt.launch(request("glm"))
+            XCTFail("an old daemon drops the account")
+        } catch ProviderError.vendor(let code, let message) {
+            XCTAssertEqual(code, MachineRuntime.noAgentDefs)
+            XCTAssertEqual(message, "Update the daemon on mba to start glm with the account claude:zai.")
+        }
+        XCTAssertTrue(d.runtime.orders.isEmpty, "no start")
+
+        _ = try await rt.launch(request("planner"))
+        guard case .start(let plain) = try XCTUnwrap(d.runtime.orders.last).order else { return XCTFail() }
+        XCTAssertNil(plain.mode, "an old daemon gets no mode: the command has the flags")
+        XCTAssertTrue(plain.command?.contains("--permission-mode plan") == true)
+
+        d.info.features = [DaemonInfo.agentDefs]
+        _ = try await rt.launch(request("glm"))
+        guard case .start(let r) = try XCTUnwrap(d.runtime.orders.last).order else { return XCTFail() }
+        XCTAssertEqual([r.definedAccount, r.mode], ["claude:zai", "plan"])
+    }
+
     func testApplySetsTheLaunchRequest() {
         var req = LaunchRequest(repo: "/src/r", agent: .claude, prompt: "p")
         req.apply(AgentLaunch(profile: "codex-deep", cli: "codex", model: "gpt-5.5", effort: "high", command: "codex -c x"))

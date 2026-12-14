@@ -20,6 +20,9 @@ struct MemberCalls {
         "alerts.show", "alerts.history", "alerts.set", "alerts.channelAdd", "alerts.channelTest", "alerts.channelRemove",
         // They call the home daemon with the link of this Mac.
         "limits.show", "limits.ack", "limits.setLevels",
+        // They use the store and the daemon of this Mac.
+        "agent.list", "agent.get", "agent.save", "agent.remove", "agent.test",
+        "account.list", "account.get", "account.save", "account.remove", "account.check", "account.importScan", "account.import",
     ]
 
     /// The refusal of a local action. Older homes send the same text.
