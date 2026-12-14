@@ -148,6 +148,11 @@ final class ContractTests: XCTestCase {
         "event-append-result": roundTrip(Event.AppendResult.self),
         "item-links": roundTrip(ItemLinks.self),
         "event-frame": roundTrip(Event.Frame.self),
+        "token-usage": roundTrip(TokenUsage.self),
+        "token-usage-append": roundTrip(TokenUsageAppend.self),
+        "token-usage-append-result": roundTrip(TokenUsageAppendResult.self),
+        "token-usage-rows-page": roundTrip(TokenUsageRowsPage.self),
+        "token-usage-page": roundTrip(TokenUsagePage.self),
         "mirror-doc": roundTrip(MirrorDoc.self),
         "mirror-put": roundTrip(MirrorPut.self),
         "mirror-head": roundTrip(MirrorHead.self),
@@ -256,7 +261,7 @@ final class ContractTests: XCTestCase {
         "link.json": 1,
         "verify-run.json": 1, "test-map.json": 1, "verify-finding.json": 1, "ci-stats.json": 1, "verify-stats.json": 1,
         "verify-findings-ai.json": 1, "cli-access.json": 1, "alerts.json": 1,
-        "agent-account.json": 1, "approvals.json": 1,
+        "agent-account.json": 1, "approvals.json": 1, "token-usage.json": 1,
     ]
 
     static func roundTrip<T: Codable>(_: T.Type) -> @Sendable (Data) throws -> Data {

@@ -82,6 +82,8 @@ Verify writes rows with `via` `verify`. `verify.run.ended` has one row for each 
 The daemon writes one `app.opened` row for each attempt to open the app. The actor is `auto-open` (type system) for an app call, and the caller for `oversire app open`. The summary names the command, for example `oversire item create`, and never its args. The payload has `trigger` (`app-call` or `command`), `result` (`ok`, `timeout` or `failed`), and, when known, `command`, `agent` and `waitMs`. A switch of "Open OverSire at login" or "Open OverSire for agent calls" writes `settings.changed` with `section: startup` and the key `loginItem` or `autoOpen`. The first registration of the login item at the first launch is a default, not a change. It writes no row.
 The `turn.ended` payload counts the use of Verify. `testsVerified` counts the commands through `oversire verify`. `testsLocal` counts the test and build commands that the Verify gate knows, run without Verify. `verifyBypasses` is the part of `testsLocal` with `OVERSIRE_VERIFY=off`. `hookBypasses` counts the git commands that skip the git hooks (`-c core.hooksPath=...`, `--no-verify`, `commit -n`). The gate refuses them. A call with the `OVERSIRE_VERIFY=off` prefix passes and counts too. The calls of a background subagent have no open turn. The daemon keeps their counts and adds them to the next `turn.ended` row of the session. When the session ends first, the daemon writes one `turn.ended` row with these counts, with the last turn number, before `session.ended`. A daemon-made `turn.ended` row (`via: daemon`) has `runtime`: the hooks did not see that turn. `GET /v1/verify/stats` adds these counts in its `bypass` block.
 
+The `turn.ended`, `subagent.ended` and `session.ended` payloads can have `tokens`: the six kinds of `TokenCounts` (`input`, `output`, `cacheRead`, `cacheWrite5m`, `cacheWrite1h`, `reasoning`). `reasoning` is a part of `output`. Do not add it to a total. `turn.ended` counts the messages of the main session in the turn. `subagent.ended` counts the messages of that subagent, and has `agentId` and `model`. `session.ended` counts all messages of the session, the subagents too. Thus a sum of the rows never counts a token two times. Each field is absent when the daemon has no usage for it.
+
 The daemon writes one `hooks.repaired` row when it installs the hooks of a harness again, at start or in the hourly check. The payload has `harness`, `reason` (`outdated` or `exe-missing`) and `exe`.
 
 The daemon or the app writes one `daemon.moved` row when the `oversire` binary moves to another path. The daemon writes it when it cannot write in the folder of its binary and puts the new version in `~/.local/bin` (`reason: no-write-access`). The app writes it when it moves an old install to `~/.local/bin` (`reason: app-install`). The payload has `from`, `to` and `version`. The actor is `oversire` (type system).
@@ -130,3 +132,22 @@ When the home moves to another daemon, the new home copies all rows of the old h
 - The table keeps the last ProviderEvent hints (`GET /v1/events`) in its own table, `hints`.
 
 Auto-approve and Keep going (`approvals.json`) write the `approval.*` and `keepgoing.*` rows. They have the actor `oversire` (type system). `approval.allowed` and `approval.held` come from the hook (`via: hook`). `keepgoing.answered` and `keepgoing.skipped` come from the daemon (`via: daemon`). The `input` and `question` fields of the payload stay on the home daemon.
+
+## Usage rows
+
+A usage row holds the tokens of one model message. It is not an event row: one row for each message would fill the Timeline. The rows are in the table `usage` of the daemon. The contract is `Contract/schema/token-usage.json`.
+
+| Field | Meaning |
+|---|---|
+| `id` | `<harness>:<message id>`. A harness with no message id: `<harness>:<harness session>:<seq>:<model>`. A repeat id is not a new row. |
+| `at`, `machine`, `harness`, `model`, `session` | The time of the message, the daemon, the harness, the model and the harness session. |
+| `tokens` | The six kinds of `TokenCounts`. `reasoning` is a part of `output`. |
+| `phase` | `plan`, `specCheck`, `work`, `review`, `orchestration` or `other`. Open set. |
+| `runtime`, `agent`, `role` | Where the session ran, the OverSire agent name and the session role. |
+| `account`, `observedAccount` | The defined account (`<harness>:<id>`, for example `claude:btd`) and the account of the limits ledger. |
+| `subagent`, `subagentType`, `subagentTask` | The subagent of the message. |
+| `item`, `parentItem`, `project`, `repo` | The work of the session. A row with no item keeps its `repo`. |
+
+The path: the daemon of each machine writes its rows. A member daemon sends its new rows to the home daemon with `POST /v1/usage/rows` (`TokenUsageAppend`, at most 500 rows). The home daemon drops a repeat by its id and answers `GET /v1/usage` (`TokenUsagePage`) with the totals. A new home copies all rows of the old home with `GET /v1/usage/rows`.
+
+Privacy: the rows stay in the group. No row and no `subagentTask` goes to the cloud or to the AI recap.
