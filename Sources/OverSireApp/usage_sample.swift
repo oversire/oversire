@@ -35,6 +35,14 @@ enum UsageSample {
     nonisolated(unsafe) static var epicKeys: Set<String> = []
 
     static let labels: [String: String] = [claudeMax: "Claude · Max", codex: "Codex · Personal"]
+    /// The defined accounts for a label table, as the accounts of home give them. The label source of a shot reads them.
+    static func defined(_ labels: [String: String]) -> [AgentAccountDef] {
+        labels.sorted { $0.key < $1.key }.map { id, label in
+            let harness = id.split(separator: ":").first.map(String.init) ?? id
+            return AgentAccountDef(id: id, label: label, harness: harness, provider: harness == "codex" ? .openai : .anthropic, login: .subscription)
+        }
+    }
+
     /// True: the pages carry the `cost` object, as a home with prices does.
     nonisolated(unsafe) static var costed = false
 

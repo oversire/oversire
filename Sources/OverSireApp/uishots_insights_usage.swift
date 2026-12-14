@@ -20,9 +20,7 @@ extension UIShots {
             }
             USAGE.reads = false
             USAGE.clear()
-            var labels = UsageLabels()
-            labels.accountLabel = { UsageSample.insightsAccountLabels[$0] }
-            UsageLabels.current = labels
+            UsageLabels.current = .live(AccountLabelSource(defined: { UsageSample.defined(UsageSample.insightsAccountLabels) }))
             InsightsPage.nameOverrides = (UsageSample.insightsProjectNames, UsageSample.insightsItemNames)
             InsightsPage.machineNames = { ["mbp", "mba", "mini"] }
 

@@ -51,6 +51,9 @@ final class UsageBook {
     private let zone: TimeZone
     private var slots: [UsageQuery: Slot] = [:]
     private var tick = 0
+    private var limitsWatch: ChangeBus.Observation?
+    private var catalogWatch: NSObjectProtocol?
+    private var accountSignature: [String] = []
     /// False for `--uishots` and tests that seed: the seeded pages stay.
     var reads = true
 
@@ -185,6 +188,25 @@ final class UsageBook {
             if let ep = q.epic { keys.insert(ep.uppercased()) }
         }
         if hit { post(keys) }
+    }
+
+    // MARK: Accounts
+
+    /// A change of the accounts (the Limits read or the store collection agent-accounts) makes the views build again, so a new label shows
+    /// with no read. `signature` tells what the labels depend on: the views build again only when it changes.
+    func watchAccounts(signature: @escaping () -> [String], center: NotificationCenter = .default) {
+        accountSignature = signature()
+        let check: () -> Void = { [weak self] in
+            MainActor.assumeIsolated { self?.accountsChanged(signature()) }
+        }
+        limitsWatch = bus.observe { c in if c.domains.contains(.limits) { check() } }
+        catalogWatch = center.addObserver(forName: AgentCatalog.changed, object: nil, queue: .main) { _ in check() }
+    }
+
+    func accountsChanged(_ signature: [String]) {
+        guard signature != accountSignature else { return }
+        accountSignature = signature
+        bus.post(DataChange(.usage, origin: .event))
     }
 
     /// For tests and `--uishots`. A status other than `ok` seeds a failed read.

@@ -1387,6 +1387,11 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         statusJob.mayAct = may
         _ = agentCatalog
         watchAgentDefs()
+        MainActor.assumeIsolated {
+            let source = AccountLabelSource.app { [weak self] in self?.agentCatalog.accounts.accounts ?? [] }
+            UsageLabels.current = .live(source)
+            USAGE.watchAccounts(signature: { source.signature })
+        }
         itemSummaries.outputs = aiOutputs
         ciAssist.outputs = aiOutputs
         statusJob.outputs = aiOutputs

@@ -26,9 +26,7 @@ extension UIShots {
             }
             USAGE.reads = false
             USAGE.clear()
-            var labels = UsageLabels()
-            labels.accountLabel = { UsageSample.labels[$0] }
-            UsageLabels.current = labels
+            UsageLabels.current = .live(AccountLabelSource(defined: { UsageSample.defined(UsageSample.labels) }))
             let share = scene == "usage:item-share"
             let cost = scene == "usage:item-cost"
             UsageSample.costed = cost

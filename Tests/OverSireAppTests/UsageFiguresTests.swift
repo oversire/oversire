@@ -206,6 +206,32 @@ final class UsageFiguresTests: XCTestCase {
         XCTAssertTrue(e.items.cost && e.sessions.cost)
     }
 
+    func testDefinedLabel() {
+        let max = AgentAccountDef(id: "claude:max", label: "Claude · Max", harness: "claude", provider: .anthropic, login: .subscription)
+        let btd = AgentAccountDef(id: "claude:btd", harness: "claude", provider: .anthropic, login: .subscription)
+        let seen = AgentAccount(id: "claude:abc123", harness: "claude", login: .subscription, origins: [], machines: [], level: .ok, readAt: now, source: .probe,
+                                defined: "claude:max")
+        let free = AgentAccount(id: "claude:zzz999", harness: "claude", login: .subscription, origins: [], machines: [], level: .ok, readAt: now, source: .probe)
+        let source = AccountLabelSource(defined: { [max, btd] }, observed: { [seen, free] })
+        let labels = UsageLabels.live(source)
+        XCTAssertEqual(labels.account("claude:max"), "Claude · Max")
+        XCTAssertEqual(labels.account("claude:btd"), "Claude · Btd", "no label gives the harness and the name")
+        XCTAssertEqual(labels.account("claude:abc123"), "Claude · Max", "an observed id that home links to a defined account")
+        XCTAssertEqual(labels.account("claude:zzz999"), "claude:zzz999", "an observed id with no defined account shows the id")
+        XCTAssertEqual(labels.account("codex:none"), "codex:none")
+        XCTAssertEqual(labels.account("unknown"), "Unknown account")
+        XCTAssertEqual(labels.account(nil), "Unknown account")
+    }
+
+    func testLabelSignatureFollowsLabels() {
+        var label: String? = "Claude · Max"
+        let source = AccountLabelSource(defined: { [AgentAccountDef(id: "claude:max", label: label, harness: "claude", provider: .anthropic, login: .subscription)] })
+        let before = source.signature
+        XCTAssertEqual(source.signature, before)
+        label = "Claude · Max 20x"
+        XCTAssertNotEqual(source.signature, before)
+    }
+
     func testCostAbsentHidesCost() {
         XCTAssertFalse(sample(share: true).hasCost)
         XCTAssertEqual(sample(share: true).tiles.cost, .absent)

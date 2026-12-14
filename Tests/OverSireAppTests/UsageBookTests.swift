@@ -208,4 +208,31 @@ final class UsageBookTests: XCTestCase {
         XCTAssertEqual(b.status(old), .oldDaemon("devbox"))
         XCTAssertNil(b.page(old))
     }
+
+    func testAccountChangePostsUsage() {
+        let b = book(nil)
+        let center = NotificationCenter()
+        var labels = ["claude:max=Claude · Max"]
+        b.watchAccounts(signature: { labels }, center: center)
+        clock.advance(0.25)
+        var got: [DataChange] = []
+        let o = bus.observe { got.append($0) }
+
+        center.post(name: AgentCatalog.changed, object: nil)
+        clock.advance(0.25)
+        XCTAssertTrue(got.isEmpty, "the same labels post nothing")
+
+        labels = ["claude:max=Claude · Max 20x"]
+        center.post(name: AgentCatalog.changed, object: nil)
+        clock.advance(0.25)
+        XCTAssertEqual(got.map(\.domains), [.usage], "a new label posts the usage domain for all keys")
+        XCTAssertEqual(got.first?.items, [])
+
+        labels = ["claude:max=Claude · Max 20x", "codex:x=Codex · X"]
+        bus.post(DataChange(.limits, origin: .event))
+        clock.advance(0.25)
+        XCTAssertEqual(got.count, 2, "a Limits change with new accounts posts too")
+        XCTAssertTrue(got.last?.domains.contains(.limits) == true)
+        withExtendedLifetime(o) {}
+    }
 }
