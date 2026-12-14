@@ -6,18 +6,20 @@ import OverSireCore
 extension UIShots {
     /// usage:item (a leaf), usage:item-parent (an item with sub-items), usage:item-share (an epic member, epic share on),
     /// usage:item-account (one account), usage:item-empty, usage:item-olddaemon and usage:item-nodaemon.
+    /// usage:epic, usage:epic-split (epic work split over the items), usage:epic-cost (a cost view) and usage:epic-empty.
     static let usageScenes: Set<String> = ["usage:item", "usage:item-parent", "usage:item-share", "usage:item-account", "usage:item-empty",
                                            "usage:item-olddaemon", "usage:item-nodaemon", "usage:timeline", "usage:timeline-nobook", "usage:timeline-rows",
-                                           "usage:timeline-nobook-rows"]
+                                           "usage:timeline-nobook-rows", "usage:epic", "usage:epic-split", "usage:epic-cost", "usage:epic-empty"]
 
-    private static var savedUsage: (labels: UsageLabels, share: Bool, measure: String?)?
+    private static var savedUsage: (labels: UsageLabels, share: Bool, measure: String?, split: Bool)?
 
     func usageScene(_ scene: String, in w: AppWindow) {
         if scene.hasPrefix("usage:timeline") { return usageTimeline(scene, in: w) }
         MainActor.assumeIsolated {
             guard let snap = projectStore.snapshot("OVERSIRE") else { print("UISHOTS usage: no OVERSIRE project"); return }
             if UIShots.savedUsage == nil {
-                UIShots.savedUsage = (UsageLabels.current, UserDefaults.standard.bool(forKey: "usageEpicShare"), UserDefaults.standard.string(forKey: "usageMeasure"))
+                UIShots.savedUsage = (UsageLabels.current, UserDefaults.standard.bool(forKey: "usageEpicShare"), UserDefaults.standard.string(forKey: "usageMeasure"),
+                                      UserDefaults.standard.bool(forKey: "usageEpicSplit"))
             }
             USAGE.reads = false
             USAGE.clear()
@@ -28,6 +30,7 @@ extension UIShots {
             UserDefaults.standard.set(share, forKey: "usageEpicShare")
             UserDefaults.standard.removeObject(forKey: "usageMeasure")
             UsageSample.epicKeys = []
+            if scene.hasPrefix("usage:epic") { usageEpicScene(scene, in: w, snap: snap, labels: labels); return }
 
             let epicMembers = snap.members(of: UIShots.epicID)
             let item: Item?
@@ -80,7 +83,8 @@ extension UIShots {
             let subs = snap.subItemsByKey(of: item.id).map(\.key)
             UsageSample.parent = (item.key, subs)
             if UIShots.savedUsage == nil {
-                UIShots.savedUsage = (UsageLabels.current, UserDefaults.standard.bool(forKey: "usageEpicShare"), UserDefaults.standard.string(forKey: "usageMeasure"))
+                UIShots.savedUsage = (UsageLabels.current, UserDefaults.standard.bool(forKey: "usageEpicShare"), UserDefaults.standard.string(forKey: "usageMeasure"),
+                                       UserDefaults.standard.bool(forKey: "usageEpicSplit"))
             }
             USAGE.reads = false
             USAGE.clear()
@@ -103,16 +107,46 @@ extension UIShots {
         }
     }
 
+    @MainActor private func usageEpicScene(_ scene: String, in w: AppWindow, snap: ProjectSnapshot, labels: UsageLabels) {
+        guard let epic = snap.epic(UIShots.epicID) else { print("UISHOTS usage: no epic"); return }
+        let cost = scene == "usage:epic-cost", split = scene == "usage:epic-split"
+        var labels = labels
+        if cost {
+            // A flat price for each model, so the cost view has numbers.
+            func price(_ g: TokenUsageGroup) -> Double { Double(g.tokens.total) / 1e6 * (g.models.contains { $0.contains("opus") } ? 0.348 : 0.176) }
+            labels.cost = { .priced(price($0)) }
+            labels.totalCost = { p in .priced(p.groups.reduce(0) { $0 + price($1) }) }
+            UsageLabels.current = labels
+        }
+        let keys = snap.members(of: epic.id).compactMap(\.key).sorted { PlanGraph.keyOrder($0, $1) }
+        UsageSample.epicMembers = keys
+        UserDefaults.standard.set(split, forKey: "usageEpicSplit")
+        if cost { UserDefaults.standard.set("cost", forKey: "usageMeasure") } else { UserDefaults.standard.removeObject(forKey: "usageMeasure") }
+        let now = Date()
+        let q = UsageFigures.epicQueries(eventKey: epic.eventKey, start: epic.startDate, now: now, zone: .current)
+        for query in [q.items, q.sessions] {
+            USAGE.seed(query, scene == "usage:epic-empty" ? UsageSample.empty(query, now: now) : UsageSample.epic(query, now: now))
+        }
+        w.router.go(.epic("OVERSIRE", UIShots.epicID.rawValue, .usage))
+        if let page = w.page as? EpicPage {
+            page.usageSplit = split
+            page.usageMeasure = cost ? .cost : .tokens
+            page.reload()
+        }
+    }
+
     /// Puts the book, the labels and the settings back after a usage scene.
     func endUsage() {
         MainActor.assumeIsolated {
             USAGE.clear()
             UsageSample.epicKeys = []
+            UsageSample.epicMembers = []
             UsageSample.members = 6
             UsageSample.parent = (JourneySample.key, JourneySample.subs)
             if let s = UIShots.savedUsage {
                 UsageLabels.current = s.labels
                 UserDefaults.standard.set(s.share, forKey: "usageEpicShare")
+                UserDefaults.standard.set(s.split, forKey: "usageEpicSplit")
                 if let m = s.measure { UserDefaults.standard.set(m, forKey: "usageMeasure") } else { UserDefaults.standard.removeObject(forKey: "usageMeasure") }
             }
             UIShots.savedUsage = nil
