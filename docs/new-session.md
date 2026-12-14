@@ -16,7 +16,7 @@ A toast at the bottom right tells the result. It has the links **Show in Orca** 
 
 ## Agents
 
-An agent is a name, a base CLI, a command, a model and an effort. Examples: `claude`, `claude-max` (Opus 5.5 · Max), `claude-fast` (Sonnet 5.5 · Low). Make them in Settings › Agents and queue › Agents with **Duplicate** or **Add an agent**.
+An agent is a name, a base CLI, a command, a model and an effort. Examples: `claude`, `claude-max` (Opus 5.5 · Max), `claude-fast` (Sonnet 5.5 · Low). Make them in Settings › Agents with **Duplicate** or **Add an agent**.
 
 - The chip menu lists the agents under each base CLI, with the model and the effort. **default** marks the default agent, or the agent of the project.
 - The model list comes from the daemon of the sessions machine (`GET /v1/agents/{agent}/models`). When the daemon cannot list, the list comes from this Mac and the chip shows a warning mark. The tooltip tells why.
@@ -27,7 +27,7 @@ An agent is a name, a base CLI, a command, a model and an effort. Examples: `cla
 
 ### Shared agents, env and secrets (OVERSIRE-399)
 
-Settings › Agents and queue › Agents has two lists:
+Settings › Agents has two lists:
 
 - **Shared · all my Macs**: the home store keeps these agents. Each Mac of the group gets them.
 - **This Mac only**: only this app sees these agents. A dashed box marks them. When a name is in both lists, the agent of this Mac wins on this Mac.
@@ -62,7 +62,7 @@ The route with intake off sends the files to the daemon of the sessions machine.
 ## Settings
 
 - Settings › General › Quick capture and snap: the shortcut, **Create intake item by default** and **File limit without intake**.
-- Settings › Agents and queue › Agents: the agent command, and the two prompt templates **New session prompt (intake)** and **New session prompt (files)**.
+- Settings › Agents: the agent command, and the two prompt templates **New session prompt (intake)** and **New session prompt (files)**.
 
 Placeholders of the intake template: `{text}` the prompt, `{key}` item key, `{item}` item id, `{intake}` intake id, `{workspace}`, `{project}`. With no files, the template lines that hold `{item}` drop. Placeholders of the files template: `{text}` and `{paths}`, one path on each line. A placeholder in the typed prompt stays as it is.
 

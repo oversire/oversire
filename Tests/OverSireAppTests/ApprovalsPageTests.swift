@@ -161,7 +161,7 @@ final class ApprovalsPageTests: XCTestCase {
     func testRoutesAndAnchors() {
         XCTAssertEqual(SettingsAnchor.keepGoing.page, .agents)
         XCTAssertEqual(SettingsAnchor.alwaysAsk.route, .settings(.agents, tab: .approvals, anchor: "always-ask"))
-        XCTAssertEqual(SettingsAnchor.approvals.path, "Agents and queue › Approvals")
+        XCTAssertEqual(SettingsAnchor.approvals.path, "Agents › Approvals")
     }
 }
 

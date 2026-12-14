@@ -177,7 +177,6 @@ enum AgentMenu {
         }
         menu.addItem(.separator())
         menu.addItem(ClosureItem("Edit agents…") {
-            SettingsPage.commandsOpen = true
             (NSApp.delegate as? GHActionsBar)?.open(.settings(.agents))
         })
     }

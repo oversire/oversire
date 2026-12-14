@@ -1,7 +1,7 @@
 import Cocoa
 import OverSireCore
 
-/// The state of Settings › Agents and queue › Approvals. The home daemon keeps the settings and the counts.
+/// The state of Settings › Agents › Approvals. The home daemon keeps the settings and the counts.
 /// Use it on the main thread.
 @MainActor
 final class ApprovalsModel {

@@ -60,7 +60,12 @@ final class SettingsPage: Page, NSTextFieldDelegate {
     var plannerProject: String?
 
     private var page: Route.SettingsPage { if case .settings(let p, _, _) = route { return p }; return .general }
-    private var tab: Route.SettingsTab { if case .settings(_, let t?, _) = route { return t }; return .projects }
+    private var tab: Route.SettingsTab {
+        if case .settings(_, let t?, _) = route { return t }
+        // An old link to a section, as agents#queue, opens the tab of the section.
+        if page == .agents, let t = anchor.flatMap(SettingsAnchor.init(rawValue:))?.tab { return t }
+        return .projects
+    }
     private var anchor: String? { if case .settings(_, _, let a) = route { return a }; return nil }
     var app: GHActionsBar? { NSApp.delegate as? GHActionsBar }
 
@@ -90,7 +95,6 @@ final class SettingsPage: Page, NSTextFieldDelegate {
         }
         renderNav()
         let body = NSStackView(v: [], spacing: 10)
-        if page != .agents { AgentCommandsCard.drafts = [:] }
         switch page {
         case .general: general(body)
         case .accounts: accounts(body)
@@ -109,17 +113,21 @@ final class SettingsPage: Page, NSTextFieldDelegate {
                 repos.identifier = SettingsAnchor.repos.id
                 body.addFull(repos)
             case .linking: linking(body); writeBack(body)
-            case .runbooks, .approvals: break
+            case .runbooks, .approvals, .accounts, .prices, .queue: break
             }
         case .agents:
-            let tabs: [Route.SettingsTab?] = [nil, .approvals, .runbooks]
-            let strip = TabStrip(["Agents and queue", "Approvals", "Runbooks"], selected: tabs.firstIndex(of: tab) ?? 0)
+            // No Prices item: the prices ticket shows it when home announces prices (OVERSIRE-902).
+            let tabs: [Route.SettingsTab?] = [nil, .accounts, .queue, .approvals, .runbooks]
+            let strip = TabStrip(["Agents", "Accounts", "Queue", "Approvals", "Runbooks"], selected: tabs.firstIndex(of: tab) ?? 0)
             strip.onSelect = { [weak self] i in self?.go(.settings(.agents, tab: tabs[i])) }
-            body.addArrangedSubview(strip)
+            // A spacer after the strip: else the first tab stretches over the page.
+            body.addFull(NSStackView(h: [strip, Spacer()], spacing: 0, align: .bottom))
             switch tab {
             case .runbooks: runbooks(body)
             case .approvals: approvals(body)
-            default: agents(body)
+            case .accounts: accountsTab(body)
+            case .queue: queueTab(body)
+            default: agentsTab(body)
             }
         case .machines: machines(body)
         case .ai: ai(body)
@@ -167,7 +175,7 @@ final class SettingsPage: Page, NSTextFieldDelegate {
         return l
     }
 
-    private static let sharedAnchors: Set<SettingsAnchor> = [.projects, .refresh, .repos, .linking, .writeback, .sessions, .queue, .worktrees, .planner, .use,
+    private static let sharedAnchors: Set<SettingsAnchor> = [.projects, .refresh, .repos, .linking, .writeback, .sessions, .agentsList, .agentAccounts, .importAccounts, .queue, .worktrees, .planner, .use,
                                                           .approvals, .alwaysAsk, .keepGoing]
 
     /// Turns off the controls of the shared sections. Their rows stay in view with the data of the last read.
@@ -224,14 +232,14 @@ final class SettingsPage: Page, NSTextFieldDelegate {
         }
     }
 
-    // The row of the Approvals tab, under Agents and queue.
+    // The row of the Approvals tab, under Agents.
     private func approvalsNav() -> Row {
         let on = tab == .approvals
         let indent = NSView()
         indent.translatesAutoresizingMaskIntoConstraints = false
         indent.widthAnchor.constraint(equalToConstant: 21).isActive = true
         let r = Row([indent, NSTextField.text("Approvals", size: 12.5, weight: on ? .semibold : .regular), Spacer()], height: 30,
-                    label: "Approvals, in Agents and queue") { [weak self] in self?.go(.settings(.agents, tab: .approvals)) }
+                    label: "Approvals, in Agents") { [weak self] in self?.go(.settings(.agents, tab: .approvals)) }
         r.selected = on
         return r
     }

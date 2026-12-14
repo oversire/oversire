@@ -17,7 +17,7 @@ enum Route: Equatable {
             case .general: return "General"
             case .accounts: return "Accounts and sync"
             case .projects: return "Projects and repos"
-            case .agents: return "Agents and queue"
+            case .agents: return "Agents"
             case .machines: return "Machines"
             case .ai: return "AI"
             case .notifications: return "Notifications"
@@ -45,14 +45,16 @@ enum Route: Equatable {
             "repos": (.projects, .repos, nil),
             "linking": (.projects, .linking, nil), "writeback": (.projects, .linking, "writeback"),
             "runtime": (.agents, nil, nil), "orca": (.agents, nil, nil),
-            "queue": (.agents, nil, "queue"), "planner": (.agents, nil, "planner"),
+            "queue": (.agents, .queue, "queue"), "planner": (.agents, .queue, "planner"), "limits": (.agents, .accounts, "limits"),
             "menubar": (.general, nil, "menubar"), "shortcuts": (.general, nil, "shortcuts"),
         ]
     }
-    // The tabs of the Projects and repos page.
+    // The tabs of the Projects and repos page and of the Agents page.
     enum SettingsTab: String, CaseIterable {
         case projects, repos, linking
         case approvals, runbooks
+        // The tabs of the Agents page. The Agents tab has no case: it is the nil tab. Prices has no strip item yet (OVERSIRE-902).
+        case accounts, prices, queue
 
         var title: String {
             switch self {
@@ -61,10 +63,18 @@ enum Route: Equatable {
             case .linking: return "Linking and write-back"
             case .approvals: return "Approvals"
             case .runbooks: return "Runbooks"
+            case .accounts: return "Accounts"
+            case .prices: return "Prices"
+            case .queue: return "Queue"
             }
         }
 
-        var page: SettingsPage { self == .runbooks || self == .approvals ? .agents : .projects }
+        var page: SettingsPage {
+            switch self {
+            case .runbooks, .approvals, .accounts, .prices, .queue: return .agents
+            case .projects, .repos, .linking: return .projects
+            }
+        }
 
         static func of(_ page: SettingsPage) -> [SettingsTab] { allCases.filter { $0.page == page } }
     }
@@ -188,7 +198,11 @@ enum Route: Equatable {
         if let (p, t, a) = SettingsPage.redirects[head] { return .settings(p, tab: t, anchor: more.first ?? a) }
         guard let p = SettingsPage(rawValue: head) else { return .settings(.general) }
         var tab: SettingsTab?
-        if let t = more.first.flatMap(SettingsTab.init(rawValue:)), t.page == p { tab = t; more = more.dropFirst() }
+        if let t = more.first.flatMap(SettingsTab.init(rawValue:)), t.page == p {
+            // The Prices tab has no strip item yet: its route opens the Agents tab.
+            tab = t == .prices ? nil : t
+            more = more.dropFirst()
+        }
         return .settings(p, tab: tab, anchor: more.first)
     }
 
@@ -264,7 +278,7 @@ enum Route: Equatable {
         .home, .intake(nil), .intake("SLING"), .intakeItem("FRITZ", "i1"), .activity, .work(.items), .work(.epics), .work(.review), .work(.worktrees), .work(.lanes), .runs(.all), .runs(.unlinked),
         .run(repo: "oversire/oversire", id: "123"), .verifyRun("v6"), .prs, .insights(.overview), .insights(.ci), .insights(.ci, focus: "oversire/cli"),
         .insights(.load), .insights(.findings), .insights(.findings, focus: UIShots.findingID), .settings(.ai), .settings(.general), .settings(.accounts), .settings(.agents),
-        .settings(.projects, tab: .repos), .settings(.agents, anchor: "queue"),
+        .settings(.projects, tab: .repos), .settings(.agents, tab: .queue),
         .project("FRITZ"), .projectSettings("FRITZ", .appearance), .projectSettings("OVERSIRE", .tests), .item("FRITZ-17", .overview), .item("FRITZ-17", .session),
         .item("FRITZ-17", .changes), .item("OVERSIRE-349", .plan), .epic("OVERSIRE", UIShots.epicID.rawValue, .overview),
         .epic("OVERSIRE", UIShots.epicID.rawValue, .steps), .epic("OVERSIRE", UIShots.epicID.rawValue, .changes),

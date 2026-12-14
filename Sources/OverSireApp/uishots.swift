@@ -162,8 +162,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     static let cloud = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_CLOUD"].map { $0 == "1" }
     // OVERSIRE_UISHOTS_ALERTS=on, free, nocloud or paused: Settings › Notifications › Cloud alerts reads fakes (uishots_alerts.swift).
     static var alerts = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_ALERTS"]
-    // OVERSIRE_UISHOTS_COMMANDS=1: Settings › Agents and queue shows the open Agents card: custom agents, one custom command and one bad draft.
-    static let commands = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_COMMANDS"] == "1"
     // OVERSIRE_UISHOTS_PLANNER=1: a vision, relations, areas, a queue lane and a plan change in the OVERSIRE project.
     static let planner = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_PLANNER"] == "1"
     // OVERSIRE_UISHOTS_SESSIONS=1: one OVERSIRE session in each state, a blocked checklist and a quiet check.
@@ -320,7 +318,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             let (key, phase, since, live, same, ticking, shells, message) = r
             let card = "uishots-card-\(i)"
             var a = AgentSession(phase: phase, since: ago(since), card: card, paneKey: "p\(i)", repo: "oversire", message: message)
-            if UIShots.commands, key == UIShots.sessionKey { (a.profile, a.model, a.effort) = ("claude-max", "claude-opus-5-5", "max") }
             var w = SessionWatch(at: ago(same))
             w.fingerprint = "fp-\(key)"
             w.counter = ticking ? "41m 12s · ↓ 88.1k tokens" : nil
@@ -1088,13 +1085,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             n.agentDone = false
             PROJECTS_CFG.settings["SLING", default: ProjectLocalSettings()].notifications = n
         }
-        if UIShots.commands {
-            PROJECTS_CFG.runtime.commands = ["claude": "claude -n {name} --dangerously-skip-permissions"]
-            AgentCommandsCard.drafts = ["codex": "codex --full-auto; echo done"]
-            Self.seedAgents()
-            seedSharedAgents()
-            SettingsPage.commandsOpen = true
-        }
         if let s = UIShots.bigtimer { seedBigTimer(s) }
         useSampleMachines()
         agentIndex.poll()
@@ -1395,6 +1385,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.glance = self.limitsScene(p, in: w)
         } else if UIShots.approvalScenes.contains(p) {
             self.glance = self.approvalsScene(p, in: w)
+        } else if UIShots.agentScenes.contains(p) {
+            self.agentsScene(p, in: w)
         } else if UIShots.settingsClientScenes.contains(p) {
             self.settingsClientScene(p, in: w)
         } else if UIShots.vendorScenes.contains(p) {
@@ -1447,6 +1439,10 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         if p.hasPrefix("startup:") { UIShots.endStartup() }
         if UIShots.limitScenes.contains(p) { endLimits() }
         if UIShots.approvalScenes.contains(p) { endApprovals() }
+        if UIShots.agentScenes.contains(p) {
+            if let s = w.window?.attachedSheet { w.window?.endSheet(s) }
+            endAgentsScenes()
+        }
         if p.hasPrefix("clicks:") || p.hasPrefix("projectreview:client") { endClicks() }
         basketPanel?.orderOut(nil)
         basketPanel = nil
@@ -1555,39 +1551,6 @@ extension UIShots {
         AgentModelBook.shared.seed(lists)
     }
 
-    /// Shared claude, codex and claude-fast; claude-max, gemini-work, claude-local (only on mbp) and a claude-fast of this Mac.
-    /// One secret on home, set 3 days ago. The claude row is open.
-    func seedSharedAgents() {
-        var r = PROJECTS_CFG.runtime
-        let claudeCommand = r.commands["claude"]
-        r.remove("claude")
-        r.remove("codex")
-        r.add("claude-local", cli: "claude")
-        r.runsOn["claude-local"] = ["mbp"]
-        r.env["claude-local"] = [EnvVar(key: "ANTHROPIC_BASE_URL", value: "http://localhost:4000"), EnvVar(key: "LOG_LEVEL", value: "debug")]
-        r.shareOfferClosed = false
-        PROJECTS_CFG.runtime = r
-        let c = agentCatalog
-        c.now = { Date().addingTimeInterval(-7200) }
-        try? c.save(AgentDef(name: "claude", cli: "claude", command: claudeCommand, model: "claude-opus-5-5", effort: "high", env: [
-            EnvVar(key: "ANTHROPIC_BASE_URL", value: "https://llm-gateway.lan/anthropic"),
-            EnvVar(key: "ANTHROPIC_AUTH_TOKEN", secret: true),
-            EnvVar(key: "OTEL_RESOURCE_ATTRIBUTES", value: "item={KEY}"),
-        ]), scope: .shared)
-        c.machine = { "mini" }
-        c.now = { Date().addingTimeInterval(-86400) }
-        try? c.save(AgentDef(name: "codex", cli: "codex", command: "codex --full-auto"), scope: .shared)
-        try? c.save(AgentDef(name: "claude-fast", cli: "claude", model: "claude-sonnet-5-5", effort: "low"), scope: .shared)
-        try? c.saveAllEnv([EnvVar(key: "GIT_AUTHOR_NAME", value: "OverSire agent")])
-        c.now = Date.init
-        c.machine = { "mbp" }
-        AgentCommandsCard.keys = [AgentSecretKey(scope: AgentSecretRef.shared, agent: "claude", key: "ANTHROPIC_AUTH_TOKEN",
-                                                 setAt: Date().addingTimeInterval(-3 * 86400))]
-        AgentCommandsCard.keysAt = Date().addingTimeInterval(3600)
-        AgentCommandsCard.open = ["shared/claude"]
-        MACHINES.sessions = "mba"
-    }
-
     /// session:<frame>: the New panel. Frames: empty, list, files, direct, listening, noworkspace, failed, toast, intake, intakeoff, item, itemtoast,
     /// agent, agentmenu, agentwarn, agentterm (the agent chip).
     static func sessionSample(_ frame: String, shooting w: AppWindow) -> NSWindow? {
@@ -1605,7 +1568,7 @@ extension UIShots {
         cfg.intake = frame != "direct"
         var m = NewSessionModel(choices: choices, cfg: cfg, agent: "claude")
         if ["agent", "agentmenu", "agentwarn", "agentterm"].contains(frame) {
-            if !UIShots.commands { seedAgents() }
+            seedAgents()
             m.text = "The runs page is out of date after a re-run."
             m.pickAgent(frame == "agentwarn" ? "codex" : frame == "agentterm" ? "gemini-work" : "claude-max")
         }
@@ -2289,7 +2252,7 @@ extension UIShots {
     }
 
     /// OVERSIRE-529: the shared settings of a client of mbp. The state stays in memory: no scene saves the config.
-    /// accounts-client: Accounts and sync. The others show Agents and queue with the header and the banner of that state.
+    /// accounts-client: Accounts and sync. The others show Agents with the header and the banner of that state.
     static let settingsClientScenes = ["accounts-client", "settings-client", "settings-client-saving", "settings-client-conflict", "settings-client-failed", "settings-client-offline"]
 
     func settingsClientScene(_ scene: String, in w: AppWindow) {

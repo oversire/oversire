@@ -46,8 +46,8 @@ final class PageFocusTests: XCTestCase {
     }
 
     func testSettingsFragmentStaysTheAnchor() {
-        XCTAssertEqual(Target(url: URL(string: "oversire://settings/agents#queue")!), Target(.settings(.agents, anchor: "queue")))
-        XCTAssertEqual(Target(path: "settings/agents#queue"), Target(.settings(.agents, anchor: "queue")))
+        XCTAssertEqual(Target(url: URL(string: "oversire://settings/agents#queue")!), Target(.settings(.agents, tab: .queue)))
+        XCTAssertEqual(Target(path: "settings/agents#queue"), Target(.settings(.agents, tab: .queue)))
     }
 
     func testRunsPageRevealsARun() {

@@ -14,8 +14,9 @@ final class SettingsRouteTests: XCTestCase {
             ("writeback", .settings(.projects, tab: .linking, anchor: "writeback")),
             ("runtime", .settings(.agents)),
             ("orca", .settings(.agents)),
-            ("queue", .settings(.agents, anchor: "queue")),
-            ("planner", .settings(.agents, anchor: "planner")),
+            ("queue", .settings(.agents, tab: .queue, anchor: "queue")),
+            ("planner", .settings(.agents, tab: .queue, anchor: "planner")),
+            ("limits", .settings(.agents, tab: .accounts, anchor: "limits")),
             ("menubar", .settings(.general, anchor: "menubar")),
             ("shortcuts", .settings(.general, anchor: "shortcuts")),
         ]
@@ -55,8 +56,10 @@ final class SettingsRouteTests: XCTestCase {
         XCTAssertEqual(open("oversire://settings/projects/repos"), .settings(.projects, tab: .repos))
         XCTAssertEqual(open("oversire://settings/projects/linking/writeback"), .settings(.projects, tab: .linking, anchor: "writeback"))
         XCTAssertEqual(open("oversire://settings/projects/nope"), .settings(.projects, anchor: "nope"), "an unknown tab is an anchor")
-        XCTAssertEqual(open("oversire://settings/agents#queue"), .settings(.agents, anchor: "queue"))
-        XCTAssertEqual(open("oversire://settings/agents/queue"), .settings(.agents, anchor: "queue"))
+        XCTAssertEqual(open("oversire://settings/agents#queue"), .settings(.agents, tab: .queue), "queue is a tab of the Agents page")
+        XCTAssertEqual(open("oversire://settings/agents#planner"), .settings(.agents, anchor: "planner"), "the page picks the tab of the anchor")
+        XCTAssertEqual(open("oversire://settings/agents/queue"), .settings(.agents, tab: .queue))
+        XCTAssertEqual(open("oversire://settings/agents/accounts/limits"), .settings(.agents, tab: .accounts, anchor: "limits"))
         XCTAssertEqual(open("oversire://settings/agents/runbooks"), .settings(.agents, tab: .runbooks))
         XCTAssertEqual(open("oversire://settings/agents/approvals"), .settings(.agents, tab: .approvals))
         XCTAssertEqual(open("oversire://settings/agents/approvals/keep-going"), .settings(.agents, tab: .approvals, anchor: "keep-going"))
@@ -66,8 +69,8 @@ final class SettingsRouteTests: XCTestCase {
 
     func testRoundTrip() {
         let routes: [Route] = Route.SettingsPage.allCases.map { .settings($0) }
-            + Route.SettingsTab.allCases.map { .settings($0.page, tab: $0) }
-            + [.settings(.agents, anchor: "queue"), .settings(.projects, tab: .linking, anchor: "writeback")]
+            + Route.SettingsTab.allCases.filter { $0 != .prices }.map { .settings($0.page, tab: $0) }
+            + [.settings(.agents, tab: .queue, anchor: "queue"), .settings(.projects, tab: .linking, anchor: "writeback")]
         for r in routes {
             XCTAssertEqual(Route(url: r.url), r, r.path)
             XCTAssertEqual(Route(path: r.path), r, r.path)
@@ -84,5 +87,28 @@ final class SettingsRouteTests: XCTestCase {
         XCTAssertEqual(router.current, .settings(.projects, tab: .repos))
         router.back()
         XCTAssertEqual(router.current, .home)
+    }
+
+    func testAgentsTabs() {
+        XCTAssertEqual(Route.SettingsTab.of(.agents).map(\.rawValue).sorted(), ["accounts", "approvals", "prices", "queue", "runbooks"])
+        XCTAssertEqual(Route.SettingsPage.agents.title, "Agents")
+        XCTAssertEqual(Route.SettingsTab.accounts.title, "Accounts")
+        XCTAssertEqual(Route.SettingsTab.queue.title, "Queue")
+        XCTAssertEqual(Route.settings(.agents, tab: .queue).path, "settings/agents/queue")
+    }
+
+    func testQueueRedirect() {
+        XCTAssertEqual(open("oversire://settings/queue"), .settings(.agents, tab: .queue, anchor: "queue"))
+        XCTAssertEqual(open("oversire://settings/planner"), .settings(.agents, tab: .queue, anchor: "planner"))
+        XCTAssertEqual(SettingsAnchor.worktrees.route, .settings(.agents, tab: .queue, anchor: "worktrees"))
+    }
+
+    func testLimitsAnchorOnAccounts() {
+        XCTAssertEqual(SettingsAnchor.limits.route, .settings(.agents, tab: .accounts, anchor: "limits"))
+        XCTAssertEqual(SettingsAnchor.limits.title, "Limit steps")
+    }
+
+    func testPricesRouteOpensAgents() {
+        XCTAssertEqual(open("oversire://settings/agents/prices"), .settings(.agents))
     }
 }

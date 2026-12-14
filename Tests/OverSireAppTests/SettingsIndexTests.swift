@@ -47,8 +47,18 @@ final class SettingsIndexTests: XCTestCase {
     func testLimitsAreFound() {
         XCTAssertEqual(SettingsAnchor.limits.page, .agents)
         XCTAssertEqual(SettingsIndex.search("warn").first?.anchor, .limits)
-        XCTAssertEqual(SettingsIndex.search("limits").first?.anchor, .limits)
+        XCTAssertEqual(SettingsIndex.search("limit steps").first?.anchor, .limits)
+        XCTAssertTrue(SettingsIndex.search("limits").contains { $0.anchor == .limits })
         XCTAssertTrue(SettingsIndex.entries.contains { $0.title == "Tabs" && $0.keywords.contains("limits") })
+    }
+
+    func testMovedAnchors() {
+        XCTAssertEqual(SettingsAnchor.worktrees.path, "Agents › Queue › Worktrees")
+        XCTAssertEqual(SettingsAnchor.planner.path, "Agents › Queue › Intake and planner")
+        XCTAssertEqual(SettingsAnchor.limits.path, "Agents › Accounts › Limit steps")
+        XCTAssertEqual(SettingsAnchor.importAccounts.tab, .accounts)
+        XCTAssertEqual(SettingsAnchor.agentsList.tab, nil)
+        XCTAssertEqual(SettingsIndex.search("intake agent").first?.anchor, .planner)
     }
 
     func testKeepGoingFindsTheAnchor() {

@@ -2,7 +2,7 @@ import Cocoa
 import OverSireAssistant
 import OverSireCore
 
-/// The model of Settings › Agents and queue › Runbooks. Each edit saves at once through RunbookUndo, as runbook.update does.
+/// The model of Settings › Agents › Runbooks. Each edit saves at once through RunbookUndo, as runbook.update does.
 /// An edit that makes the runbook invalid saves too. The check line shows the problem.
 /// Use it on the main thread.
 final class RunbookEditor {
@@ -200,7 +200,7 @@ final class RunbookEditor {
             rows.append(PageContext.Row(id: "check", text: p.isEmpty ? valid : p.map { "! " + $0.text }.joined(separator: " ")))
         }
         let sel = [runbook.map { "runbook:\($0.id)" }, open.map { "step:\($0)" }].compactMap { $0 }
-        return PageContext(route: route.path, title: "Settings › Agents and queue › Runbooks", rows: rows, selection: sel)
+        return PageContext(route: route.path, title: "Settings › Agents › Runbooks", rows: rows, selection: sel)
     }
 
     /// `base`, else `base-2`, `base-3`, …
@@ -247,7 +247,7 @@ final class RunbookStepRow: Row {
     }
 }
 
-/// Settings › Agents and queue › Runbooks: the list, the step table, the check line and Undo.
+/// Settings › Agents › Runbooks: the list, the step table, the check line and Undo.
 /// The assistant panel of the window sees the runbook (RunbookEditor.context).
 final class RunbookEditorView: NSStackView {
     /// The control that had the focus before a rebuild. The new view gives it back.
