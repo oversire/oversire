@@ -11,7 +11,7 @@ extension InsightsPage {
     /// Names for `--uishots`. They win over the tracker names.
     nonisolated(unsafe) static var nameOverrides: (project: [String: String], item: [String: String]) = ([:], [:])
     /// The tab of an epic that a row opens.
-    static let epicTab: Route.EpicTab = .overview
+    static let epicTab: Route.EpicTab = .usage
 
     var usageQueries: InsightsUsageQueries {
         InsightsUsageQueries(days: days, project: usageProject, machine: usageMachine, segment: usageSegment, now: Date(), zone: .current)
