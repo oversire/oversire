@@ -421,6 +421,68 @@ enum UsageFigures {
     }
 }
 
+/// The token mark of a Timeline row (OVERSIRE-893).
+struct TokenMark: Hashable {
+    /// "9.5M tok" or "9.5M tok · $3.34".
+    let text: String
+    /// For VoiceOver: "9.5 million tokens, 3 dollars 34 est."
+    let spoken: String
+    let phase: UsagePhase?
+    /// The `AgentRow.id` of the agent. Empty when the row has no session.
+    let focus: String
+}
+
+extension UsageFigures {
+    /// The mark of a turn, subagent or session row. The tokens come from the row. The phase and the cost come from `page`
+    /// (the `session,item` query), when it has the agent. A turn or a session row has no cost: the group counts more than the row.
+    static func mark(_ e: Event, page: TokenUsagePage?, labels: UsageLabels) -> TokenMark? {
+        guard [Event.Kind.turnEnded, .subagentEnded, .sessionEnded].contains(e.kind), let t = e.tokens else { return nil }
+        var text = UsageFormat.tokens(t.total) + " tok"
+        var spoken = UsageFormat.words(t.total)
+        var phase: UsagePhase?
+        var focus = ""
+        if let k = e.usageKey {
+            focus = "usage-agent:\(k.session):\(k.subagent ?? "main")"
+            let groups = (page?.groups ?? []).filter { $0.key["session"] == k.session && ($0.key["subagent"] ?? "") == (k.subagent ?? "") }
+            if let row = agentRows(groups, labels: labels).first {
+                phase = row.phase
+                if e.kind == .subagentEnded, let v = row.cost.amount, let c = UsageFormat.cost(row.cost) {
+                    text += " · " + c
+                    spoken += ", " + dollarWords(v, provisional: c.hasPrefix("≈"))
+                }
+            }
+        }
+        return TokenMark(text: text, spoken: spoken, phase: phase, focus: focus)
+    }
+
+    /// "3 dollars 34 est." and, from $1,000, "10827 dollars est.".
+    private static func dollarWords(_ v: Double, provisional: Bool) -> String {
+        let cents = Int((v * 100).rounded())
+        let d = cents / 100, c = cents % 100
+        let words = v >= 1000 || c == 0 ? "\(d) dollars" : "\(d) dollars \(c)"
+        return (provisional ? "about " : "") + words + " est."
+    }
+
+    /// The tokens of the item so far. The page total, else the rows: an ended session counts its `session.ended` row only
+    /// (it holds the subagents). A session that runs counts its turn and subagent rows. Nil for no tokens.
+    static func soFar(_ rows: [Event], page: TokenUsagePage?) -> Int? {
+        if let page { return page.total.tokens.total > 0 ? page.total.tokens.total : nil }
+        var ended: [String: Int] = [:]
+        var parts: [String: Int] = [:]
+        for e in rows {
+            guard let t = e.tokens else { continue }
+            let s = e.session ?? "-"
+            switch e.kind {
+            case .sessionEnded: ended[s, default: 0] += t.total
+            case .turnEnded, .subagentEnded: parts[s, default: 0] += t.total
+            default: break
+            }
+        }
+        let sum = Set(ended.keys).union(parts.keys).reduce(0) { $0 + (ended[$1] ?? parts[$1] ?? 0) }
+        return sum > 0 ? sum : nil
+    }
+}
+
 extension TokenCounts {
     func adding(_ o: TokenCounts) -> TokenCounts {
         TokenCounts(input: input + o.input, output: output + o.output, cacheRead: cacheRead + o.cacheRead,

@@ -7,11 +7,13 @@ extension UIShots {
     /// usage:item (a leaf), usage:item-parent (an item with sub-items), usage:item-share (an epic member, epic share on),
     /// usage:item-account (one account), usage:item-empty, usage:item-olddaemon and usage:item-nodaemon.
     static let usageScenes: Set<String> = ["usage:item", "usage:item-parent", "usage:item-share", "usage:item-account", "usage:item-empty",
-                                           "usage:item-olddaemon", "usage:item-nodaemon"]
+                                           "usage:item-olddaemon", "usage:item-nodaemon", "usage:timeline", "usage:timeline-nobook", "usage:timeline-rows",
+                                           "usage:timeline-nobook-rows"]
 
     private static var savedUsage: (labels: UsageLabels, share: Bool, measure: String?)?
 
     func usageScene(_ scene: String, in w: AppWindow) {
+        if scene.hasPrefix("usage:timeline") { return usageTimeline(scene, in: w) }
         MainActor.assumeIsolated {
             guard let snap = projectStore.snapshot("OVERSIRE") else { print("UISHOTS usage: no OVERSIRE project"); return }
             if UIShots.savedUsage == nil {
@@ -63,6 +65,40 @@ extension UIShots {
             if let page = w.page as? ItemPage {
                 page.usageEpicShare = share
                 page.pickUsageAccount(scene == "usage:item-account" ? UsageSample.claudeMax : nil)
+            }
+        }
+    }
+
+    /// usage:timeline (the Timeline of the journey sample with the book seeded: header, phase letters and costs) and
+    /// usage:timeline-nobook (the book has no page: the header and the marks come from the rows).
+    /// The `-rows` scenes scroll to the rows of the table.
+    private func usageTimeline(_ scene: String, in w: AppWindow) {
+        MainActor.assumeIsolated {
+            guard let snap = projectStore.snapshot("OVERSIRE"),
+                  let item = snap.items.filter({ !snap.subItemsByKey(of: $0.id).isEmpty }).max(by: { snap.subItemsByKey(of: $0.id).count < snap.subItemsByKey(of: $1.id).count })
+            else { print("UISHOTS usage: no item with sub-items"); return }
+            let subs = snap.subItemsByKey(of: item.id).map(\.key)
+            UsageSample.parent = (item.key, subs)
+            if UIShots.savedUsage == nil {
+                UIShots.savedUsage = (UsageLabels.current, UserDefaults.standard.bool(forKey: "usageEpicShare"), UserDefaults.standard.string(forKey: "usageMeasure"))
+            }
+            USAGE.reads = false
+            USAGE.clear()
+            var labels = UsageLabels()
+            if !scene.contains("nobook") {
+                labels.cost = { .priced(Double($0.tokens.total) * 3.5e-7) }
+                labels.totalCost = { .priced(Double($0.total.tokens.total) * 3.5e-7) }
+                let now = Date()
+                let q = UsageFigures.itemQueries(key: item.key, created: item.createdAt, account: nil, epicKey: nil, now: now, zone: .current)[1]
+                USAGE.seed(q, UsageSample.page(q, now: now))
+            }
+            UsageLabels.current = labels
+            journeyState("timeline", in: w, key: item.key, subs: subs)
+            guard scene.hasSuffix("-rows") else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                guard let row = w.page?.scroll.row("tl-rows"), let s = row.enclosingScrollView else { return }
+                s.contentView.scroll(to: NSPoint(x: 0, y: s.contentView.convert(row.bounds, from: row).minY - 50))
+                s.reflectScrolledClipView(s.contentView)
             }
         }
     }

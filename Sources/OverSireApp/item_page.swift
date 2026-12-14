@@ -208,6 +208,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
             if tab == .overview || tab == .activity { JOURNAL.load(item.key) }
             if tab == .activity, let p = item.parentId.flatMap({ snap.key(of: $0) }) { JOURNAL.load(p) }
             if tab == .usage { usageQueries(item: item, snap: snap).forEach { USAGE.load($0) } }
+            if tab == .activity, JOURNAL.rows(key)?.contains(where: { $0.tokens != nil }) == true { USAGE.load(timelineUsageQuery(item)) }
             if tab == .overview, let (snap, cu) = catchUp(), let rows = JOURNAL.rows(key) {
                 RECAPS.want(key, title: item.title, since: cu.since, rows: cu.fresh.isEmpty ? [] : rows.filter { r in cu.fresh.contains { $0.id == r.id } },
                             open: !snap.isClosed(item.statusOptionId))
@@ -1824,7 +1825,25 @@ final class ItemPage: Page, NSTextFieldDelegate {
         let journal = JOURNAL.part(item.key)
         let mode = Self.payloadMode
         let head = "\(spanText(model.end.timeIntervalSince(model.start))) · \(Int((model.active / 3600).rounded())) active hours"
-        var out: [PageRow] = [
+        let usagePage = USAGE.page(timelineUsageQuery(item))
+        let own = rows.filter { $0.item?.uppercased() != parent?.key.uppercased() }
+        let marks = Dictionary(uniqueKeysWithValues: shown.compactMap { e in
+            e.item?.uppercased() == parent?.key.uppercased() ? nil : UsageFigures.mark(e, page: usagePage, labels: .current).map { (e.id, $0) }
+        })
+        var out: [PageRow] = []
+        if let n = UsageFigures.soFar(own, page: usagePage) {
+            let k = item.key
+            out.append(PageRow("timeline-usage", n) { [unowned self] in
+                let open = ActionButton("Open Usage ›", style: .link) { [weak self] in self?.go(.item(k, .usage)) }
+                let line = NSStackView(h: [NSTextField.text("\(UsageFormat.tokens(n)) tokens so far", size: 12.5, weight: .semibold),
+                                           NSTextField.text("·", size: 12.5, color: Palette.dim), open, Spacer()], spacing: 6)
+                line.setAccessibilityElement(true)
+                line.setAccessibilityRole(.group)
+                line.setAccessibilityLabel("\(UsageFormat.words(n).replacingOccurrences(of: "tokens", with: "tokens so far")). Open Usage")
+                return line
+            })
+        }
+        out += [
             PageRow("tl-head", head, real, journal.state) { [unowned self] in
                 NSStackView(h: [NSTextField.text(head, size: 12.5, weight: .medium, color: Palette.mut), Spacer(), ReadAccessory(journal),
                                 ToggleChip("Cut empty time", on: !real) { [weak self] in self?.timelineReal = false; self?.reload() },
@@ -1852,16 +1871,21 @@ final class ItemPage: Page, NSTextFieldDelegate {
                 } + [Spacer()], spacing: 6)
             },
             PageRow("compose", pending != nil) { [unowned self] in self.composeRow() },
-            PageRow("tl-rows", Self.sig(shown.map(\.id)), shown.filter { $0.kind == .gitMerge }.map { REVIEWS.review($0.item ?? key, kind: .code) != nil }, pending, open?.id, body, bodyPart?.state, bodyPart?.retry, mode) { [unowned self] in
-                self.eventList(shown, pending: pending, open: open.map { ($0, body, bodyPart, mode) }, now: now)
+            PageRow("tl-rows", Self.sig(shown.map(\.id)), marks, shown.filter { $0.kind == .gitMerge }.map { REVIEWS.review($0.item ?? key, kind: .code) != nil }, pending, open?.id, body, bodyPart?.state, bodyPart?.retry, mode) { [unowned self] in
+                self.eventList(shown, pending: pending, open: open.map { ($0, body, bodyPart, mode) }, marks: marks, now: now)
             },
         ]
         return out
     }
 
+    /// The usage query of the Timeline: the same read as the Usage tab with no account filter.
+    private func timelineUsageQuery(_ item: Item) -> UsageQuery {
+        UsageFigures.itemQueries(key: item.key, created: item.createdAt, account: nil, epicKey: nil, now: Date(), zone: .current)[1]
+    }
+
     /// The Timeline table. A click, Return or Space opens a row in place. Esc closes it.
     private func eventList(_ shown: [OverSireCore.Event], pending: String?, open: (OverSireCore.Event, CommentBook.Body?, PagePart?, EventDetailCard.Mode)?,
-                           now: Date) -> NSView {
+                           marks: [String: TokenMark] = [:], now: Date) -> NSView {
         let list = ListCard()
         func fixed(_ v: NSView, _ w: CGFloat) -> NSView {
             let box = NSView()
@@ -1906,8 +1930,18 @@ final class ItemPage: Page, NSTextFieldDelegate {
             }
             let cols = [NSTextField.text(dayTime(e.at, now: now), size: 11, color: Palette.dim, mono: true), Chiplet(item), actor, tag.view()]
             let id = e.id
+            var spoken = ""
+            if let m = marks[id] {
+                let chip = TokenChip(m) { [weak self] in
+                    guard let self else { return }
+                    self.go(.item(self.key, .usage))
+                    if !m.focus.isEmpty { self.focus(m.focus) }
+                }
+                tail.insert(chip, at: 0)
+                spoken = ", " + m.spoken
+            }
             let row = EventRow(zip(cols, widths).map { fixed($0, $1) } + [body] + tail, height: 30,
-                               label: "\(dayTime(e.at, now: now)), \(item), \(who), \(tag.word): \(text). \(isOpen ? "Open" : "Closed")") { [weak self] in
+                               label: "\(dayTime(e.at, now: now)), \(item), \(who), \(tag.word): \(text)\(spoken). \(isOpen ? "Open" : "Closed")") { [weak self] in
                 self?.toggleEvent(id)
             }
             row.selected = isOpen

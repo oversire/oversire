@@ -333,6 +333,49 @@ final class AgentLanes: NSView {
     func select(_ i: Int?) { selected = i }
 }
 
+// The letter of a phase in a small square of the phase look.
+final class PhaseSquare: NSView {
+    private let phase: UsagePhase
+    static let side: CGFloat = 14
+
+    init(_ phase: UsagePhase) {
+        self.phase = phase
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: Self.side).isActive = true
+        heightAnchor.constraint(equalToConstant: Self.side).isActive = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let look = PhaseLook.of(phase)
+        let fill = UsageColor.phase(phase)
+        if look.hatch {
+            drawHatch(in: bounds, radius: 4, base: fill, line: fill.blended(withFraction: 0.35, of: .white) ?? fill)
+        } else {
+            fill.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 4, yRadius: 4).fill()
+        }
+        let ink = look.hatch ? NSColor.black : UsageColor.ink(on: fill)
+        let t = NSAttributedString(string: look.letter, attributes: [.font: NSFont.systemFont(ofSize: 9.5, weight: .bold), .foregroundColor: ink])
+        t.draw(at: NSPoint(x: bounds.midX - t.size().width / 2, y: bounds.midY - t.size().height / 2))
+    }
+}
+
+// The token mark of a Timeline row: the phase letter and "9.5M tok · $3.34". A press opens the Usage tab at the agent.
+final class TokenChip: Chiplet {
+    let mark: TokenMark
+
+    init(_ m: TokenMark, onOpen: @escaping () -> Void) {
+        mark = m
+        super.init(m.text, icon: m.phase.map { PhaseSquare($0) }, color: Palette.fg, onClick: onOpen)
+        radius = 10
+        toolTip = "Open Usage at this agent"
+        setAccessibilityLabel("Token usage: \(m.spoken). Open Usage")
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+
 extension StatTable {
     private static func phaseCell(_ n: Int?) -> NSTextField {
         guard let n, n > 0 else { return StatTable.num("–", color: Palette.dim) }

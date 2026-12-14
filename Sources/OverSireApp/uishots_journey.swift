@@ -8,13 +8,14 @@ extension UIShots {
     /// journey:full, folded, noai or timeline, cut, real, tip-mark, tip-bar, tip-cut,
     /// or an open Timeline row: detail-comment, detail-raw, detail-payload, detail-ci (OVERSIRE-398).
     /// detail-failed: the comment row whose read failed, try 2 of 3 (OVERSIRE-462).
-    func journeyState(_ scene: String, in w: AppWindow) {
+    func journeyState(_ scene: String, in w: AppWindow, key: String = JourneySample.key, subs: [String] = JourneySample.subs) {
         let now = Date()
-        var rows = JourneySample.rows(now: now, folded: scene == "folded")
+        var rows = JourneySample.rows(now: now, folded: scene == "folded", key: key, subs: subs)
         if scene.hasPrefix("detail-") { rows += openRow(scene, now: now) }
         JOURNAL.reads = false
+        MainActor.assumeIsolated { USAGE.reads = false }
         JOURNAL.lookPath = nil
-        JOURNAL.seed(JourneySample.key, rows)
+        JOURNAL.seed(key, rows)
         RECAPS.path = nil
         RECAPS.ai = { nil }
         if scene == "full" {
@@ -26,7 +27,7 @@ extension UIShots {
         }
         let timeline = !["full", "folded", "noai"].contains(scene)
         if timeline { TimelineGraphView.preset = TimelineGraphView.Preset(scene: scene) }
-        w.router.go(.item(JourneySample.key, timeline ? .activity : .overview))
+        w.router.go(.item(key, timeline ? .activity : .overview))
     }
 
     /// A comment row with a long Markdown body, and the row that opens first.
