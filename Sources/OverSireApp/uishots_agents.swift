@@ -19,8 +19,8 @@ extension UIShots {
             ImportScript(script: "claudez", path: "~/bin/claudez", account: "claude:zai", provider: .zai, login: .apiKey, secretKey: "ANTHROPIC_AUTH_TOKEN",
                          baseUrl: zai, models: ["opus": "GLM-5.3", "sonnet": "GLM-5.3", "haiku": "GLM-5.3-Air"],
                          envKeys: ["API_TIMEOUT_MS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW"], agent: imported ? nil : "glm", exists: imported),
-            ImportScript(script: "claudezf", path: "~/bin/claudezf", account: "claude:zai-2", provider: .zai, login: .apiKey, secretKey: "ANTHROPIC_AUTH_TOKEN",
-                         baseUrl: zai),
+            ImportScript(script: "claudezf", path: "~/bin/claudezf", account: "claude:zai", provider: .zai, login: .apiKey, secretKey: "ANTHROPIC_AUTH_TOKEN",
+                         baseUrl: zai, skipped: "Same file as claudez."),
         ]
     }
 

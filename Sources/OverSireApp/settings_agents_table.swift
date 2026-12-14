@@ -591,10 +591,11 @@ final class ImportBanner: Box {
         label.translatesAutoresizingMaskIntoConstraints = false
         label.setContentHuggingPriority(.init(1), for: .horizontal)
         label.setContentCompressionResistancePriority(.init(1), for: .horizontal)
-        let go = ActionButton("Import \(n) account\(n == 1 ? "" : "s")…", style: .primary) { [weak self] in
+        let a = Set(plan.map(\.account)).count
+        let go = ActionButton("Import \(a) account\(a == 1 ? "" : "s")…", style: .primary) { [weak self] in
             self?.present(plan, env)
         }
-        go.setAccessibilityLabel("Import \(n) accounts from the wrapper scripts")
+        go.setAccessibilityLabel("Import \(a) accounts from the wrapper scripts")
         let mark = NSTextField.text("⚠", size: 13, weight: .bold, color: Palette.warn)
         let row = NSStackView(h: [mark, label, go], spacing: 10, align: .centerY)
         addSubview(row)
