@@ -41,6 +41,19 @@ public struct PairResult: Hashable, Codable, Sendable {
     }
 }
 
+/// What a login of this Mac to the cloud gives. It holds no token. The role is nil when an old relay has no whoami.
+public struct CloudLoginResult: Hashable, Codable, Sendable {
+    public let url: String
+    public let device: String
+    public let role: DeviceRole?
+
+    public init(url: String, device: String, role: DeviceRole? = nil) {
+        self.url = url
+        self.device = device
+        self.role = role
+    }
+}
+
 /// The answer to GET /v1/whoami. An old relay sends only `deviceId`.
 public struct WhoAmI: Hashable, Codable, Sendable {
     public let deviceId: String

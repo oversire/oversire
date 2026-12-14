@@ -25,7 +25,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
             + CIActions(link: link, jobs: { await MainActor.run { link.data?.ciJobs } }, reader: REPO_CLIENT, ops: ops).specs + FindingActions(link: link).specs
             + MemberActions(link: link).specs + AppStartupActions(link: link).specs + SettingsActions(link: link).specs + ReadActions(link: link).specs + AlertActions(link: link).specs + PageActions(link: link).specs + PeopleActions(link: link, people: people).specs
             + LimitActions(link: link).specs + PriceActions(link: link).specs + AgentActions(link: link).specs
-            + VendorAccountActions(link: link, desk: { ACCOUNT_DESK }).specs + extra
+            + VendorAccountActions(link: link, desk: { ACCOUNT_DESK }).specs + CloudActions(link: link, control: { CLOUD_CONTROL }).specs + extra
         byId = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
 

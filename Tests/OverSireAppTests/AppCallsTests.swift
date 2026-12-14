@@ -378,6 +378,24 @@ final class AppCallsTests: XCTestCase {
     }
 
     @MainActor
+    func testAgentCannotChangeTheCloud() async {
+        let rig = CloudControlRig()
+        let control = rig.control
+        rig.state.token = true
+        rig.state.url = "https://c.example.com"
+        let specs = CloudActions(link: ActionLink(TestAppData()), control: { control }).specs
+        for (id, args) in [("cloud.login", ["credential": JSONValue.string("x")]), ("cloud.logout", [:]), ("cloud.setEnabled", ["on": JSONValue.bool(false)])] {
+            let posted = Posted()
+            let calls = AppCalls(catalog: ActionList(specs)) { await posted.add($0) }
+            await calls.handle(AppCall(id: "a", action: id, args: .object(args), agent: "claude s1"))
+            let r = await posted.results
+            XCTAssertEqual(r.map(\.status), [.notAllowed], id)
+            XCTAssertTrue(r.first?.summary.hasPrefix("An agent cannot run \(id)") == true, id)
+        }
+        XCTAssertEqual([rig.state.connects.count, rig.state.disconnects, rig.state.starts], [0, 0, 0])
+    }
+
+    @MainActor
     func testAgentCanListAndCheck() async {
         let rig = AccountDeskRig()
         let desk = rig.desk

@@ -65,9 +65,7 @@ extension SettingsPage {
 
         if s.joined {
             rows.append(SwitchRow("Live updates", note: "Off: this Mac polls, and the cloud keeps the webhooks.", on: RELAY.enabled) { [weak self] in
-                RELAY.enabled = $0
-                saveConfig()
-                self?.data.relay.start()
+                _ = CLOUD_CONTROL.setEnabled($0, actor: .user)
                 self?.reload()
             })
             rows.append(githubHooks())
@@ -321,11 +319,15 @@ extension SettingsPage {
             setup.append("Enter a pairing code from the console")
             return
         }
-        let s = setup
-        s.perform("Connect to \(url)", { await s.connect(url: url, credential: token) }) { [weak self] ok in
-            if ok { self?.data.relay.start() }
-            self?.lf.lastHookCheck = .distantPast
-            self?.checkCloud()
+        Task { @MainActor [weak self] in
+            switch await CLOUD_CONTROL.login(url: url, credential: token, actor: .user) {
+            case .success:
+                self?.lf.lastHookCheck = .distantPast
+                self?.lf.checked = false
+            case .failure(.failed): break
+            case .failure(let e): self?.setup.append(e.message)
+            }
+            self?.reload()
         }
     }
 
@@ -334,9 +336,7 @@ extension SettingsPage {
                                        info: "OverSire deletes the device token from the Keychain and goes back to polling. The webhooks and the other Macs stay.",
                                        buttons: ["Disconnect", "Cancel"], style: .warning))
         guard r.button == 0 else { return }
-        setup.disconnect()
-        data.relay.forgetCloudCursor()
-        data.relay.start()
+        if case .failure(let e) = CLOUD_CONTROL.logout(actor: .user) { setup.append(e.message) }
         reload()
     }
 

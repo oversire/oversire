@@ -25,7 +25,7 @@ struct MemberCalls {
         "agent.list", "agent.get", "agent.save", "agent.remove", "agent.test",
         "account.list", "account.get", "account.save", "account.remove", "account.check", "account.importScan", "account.import",
         // They hold a token or change the Keychain of this Mac.
-        "vendorAccount.add", "vendorAccount.remove",
+        "vendorAccount.add", "vendorAccount.remove", "cloud.login", "cloud.logout", "cloud.setEnabled",
     ]
 
     /// The refusal of a local action. Older homes send the same text.

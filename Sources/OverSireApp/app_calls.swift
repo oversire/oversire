@@ -66,7 +66,7 @@ final class AppCalls: @unchecked Sendable {
         // Agents and accounts (OVERSIRE-887)
         "agent.remove", "account.remove", "account.import",
         // F-ACC vendor and cloud accounts (OVERSIRE-889)
-        "vendorAccount.add", "vendorAccount.remove",
+        "vendorAccount.add", "vendorAccount.remove", "cloud.login", "cloud.logout", "cloud.setEnabled",
     ]
 
     /// The `.outward` ids of `allowed`. An agent right guards each one. An `.outward` id without a right goes in `humanOnly`.

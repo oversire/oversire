@@ -571,6 +571,9 @@ struct SetupState {
     var tooOld: Bool { version.map { $0 < CLOUD_MIN_VERSION } ?? false }
 }
 
+/// Why a connect to the cloud failed. The text never holds the credential.
+struct CloudSetupFailure: Error, Equatable { let message: String }
+
 final class CloudSetup {
     let secrets = SecretStore()
     let hooks = HookManager()
@@ -594,6 +597,22 @@ final class CloudSetup {
             if self.log.count > 500 { self.log.removeFirst(self.log.count - 500) }
             self.onLog?()
         }
+    }
+
+    /// Takes the one task slot. False when a task runs. Main thread only.
+    func begin(_ title: String) -> Bool {
+        guard busy == nil else { return false }
+        busy = title
+        onChange?()
+        append("▸ \(title)")
+        return true
+    }
+
+    /// Gives the task slot back.
+    func end(_ title: String, ok: Bool) {
+        append(ok ? "✓ \(title)" : "✗ \(title) failed")
+        busy = nil
+        onChange?()
     }
 
     // Runs one task at a time in the background. `body` returns false on failure.
@@ -654,29 +673,35 @@ final class CloudSetup {
     }
 
     // Checks the URL and the token, then registers this Mac. `credential` is a pairing code or a device token.
-    func connect(url raw: String, credential: String) async -> Bool {
-        guard let url = CloudSetup.normalize(raw), let base = URL(string: url) else { append("Enter an https URL"); return false }
+    // A failure has its reason. The credential is in no message.
+    func connect(url raw: String, credential: String) async -> Result<CloudLoginResult, CloudSetupFailure> {
+        func fail(_ message: String) -> Result<CloudLoginResult, CloudSetupFailure> {
+            append(message)
+            return .failure(CloudSetupFailure(message: message))
+        }
+        guard let url = CloudSetup.normalize(raw), let base = URL(string: url) else { return fail("Enter an https URL") }
         let open = RelayAPI(base: url, token: nil)
-        guard let d = open.discover() else { append("No OverSire cloud answers at \(url)"); return false }
-        guard Int(d.version ?? "") ?? 0 >= CLOUD_MIN_VERSION else { append("The cloud at \(url) is too old"); return false }
+        guard let d = open.discover() else { return fail("No OverSire cloud answers at \(url)") }
+        guard Int(d.version ?? "") ?? 0 >= CLOUD_MIN_VERSION else { return fail("The cloud at \(url) is too old") }
         let pairing = CloudPairing(base: base, http: URLSessionTransport.noRedirects)
         var token = credential
+        var role: DeviceRole?
         if let code = CloudPairing.code(credential) {
             switch await Result(awaiting: { try await pairing.pair(code: code, name: Host.current().localizedName ?? "Mac") }) {
-            case .success(let r): token = r.token; append("Paired as device \(r.deviceId) (\(r.role.rawValue))")
-            case .failure(.unauthorized): append("The pairing code is not valid or is too old. Get a new one in the console."); return false
-            case .failure(let e): append("Pairing: \(e.message)"); return false
+            case .success(let r): token = r.token; role = r.role; append("Paired as device \(r.deviceId) (\(r.role.rawValue))")
+            case .failure(.unauthorized): return fail("The pairing code is not valid or is too old. Get a new one in the console.")
+            case .failure(let e): return fail("Pairing: \(e.message)")
             }
         }
         let api = RelayAPI(base: url, token: token)
         var id = onMain { RELAY.deviceID }
         var route: String?
         switch await Result(awaiting: { try await pairing.whoami(token: token) }) {
-        case .success(let w): id = w.deviceId; route = w.hookRoute
-        case .failure(.unauthorized): append("The cloud rejected the token"); return false
+        case .success(let w): id = w.deviceId; route = w.hookRoute; role = role ?? w.role
+        case .failure(.unauthorized): return fail("The cloud rejected the token")
         case .failure(let f):
             // A v3 relay has no whoami. Its health call still checks the token.
-            if case .failure(let h) = api.health() { append(h.description); return false }
+            if case .failure(let h) = api.health() { return fail(h.description) }
             if id.isEmpty { append("Device ID unknown (\(f.message)). Hooks of other Macs stay.") }
         }
         secrets.set(SecretStore.deviceToken, token)
@@ -684,10 +709,10 @@ final class CloudSetup {
         secrets.delete(SecretStore.webhookSecret)
         onMain { RELAY.workerURL = url; RELAY.deviceID = id; RELAY.hookRoute = route; RELAY.enabled = true; saveConfig() }
         if case .failure(let f) = api.registerSelf(name: Host.current().localizedName ?? "Mac", repos: onMain { REPOS }, orgs: trackedOrgs()) {
-            append("Register this Mac: \(f.description)"); return false
+            return fail("Register this Mac: \(f.description)")
         }
         if let s = api.webhookSecret() { secrets.set(SecretStore.webhookSecret, s) }
-        return true
+        return .success(CloudLoginResult(url: url, device: id, role: role))
     }
 
     // Removes this Mac's token and settings. The hooks stay, because other Macs can use them.

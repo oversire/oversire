@@ -81,6 +81,12 @@ The home daemon and the app write the rows of the agents and the defined account
 - `action` is `created` for a new account and `saved` for a replace. `secret` is `true` when the token is new.
 - No row holds a token, a pairing code or a device token. `vendor account check` and `vendor account ls` write no row.
 
+The app writes the rows of the `cloud` scope for the cloud connection of one Mac, from Settings › Accounts and sync and from `oversire cloud login|logout|on|off`. The actor is the person.
+
+- `cloud login` writes `account.changed` with `scope: cloud`, `account: cloud:<host of the cloud URL>`, `provider: cloud`, `action: loggedIn`, `secret: true` and `device` (the device id). `cloud logout` writes `account.removed` with `scope`, `account`, `provider` and `device`. The ids are the same as for the `vendor` scope.
+- `cloud on` and `cloud off` write `settings.changed` with `section: cloud`, `keys: [enabled]` and `from` (the Mac of the change). A command that does not change the value writes no row.
+- No row holds a pairing code or a device token.
+
 The home daemon writes `price.changed` when a rate card or the pricing of an account changes (`prices.json`, `store.json`). Its actor type is `human` or `agent`. The daemon writes it with the actor `oversire` (type system) and `reason: account-removed` when it removes the pricing of a removed account. `target` is `card` or `account`. `action` is `created`, `saved`, `imported`, `removed` or `reset`. `models` names the models with a new, changed or removed row. `fields` names the changed fields.
 
 - The id is `price:card:<card>:<unix ms>` or `price:account:<account>:<unix ms>`. The account id keeps its `:`.
