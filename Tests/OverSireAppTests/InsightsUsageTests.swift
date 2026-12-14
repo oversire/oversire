@@ -184,22 +184,20 @@ final class InsightsUsageTests: XCTestCase {
 
     func testCostTilesAndMeasure() {
         let q = queries()
-        var labels = UsageLabels()
-        labels.cost = { g in g.cost.map { .priced($0.usd) } ?? .absent }
-        labels.totalCost = { $0.total.cost.map { .priced($0.usd) } ?? .absent }
         func cost(_ v: Double) -> UsageCost { UsageCost(usd: v, listUsd: v, provisional: false, unpricedTokens: 0) }
         var g1 = group(["day": dayKey(q, 3), "model": "a"], 10), g2 = group(["day": dayKey(q, 3), "model": "b"], 1000)
         g1.cost = cost(500)
         g2.cost = cost(2)
         var p = page([g1, g2])
         p.total.cost = cost(502)
-        let f = figures(q, [q.byDay: p], labels: labels, measure: .cost)
+        let f = figures(q, [q.byDay: p], measure: .cost)
         XCTAssertTrue(f.hasCost)
         XCTAssertEqual(f.measure, .cost)
         XCTAssertEqual(f.series[0].name, "a", "the cost ranks the series")
         XCTAssertEqual(f.tiles.map(\.caption).prefix(2), ["tokens, 30 days", "est. cost, 30 days"])
         XCTAssertEqual(f.tiles[1].value, "$502")
-        XCTAssertEqual(figures(q, [q.byDay: p], measure: .cost).measure, .tokens, "no cost reader gives tokens")
+        let bare = page([group(["day": dayKey(q, 3), "model": "a"], 10)])
+        XCTAssertEqual(figures(q, [q.byDay: bare], measure: .cost).measure, .tokens, "no cost object gives tokens")
     }
 
     func testDayInZone() {

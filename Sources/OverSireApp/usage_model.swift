@@ -58,12 +58,25 @@ enum UsageCostView: Hashable {
     }
 }
 
+extension UsageCostView {
+    /// The cost object of home as a view value. `tokens` is the token total of the same group.
+    /// A part priced value wins over a provisional one: the missing part matters more than the period.
+    init(_ c: UsageCost?, tokens: Int) {
+        guard let c else { self = .absent; return }
+        if c.unpricedTokens > 0, c.unpricedTokens >= tokens { self = .notPriced }
+        else if c.unpricedTokens > 0 { self = .partlyPriced(c.usd) }
+        else if c.provisional { self = .provisional(c.usd) }
+        else { self = .priced(c.usd) }
+    }
+}
+
 /// What the views read from other tickets: the account label (accounts ticket) and the cost (prices ticket).
-/// The defaults give no label and no cost. `current` is the one value that the views read. Tests set their own.
+/// The default cost reads the `cost` object of home. The default label is nil. `current` is the one value that the views read.
+/// Tests set their own.
 struct UsageLabels {
     var accountLabel: (String) -> String? = { _ in nil }
-    var cost: (TokenUsageGroup) -> UsageCostView = { _ in .absent }
-    var totalCost: (TokenUsagePage) -> UsageCostView = { _ in .absent }
+    var cost: (TokenUsageGroup) -> UsageCostView = { UsageCostView($0.cost, tokens: $0.tokens.total) }
+    var totalCost: (TokenUsagePage) -> UsageCostView = { UsageCostView($0.total.cost, tokens: $0.total.tokens.total) }
 
     nonisolated(unsafe) static var current = UsageLabels()
 
@@ -518,8 +531,8 @@ enum UsageFigures {
         var c = Calendar(identifier: .gregorian)
         c.timeZone = zone
         let since = since(start, now: c.startOfDay(for: now), zone: zone)
-        return (UsageQuery(by: [.item, .phase], epic: eventKey, since: since, limit: 1000),
-                UsageQuery(by: [.session], epic: eventKey, since: since, limit: 1000))
+        return (UsageQuery(by: [.item, .phase], epic: eventKey, cost: true, since: since, limit: 1000),
+                UsageQuery(by: [.session], epic: eventKey, cost: true, since: since, limit: 1000))
     }
 
     /// The queries of the Usage tab of an item: tokens by item and phase, by session and item, and by session and account.
@@ -529,10 +542,10 @@ enum UsageFigures {
         var c = Calendar(identifier: .gregorian)
         c.timeZone = zone
         let since = since(created, now: c.startOfDay(for: now), zone: zone)
-        let base = UsageQuery(account: account, item: key, tree: true, since: since)
+        let base = UsageQuery(account: account, item: key, tree: true, cost: true, since: since)
         func by(_ d: [UsageDimension]) -> UsageQuery { var q = base; q.by = d; return q }
         var out = [by([.item, .phase]), by([.session, .item]), by([.session, .account])]
-        if let epicKey { out.append(UsageQuery(by: [.session, .account], account: account, item: epicKey, since: since)) }
+        if let epicKey { out.append(UsageQuery(by: [.session, .account], account: account, item: epicKey, cost: true, since: since)) }
         return out
     }
 

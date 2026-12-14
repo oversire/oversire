@@ -4,12 +4,15 @@ import OverSireCore
 // ─── --uishots: Item › Usage (OVERSIRE-892) ──────────────────────────────────
 // The book holds sample pages and makes no read. The items are real items of the OVERSIRE snapshot.
 extension UIShots {
-    /// usage:item (a leaf), usage:item-parent (an item with sub-items), usage:item-share (an epic member, epic share on),
+    /// usage:item (a leaf), usage:item-parent (an item with sub-items), usage:item-cost (the same, with the cost object: provisional,
+    /// priced, part not priced and not priced), usage:item-share (an epic member, epic share on),
     /// usage:item-account (one account), usage:item-empty, usage:item-olddaemon and usage:item-nodaemon.
     /// usage:epic, usage:epic-split (epic work split over the items), usage:epic-cost (a cost view) and usage:epic-empty.
-    static let usageScenes: Set<String> = ["usage:item", "usage:item-parent", "usage:item-share", "usage:item-account", "usage:item-empty",
-                                           "usage:item-olddaemon", "usage:item-nodaemon", "usage:timeline", "usage:timeline-nobook", "usage:timeline-rows",
-                                           "usage:timeline-nobook-rows", "usage:epic", "usage:epic-split", "usage:epic-cost", "usage:epic-empty"]
+    /// usage:timeline-cost is the Timeline with the cost of the subagent marks.
+    static let usageScenes: Set<String> = ["usage:item", "usage:item-parent", "usage:item-cost", "usage:item-share", "usage:item-account", "usage:item-empty",
+                                           "usage:item-olddaemon", "usage:item-nodaemon", "usage:timeline", "usage:timeline-cost", "usage:timeline-nobook",
+                                           "usage:timeline-rows", "usage:timeline-cost-rows", "usage:timeline-nobook-rows", "usage:epic", "usage:epic-split",
+                                           "usage:epic-cost", "usage:epic-empty"]
 
     private static var savedUsage: (labels: UsageLabels, share: Bool, measure: String?, split: Bool)?
 
@@ -27,15 +30,17 @@ extension UIShots {
             labels.accountLabel = { UsageSample.labels[$0] }
             UsageLabels.current = labels
             let share = scene == "usage:item-share"
+            let cost = scene == "usage:item-cost"
+            UsageSample.costed = cost
             UserDefaults.standard.set(share, forKey: "usageEpicShare")
-            UserDefaults.standard.removeObject(forKey: "usageMeasure")
+            if cost { UserDefaults.standard.set("cost", forKey: "usageMeasure") } else { UserDefaults.standard.removeObject(forKey: "usageMeasure") }
             UsageSample.epicKeys = []
-            if scene.hasPrefix("usage:epic") { usageEpicScene(scene, in: w, snap: snap, labels: labels); return }
+            if scene.hasPrefix("usage:epic") { usageEpicScene(scene, in: w, snap: snap); return }
 
             let epicMembers = snap.members(of: UIShots.epicID)
             let item: Item?
             switch scene {
-            case "usage:item-parent":
+            case "usage:item-parent", "usage:item-cost":
                 item = snap.items.filter { !snap.subItemsByKey(of: $0.id).isEmpty }.max { snap.subItemsByKey(of: $0.id).count < snap.subItemsByKey(of: $1.id).count }
                 if let item { UsageSample.parent = (item.key, snap.subItemsByKey(of: item.id).map(\.key)) }
             case "usage:item-share":
@@ -67,6 +72,7 @@ extension UIShots {
             // The same route as the scene before keeps the page, with its account and epic switch.
             if let page = w.page as? ItemPage {
                 page.usageEpicShare = share
+                page.usageMeasure = cost ? .cost : .tokens
                 page.pickUsageAccount(scene == "usage:item-account" ? UsageSample.claudeMax : nil)
             }
         }
@@ -88,10 +94,9 @@ extension UIShots {
             }
             USAGE.reads = false
             USAGE.clear()
-            var labels = UsageLabels()
+            let labels = UsageLabels()
+            UsageSample.costed = scene.contains("cost")
             if !scene.contains("nobook") {
-                labels.cost = { .priced(Double($0.tokens.total) * 3.5e-7) }
-                labels.totalCost = { .priced(Double($0.total.tokens.total) * 3.5e-7) }
                 let now = Date()
                 let q = UsageFigures.itemQueries(key: item.key, created: item.createdAt, account: nil, epicKey: nil, now: now, zone: .current)[1]
                 USAGE.seed(q, UsageSample.page(q, now: now))
@@ -107,17 +112,10 @@ extension UIShots {
         }
     }
 
-    @MainActor private func usageEpicScene(_ scene: String, in w: AppWindow, snap: ProjectSnapshot, labels: UsageLabels) {
+    @MainActor private func usageEpicScene(_ scene: String, in w: AppWindow, snap: ProjectSnapshot) {
         guard let epic = snap.epic(UIShots.epicID) else { print("UISHOTS usage: no epic"); return }
         let cost = scene == "usage:epic-cost", split = scene == "usage:epic-split"
-        var labels = labels
-        if cost {
-            // A flat price for each model, so the cost view has numbers.
-            func price(_ g: TokenUsageGroup) -> Double { Double(g.tokens.total) / 1e6 * (g.models.contains { $0.contains("opus") } ? 0.348 : 0.176) }
-            labels.cost = { .priced(price($0)) }
-            labels.totalCost = { p in .priced(p.groups.reduce(0) { $0 + price($1) }) }
-            UsageLabels.current = labels
-        }
+        UsageSample.costed = cost
         let keys = snap.members(of: epic.id).compactMap(\.key).sorted { PlanGraph.keyOrder($0, $1) }
         UsageSample.epicMembers = keys
         UserDefaults.standard.set(split, forKey: "usageEpicSplit")
@@ -139,6 +137,7 @@ extension UIShots {
     func endUsage() {
         MainActor.assumeIsolated {
             USAGE.clear()
+            UsageSample.costed = false
             UsageSample.epicKeys = []
             UsageSample.epicMembers = []
             UsageSample.members = 6

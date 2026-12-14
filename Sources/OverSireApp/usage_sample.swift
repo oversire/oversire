@@ -20,6 +20,8 @@ enum UsageSample {
         let tokens: TokenCounts
         let from: Date
         let to: Date
+        /// The estimated cost of the board. Nil: the sample computes it from the list price.
+        var usd: Double? = nil
     }
 
     static let session = "aaf2f955-4c1e-4b7a-9d0e-2f6a8c1b7e30"
@@ -33,6 +35,8 @@ enum UsageSample {
     nonisolated(unsafe) static var epicKeys: Set<String> = []
 
     static let labels: [String: String] = [claudeMax: "Claude · Max", codex: "Codex · Personal"]
+    /// True: the pages carry the `cost` object, as a home with prices does.
+    nonisolated(unsafe) static var costed = false
 
     private static func day(_ ago: Int, _ h: Int, _ m: Int, _ now: Date) -> Date { JourneySample.day(ago, h, m, now) }
 
@@ -41,7 +45,7 @@ enum UsageSample {
         Agent(session: session, subagent: "af6f1dd3a9b2c4e8", task: "Implement OVERSIRE-859 hook approver", type: "general-purpose", phase: .work,
               item: item, account: claudeMax, model: "claude-sonnet-5-5", messages: 52,
               tokens: TokenCounts(input: 108, output: 90_560, cacheRead: 8_819_201, cacheWrite5m: 500_000, cacheWrite1h: 119_446),
-              from: day(1, 20, 37, now), to: day(0, 0, 35, now))
+              from: day(1, 20, 37, now), to: day(0, 0, 35, now), usd: 3.34)
     }
 
     /// The epic agents, for all members together. The base numbers are for 6 members. Each count is a multiple of 6.
@@ -52,17 +56,17 @@ enum UsageSample {
             return TokenCounts(input: t.input / 6 * k, output: t.output / 6 * k, cacheRead: t.cacheRead / 6 * k, cacheWrite5m: t.cacheWrite5m / 6 * k,
                                cacheWrite1h: t.cacheWrite1h / 6 * k, reasoning: t.reasoning / 6 * k)
         }
-        func a(_ sub: String?, _ task: String?, _ type: String?, _ phase: UsagePhase, _ n: Int, _ t: TokenCounts, _ from: Date, _ to: Date) -> Agent {
+        func a(_ sub: String?, _ task: String?, _ type: String?, _ phase: UsagePhase, _ n: Int, _ t: TokenCounts, _ from: Date, _ to: Date, _ usd: Double) -> Agent {
             Agent(session: session, subagent: sub, task: task, type: type, phase: phase, item: key, account: claudeMax, model: "claude-opus-5-5",
-                  messages: n / 6 * members, tokens: scale(t), from: from, to: to)
+                  messages: n / 6 * members, tokens: scale(t), from: from, to: to, usd: usd * Double(members) / 6)
         }
         return [
             a(nil, nil, nil, .orchestration, 2058, TokenCounts(input: 282, output: 49_902, cacheRead: 19_761_630, cacheWrite5m: 237_378),
-              day(1, 19, 40, now), day(0, 0, 35, now)),
+              day(1, 19, 40, now), day(0, 0, 35, now), 6.85),
             a("b3a1e07c5d92f468", "Plan auto-approve epic specs", "Plan", .plan, 552,
-              TokenCounts(input: 186, output: 88_704, cacheRead: 16_582_674, cacheWrite5m: 274_380), day(1, 19, 48, now), day(1, 20, 2, now)),
+              TokenCounts(input: 186, output: 88_704, cacheRead: 16_582_674, cacheWrite5m: 274_380), day(1, 19, 48, now), day(1, 20, 2, now), 6.46),
             a("c7d2a95e1f03b684", "Check specs against code", "general-purpose", .specCheck, 690,
-              TokenCounts(input: 228, output: 58_128, cacheRead: 18_715_044, cacheWrite5m: 257_010), day(1, 20, 3, now), day(1, 20, 13, now)),
+              TokenCounts(input: 228, output: 58_128, cacheRead: 18_715_044, cacheWrite5m: 257_010), day(1, 20, 3, now), day(1, 20, 13, now), 6.19),
         ]
     }
 
@@ -120,8 +124,11 @@ enum UsageSample {
         for (i, key) in members.enumerated() {
             let total = i < memberTokens.count ? memberTokens[i] : 0
             guard total > 0 else { continue }
+            // A cost shot has one item on the Codex account, which has no price.
+            let unpriced = costed && i == 4
             pool.append(Agent(session: session, subagent: String(format: "%016x", 0xa1b2_c3d4 + i * 7919), task: "Implement \(key)", type: "general-purpose",
-                              phase: .work, item: key, account: claudeMax, model: "claude-sonnet-5-5", messages: total / 180_000, tokens: exact(total),
+                              phase: .work, item: key, account: unpriced ? codex : claudeMax, model: unpriced ? "gpt-5.3-codex" : "claude-sonnet-5-5",
+                              messages: total / 180_000, tokens: exact(total),
                               from: day(1, 20 + i % 3, 10 * i % 60, now), to: day(0, i % 2, 35, now)))
         }
         return pool
@@ -153,6 +160,7 @@ enum UsageSample {
             var models: [String] = []
             var who = Set<String>()
             var type: String?, task: String?, phase: UsagePhase?
+            var cost = Cost()
         }
         var by: [String: Acc] = [:]
         var order: [String] = []
@@ -175,17 +183,49 @@ enum UsageSample {
             by[id]!.last = max(by[id]!.last, a.to)
             if !by[id]!.models.contains(a.model) { by[id]!.models.append(a.model) }
             by[id]!.who.insert(a.session + (a.subagent ?? ""))
+            by[id]!.cost.add(a)
             if q.by.contains(.session) { by[id]!.type = a.type; by[id]!.task = a.task; by[id]!.phase = a.phase }
         }
         let groups = order.compactMap { by[$0] }.map { a in
             TokenUsageGroup(key: a.key, tokens: a.tokens, messages: a.messages, first: a.first, last: a.last, models: a.models, agents: a.who.count,
-                            subagentType: a.type, subagentTask: a.task, phase: a.phase)
+                            subagentType: a.type, subagentTask: a.task, phase: a.phase, cost: costed ? a.cost.object : nil)
         }
         let total = agents.reduce(TokenCounts()) { $0.adding($1.tokens) }
+        var all = Cost()
+        agents.forEach { all.add($0) }
         var by2 = q.by.map(\.rawValue)
         if q.by.contains(.session) { by2.insert("subagent", at: by2.firstIndex(of: "session").map { $0 + 1 } ?? by2.count) }
         return TokenUsagePage(since: q.since ?? now.addingTimeInterval(-30 * 86_400), until: q.until ?? now, tz: q.tz ?? "UTC", by: by2,
-                              total: TokenUsageTotal(tokens: total, messages: agents.reduce(0) { $0 + $1.messages }), groups: groups, more: false)
+                              total: TokenUsageTotal(tokens: total, messages: agents.reduce(0) { $0 + $1.messages }, cost: costed ? all.object : nil),
+                              groups: groups, more: false)
+    }
+
+    /// The cost of a group, as home would sum it. A subscription (claude) is provisional: its period has not ended. The Codex account has no price.
+    private struct Cost {
+        var usd = 0.0, list = 0.0
+        var unpriced = 0
+        var provisional = false
+        var models: [String] = []
+
+        /// USD for each 1M tokens: input, output, cache read, cache write 5m, cache write 1h.
+        private static func rates(_ model: String) -> [Double] { model.contains("opus") ? [5, 25, 0.5, 6.25, 10] : [3, 15, 0.3, 3.75, 6] }
+
+        mutating func add(_ a: Agent) {
+            if a.account == UsageSample.codex {
+                unpriced += a.tokens.total
+                if !models.contains(a.model) { models.append(a.model) }
+                return
+            }
+            let r = Self.rates(a.model), t = a.tokens
+            let l = (Double(t.input) * r[0] + Double(t.output) * r[1] + Double(t.cacheRead) * r[2] + Double(t.cacheWrite5m) * r[3] + Double(t.cacheWrite1h) * r[4]) / 1e6
+            list += l
+            usd += a.usd ?? l * 0.507
+            provisional = true
+        }
+
+        var object: UsageCost {
+            UsageCost(usd: usd, listUsd: list, provisional: provisional, unpricedTokens: unpriced, unpricedModels: models.isEmpty ? nil : models)
+        }
     }
 
     /// An empty page for a query.

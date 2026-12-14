@@ -22,10 +22,6 @@ extension UIShots {
             USAGE.clear()
             var labels = UsageLabels()
             labels.accountLabel = { UsageSample.insightsAccountLabels[$0] }
-            if scene != "usage:insights-nocost" {
-                labels.cost = { g in g.cost.map { $0.provisional ? .provisional($0.usd) : .priced($0.usd) } ?? .notPriced }
-                labels.totalCost = { p in p.total.cost.map { .priced($0.usd) } ?? .absent }
-            }
             UsageLabels.current = labels
             InsightsPage.nameOverrides = (UsageSample.insightsProjectNames, UsageSample.insightsItemNames)
             InsightsPage.machineNames = { ["mbp", "mba", "mini"] }
@@ -48,10 +44,18 @@ extension UIShots {
             let now = Date()
             for q in page.usageQueries.all {
                 if scene == "usage:insights-olddaemon" { USAGE.seed(q, nil, status: .oldDaemon("devbox")) }
-                else { USAGE.seed(q, UsageSample.insights(q, now: now)) }
+                else { USAGE.seed(q, scene == "usage:insights-nocost" ? Self.withoutCost(UsageSample.insights(q, now: now)) : UsageSample.insights(q, now: now)) }
             }
             page.reload(reason: "uishots")
         }
+    }
+
+    /// A page as an old home gives it: no cost object.
+    private static func withoutCost(_ page: TokenUsagePage) -> TokenUsagePage {
+        var p = page
+        p.total.cost = nil
+        p.groups = p.groups.map { var g = $0; g.cost = nil; return g }
+        return p
     }
 
     /// Puts the book, the labels, the names and the settings back after an Insights usage scene.

@@ -151,6 +151,61 @@ final class UsageFiguresTests: XCTestCase {
         XCTAssertEqual(named.account("unknown"), "Unknown account")
     }
 
+    private func costFixture(_ name: String = "with-cost", file: String = #filePath) throws -> TokenUsagePage {
+        let root = URL(fileURLWithPath: file).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return try DaemonClient.decode(Data(contentsOf: root.appendingPathComponent("Contract/fixtures/token-usage-page/\(name).json")))
+    }
+
+    func testCostFromGroup() throws {
+        let p = try costFixture()
+        let labels = UsageLabels()
+        let byAccount = Dictionary(uniqueKeysWithValues: p.groups.map { ($0.key["account"] ?? "", labels.cost($0)) })
+        XCTAssertEqual(byAccount["claude:personal"], .provisional(2.256273))
+        XCTAssertEqual(byAccount["codex:personal"], .provisional(20))
+        XCTAssertEqual(byAccount["claude:zai"], .priced(5.83488))
+        XCTAssertEqual(byAccount[""], .notPriced)
+        XCTAssertEqual(labels.totalCost(p), .partlyPriced(28.091153))
+        XCTAssertEqual(UsageFormat.cost(byAccount["claude:personal"]!), "≈ $2.26")
+        XCTAssertEqual(UsageFormat.costNote(labels.totalCost(p)), "part not priced")
+    }
+
+    func testCostObjectCases() {
+        func view(_ c: UsageCost?, _ tokens: Int = 100) -> UsageCostView { UsageCostView(c, tokens: tokens) }
+        XCTAssertEqual(view(nil), .absent)
+        XCTAssertEqual(view(UsageCost(usd: 1, listUsd: 2, provisional: false, unpricedTokens: 0)), .priced(1))
+        XCTAssertEqual(view(UsageCost(usd: 1, listUsd: 2, provisional: true, unpricedTokens: 0)), .provisional(1))
+        XCTAssertEqual(view(UsageCost(usd: 0, listUsd: 0, provisional: false, unpricedTokens: 100)), .notPriced)
+        XCTAssertEqual(view(UsageCost(usd: 1, listUsd: 2, provisional: false, unpricedTokens: 40)), .partlyPriced(1))
+        XCTAssertEqual(view(UsageCost(usd: 1, listUsd: 2, provisional: true, unpricedTokens: 40)), .partlyPriced(1), "the missing part shows first")
+        XCTAssertEqual(view(UsageCost(usd: 0, listUsd: 0, provisional: false, unpricedTokens: 0), 0), .priced(0))
+    }
+
+    func testOldHomeNoCost() {
+        UsageSample.costed = false
+        let f = sample(share: true)
+        XCTAssertFalse(f.hasCost)
+        XCTAssertEqual(f.tiles.cost, .absent)
+        XCTAssertTrue(f.agents.allSatisfy { $0.cost == .absent })
+        XCTAssertTrue(f.phases.allSatisfy { $0.cost == .absent })
+    }
+
+    func testSampleCostThroughTheClosures() {
+        UsageSample.costed = true
+        defer { UsageSample.costed = false }
+        let f = sample(share: false)
+        XCTAssertTrue(f.hasCost)
+        XCTAssertEqual(f.tiles.cost, .provisional(3.34))
+        XCTAssertEqual(f.agents[0].cost, .provisional(3.34))
+        XCTAssertEqual(f.phases[2].cost, .provisional(3.34))
+        XCTAssertEqual(f.phases[0].cost, .absent, "a phase with no group has no cost")
+    }
+
+    func testQueriesAskForCost() {
+        XCTAssertTrue(queries(epic: "EPIC-1").allSatisfy(\.cost))
+        let e = F.epicQueries(eventKey: "EPIC-1", start: nil, now: now, zone: utc)
+        XCTAssertTrue(e.items.cost && e.sessions.cost)
+    }
+
     func testCostAbsentHidesCost() {
         XCTAssertFalse(sample(share: true).hasCost)
         XCTAssertEqual(sample(share: true).tiles.cost, .absent)

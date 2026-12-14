@@ -135,14 +135,19 @@ extension UsageSample {
         var groups: [TokenUsageGroup] = []
         for p in parts {
             let provisional = p.key["epic"] == "EPIC-CLOUDALERTS" && p.agents != nil
-            let c: UsageCost? = p.usd.map { cost($0, provisional: provisional) }
-            groups.append(TokenUsageGroup(key: p.key, tokens: insightsCounts(p.tokens), messages: max(1, p.tokens / 60_000), first: since,
+            // The local models have no price: all their tokens are unpriced.
+            let tokens = insightsCounts(p.tokens)
+            let c: UsageCost? = p.key["account"] == "local:models"
+                ? UsageCost(usd: 0, listUsd: 0, provisional: false, unpricedTokens: tokens.total)
+                : p.usd.map { cost($0, provisional: provisional) }
+            groups.append(TokenUsageGroup(key: p.key, tokens: tokens, messages: max(1, p.tokens / 60_000), first: since,
                                           last: until.addingTimeInterval(-60), models: [model], agents: p.agents, cost: c))
         }
         let total = groups.reduce(TokenCounts()) { $0.adding($1.tokens) }
         let usd = groups.compactMap { $0.cost?.usd }.reduce(0, +)
+        let unpriced = groups.compactMap { $0.cost?.unpricedTokens }.reduce(0, +)
         return TokenUsagePage(since: since, until: until, tz: zone.identifier, by: by.map(\.rawValue),
-                              total: TokenUsageTotal(tokens: total, messages: groups.reduce(0) { $0 + $1.messages }, cost: groups.contains { $0.cost != nil } ? cost(usd) : nil),
+                              total: TokenUsageTotal(tokens: total, messages: groups.reduce(0) { $0 + $1.messages }, cost: groups.contains { $0.cost != nil } ? UsageCost(usd: usd, listUsd: usd, provisional: false, unpricedTokens: unpriced) : nil),
                               groups: groups, more: false)
     }
 
