@@ -401,14 +401,24 @@ struct VendorProcess: VendorProcessRunning {
 struct KeychainSecrets: SecretReader {
     /// Tests use their own service.
     var accountsService = "com.oversire.app.accounts"
+    /// Tests keep the secrets here: a CI runner service cannot write the login Keychain.
+    var memory: MemorySecrets? = nil
 
     func store(_ key: String) -> SecretStore {
         SecretStore(service: key.hasPrefix("PLANE_TOKEN_") ? "com.oversire.app.plane" : accountsService)
     }
 
-    func secret(_ key: String) -> String? { store(key).get(key) }
-    func set(_ key: String, _ value: String) { store(key).set(key, value) }
-    func delete(_ key: String) { store(key).delete(key) }
+    func secret(_ key: String) -> String? { memory.map { $0.get(key) } ?? store(key).get(key) }
+    func set(_ key: String, _ value: String) { memory.map { $0.set(key, value) } ?? store(key).set(key, value) }
+    func delete(_ key: String) { memory.map { $0.set(key, nil) } ?? store(key).delete(key) }
+}
+
+final class MemorySecrets: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String: String] = [:]
+
+    func get(_ key: String) -> String? { lock.withLock { values[key] } }
+    func set(_ key: String, _ value: String?) { lock.withLock { values[key] = value } }
 }
 
 /// The cloud socket over URLSessionWebSocketTask.

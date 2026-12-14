@@ -35,12 +35,8 @@ final class AppEnvironmentGateTests: XCTestCase {
 
     func testTokenEditDropsTheCachedAdapter() {
         let accounts = ACCOUNTS
-        let service = "com.oversire.test.\(UUID().uuidString)"
-        let secrets = KeychainSecrets(accountsService: service)
-        defer {
-            ACCOUNTS = accounts
-            secrets.delete(AppEnvironment.secretKey(timer.account, field: "token"))
-        }
+        let secrets = KeychainSecrets(memory: MemorySecrets())
+        defer { ACCOUNTS = accounts }
         let env = AppEnvironment(secrets: secrets)
         var saved: [AccountID] = []
         env.onSecretSaved = { saved.append($0) }
