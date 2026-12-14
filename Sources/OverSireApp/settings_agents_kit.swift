@@ -81,6 +81,8 @@ final class ImportScan {
 final class ChangeField: NSTextField, NSTextFieldDelegate {
     var onChange: ((String) -> Void)?
     var onReturn: (() -> Void)?
+    /// Escape. Without it, Escape goes on to the sheet or the window.
+    var onCancel: (() -> Void)?
 
     init(_ value: String, placeholder: String = "", label: String, mono: Bool = false) {
         super.init(frame: .zero)
@@ -97,6 +99,10 @@ final class ChangeField: NSTextField, NSTextFieldDelegate {
     func controlTextDidChange(_ obj: Notification) { onChange?(stringValue) }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+        if sel == #selector(NSResponder.cancelOperation(_:)), let onCancel {
+            onCancel()
+            return true
+        }
         guard sel == #selector(NSResponder.insertNewline(_:)), let onReturn else { return false }
         onReturn()
         return true

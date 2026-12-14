@@ -69,7 +69,7 @@ final class SettingsRouteTests: XCTestCase {
 
     func testRoundTrip() {
         let routes: [Route] = Route.SettingsPage.allCases.map { .settings($0) }
-            + Route.SettingsTab.allCases.filter { $0 != .prices }.map { .settings($0.page, tab: $0) }
+            + Route.SettingsTab.allCases.map { .settings($0.page, tab: $0) }
             + [.settings(.agents, tab: .queue, anchor: "queue"), .settings(.projects, tab: .linking, anchor: "writeback")]
         for r in routes {
             XCTAssertEqual(Route(url: r.url), r, r.path)
@@ -108,7 +108,14 @@ final class SettingsRouteTests: XCTestCase {
         XCTAssertEqual(SettingsAnchor.limits.title, "Limit steps")
     }
 
-    func testPricesRouteOpensAgents() {
-        XCTAssertEqual(open("oversire://settings/agents/prices"), .settings(.agents))
+    func testPricesTabRoute() {
+        XCTAssertEqual(open("oversire://settings/agents/prices"), .settings(.agents, tab: .prices))
+        XCTAssertEqual(Route.settings(.agents, tab: .prices).path, "settings/agents/prices")
+    }
+
+    func testPricesAnchorSelectsAccount() {
+        XCTAssertEqual(open("oversire://settings/agents/prices/claude:zai"), .settings(.agents, tab: .prices, anchor: "claude:zai"))
+        XCTAssertEqual(SettingsAnchor.prices.route, .settings(.agents, tab: .prices, anchor: "prices"))
+        XCTAssertEqual(SettingsAnchor.prices.path, "Agents › Prices")
     }
 }

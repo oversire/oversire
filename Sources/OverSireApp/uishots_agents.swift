@@ -5,7 +5,7 @@ import OverSireCore
 extension UIShots {
     /// settings-agents, -edit (claude-max) and -import (banner and sheet); settings-accounts and -edit (Z.ai); settings-queue.
     static let agentScenes: Set<String> = ["settings-agents", "settings-agents-edit", "settings-agents-import", "settings-accounts", "settings-accounts-edit",
-                                           "settings-queue"]
+                                           "settings-queue", "settings-prices", "settings-prices-card", "settings-prices-new-date", "settings-prices-unpriced"]
 
     /// The scripts of the board. A fake path and no value: a plan holds names and env keys only.
     static func importPlan(imported: Bool = false) -> [ImportScript] {
@@ -26,6 +26,29 @@ extension UIShots {
 
     private enum NoDaemon: Error { case shot }
 
+    /// The page of the board in the contract fixtures, with one more idle account so that the empty rows fold. Nil when the file is missing.
+    static func pricesBoard(file: String = #filePath) -> PricesPage? {
+        let root = URL(fileURLWithPath: file).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let url = root.appendingPathComponent("Contract/fixtures/prices-page/board.json")
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        guard let data = try? Data(contentsOf: url), var page = try? dec.decode(PricesPage.self, from: data) else { return nil }
+        if var sling = page.accounts.first(where: { $0.account == "claude:ocral" }) {
+            sling.account = "claude:sling"
+            sling.label = "Claude · Sling"
+            sling.pricing.account = "claude:sling"
+            page.accounts.append(sling)
+        }
+        for name in ["claude", "clause-sonnet"] {
+            guard var v = page.agents.first(where: { $0.agent == "claude-max" }) else { break }
+            v.agent = name
+            if name == "claude" { v.model = nil; v.row = nil }
+            page.agents.append(v)
+        }
+        page.unpriced = page.unpriced.filter { $0.model == "gpt-5.5-codex" }
+        return page
+    }
+
     /// The scenes shoot the main window.
     func agentsScene(_ scene: String, in w: AppWindow) {
         MainActor.assumeIsolated {
@@ -34,7 +57,8 @@ extension UIShots {
             c.homeDefs = { .yes }
             c.now = { Date().addingTimeInterval(-86400) }
             c.machine = { "mbp" }
-            seedAgentsTab(c, imported: imported)
+            seedAgentsTab(c, imported: imported, prices: scene.hasPrefix("settings-prices"))
+            PRICES.set(page: Self.pricesBoard(), frozen: true)
             let calls = AgentCalls(importer: { _ in throw NoDaemon.shot }, check: { _ in throw NoDaemon.shot },
                                    test: { _ in throw NoDaemon.shot })
             AgentCalls.shared = calls
@@ -64,6 +88,23 @@ extension UIShots {
                 UIShots.scrollTo(AccountEditor.self, in: w)
             case "settings-queue":
                 w.router.go(.settings(.agents, tab: .queue))
+            case "settings-prices", "settings-prices-unpriced":
+                PricesState.account = "claude:personal"
+                w.router.go(.settings(.agents, tab: .prices))
+                if scene == "settings-prices-unpriced" { UIShots.scrollTo(RateCardsView.self, in: w) }
+            case "settings-prices-card":
+                PricesState.account = "claude:zai"
+                PricesState.card = "zai"
+                w.router.go(.settings(.agents, tab: .prices))
+                UIShots.scrollTo(RateCardsView.self, in: w)
+            case "settings-prices-new-date":
+                PricesState.account = "claude:personal"
+                PricesState.card = "zai"
+                w.router.go(.settings(.agents, tab: .prices))
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                    func find(_ v: NSView) -> RateCardsView? { (v as? RateCardsView) ?? v.subviews.lazy.compactMap(find).first }
+                    w.page.map { $0.view }.flatMap(find)?.newDate()
+                }
             default:
                 w.router.go(.settings(.agents))
             }
@@ -79,7 +120,7 @@ extension UIShots {
         }
     }
 
-    private func seedAgentsTab(_ c: AgentCatalog, imported: Bool) {
+    private func seedAgentsTab(_ c: AgentCatalog, imported: Bool, prices: Bool = false) {
         for a in c.agents { c.remove(a.name, scope: a.scope) }
         for a in c.accounts.accounts { try? c.accounts.remove(a.id) }
         try? c.accounts.save(AgentAccountDef(id: "claude:personal", harness: "claude", provider: .anthropic, login: .subscription))
@@ -91,12 +132,21 @@ extension UIShots {
                                                  env: [EnvVar(key: "API_TIMEOUT_MS", value: "3000000"),
                                                        EnvVar(key: "CLAUDE_CODE_AUTO_COMPACT_WINDOW", value: "4000000")], importedFrom: "claudez"))
         }
+        if prices {
+            for id in ["btd", "ocral", "sling"] {
+                try? c.accounts.save(AgentAccountDef(id: "claude:\(id)", harness: "claude", provider: .anthropic, login: .oauth, secretKey: "CLAUDE_CODE_OAUTH_TOKEN"))
+            }
+            try? c.accounts.save(AgentAccountDef(id: "claude:zai", label: "Z.ai", harness: "claude", provider: .zai, login: .apiKey, secretKey: "ANTHROPIC_AUTH_TOKEN"))
+            try? c.accounts.save(AgentAccountDef(id: "claude:zai-2", label: "Z.ai · 2", harness: "claude", provider: .zai, login: .apiKey, secretKey: "ANTHROPIC_AUTH_TOKEN"))
+            try? c.save(AgentDef(name: "glm", cli: "claude", account: "claude:zai", mode: .skip), scope: .shared)
+            try? c.save(AgentDef(name: "codex", cli: "codex", account: "codex:personal"), scope: .shared)
+        }
         let skip = AgentMode.skip
         let me = "claude:personal"
         try? c.save(AgentDef(name: "claude", cli: "claude", account: me, mode: skip), scope: .shared)
         try? c.save(AgentDef(name: "claude-max", cli: "claude", account: me, model: "opus", effort: "max", mode: skip), scope: .shared)
         try? c.save(AgentDef(name: "clause-sonnet", cli: "claude", account: me, model: "sonnet", effort: "high", mode: skip), scope: .shared)
-        try? c.save(AgentDef(name: "claude-btd", cli: "claude", mode: skip), scope: .shared)
+        try? c.save(AgentDef(name: "claude-btd", cli: "claude", account: prices ? "claude:btd" : nil, mode: skip), scope: .shared)
         try? c.save(AgentDef(name: "intake", cli: "claude", account: me, mode: .plan), scope: .shared)
         var lists: [String: AgentModelBook.Entry] = [:]
         for cli in RuntimeConfig.baseCLIs { lists[cli] = .init(models: [], warning: nil) }
@@ -111,6 +161,8 @@ extension UIShots {
             AgentDraft.current = nil
             AccountDraft.current = nil
             AgentDraft.filter = .all
+            PRICES.set(page: nil, status: .idle)
+            PricesState.reset()
             ImportScan.shared.reset()
             LIMITS.set(page: nil, sessions: [], status: .idle)
             AgentKeyCache.keys = nil

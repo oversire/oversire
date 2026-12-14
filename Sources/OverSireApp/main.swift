@@ -516,13 +516,17 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             LIMITS.sessions = { [weak self] in await self?.liveDaemonSessions() ?? [] }
             LIMITS.via = { [weak self] in "app@" + (self?.relay.group?.selfName ?? ProcessInfo.processInfo.hostName.components(separatedBy: ".").first ?? "Mac") }
             LIMITS.paired = { [weak self] in self.map { $0.machineHub.read && !$0.machineHub.links.isEmpty } ?? false }
+            PRICES.home = { [weak self] in self?.limitsHome() ?? .noDaemon }
         }
         NotificationCenter.default.addObserver(forName: LimitsBook.changed, object: nil, queue: .main) { [weak self] _ in
             self?.updateIcon()
             (self?.popover?.contentViewController as? TabVC)?.updateTabLabels()
         }
         NotificationCenter.default.addObserver(forName: MachineHub.changed, object: machineHub, queue: .main) { _ in
-            MainActor.assumeIsolated { LIMITS.linksChanged() }
+            MainActor.assumeIsolated {
+                LIMITS.linksChanged()
+                PRICES.refreshSoon()
+            }
         }
         if !UIShots.shooting { MainActor.assumeIsolated { LIMITS.start() } }
         REVIEWS.tracker = actions

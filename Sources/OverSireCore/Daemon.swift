@@ -298,7 +298,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public var home: MachineName?
     public var device: String?              // set only on a call with a credential
     public var update: DaemonUpdate?
-    public var features: [String]?          // launch-env, agent-secrets, app-calls, mirror, member-calls, mirror-ci, ci, ci-history, ci-redirect, ci-stats, verify, verify-findings, verify-findings-ai, links, cloud-alerts, approvals, keep-going, usage, agent-defs
+    public var features: [String]?          // launch-env, agent-secrets, app-calls, mirror, member-calls, mirror-ci, ci, ci-history, ci-redirect, ci-stats, verify, verify-findings, verify-findings-ai, links, cloud-alerts, approvals, keep-going, usage, agent-defs, prices
     public var listen: Listen
     public var alerts: DaemonAlerts?
 
@@ -324,6 +324,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let keepGoing = "keep-going"
     public static let usage = "usage"
     public static let agentDefs = "agent-defs"
+    public static let prices = "prices"
 
     public func has(_ feature: String) -> Bool { features?.contains(feature) ?? false }
 

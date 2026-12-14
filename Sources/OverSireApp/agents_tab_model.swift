@@ -157,6 +157,9 @@ struct AgentRowModel: Equatable {
     /// A row of the import plan: the agent does not exist yet.
     var afterImport = false
     var shadowed = false
+    /// The price column: "$4 / $20", "Subscription · ≈ 3.0%". Empty when home keeps no prices.
+    var price = ""
+    var priceWarn = false
 
     var label: String {
         var out = "\(name), account \(account), model \(model), effort \(effort), mode \(mode), runs on \(runsOn)"
@@ -164,6 +167,7 @@ struct AgentRowModel: Equatable {
         if let s = spelling { out += ", spelling? \(s)" }
         if afterImport { out += ", after the import" }
         if warn { out += ", \(accountNote)" }
+        if !price.isEmpty { out += ", price \(price)" }
         return out
     }
 }
@@ -188,6 +192,8 @@ struct AgentsTableModel: Equatable {
         var plan: [ImportScript] = []
         var keys: [AgentSecretKey]?
         var filter = Filter.all
+        /// The prices of home. nil: no prices, so no column.
+        var prices: PricesPage?
     }
 
     init(_ i: Input) {
@@ -228,6 +234,11 @@ struct AgentsTableModel: Equatable {
                 r.account = d.cli == nil && d.command != nil ? "Terminal command" : "\(AgentText.harness(d.cli ?? a.name)) · login of this Mac"
                 r.accountNote = d.cli == nil ? "no harness" : "no account set"
             }
+            if let page = i.prices {
+                let cell = PriceText.agentCell(page.agents.first { $0.agent == a.name })
+                r.price = cell.text
+                r.priceWarn = cell.warn
+            }
             return r
         }
         var rows = i.agents.filter { a in
@@ -250,7 +261,8 @@ struct AgentsTableModel: Equatable {
                 let model = s.models?["default"] ?? s.models?["opus"]
                 rows.append(AgentRowModel(name: name, scope: nil, account: AgentText.pendingTitle(s),
                                           accountNote: s.login == .subscription ? "login on this Mac" : "\(AgentText.secretWord(s.login)) on home",
-                                          model: model ?? "Auto", effort: "Auto", mode: "Skip permissions", runsOn: "Any Mac", usedBy: "—", afterImport: true))
+                                          model: model ?? "Auto", effort: "Auto", mode: "Skip permissions", runsOn: "Any Mac", usedBy: "—", afterImport: true,
+                                          price: i.prices == nil ? "" : "—"))
             }
         }
         self.rows = rows.sorted { a, b in
@@ -290,6 +302,8 @@ struct AccountsModel: Equatable {
         var plan: [ImportScript] = []
         var keys: [AgentSecretKey]?
         var now: Date = Date()
+        /// The prices of home. nil: no Price line.
+        var prices: PricesPage?
     }
 
     init(_ i: Input) {
@@ -327,6 +341,9 @@ struct AccountsModel: Equatable {
                 lines.append(.init(key: "Models", value: seen.joined(separator: ", ")))
             }
             lines.append(.init(key: "Agents", value: agents(of: a.id)))
+            if let page = i.prices {
+                lines.append(.init(key: "Price", value: PriceText.summary(page.accounts.first { $0.account == a.id }?.pricing, cards: page.cards)))
+            }
             lines.append(limits(a))
             out.append(AccountCardModel(kind: .defined(id: a.id), title: a.displayLabel, chip: AgentText.tool(a.harness), lines: lines))
         }
@@ -343,6 +360,7 @@ struct AccountsModel: Equatable {
                 lines.append(.init(key: "Models", value: seen.joined(separator: ", ")))
             }
             lines.append(.init(key: "Agents", value: s.agent.map { "\($0) (after import)" } ?? "none yet"))
+            if i.prices != nil { lines.append(.init(key: "Price", value: "not set")) }
             let harness = s.account.split(separator: ":").first.map(String.init) ?? "claude"
             out.append(AccountCardModel(kind: .pending(script: s.script), title: AgentText.pendingTitle(s),
                                         chip: AgentText.tool(harness), badge: "⚠ import", lines: lines))

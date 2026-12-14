@@ -44,6 +44,8 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     private var _agentCheck: AgentAccountCheck?
     private var _agentTest: AgentTestResult?
     private var _agentImport: AgentAccountImportResult?
+    private var _prices: PricesPage?
+    private var _priceConflicts = 0
     private var _approvals: ApprovalSettings?
     private var _approvalActivity: ApprovalActivity?
     private var sockets: [FakeDaemonSocket] = []
@@ -124,6 +126,10 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     public var agentTest: AgentTestResult? { get { with { _agentTest } } set { with { _agentTest = newValue } } }
     /// The answer of POST /v1/agent-accounts/import. nil gives 404.
     public var agentImport: AgentAccountImportResult? { get { with { _agentImport } } set { with { _agentImport = newValue } } }
+    /// GET /v1/prices, the card routes and the price routes of the accounts. nil gives 404, like a home with no feature prices.
+    public var prices: PricesPage? { get { with { _prices } } set { with { _prices = newValue } } }
+    /// The next puts of a card or an account price answer 409.
+    public var priceConflicts: Int { get { with { _priceConflicts } } set { with { _priceConflicts = newValue } } }
     /// The bodies of POST /v1/agent-accounts/ack.
     public var agentAckRequests: [AgentAccountAckRequest] { with { _agentAckRequests } }
     /// GET and PUT /v1/approvals/settings. nil gives 404, like an old daemon. A PUT needs the current revision, else 409.
@@ -227,6 +233,7 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
 
     private func ok<T: Encodable>(_ v: T) throws -> (Int, Data) { (200, try Self.encoder.encode(v)) }
     private var missing: (Int, Data) { (404, Data(#"{"error":"not_found"}"#.utf8)) }
+    private var conflict: (Int, Data) { (409, Data(#"{"error":"The record changed. Read it again."}"#.utf8)) }
 
     // Runs under the lock.
     private func route(_ method: String, _ url: URL, body: Data?) throws -> (Int, Data) {
@@ -252,6 +259,9 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
             return try ok(AgentSecretList(secrets: keys))
         case ("GET", ["v1", "agent-accounts"]): return try _agentAccounts.map(ok) ?? missing
         case ("GET", ["v1", "agents"]): return try _agentList.map(ok) ?? missing
+        case ("GET", ["v1", "prices"]): return try _prices.map(ok) ?? missing
+        case (_, let p) where p.count == 4 && p[1] == "prices" && p[2] == "cards": return try priceCard(method, p[3], url, body: body)
+        case (_, let p) where p.count == 4 && p[1] == "agent-accounts" && p[3] == "price": return try priceAccount(method, p[2], body: body)
         case ("POST", ["v1", "agent-accounts", "import"]): return try _agentImport.map(ok) ?? missing
         case ("POST", let p) where p.count == 4 && p[1] == "agent-accounts" && p[3] == "check": return try _agentCheck.map(ok) ?? missing
         case ("POST", let p) where p.count == 4 && p[1] == "agents" && p[3] == "test": return try _agentTest.map(ok) ?? missing
@@ -426,6 +436,65 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     }
 
     // Runs under the lock. One ack for each window at Warn or higher, at the level of the request. An undo removes them.
+    // Runs under the lock.
+    private func priceCard(_ method: String, _ id: String, _ url: URL, body: Data?) throws -> (Int, Data) {
+        guard var page = _prices else { return missing }
+        func view(_ c: RateCard, at: String? = nil) -> RateCardView {
+            let old = page.cards.first { $0.card.id == c.id }
+            let dates = Array(Set(c.rows.map(\.validFrom))).sorted()
+            var inForce: [RateRow]?
+            if let at {
+                var best: [String: RateRow] = [:]
+                for r in c.rows.sorted(by: { $0.validFrom < $1.validFrom }) where r.validFrom <= at { best[RateRow.normalModel(r.model)] = r }
+                inForce = best.values.sorted { $0.model < $1.model }
+            }
+            return RateCardView(card: c, builtIn: id == RateCard.builtInID, edited: id == RateCard.builtInID && old?.edited != false,
+                                dates: dates, usedBy: old?.usedBy ?? [], weighFor: old?.weighFor ?? [], inForce: inForce)
+        }
+        switch method {
+        case "GET":
+            guard let c = page.cards.first(where: { $0.card.id == id }) else { return missing }
+            let at = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "at" }?.value
+            return try ok(view(c.card, at: at))
+        case "PUT":
+            if _priceConflicts > 0 { _priceConflicts -= 1; return conflict }
+            var c = try DaemonClient.decode(body ?? Data()) as RateCard
+            c.updatedAt = Date()
+            let problems = c.problems()
+            guard problems.isEmpty, c.id == id else { return (400, try Self.encoder.encode(["error": problems.first ?? "The id in the body must be the id in the path."])) }
+            let v = view(c)
+            if let i = page.cards.firstIndex(where: { $0.card.id == id }) { page.cards[i] = v } else { page.cards.append(v) }
+            _prices = page
+            return try ok(v)
+        case "DELETE":
+            guard page.cards.contains(where: { $0.card.id == id }) else { return missing }
+            if let c = page.cards.first(where: { $0.card.id == id }), !c.usedBy.isEmpty {
+                return (409, try Self.encoder.encode(["error": "The accounts \(c.usedBy.joined(separator: ", ")) use this card."]))
+            }
+            page.cards.removeAll { $0.card.id == id }
+            _prices = page
+            return (204, Data())
+        default: return missing
+        }
+    }
+
+    // Runs under the lock.
+    private func priceAccount(_ method: String, _ id: String, body: Data?) throws -> (Int, Data) {
+        guard var page = _prices, let i = page.accounts.firstIndex(where: { $0.account == id }) else { return missing }
+        switch method {
+        case "GET": return try ok(page.accounts[i])
+        case "PUT":
+            if _priceConflicts > 0 { _priceConflicts -= 1; return conflict }
+            var p = try DaemonClient.decode(body ?? Data()) as AccountPricing
+            p.updatedAt = Date()
+            guard p.account == id, p.problems().isEmpty else { return (400, try Self.encoder.encode(["error": p.problems().first ?? "The account in the body must be the id in the path."])) }
+            page.accounts[i].pricing = p
+            _prices = page
+            return try ok(page.accounts[i])
+        default: return missing
+        }
+    }
+
     private func ackAgentAccounts(_ r: AgentAccountAckRequest) throws -> (Int, Data) {
         _agentAckRequests.append(r)
         guard var page = _agentAccounts else { return missing }

@@ -104,6 +104,12 @@ final class AppCalls: @unchecked Sendable {
         "limits.show": "copy of `agent account limits`",
         "limits.ack": "copy of `agent account limits ack`",
         "limits.setLevels": "copy of `agent account limits levels`",
+        // Prices (OVERSIRE-902)
+        "prices.list": "copy of `agent prices ls`",
+        "prices.card": "copy of `agent prices show`",
+        "prices.saveCard": "copy of `agent prices set`",
+        "prices.removeCard": "copy of `agent prices rm`",
+        "prices.setAccount": "copy of `agent account price`",
         // F-SES sessions and questions
         // F-RB runbooks
         // F-RT runtimes, workspaces and worktrees

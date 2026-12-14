@@ -53,7 +53,7 @@ enum Route: Equatable {
     enum SettingsTab: String, CaseIterable {
         case projects, repos, linking
         case approvals, runbooks
-        // The tabs of the Agents page. The Agents tab has no case: it is the nil tab. Prices has no strip item yet (OVERSIRE-902).
+        // The tabs of the Agents page. The Agents tab has no case: it is the nil tab.
         case accounts, prices, queue
 
         var title: String {
@@ -199,8 +199,7 @@ enum Route: Equatable {
         guard let p = SettingsPage(rawValue: head) else { return .settings(.general) }
         var tab: SettingsTab?
         if let t = more.first.flatMap(SettingsTab.init(rawValue:)), t.page == p {
-            // The Prices tab has no strip item yet: its route opens the Agents tab.
-            tab = t == .prices ? nil : t
+            tab = t
             more = more.dropFirst()
         }
         return .settings(p, tab: tab, anchor: more.first)

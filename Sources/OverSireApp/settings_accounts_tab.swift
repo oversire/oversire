@@ -309,7 +309,8 @@ final class AccountEditor: NSStackView {
         cols += [models]
         let row = AgentUI.columns(cols)
         let machines = machinesPicker()
-        return NSStackView(v: [row, NSStackView(v: [NSTextField.text("Extra env", size: 12), envBox], spacing: 4), machines], spacing: 12)
+        let last = priceBox().map { AgentUI.columns([machines, $0]) } ?? machines
+        return NSStackView(v: [row, NSStackView(v: [NSTextField.text("Extra env", size: 12), envBox], spacing: 4), last], spacing: 12)
     }
 
     private func envEditor() -> NSView {
@@ -323,6 +324,27 @@ final class AccountEditor: NSStackView {
             self?.d.env = rows
             self?.refreshPreview()
         }
+    }
+
+    /// The price of a saved account, read only. The Prices tab sets it.
+    private func priceBox() -> NSView? {
+        guard let page = env.prices(), !draft.isNew, let id = draft.id else { return nil }
+        let value = NSTextField.text(PriceText.summary(page.accounts.first { $0.account == id }?.pricing, cards: page.cards), size: 12, lines: 2)
+        let box = Box(fill: Palette.raise, border: Palette.line, radius: 6)
+        let pad = NSStackView(v: [value], spacing: 0)
+        pad.edgeInsets = NSEdgeInsets(top: 5, left: 8, bottom: 5, right: 8)
+        box.addSubview(pad)
+        NSLayoutConstraint.activate([
+            pad.leadingAnchor.constraint(equalTo: box.leadingAnchor), pad.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            pad.topAnchor.constraint(equalTo: box.topAnchor), pad.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+        ])
+        box.setAccessibilityElement(true)
+        box.setAccessibilityLabel("Price of the account. " + value.stringValue)
+        let link = ActionButton("Set on the Prices tab ›", style: .link) { [env] in env.open(.settings(.agents, tab: .prices, anchor: id)) }
+        link.setAccessibilityLabel("Set the price of the account on the Prices tab")
+        let v = AgentUI.labeled("Price", box)
+        v.addArrangedSubview(link)
+        return v
     }
 
     private func machinesPicker() -> NSView {
@@ -517,7 +539,7 @@ extension SettingsPage {
         ImportScan.shared.scanIfDue(env.calls)
         let observed = LIMITS.page?.accounts ?? []
         let input = AccountsModel.Input(accounts: data.agentCatalog.accounts.accounts, agents: data.agentCatalog.agents, observed: observed,
-                                        plan: ImportScan.shared.plan, keys: AgentKeyCache.keys)
+                                        plan: ImportScan.shared.plan, keys: AgentKeyCache.keys, prices: PRICES.page)
         b.addFull(AccountsSection(env: env, input: input, observed: observed))
         limitSteps(b)
     }

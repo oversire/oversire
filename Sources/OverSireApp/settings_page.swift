@@ -66,7 +66,7 @@ final class SettingsPage: Page, NSTextFieldDelegate {
         if page == .agents, let t = anchor.flatMap(SettingsAnchor.init(rawValue:))?.tab { return t }
         return .projects
     }
-    private var anchor: String? { if case .settings(_, _, let a) = route { return a }; return nil }
+    var anchor: String? { if case .settings(_, _, let a) = route { return a }; return nil }
     var app: GHActionsBar? { NSApp.delegate as? GHActionsBar }
 
     // Text in the assistant panel is not an edit of the page: a change of the assistant shows at once.
@@ -116,9 +116,10 @@ final class SettingsPage: Page, NSTextFieldDelegate {
             case .runbooks, .approvals, .accounts, .prices, .queue: break
             }
         case .agents:
-            // No Prices item: the prices ticket shows it when home announces prices (OVERSIRE-902).
-            let tabs: [Route.SettingsTab?] = [nil, .accounts, .queue, .approvals, .runbooks]
-            let strip = TabStrip(["Agents", "Accounts", "Queue", "Approvals", "Runbooks"], selected: tabs.firstIndex(of: tab) ?? 0)
+            // The Prices item shows when home announces prices, or when the route asks for it (OVERSIRE-902).
+            var tabs: [Route.SettingsTab?] = [nil, .accounts, .queue, .approvals, .runbooks]
+            if PRICES.available || tab == .prices { tabs.insert(.prices, at: 2) }
+            let strip = TabStrip(tabs.map { $0?.title ?? "Agents" }, selected: tabs.firstIndex(of: tab) ?? 0)
             strip.onSelect = { [weak self] i in self?.go(.settings(.agents, tab: tabs[i])) }
             // A spacer after the strip: else the first tab stretches over the page.
             body.addFull(NSStackView(h: [strip, Spacer()], spacing: 0, align: .bottom))
@@ -126,6 +127,7 @@ final class SettingsPage: Page, NSTextFieldDelegate {
             case .runbooks: runbooks(body)
             case .approvals: approvals(body)
             case .accounts: accountsTab(body)
+            case .prices: pricesTab(body)
             case .queue: queueTab(body)
             default: agentsTab(body)
             }

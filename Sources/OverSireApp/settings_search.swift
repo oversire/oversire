@@ -5,7 +5,7 @@ enum SettingsAnchor: String, CaseIterable {
     case appearance, menubar, runs, capture, startup, shortcuts
     case services, vendors, live
     case projects, refresh, repos, linking, writeback
-    case sessions, agentsList = "agents", agentAccounts = "accounts", importAccounts = "import", queue, limits, worktrees, agentCI = "agent-ci", agentPR = "agent-pr", planner, runbooks
+    case sessions, agentsList = "agents", agentAccounts = "accounts", importAccounts = "import", queue, limits, worktrees, agentCI = "agent-ci", agentPR = "agent-pr", planner, runbooks, prices
     case approvals, alwaysAsk = "always-ask", keepGoing = "keep-going"
     case mode, thisMac = "this-mac", joinOnly = "join-only", found, machines, verify, runtimes, hooks, daemon
     case engine, localCLI = "local-cli", apiKey = "api-key", use, assistant, cloudAI = "cloud-ai"
@@ -40,6 +40,7 @@ enum SettingsAnchor: String, CaseIterable {
         case .agentPR: return "Pull requests"
         case .planner: return "Intake and planner"
         case .runbooks: return "Runbooks"
+        case .prices: return "Prices"
         case .approvals: return "Approvals"
         case .alwaysAsk: return "Always ask me"
         case .keepGoing: return "Keep going"
@@ -77,7 +78,7 @@ enum SettingsAnchor: String, CaseIterable {
         case .appearance, .menubar, .runs, .capture, .startup, .shortcuts: return .general
         case .services, .vendors, .live: return .accounts
         case .projects, .refresh, .repos, .linking, .writeback: return .projects
-        case .sessions, .agentsList, .agentAccounts, .importAccounts, .queue, .limits, .worktrees, .agentCI, .agentPR, .planner, .runbooks, .approvals, .alwaysAsk, .keepGoing: return .agents
+        case .sessions, .agentsList, .agentAccounts, .importAccounts, .queue, .limits, .worktrees, .agentCI, .agentPR, .planner, .runbooks, .prices, .approvals, .alwaysAsk, .keepGoing: return .agents
         case .mode, .thisMac, .joinOnly, .found, .machines, .verify, .runtimes, .hooks, .daemon: return .machines
         case .engine, .localCLI, .apiKey, .use, .assistant, .cloudAI: return .ai
         case .cloudAlerts, .alertChannels, .recentAlerts, .ci, .tracker, .mentions, .oversire, .overrides: return .notifications
@@ -91,6 +92,7 @@ enum SettingsAnchor: String, CaseIterable {
         case .repos: return .repos
         case .linking, .writeback: return .linking
         case .runbooks: return .runbooks
+        case .prices: return .prices
         case .queue, .worktrees, .agentCI, .agentPR, .planner: return .queue
         case .limits, .agentAccounts, .importAccounts: return .accounts
         case .approvals, .alwaysAsk, .keepGoing: return .approvals
@@ -190,6 +192,10 @@ struct SettingsIndex {
         Entry("Model map", .agentAccounts, "account opus sonnet haiku alias"),
         Entry("API key", .agentAccounts, "account secret home login"),
         Entry("OAuth token", .agentAccounts, "account secret home login claude"),
+        Entry("Rate cards", .prices, "price model token input output cache write read per million"),
+        Entry("Model prices", .prices, "rate card row date valid from usd"),
+        Entry("Subscription fee", .prices, "price account month year renew factor list value"),
+        Entry("Discount", .prices, "price card account percent"),
         Entry("Snap basket prompt", .sessions, "template screenshot"),
         Entry("New session prompt", .sessions, "template intake files paths"),
         Entry("Auto start", .queue, "next item"),

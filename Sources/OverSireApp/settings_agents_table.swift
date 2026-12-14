@@ -13,6 +13,9 @@ struct AgentsEnv {
     var window: () -> NSWindow?
     /// The page builds again.
     var changed: () -> Void = { ChangeBus.shared.post(.config()) }
+    /// The prices of home. nil: home keeps none.
+    var prices: () -> PricesPage? = { MainActor.assumeIsolated { PRICES.page } }
+    var open: (Route) -> Void = { _ in }
 }
 
 /// The edit in progress. A page build keeps it: the editor reads it again.
@@ -71,15 +74,22 @@ final class AgentsSection: NSStackView {
     private let table = NSStackView(v: [], spacing: 0)
     private var draft: AgentDraft? { AgentDraft.current }
 
-    static let columns: [(title: String, width: CGFloat)] = [
+    typealias Columns = [(title: String, width: CGFloat)]
+    static let plain: Columns = [
         ("Agent", 0.17), ("Account", 0.19), ("Model", 0.12), ("Effort", 0.08), ("Mode", 0.14), ("Runs on", 0.11), ("Used by", 0.12), ("", 0.07),
     ]
+    /// With the price of each agent from home.
+    static let priced: Columns = [
+        ("Agent", 0.15), ("Account", 0.17), ("Model", 0.11), ("Effort", 0.07), ("Mode", 0.12), ("Runs on", 0.10), ("Used by", 0.10), ("Price", 0.12), ("", 0.06),
+    ]
+    private let columns: Columns
 
     init(env: AgentsEnv, input: AgentsTableModel.Input) {
         self.env = env
         var input = input
         input.filter = AgentDraft.filter
         model = AgentsTableModel(input)
+        columns = input.prices == nil ? Self.plain : Self.priced
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
@@ -111,7 +121,7 @@ final class AgentsSection: NSStackView {
     }
 
     private func buildTable(_ input: AgentsTableModel.Input) {
-        let head = NSStackView(h: Self.columns.map { c in
+        let head = NSStackView(h: columns.map { c in
             c.title.isEmpty ? NSTextField.text("", size: 11) : NSTextField.text(c.title, size: 11, weight: .semibold, color: Palette.mut)
         }, spacing: 10)
         head.edgeInsets = NSEdgeInsets(top: 0, left: 8, bottom: 4, right: 8)
@@ -140,7 +150,7 @@ final class AgentsSection: NSStackView {
     private var widths: [[NSLayoutConstraint]] = []
 
     private func place(_ cells: [NSView]) {
-        let group = zip(cells, Self.columns).map { cell, col -> NSLayoutConstraint in
+        let group = zip(cells, columns).map { cell, col -> NSLayoutConstraint in
             let c = cell.widthAnchor.constraint(equalToConstant: 40)
             c.priority = .init(700)
             c.isActive = true
@@ -152,7 +162,7 @@ final class AgentsSection: NSStackView {
     override func layout() {
         let inner = max(0, table.bounds.width - 16 - 70)
         for group in widths {
-            for (c, col) in zip(group, Self.columns) {
+            for (c, col) in zip(group, columns) {
                 let w = (inner * col.width).rounded(.down)
                 if c.constant != w { c.constant = w }
             }
@@ -179,9 +189,13 @@ final class AgentsSection: NSStackView {
         let edit = ActionButton(r.afterImport ? "" : "Edit", style: .link) { [weak self] in self?.edit(r, existing) }
         edit.setAccessibilityLabel("Edit \(r.name)")
         edit.isHidden = r.afterImport
-        let cells: [NSView] = [name, cell(r.account, r.accountNote, noteColor: r.warn ? Palette.warn : Palette.dim, color: dim),
+        var cells: [NSView] = [name, cell(r.account, r.accountNote, noteColor: r.warn ? Palette.warn : Palette.dim, color: dim),
                                cell(r.model, color: dim), cell(r.effort, color: dim), cell(r.mode, color: dim), cell(r.runsOn, color: dim),
-                               cell(r.usedBy, color: r.usedBy == "—" ? Palette.dim : dim), edit]
+                               cell(r.usedBy, color: r.usedBy == "—" ? Palette.dim : dim)]
+        if columns.count == Self.priced.count {
+            cells.append(cell(r.price, color: r.priceWarn ? Palette.warn : r.price == "—" ? Palette.dim : dim))
+        }
+        cells.append(edit)
         let row = Row(cells, height: 44, inset: 8, label: r.label) { [weak self] in self?.edit(r, existing) }
         row.selected = draft.map { $0.original?.name == r.name && $0.originalScope == r.scope || ($0.original == nil && $0.def.name == r.name && r.scope == nil) } ?? false
         row.isHidden = false
@@ -331,7 +345,8 @@ final class AgentEditor: NSStackView {
         }
         body.addFull(AgentUI.columns([AgentUI.labeled("Extra flags", flags, note: local ? "Share the agent to add flags." : nil), AgentUI.labeled("Runs on", runsOn())]))
 
-        body.addFull(AgentUI.preview(title: "OverSire starts", lines: [AgentUI.mono(AgentText.startLine(d))] + [envLine()]))
+        body.addFull(AgentUI.preview(title: "OverSire starts", lines: [AgentUI.mono(AgentText.startLine(d))] + [envLine()] + priceLine()))
+        if let link = priceLink() { body.addFull(link) }
         body.addFull(envSection())
         body.addFull(status)
         showStatus()
@@ -342,6 +357,22 @@ final class AgentEditor: NSStackView {
         let keys = account?.envPreview().map(\.key) ?? []
         let text = keys.isEmpty ? "Env from the account: none (the login of this Mac)." : "Env from the account: \(keys.joined(separator: ", "))."
         return NSTextField.text(text, size: 11, color: Palette.mut, lines: 2)
+    }
+
+    /// The price of the saved agent, as home counts it. A new agent has none yet.
+    private func priceLine() -> [NSView] {
+        guard let page = env.prices(), let name = draft.original?.name else { return [] }
+        let v = page.agents.first { $0.agent == name }
+        let label = v?.account.flatMap { id in page.accounts.first { $0.account == id }?.label }
+        return [NSTextField.text(PriceText.agentLine(v, cards: page.cards, accountLabel: label), size: 11, color: Palette.mut, lines: 3)]
+    }
+
+    private func priceLink() -> NSView? {
+        guard let page = env.prices(), let name = draft.original?.name else { return nil }
+        let account = page.agents.first { $0.agent == name }?.account
+        let link = ActionButton("Prices ›", style: .link) { [env] in env.open(.settings(.agents, tab: .prices, anchor: account)) }
+        link.setAccessibilityLabel("Open the Prices tab for \(name)")
+        return NSStackView(h: [link, Spacer()], spacing: 0)
     }
 
     private func refreshPreview() {

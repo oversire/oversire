@@ -7,7 +7,7 @@ import RuntimeDaemon
 extension SettingsPage {
     var agentsEnv: AgentsEnv {
         AgentsEnv(catalog: data.agentCatalog, secrets: data.agentSecrets, places: data.agentPlaces, keys: AgentKeyCache.keys,
-                  window: { [weak self] in self?.view.window })
+                  window: { [weak self] in self?.view.window }, open: { [weak self] in self?.go($0) })
     }
 
     func agentsTab(_ b: NSStackView) {
@@ -22,7 +22,8 @@ extension SettingsPage {
         let r = PROJECTS_CFG.runtime
         let input = AgentsTableModel.Input(agents: data.agentCatalog.agents, accounts: data.agentCatalog.accounts.accounts, defaultAgent: r.agent,
                                            intakeAgent: r.intakeAgent, runbooks: r.runbooks, machine: data.agentPlaces.this,
-                                           modelNames: modelNames, plan: ImportScan.shared.plan, keys: AgentKeyCache.keys)
+                                           modelNames: modelNames, plan: ImportScan.shared.plan, keys: AgentKeyCache.keys,
+                                           prices: PRICES.page)
         let table = AgentsSection(env: env, input: input)
         table.identifier = SettingsAnchor.agentsList.id
         b.addFull(table)
