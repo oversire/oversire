@@ -260,6 +260,14 @@ extension Event {
         return t == TokenCounts() ? nil : t
     }
 
+    /// The milliseconds of `payload.time` for each kind. A missing key is 0. Nil when all are 0.
+    var agentTime: AgentTimeSplit? {
+        guard case .object(let o)? = draft.payload?["time"] else { return nil }
+        func n(_ k: String) -> Int { o[k]?.intValue ?? 0 }
+        let t = AgentTimeSplit(model: n("model"), machine: n("machine"), remote: n("remote"), you: n("you"), tool: n("tool"))
+        return t.active == 0 ? nil : t
+    }
+
     /// The usage group of the row. The subagent comes from `agentId` of a `subagent.ended` row.
     var usageKey: (session: String, subagent: String?)? {
         guard let session = draft.session, !session.isEmpty else { return nil }

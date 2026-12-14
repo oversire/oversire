@@ -109,6 +109,8 @@ The `turn.ended` payload counts the use of Verify. `testsVerified` counts the co
 
 The `turn.ended`, `subagent.ended` and `session.ended` payloads can have `tokens`: the six kinds of `TokenCounts` (`input`, `output`, `cacheRead`, `cacheWrite5m`, `cacheWrite1h`, `reasoning`). `reasoning` is a part of `output`. Do not add it to a total. `turn.ended` counts the messages of the main session in the turn. `subagent.ended` counts the messages of that subagent, and has `agentId` and `model`. `session.ended` counts all messages of the session, the subagents too. Thus a sum of the rows never counts a token two times. Each field is absent when the daemon has no usage for it.
 
+The same three payloads can have `time`: the milliseconds of agent time for each kind (`model`, `machine`, `remote`, `you`, `tool`, as `AgentTimeSplit` of `agent-span.json`). The scope is the same as for `tokens`: `turn.ended` counts the main session in the turn, `subagent.ended` counts that subagent, and `session.ended` counts all agents of the session, the subagents too. The wait of a session on its subagent adds to no kind. The field is absent when the daemon has no spans for it.
+
 The daemon writes one `hooks.repaired` row when it installs the hooks of a harness again, at start or in the hourly check. The payload has `harness`, `reason` (`outdated` or `exe-missing`) and `exe`.
 
 The daemon or the app writes one `daemon.moved` row when the `oversire` binary moves to another path. The daemon writes it when it cannot write in the folder of its binary and puts the new version in `~/.local/bin` (`reason: no-write-access`). The app writes it when it moves an old install to `~/.local/bin` (`reason: app-install`). The payload has `from`, `to` and `version`. The actor is `oversire` (type system).
@@ -176,3 +178,41 @@ A usage row holds the tokens of one model message. It is not an event row: one r
 The path: the daemon of each machine writes its rows. A member daemon sends its new rows to the home daemon with `POST /v1/usage/rows` (`TokenUsageAppend`, at most 500 rows). The home daemon drops a repeat by its id and answers `GET /v1/usage` (`TokenUsagePage`) with the totals. A new home copies all rows of the old home with `GET /v1/usage/rows`.
 
 Privacy: the rows stay in the group. No row and no `subagentTask` goes to the cloud or to the AI recap.
+
+## Span rows
+
+A span row holds one stretch of time of one agent, with a start and an end to the millisecond. It is not an event row: there are hundreds of spans each hour. The rows are in the table `spans` of the daemon, next to `usage`. The contract is `Contract/schema/agent-span.json`.
+
+| Field | Meaning |
+|---|---|
+| `id` | `<origin>:<native id>`. `claude:` a transcript span, `hook:` a hook span, `cmd:` a command report, `visor:` a visor span. A repeat id is not a new row. |
+| `start`, `end` | The times, with milliseconds. |
+| `machine`, `harness`, `session` | The daemon, the harness and the harness session. |
+| `kind`, `sub` | The kind and the sub-kind. Open sets. |
+| `name` | The tool name, or the command head of a shell command (for example `git push`). Never the arguments. At most 80 code points. |
+| `host` | The other machine of a remote span, when known. |
+| `approx` | True when the end of a `you` span is not the time of the decision. |
+| `source` | `transcript`, `hook` or `daemon`. |
+| `subagent`, `subagentType`, `model`, `turn`, `outputTokens`, `phase` | The agent and the turn of the span. No `subagent`: the main session. |
+| `parent`, `waitsOn` | The span that holds this span. The subagent of a `subagent` span. |
+| `runtime`, `agent`, `item`, `parentItem`, `project`, `repo`, `tie` | The work of the span. `tie` tells how the daemon found the item: `task`, `prompt`, `ledger`, `session`, `worktree` or `parent`. |
+
+The five counted kinds:
+
+| Kind | Meaning | Sub-kinds |
+|---|---|---|
+| `model` | The wait on the LLM. | `response` |
+| `machine` | A program on this machine. | `test`, `build`, `git`, `queue`, `background`, `other` |
+| `remote` | A wait on another host. | `ci`, `verify`, `git`, `gh`, `http`, `ssh`, `deps`, `web`, `mcp`, `tracker`, `review` |
+| `you` | The agent waits on the user. | `approval`, `question`, `plan` |
+| `tool` | A tool that the harness runs itself. | `read`, `edit`, `search`, `mcp`, `other` |
+
+The kind `subagent` marks the time that a session waits on its subagent. It is not agent time: only the spans of the subagent count. A span inside another span of the same agent takes that time from it. A reader keeps a kind that it does not know and counts it as no kind.
+
+`approx`: the harness has no hook at the time of an approval. When the daemon does not know the time of the decision, the `you` span ends at the tool result or the refusal and includes the run of the tool. The UI shows this time with "≈".
+
+The agent filter of the reads: absent or `""` gives all agents, `main` gives the main session, any other value gives that subagent.
+
+The path: the daemon of each machine writes its rows. A member daemon sends its new rows to the home daemon with `POST /v1/spans/rows` (`AgentSpanAppend`, at most 500 rows). The home daemon drops a repeat by its id. A new home copies all rows of the old home with `GET /v1/spans/rows`.
+
+Privacy: a row holds no arguments and no prompt text. The rows stay in the group. No row goes to the cloud or to the AI recap. The daemon clears `name` after 90 days. The times, the kinds and the ties stay.

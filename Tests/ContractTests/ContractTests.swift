@@ -155,6 +155,13 @@ final class ContractTests: XCTestCase {
         "token-usage-append-result": roundTrip(TokenUsageAppendResult.self),
         "token-usage-rows-page": roundTrip(TokenUsageRowsPage.self),
         "token-usage-page": roundTrip(TokenUsagePage.self),
+        "agent-span": roundTrip(AgentSpan.self),
+        "agent-span-append": roundTrip(AgentSpanAppend.self),
+        "agent-span-append-result": roundTrip(AgentSpanAppendResult.self),
+        "agent-span-rows-page": roundTrip(AgentSpanRowsPage.self),
+        "agent-span-report": roundTrip(AgentSpanReport.self),
+        "agent-span-page": roundTrip(AgentSpanPage.self),
+        "agent-time-page": roundTrip(AgentTimePage.self),
         "mirror-doc": roundTrip(MirrorDoc.self),
         "mirror-put": roundTrip(MirrorPut.self),
         "mirror-head": roundTrip(MirrorHead.self),
@@ -280,7 +287,7 @@ final class ContractTests: XCTestCase {
         "link.json": 1,
         "verify-run.json": 1, "test-map.json": 1, "verify-finding.json": 1, "ci-stats.json": 1, "verify-stats.json": 1,
         "verify-findings-ai.json": 1, "cli-access.json": 1, "alerts.json": 1,
-        "agent-account.json": 1, "approvals.json": 1, "token-usage.json": 1, "agents.json": 1, "prices.json": 1,
+        "agent-account.json": 1, "approvals.json": 1, "token-usage.json": 1, "agent-span.json": 1, "agents.json": 1, "prices.json": 1,
     ]
 
     static func roundTrip<T: Codable>(_: T.Type) -> @Sendable (Data) throws -> Data {

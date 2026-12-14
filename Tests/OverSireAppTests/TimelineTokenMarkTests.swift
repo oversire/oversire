@@ -47,6 +47,15 @@ final class TimelineTokenMarkTests: XCTestCase {
         XCTAssertNil(row(.turnEnded).tokens)
     }
 
+    func testAgentTimeOfAnEndedRow() {
+        let ms: JSONValue = .object(["model": .int(1), "machine": .int(2), "remote": .int(3), "you": .int(4), "tool": .int(5)])
+        XCTAssertEqual(row(.turnEnded, payload: ["time": ms]).agentTime, AgentTimeSplit(model: 1, machine: 2, remote: 3, you: 4, tool: 5))
+        XCTAssertEqual(row(.subagentEnded, payload: ["time": .object(["you": .int(7)])]).agentTime?.you, 7)
+        let zero: JSONValue = .object(["model": .int(0), "machine": .int(0), "remote": .int(0), "you": .int(0), "tool": .int(0)])
+        XCTAssertNil(row(.sessionEnded, payload: ["time": zero]).agentTime)
+        XCTAssertNil(row(.turnEnded).agentTime)
+    }
+
     func testUsageKey() {
         XCTAssertEqual(row(.subagentEnded, session: "s1", agent: "a1").usageKey?.subagent, "a1")
         XCTAssertEqual(row(.subagentEnded, session: "s1", agent: "a1").usageKey?.session, "s1")
