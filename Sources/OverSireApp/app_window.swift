@@ -245,7 +245,7 @@ class Page: NSViewController {
     // MARK: Focus
 
     // A row id that the next build shows, when the row is not there yet.
-    private var pendingFocus: String?
+    private(set) var pendingFocus: String?
 
     /// Scrolls the row into view and flashes it. A row that is not built yet shows after the next build.
     func focus(_ id: String) {

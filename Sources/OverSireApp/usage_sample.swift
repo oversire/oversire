@@ -65,25 +65,39 @@ enum UsageSample {
         ]
     }
 
-    private static func counts(_ total: Int) -> TokenCounts {
+    static func counts(_ total: Int) -> TokenCounts {
         TokenCounts(input: total / 80_000, output: total / 200, cacheRead: total * 9 / 10, cacheWrite5m: total / 25, cacheWrite1h: total / 100)
     }
 
+    /// The `tokens` object of an event payload.
+    static func json(_ t: TokenCounts) -> JSONValue {
+        .object(["input": .int(t.input), "output": .int(t.output), "cacheRead": .int(t.cacheRead), "cacheWrite5m": .int(t.cacheWrite5m),
+                 "cacheWrite1h": .int(t.cacheWrite1h), "reasoning": .int(t.reasoning)])
+    }
+
+    /// The main session of each item of the parent sample. `JourneySample` uses the same ids.
+    static let parentSessions = ["sp": "5f1c2a77", "sa": "3e9d1b40", "sb": "7c20a5f1", "sc": "b81f6e92", "sd": "d4a07c35"]
+
     /// OVERSIRE-377 and its sub-items.
-    static func parentAgents(now: Date) -> [Agent] {
-        let key = parent.key, subs = parent.subs
+    static func parentAgents(now: Date, key: String = parent.key, subs: [String] = parent.subs) -> [Agent] {
         func sub(_ i: Int) -> String { subs.isEmpty ? key : subs[i % subs.count] }
+        func session(_ item: String) -> String {
+            let i = subs.firstIndex(of: item)
+            return parentSessions[i.map { ["sa", "sb", "sc", "sd"][$0 % 4] } ?? "sp"] ?? "sp"
+        }
         func a(_ item: String, _ sub: String, _ task: String, _ phase: UsagePhase, _ model: String, _ account: String, _ total: Int, _ msgs: Int,
-               _ from: Date, _ to: Date) -> Agent {
-            Agent(session: "5f1c2a77-3b0e-4d6a-9c1d-\(sub)", subagent: sub, task: task, type: "general-purpose", phase: phase, item: item,
+               _ from: Date, _ to: Date, type: String = "general-purpose") -> Agent {
+            Agent(session: session(item), subagent: sub, task: task, type: type, phase: phase, item: item,
                   account: account, model: model, messages: msgs, tokens: counts(total), from: from, to: to)
         }
         return [
-            a(key, "a1b2c3d4e5f60718", "Plan the events table", .plan, "claude-opus-5-5", claudeMax, 1_200_000, 64, day(5, 8, 40, now), day(5, 9, 25, now)),
+            a(key, "a1b2c3d4e5f60718", "Plan the events table", .plan, "claude-opus-5-5", claudeMax, 1_200_000, 64, day(5, 8, 40, now), day(5, 9, 25, now), type: "Plan"),
+            a(key, "9a8b7c6d5e4f3021", "Check the plan against the code", .specCheck, "claude-opus-5-5", claudeMax, 1_400_000, 48, day(5, 9, 30, now), day(5, 9, 50, now)),
             a(sub(0), "b2c3d4e5f6071829", "Write the contract and fixtures", .work, "claude-sonnet-5-5", claudeMax, 3_800_000, 41, day(5, 9, 30, now), day(5, 11, 10, now)),
             a(sub(1), "c3d4e5f607182930", "Add the events table to the daemon", .work, "claude-sonnet-5-5", claudeMax, 5_600_000, 58, day(4, 9, 40, now), day(4, 10, 40, now)),
             a(sub(1), "d4e5f60718293041", "Review the events table", .review, "claude-opus-5-5", claudeMax, 900_000, 19, day(4, 10, 45, now), day(4, 12, 0, now)),
             a(sub(2), "e5f6071829304152", "Capture rows from the hooks", .work, "gpt-5.3-codex", codex, 7_200_000, 73, day(4, 15, 0, now), day(3, 12, 30, now)),
+            a(sub(2), "f1e2d3c4b5a69788", "Find the callers", .work, "claude-sonnet-5-5", claudeMax, 2_300_000, 36, day(3, 10, 5, now), day(3, 10, 40, now), type: "Explore"),
             a(sub(3), "f607182930415263", "Watch the git reflogs", .work, "claude-sonnet-5-5", claudeMax, 2_100_000, 27, day(5, 10, 0, now), day(5, 12, 0, now)),
         ]
     }

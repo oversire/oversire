@@ -248,3 +248,25 @@ enum TimelineFilter: String, CaseIterable {
         }
     }
 }
+
+// The token counts and the usage key of a Timeline row (OVERSIRE-893).
+extension Event {
+    /// The counts of `payload.tokens`. A missing key is 0. Nil with no counts.
+    var tokens: TokenCounts? {
+        guard case .object(let o)? = draft.payload?["tokens"] else { return nil }
+        func n(_ k: String) -> Int { o[k]?.intValue ?? 0 }
+        let t = TokenCounts(input: n("input"), output: n("output"), cacheRead: n("cacheRead"), cacheWrite5m: n("cacheWrite5m"),
+                            cacheWrite1h: n("cacheWrite1h"), reasoning: n("reasoning"))
+        return t == TokenCounts() ? nil : t
+    }
+
+    /// The usage group of the row. The subagent comes from `agentId` of a `subagent.ended` row.
+    var usageKey: (session: String, subagent: String?)? {
+        guard let session = draft.session, !session.isEmpty else { return nil }
+        switch draft.kind {
+        case .turnEnded, .sessionEnded: return (session, nil)
+        case .subagentEnded: return (session, draft.payload?["agentId"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 })
+        default: return nil
+        }
+    }
+}
