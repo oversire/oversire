@@ -26,13 +26,15 @@ extension UIShots {
 
     private enum NoDaemon: Error { case shot }
 
-    /// The page of the board in the contract fixtures, with one more idle account so that the empty rows fold. Nil when the file is missing.
+    /// The page of the board in the contract fixtures, with one more idle account so that the empty rows fold, and no second Z.ai account (the import folds it). Nil when the file is missing.
     static func pricesBoard(file: String = #filePath) -> PricesPage? {
         let root = URL(fileURLWithPath: file).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let url = root.appendingPathComponent("Contract/fixtures/prices-page/board.json")
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
         guard let data = try? Data(contentsOf: url), var page = try? dec.decode(PricesPage.self, from: data) else { return nil }
+        page.accounts.removeAll { $0.account == "claude:zai-2" }
+        for i in page.unpriced.indices { page.unpriced[i].accounts.removeAll { $0 == "claude:zai-2" } }
         if var sling = page.accounts.first(where: { $0.account == "claude:ocral" }) {
             sling.account = "claude:sling"
             sling.label = "Claude · Sling"
@@ -137,7 +139,6 @@ extension UIShots {
                 try? c.accounts.save(AgentAccountDef(id: "claude:\(id)", harness: "claude", provider: .anthropic, login: .oauth, secretKey: "CLAUDE_CODE_OAUTH_TOKEN"))
             }
             try? c.accounts.save(AgentAccountDef(id: "claude:zai", label: "Z.ai", harness: "claude", provider: .zai, login: .apiKey, secretKey: "ANTHROPIC_AUTH_TOKEN"))
-            try? c.accounts.save(AgentAccountDef(id: "claude:zai-2", label: "Z.ai · 2", harness: "claude", provider: .zai, login: .apiKey, secretKey: "ANTHROPIC_AUTH_TOKEN"))
             try? c.save(AgentDef(name: "glm", cli: "claude", account: "claude:zai", mode: .skip), scope: .shared)
             try? c.save(AgentDef(name: "codex", cli: "codex", account: "codex:personal"), scope: .shared)
         }
