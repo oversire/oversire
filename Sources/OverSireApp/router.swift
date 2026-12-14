@@ -7,7 +7,7 @@ enum Route: Equatable {
     // Lanes is the board of the queue lanes. It has no tab: the Up next group links to it.
     enum WorkTab: String, CaseIterable { case items, epics, review, worktrees, lanes }
     enum ItemTab: String, CaseIterable { case overview, plan, runbook, session, changes, subitems, usage, activity }
-    enum EpicTab: String, CaseIterable { case overview, steps, items, changes, timeline }
+    enum EpicTab: String, CaseIterable { case overview, steps, items, changes, usage, timeline }
     enum InsightsTab: String, CaseIterable { case overview, ci, load, findings }
     enum SettingsPage: String, CaseIterable {
         case general, accounts, projects, agents, machines, ai, notifications, logs
@@ -281,6 +281,7 @@ enum Route: Equatable {
         .project("FRITZ"), .projectSettings("FRITZ", .appearance), .projectSettings("OVERSIRE", .tests), .item("FRITZ-17", .overview), .item("FRITZ-17", .session),
         .item("FRITZ-17", .changes), .item("FRITZ-17", .usage), .item("OVERSIRE-349", .plan), .epic("OVERSIRE", UIShots.epicID.rawValue, .overview),
         .epic("OVERSIRE", UIShots.epicID.rawValue, .steps), .epic("OVERSIRE", UIShots.epicID.rawValue, .changes),
+        .epic("OVERSIRE", UIShots.epicID.rawValue, .usage),
     ]
 }
 

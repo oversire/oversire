@@ -21,8 +21,9 @@ extension ItemPage {
     func usageRows(snap: ProjectSnapshot, item: Item) -> [PageRow] {
         let qs = usageQueries(item: item, snap: snap)
         let key = item.key
+        let go: (Route) -> Void = { [weak self] in self?.go($0) }
         guard let a = USAGE.page(qs[0]), let b = USAGE.page(qs[1]), let c = USAGE.page(qs[2]) else {
-            return [usageNote(USAGE.status(qs[0]))]
+            return [Self.usageNote(USAGE.status(qs[0]), go: go)]
         }
         let epic = usageEpic(item, snap)
         let share = qs.count > 3 ? USAGE.page(qs[3]) : nil
@@ -34,7 +35,6 @@ extension ItemPage {
         let measure = fig.hasCost ? usageMeasure : .tokens
         let accountSig = fig.accounts.map { labels.account($0) }
         let print: [AnyHashable] = [a, b, c, share, measure, usageAccount, usageEpicShare, accountSig]
-        let go: (Route) -> Void = { [weak self] in self?.go($0) }
 
         var rows = [PageRow("usage-controls", print, epic != nil, fig.hasCost, usageAccounts) { [unowned self] in
             self.usageControls(hasCost: fig.hasCost, measure: measure, inEpic: epic != nil, labels: labels)
@@ -103,9 +103,9 @@ extension ItemPage {
     // MARK: Notes
 
     /// A state with no page: loading, no daemon, an old daemon or a failed read.
-    private func usageNote(_ s: UsageStatus) -> PageRow {
+    static func usageNote(_ s: UsageStatus, go: @escaping (Route) -> Void) -> PageRow {
         let text = s.text
-        return PageRow("usage-note", text ?? "loading") { [weak self] in
+        return PageRow("usage-note", text ?? "loading") {
             guard let text else { return LoadingNote("Loading token usage") }
             let machines: Bool
             let symbol: String
@@ -117,7 +117,7 @@ extension ItemPage {
             }
             let c = Card(padding: 12, spacing: 8)
             var views: [NSView] = [Glyph(symbol, color: Palette.dim, size: 13), NSTextField.text(text, size: 12.5, color: Palette.mut, lines: 2), Spacer()]
-            if machines { views.append(ActionButton("Machines ›", style: .ghost) { self?.go(.settings(.machines)) }) }
+            if machines { views.append(ActionButton("Machines ›", style: .ghost) { go(.settings(.machines)) }) }
             c.add(NSStackView(h: views, spacing: 8))
             return c
         }

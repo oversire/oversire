@@ -174,6 +174,38 @@ enum UsageFormat {
     }
 }
 
+/// The figures of the Usage tab of an epic.
+struct EpicUsage {
+    let tiles: UsageFigures.Tiles
+    let epicWork: Int
+    let itemWork: Int
+    let epicCost: UsageCostView
+    let itemCost: UsageCostView
+    /// 0 when the answer has no session page.
+    let agents: Int
+    let sessions: Int
+    /// The epic first (not with a split), then the members, then the items that left the epic.
+    let rows: [UsageFigures.ItemSplitRow]
+    let hasCost: Bool
+
+    var isEmpty: Bool { tiles.tokens == 0 }
+
+    /// The sum of the rows, for the legend and the total row. With a split the rows hold epic work, which counts once.
+    var phases: [UsageFigures.PhaseSlice] {
+        PhaseLook.order.map { p in
+            UsageFigures.PhaseSlice(phase: p, tokens: rows.reduce(0) { $0 + ($1.phases[p] ?? 0) },
+                                    cost: rows.reduce(UsageCostView.absent) { $0.adding($1.phaseCosts[p] ?? .absent) })
+        }
+    }
+
+    var total: UsageFigures.ItemSplitRow {
+        UsageFigures.ItemSplitRow(key: "", title: "Total", own: true, phases: Dictionary(phases.map { ($0.phase, $0.tokens) }, uniquingKeysWith: { a, _ in a }),
+                                         models: [], tokens: rows.reduce(0) { $0 + $1.tokens },
+                                         cost: rows.reduce(UsageCostView.absent) { $0.adding($1.cost) },
+                                         phaseCosts: Dictionary(phases.map { ($0.phase, $0.cost) }, uniquingKeysWith: { a, _ in a }))
+    }
+}
+
 /// The rows of the usage views.
 enum UsageFigures {
     struct Fraction: Hashable {
@@ -236,6 +268,12 @@ enum UsageFigures {
         let models: [String]
         let tokens: Int
         let cost: UsageCostView
+        /// The cost of each phase. Empty when the answer has no cost.
+        var phaseCosts: [UsagePhase: UsageCostView] = [:]
+        /// Set on a row that holds a share of the epic work.
+        var share: Fraction?
+
+        var isEmpty: Bool { tokens == 0 }
     }
 
     struct ItemUsage {
@@ -370,6 +408,7 @@ enum UsageFigures {
                           labels: UsageLabels) -> [ItemSplitRow] {
         struct Acc {
             var phases: [UsagePhase: Int] = [:]
+            var phaseCosts: [UsagePhase: UsageCostView] = [:]
             var models: [String] = []
             var tokens = 0
             var cost = UsageCostView.absent
@@ -378,7 +417,9 @@ enum UsageFigures {
         for g in page.groups {
             let k = (g.key["item"] ?? "").uppercased()
             var a = by[k] ?? Acc()
-            a.phases[UsagePhase(rawValue: g.key["phase"] ?? "").shown, default: 0] += g.tokens.total
+            let phase = UsagePhase(rawValue: g.key["phase"] ?? "").shown
+            a.phases[phase, default: 0] += g.tokens.total
+            a.phaseCosts[phase] = (a.phaseCosts[phase] ?? .absent).adding(labels.cost(g))
             for m in g.models where !a.models.contains(m) { a.models.append(m) }
             a.tokens += g.tokens.total
             a.cost = a.cost.adding(labels.cost(g))
@@ -386,7 +427,8 @@ enum UsageFigures {
         }
         func row(_ k: String, _ title: String, own: Bool) -> ItemSplitRow {
             let a = by.removeValue(forKey: k.uppercased()) ?? Acc()
-            return ItemSplitRow(key: k, title: title, own: own, phases: a.phases, models: a.models, tokens: a.tokens, cost: a.cost)
+            return ItemSplitRow(key: k, title: title, own: own, phases: a.phases, models: a.models, tokens: a.tokens, cost: a.cost,
+                                phaseCosts: a.phaseCosts)
         }
         var out = [row(key, ownTitle, own: true)]
         for s in subs where s.key.uppercased() != key.uppercased() { out.append(row(s.key, s.title, own: false)) }
@@ -394,7 +436,91 @@ enum UsageFigures {
         return out
     }
 
+    // MARK: Epic
+
+    /// The figures of the Usage tab of an epic. The epic work is the group of the epic key. An item that left the epic still counts in the total.
+    static func epic(eventKey: String, title: String, members: [(key: String, title: String)], byItemPhase: TokenUsagePage, bySession: TokenUsagePage?,
+                     split: Bool, labels: UsageLabels = .current) -> EpicUsage {
+        struct Bucket {
+            var phases: [UsagePhase: Int] = [:]
+            var phaseCosts: [UsagePhase: UsageCostView] = [:]
+            var models: [String] = []
+            var cost = UsageCostView.absent
+            var tokens: Int { phases.values.reduce(0, +) }
+
+            mutating func add(_ o: Bucket) {
+                for (p, n) in o.phases { phases[p, default: 0] += n }
+                for (p, c) in o.phaseCosts { phaseCosts[p] = (phaseCosts[p] ?? .absent).adding(c) }
+                for m in o.models where !models.contains(m) { models.append(m) }
+                cost = cost.adding(o.cost)
+            }
+        }
+        let epicKey = eventKey.uppercased()
+        var by: [String: Bucket] = [:]
+        for g in byItemPhase.groups {
+            var b = Bucket()
+            let p = UsagePhase(rawValue: g.key["phase"] ?? "").shown
+            b.phases[p] = g.tokens.total
+            b.phaseCosts[p] = labels.cost(g)
+            b.models = g.models
+            b.cost = labels.cost(g)
+            by[(g.key["item"] ?? "").uppercased(), default: Bucket()].add(b)
+        }
+        let epicWork = by.removeValue(forKey: epicKey) ?? Bucket()
+        let list = members.filter { $0.key.uppercased() != epicKey }
+        var memberBuckets = list.map { by.removeValue(forKey: $0.key.uppercased()) ?? Bucket() }
+        var left = Bucket()
+        for k in by.keys.sorted() { left.add(by[k]!) }
+
+        // The split is a view only: the tiles keep the real work of the items.
+        let itemTokens = (memberBuckets + [left]).reduce(0) { $0 + $1.tokens }
+        let itemCost = (memberBuckets + [left]).reduce(UsageCostView.absent) { $0.adding($1.cost) }
+        var shares: [Fraction?] = Array(repeating: nil, count: list.count)
+        if split, !list.isEmpty {
+            // Each phase divides exactly: the first members take the remainder.
+            let n = list.count
+            for (p, v) in epicWork.phases {
+                for i in 0..<n { memberBuckets[i].phases[p, default: 0] += v / n + (i < v % n ? 1 : 0) }
+            }
+            for (p, c) in epicWork.phaseCosts {
+                for i in 0..<n { memberBuckets[i].phaseCosts[p] = (memberBuckets[i].phaseCosts[p] ?? .absent).adding(c.scaled(1 / Double(n))) }
+            }
+            for i in 0..<n {
+                memberBuckets[i].cost = memberBuckets[i].cost.adding(epicWork.cost.scaled(1 / Double(n)))
+                for m in epicWork.models where !memberBuckets[i].models.contains(m) { memberBuckets[i].models.append(m) }
+                shares[i] = Fraction(part: 1, of: n)
+            }
+        }
+        func row(_ key: String, _ title: String, own: Bool, _ b: Bucket, _ share: Fraction? = nil) -> ItemSplitRow {
+            ItemSplitRow(key: key, title: title, own: own, phases: b.phases, models: b.models, tokens: b.tokens, cost: b.cost,
+                         phaseCosts: b.phaseCosts, share: share)
+        }
+        var rows = list.enumerated().map { i, m in row(m.key, m.title, own: false, memberBuckets[i], shares[i]) }
+        rows = rows.enumerated().sorted { a, b in (b.element.tokens, a.offset) < (a.element.tokens, b.offset) }.map(\.element)
+        if !split { rows.insert(row(eventKey, title, own: true, epicWork), at: 0) }
+        if left.tokens > 0 { rows.append(row("", "Items that left the epic", own: false, left)) }
+
+        let total = byItemPhase.total.tokens
+        let totalCost = labels.totalCost(byItemPhase)
+        let all = total.total
+        let tiles = Tiles(tokens: all, cost: totalCost, cacheRead: total.cacheRead, cacheReadShare: UsageFormat.share(total.cacheRead, of: all),
+                          cacheWrite: total.cacheWrite5m + total.cacheWrite1h, output: total.output, freshInput: total.input)
+        let groups = bySession?.groups.filter { $0.key["session"].map { !$0.isEmpty } ?? false } ?? []
+        let hasCost = ([totalCost, epicWork.cost] + rows.map(\.cost)).contains { $0 != .absent }
+        return EpicUsage(tiles: tiles, epicWork: epicWork.tokens, itemWork: itemTokens, epicCost: epicWork.cost, itemCost: itemCost,
+                         agents: groups.count, sessions: Set(groups.compactMap { $0.key["session"] }).count, rows: rows, hasCost: hasCost)
+    }
+
     // MARK: Queries
+
+    /// The two queries of the Usage tab of an epic: tokens by item and phase, and by session.
+    static func epicQueries(eventKey: String, start: Date?, now: Date, zone: TimeZone) -> (items: UsageQuery, sessions: UsageQuery) {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = zone
+        let since = since(start, now: c.startOfDay(for: now), zone: zone)
+        return (UsageQuery(by: [.item, .phase], epic: eventKey, since: since, limit: 1000),
+                UsageQuery(by: [.session], epic: eventKey, since: since, limit: 1000))
+    }
 
     /// The queries of the Usage tab of an item: tokens by item and phase, by session and item, and by session and account.
     /// With `epicKey` it adds the epic agents (the epic share) as a fourth query.

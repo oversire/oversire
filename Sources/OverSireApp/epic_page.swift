@@ -20,6 +20,8 @@ final class EpicPage: Page {
     /// The tickets that show their files. Nil: the first build picks one.
     var changesOpen: Set<String>?
     var changesShowApproved = false
+    var usageMeasure = UsageMeasure.saved
+    var usageSplit = UserDefaults.standard.bool(forKey: "usageEpicSplit")
     private var changesHidden: Set<FileGroup> = []
     /// One choice with the item Changes tab.
     private var changesView: FileView {
@@ -90,7 +92,7 @@ final class EpicPage: Page {
         super.show(r)
     }
 
-    override var watches: DataDomains { [.projects, .agents, .questions, .queue, .relations, .summaries, .config, .events, .reviews] }
+    override var watches: DataDomains { [.projects, .agents, .questions, .queue, .relations, .summaries, .config, .events, .reviews, .usage] }
     override var shownProjects: Set<String>? { found().map { [$0.snap.summary.ref.storeKey] } }
     override var shownItems: Set<String>? {
         guard let (snap, epic) = found() else { return nil }
@@ -116,6 +118,9 @@ final class EpicPage: Page {
             let entries = changeEntries(snap, epic)
             out += Set(entries.compactMap { $0.review?.machine }).sorted().map { REVIEWS.part(machine: $0) }
             if let p = pickedChange(currentGroups()) { out += p.desk.parts(file: p.file) }
+        case .usage:
+            let q = usageQueries(epic)
+            out += [USAGE.part(q.items, title: "Token usage"), USAGE.part(q.sessions, title: "Token usage")]
         default: out += [JOURNAL.part(epic.eventKey), EPIC_BURNUPS.part(epic.eventKey)]
         }
         return out
@@ -130,6 +135,10 @@ final class EpicPage: Page {
             case .changes:
                 EPIC_BURNUPS.load(epic.eventKey, members: keys)
                 loadOpen(currentGroups())
+            case .usage:
+                let q = usageQueries(epic)
+                USAGE.load(q.items)
+                USAGE.load(q.sessions)
             default:
                 JOURNAL.load(epic.eventKey)
                 EPIC_BURNUPS.load(epic.eventKey, members: keys)
@@ -162,6 +171,7 @@ final class EpicPage: Page {
         case .steps: rows = stepsRows(snap, r, plan)
         case .items: rows = [itemsRow(snap, r)]
         case .changes: rows = changesRows(snap, r)
+        case .usage: rows = usageRows(snap, r)
         case .timeline: rows = [timelineRow(snap, r)]
         }
         return [PageSection("top", pinned: true, rows: top), PageSection(tab.rawValue, rows: rows)]
@@ -290,6 +300,7 @@ final class EpicPage: Page {
                 case .steps: return TabStrip.Tab(title: "Steps")
                 case .items: return TabStrip.Tab(title: "Items", count: total)
                 case .changes: return TabStrip.Tab(title: "Changes", count: files)
+                case .usage: return TabStrip.Tab(title: "Usage")
                 case .timeline: return TabStrip.Tab(title: "Timeline")
                 }
             }, selected: tabs.firstIndex(of: tab) ?? 0)
@@ -299,6 +310,88 @@ final class EpicPage: Page {
             }
             return NSStackView(h: [strip, Spacer()], spacing: 8)
         }
+    }
+
+    // MARK: Usage
+
+    func usageQueries(_ epic: Epic) -> (items: UsageQuery, sessions: UsageQuery) {
+        UsageFigures.epicQueries(eventKey: epic.eventKey, start: epic.startDate, now: Date(), zone: .current)
+    }
+
+    private func usageRows(_ snap: ProjectSnapshot, _ r: EpicRollup) -> [PageRow] {
+        let epic = r.epic
+        let q = usageQueries(epic)
+        let go: (Route) -> Void = { [weak self] in self?.go($0) }
+        guard let items = USAGE.page(q.items) else { return [ItemPage.usageNote(USAGE.status(q.items), go: go)] }
+        let sessions = USAGE.page(q.sessions)
+        let list = members(snap, epic).map { (key: $0.key, title: $0.loaded?.title ?? "") }
+        let labels = UsageLabels.current
+        let fig = UsageFigures.epic(eventKey: epic.eventKey, title: "The epic itself", members: list, byItemPhase: items, bySession: sessions,
+                                    split: usageSplit, labels: labels)
+        let measure = fig.hasCost ? usageMeasure : .tokens
+        let print: [AnyHashable] = [items, sessions, measure, usageSplit, list.map(\.key), list.map(\.title)]
+
+        var rows = [PageRow("usage-controls", fig.hasCost, usageSplit, measure) { [unowned self] in self.usageControls(hasCost: fig.hasCost, measure: measure) }]
+        if fig.isEmpty {
+            let none = "No token usage for this epic yet. Usage shows here when an agent works on it or on its items."
+            return rows + [PageRow("usage-empty", none) { EmptyNote(none, symbol: "chart.bar") }]
+        }
+        rows.append(PageRow("usage-tiles", print) { InsightTile.line(Self.usageTiles(fig, measure: measure)) })
+        rows.append(PageRow("usage-bars", print) {
+            let c = Card(title: measure == .cost ? "Cost by item and phase" : "Tokens by item and phase", spacing: 10)
+            c.add(ItemPhaseBars(fig.rows, measure: measure, go: go))
+            c.add(PhaseLegend(fig.phases, measure: measure))
+            return c
+        })
+        rows.append(PageRow("usage-items", print) {
+            StatTable.usageItems(title: "Items", rows: fig.rows, measure: measure, hasCost: fig.hasCost, total: fig.total, go: go)
+        })
+        let note = "Turns of the main session go to the epic or the item that was active at that time."
+            + " With \"Split over the items\", the epic columns divide evenly over the \(list.count) items."
+        rows.append(PageRow("usage-foot", note) { NSTextField.text(note, size: 11.5, color: Palette.dim, lines: 0) })
+        return rows
+    }
+
+    private func usageControls(hasCost: Bool, measure: UsageMeasure) -> NSView {
+        var views: [NSView] = []
+        if hasCost {
+            views.append(Segmented(["Tokens", "Cost"], selected: measure == .cost ? 1 : 0, label: "Measure", saves: false) { [weak self] i in
+                self?.usageMeasure = i == 1 ? .cost : .tokens
+                UsageMeasure.saved = i == 1 ? .cost : .tokens
+                self?.reload()
+            })
+        }
+        views.append(NSTextField.text("Epic work:", size: 12, color: Palette.mut))
+        views.append(Segmented(["Keep on the epic", "Split over the items"], selected: usageSplit ? 1 : 0, label: "Epic work", saves: false) { [weak self] i in
+            guard let self else { return }
+            self.usageSplit = i == 1
+            UserDefaults.standard.set(self.usageSplit, forKey: "usageEpicSplit")
+            self.reload()
+        })
+        return NSStackView(h: views + [Spacer()], spacing: 8)
+    }
+
+    /// The tiles of the tab. A cost view shows the cost of the epic work and the item work.
+    static func usageTiles(_ u: EpicUsage, measure: UsageMeasure) -> [InsightTile] {
+        let t = u.tiles
+        var out: [InsightTile] = []
+        if u.hasCost {
+            let note = UsageFormat.costNote(t.cost)
+            out.append(InsightTile(UsageFormat.cost(t.cost) ?? "–", "est. cost, epic and items" + (note.map { " · " + $0 } ?? "")))
+        }
+        out.append(InsightTile(UsageFormat.tokens(t.tokens), "tokens, epic and items · \(t.cacheReadShare) cache read"))
+        func part(_ name: String, tokens: Int, cost: UsageCostView) -> InsightTile {
+            if measure == .cost, let v = cost.amount, let total = u.epicCost.adding(u.itemCost).amount, total > 0 {
+                return InsightTile(UsageFormat.cost(cost) ?? "–", "\(name) · " + UsageFormat.share(Int((v * 100).rounded()), of: Int((total * 100).rounded())))
+            }
+            return InsightTile(UsageFormat.tokens(tokens), "\(name) · " + UsageFormat.share(tokens, of: u.epicWork + u.itemWork))
+        }
+        out.append(part("epic work", tokens: u.epicWork, cost: u.epicCost))
+        out.append(part("item work", tokens: u.itemWork, cost: u.itemCost))
+        if u.agents > 0 {
+            out.append(InsightTile("\(u.agents)", "agent\(u.agents == 1 ? "" : "s") · \(u.sessions) session\(u.sessions == 1 ? "" : "s")"))
+        }
+        return out
     }
 
     // MARK: Changes

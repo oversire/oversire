@@ -45,7 +45,8 @@ enum UsageSample {
     }
 
     /// The epic agents, for all members together. The base numbers are for 6 members. Each count is a multiple of 6.
-    static func epicAgents(key: String, now: Date) -> [Agent] {
+    static func epicAgents(key: String, now: Date, members count: Int? = nil) -> [Agent] {
+        let members = count ?? Self.members
         func scale(_ t: TokenCounts) -> TokenCounts {
             let k = members
             return TokenCounts(input: t.input / 6 * k, output: t.output / 6 * k, cacheRead: t.cacheRead / 6 * k, cacheWrite5m: t.cacheWrite5m / 6 * k,
@@ -86,6 +87,36 @@ enum UsageSample {
             a(sub(2), "e5f6071829304152", "Capture rows from the hooks", .work, "gpt-5.3-codex", codex, 7_200_000, 73, day(4, 15, 0, now), day(3, 12, 30, now)),
             a(sub(3), "f607182930415263", "Watch the git reflogs", .work, "claude-sonnet-5-5", claudeMax, 2_100_000, 27, day(5, 10, 0, now), day(5, 12, 0, now)),
         ]
+    }
+
+    /// The members of the sample epic of the epic tab, in order. A shot sets them to real items.
+    nonisolated(unsafe) static var epicMembers: [String] = []
+    /// The tokens of the work agent of each member. The first 6 are the auto-approve epic. 0: an item with no agent.
+    static let memberTokens = [5_330_000, 0, 9_810_000, 9_520_000, 9_320_000, 28_240_000, 4_100_000, 3_200_000]
+
+    /// Counts that add up to `total`.
+    private static func exact(_ total: Int) -> TokenCounts {
+        let input = total / 80_000, output = total / 200, w5 = total / 25, w1 = total / 100
+        return TokenCounts(input: input, output: output, cacheRead: total - input - output - w5 - w1, cacheWrite5m: w5, cacheWrite1h: w1)
+    }
+
+    /// The epic agents (56.0M tokens for 6 members) and one work agent for each member with tokens.
+    static func epicPool(eventKey: String, members: [String], now: Date) -> [Agent] {
+        var pool = epicAgents(key: eventKey, now: now, members: 6)
+        for (i, key) in members.enumerated() {
+            let total = memberTokens[i % memberTokens.count]
+            guard total > 0 else { continue }
+            pool.append(Agent(session: session, subagent: String(format: "%016x", 0xa1b2_c3d4 + i * 7919), task: "Implement \(key)", type: "general-purpose",
+                              phase: .work, item: key, account: claudeMax, model: "claude-sonnet-5-5", messages: total / 180_000, tokens: exact(total),
+                              from: day(1, 20 + i % 3, 10 * i % 60, now), to: day(0, i % 2, 35, now)))
+        }
+        return pool
+    }
+
+    /// The page of a query of the epic tab, or nil for a query with no epic.
+    static func epic(_ q: UsageQuery, now: Date) -> TokenUsagePage? {
+        guard let key = q.epic else { return nil }
+        return page(q, pool: epicPool(eventKey: key, members: epicMembers, now: now), now: now)
     }
 
     /// The page of a query of the item tab, or nil for a query that the sample does not know.

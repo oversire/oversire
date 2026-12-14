@@ -333,39 +333,104 @@ final class AgentLanes: NSView {
     func select(_ i: Int?) { selected = i }
 }
 
+// One row for each item: the item, a phase bar scaled to the largest row, and the value.
+final class ItemPhaseBars: NSStackView {
+    static let labelWidth: CGFloat = 230, valueWidth: CGFloat = 70
+
+    /// The phases of a row as slices.
+    static func slices(_ r: UsageFigures.ItemSplitRow) -> [UsageFigures.PhaseSlice] {
+        PhaseLook.order.map { UsageFigures.PhaseSlice(phase: $0, tokens: r.phases[$0] ?? 0, cost: r.phaseCosts[$0] ?? .absent) }
+    }
+
+    static func value(_ r: UsageFigures.ItemSplitRow, _ m: UsageMeasure) -> Double { m == .cost ? r.cost.amount ?? 0 : Double(r.tokens) }
+
+    init(_ rows: [UsageFigures.ItemSplitRow], measure: UsageMeasure, go: @escaping (Route) -> Void) {
+        super.init(frame: .zero)
+        orientation = .vertical
+        spacing = 4
+        translatesAutoresizingMaskIntoConstraints = false
+        let top = rows.map { Self.value($0, measure) }.max() ?? 0
+        for r in rows {
+            let name = NSTextField.text(r.own || r.key.isEmpty ? r.title : r.key + "  " + r.title, size: 12.5, weight: r.own ? .semibold : .regular,
+                                        color: r.isEmpty && !r.own ? Palette.dim : Palette.fg)
+            name.toolTip = name.stringValue
+            name.widthAnchor.constraint(equalToConstant: Self.labelWidth).isActive = true
+            let host = NSView()
+            host.translatesAutoresizingMaskIntoConstraints = false
+            host.setContentHuggingPriority(.init(1), for: .horizontal)
+            host.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+            let shown: String
+            if r.isEmpty {
+                let note = NSTextField.text(r.key.isEmpty ? "" : "No agent recorded for this item.", size: 11.5, color: Palette.dim)
+                note.translatesAutoresizingMaskIntoConstraints = false
+                host.addSubview(note)
+                NSLayoutConstraint.activate([note.leadingAnchor.constraint(equalTo: host.leadingAnchor), note.centerYAnchor.constraint(equalTo: host.centerYAnchor),
+                                             host.heightAnchor.constraint(equalToConstant: PhaseBar.height)])
+                shown = "–"
+            } else {
+                let bar = PhaseBar(Self.slices(r), measure: measure)
+                host.addSubview(bar)
+                let f = top > 0 ? min(1, max(0.04, Self.value(r, measure) / top)) : 1
+                NSLayoutConstraint.activate([
+                    bar.leadingAnchor.constraint(equalTo: host.leadingAnchor), bar.topAnchor.constraint(equalTo: host.topAnchor),
+                    bar.bottomAnchor.constraint(equalTo: host.bottomAnchor), bar.widthAnchor.constraint(equalTo: host.widthAnchor, multiplier: f),
+                ])
+                shown = (measure == .cost ? UsageFormat.cost(r.cost) : nil) ?? UsageFormat.tokens(r.tokens)
+            }
+            let value = StatTable.num(shown, color: r.isEmpty ? Palette.dim : Palette.fg)
+            value.alignment = .right
+            value.widthAnchor.constraint(equalToConstant: Self.valueWidth).isActive = true
+            let spoken = r.isEmpty ? "\(r.title): no agent recorded" : "\(r.title): \(UsageFormat.words(r.tokens))"
+            let click: (() -> Void)? = r.own || r.key.isEmpty ? nil : { go(.item(r.key, .usage)) }
+            let line = Row([name, host, value], height: 30, inset: 4, label: spoken, onClick: click)
+            addFull(line)
+        }
+    }
+    required init(coder: NSCoder) { fatalError() }
+}
+
 extension StatTable {
-    private static func phaseCell(_ n: Int?) -> NSTextField {
-        guard let n, n > 0 else { return StatTable.num("–", color: Palette.dim) }
-        return StatTable.num(UsageFormat.tokens(n), color: Palette.mut)
+    private static func phaseCell(_ r: UsageFigures.ItemSplitRow, _ p: UsagePhase, _ measure: UsageMeasure) -> NSTextField {
+        let text: String?
+        if measure == .cost { text = (r.phaseCosts[p]).flatMap { $0.amount == nil ? nil : UsageFormat.cost($0) } }
+        else { text = r.phases[p].flatMap { $0 > 0 ? UsageFormat.tokens($0) : nil } }
+        guard let text else { return StatTable.num("–", color: Palette.dim) }
+        // An epic phase on a member row has the mark of its share.
+        let epicPhase = [UsagePhase.plan, .specCheck, .orchestration].contains(p)
+        return StatTable.num((epicPhase ? r.share.map { $0.text + " " } : nil).map { $0 + text } ?? text, color: Palette.mut)
     }
 
     /// The table of a parent item or an epic: the item itself, then each sub-item or each item, by phase.
-    /// `go` opens the Usage tab of the item of a row. The measured column is bold.
+    /// `go` opens the Usage tab of the item of a row. The measured column is bold. `total` adds a total row.
     static func usageItems(title: String, rows: [UsageFigures.ItemSplitRow], measure: UsageMeasure, hasCost: Bool,
-                           go: @escaping (Route) -> Void) -> StatTable {
+                           total: UsageFigures.ItemSplitRow? = nil, go: @escaping (Route) -> Void) -> StatTable {
         var columns: [Column] = [
             .init(title: "Item", right: false), .init(title: "Plan", width: 62), .init(title: "Spec check", width: 76), .init(title: "Work", width: 62),
             .init(title: "Review", width: 62), .init(title: "Orchestration", width: 98), .init(title: "Model", width: 110, right: false),
             .init(title: "Tokens", width: 74),
         ]
         if hasCost { columns.append(.init(title: "Est. cost", width: 84)) }
-        let lines = rows.map { r -> Line in
-            let name = r.own ? r.title : r.key + "  " + r.title
-            let item = NSTextField.text(name, size: 12.5, weight: r.own ? .semibold : .regular)
+        func line(_ r: UsageFigures.ItemSplitRow, footer: Bool) -> Line {
+            let name = r.own || r.key.isEmpty ? r.title : r.key + "  " + r.title
+            let dim = r.isEmpty && !footer
+            let item = NSTextField.text(name, size: 12.5, weight: r.own ? .semibold : .regular, color: dim ? Palette.dim : Palette.fg)
             let models = r.models.map(UsageLabels.model).joined(separator: ", ")
             var cells: [NSView] = [item]
-            cells += [UsagePhase.plan, .specCheck, .work, .review, .orchestration].map { phaseCell(r.phases[$0]) }
-            cells.append(NSTextField.text(models.isEmpty ? "–" : models, size: 12, color: Palette.mut))
-            cells.append(StatTable.num(UsageFormat.tokens(r.tokens), weight: measure == .tokens ? .semibold : .regular))
-            var spoken = "\(name): \(UsageFormat.words(r.tokens))"
+            cells += [UsagePhase.plan, .specCheck, .work, .review, .orchestration].map { phaseCell(r, $0, measure) }
+            if footer { cells += [NSView()] } else { cells.append(NSTextField.text(models.isEmpty ? "–" : models, size: 12, color: dim ? Palette.dim : Palette.mut)) }
+            cells.append(r.isEmpty && !footer ? StatTable.num("–", color: Palette.dim)
+                                              : StatTable.num(UsageFormat.tokens(r.tokens), weight: measure == .tokens || footer ? .semibold : .regular))
+            var spoken = "\(name): \(r.isEmpty && !footer ? "no agent recorded" : UsageFormat.words(r.tokens))"
             if hasCost {
-                let c = UsageFormat.cost(r.cost) ?? "–"
-                let note = UsageFormat.costNote(r.cost)
-                cells.append(StatTable.num(note.map { c + " · " + $0 } ?? c, weight: measure == .cost ? .semibold : .regular))
-                spoken += ", \(c)"
+                let c = r.isEmpty && !footer ? "–" : UsageFormat.cost(r.cost) ?? "–"
+                let note = r.isEmpty ? nil : UsageFormat.costNote(r.cost)
+                cells.append(StatTable.num(note.map { c + " · " + $0 } ?? c, color: dim ? Palette.dim : Palette.fg,
+                                           weight: measure == .cost || footer ? .semibold : .regular))
+                if c != "–" { spoken += ", \(c)" }
             }
-            return Line(cells: cells, label: spoken, onClick: r.own ? nil : { go(.item(r.key, .usage)) })
+            let click: (() -> Void)? = r.own || r.key.isEmpty || footer ? nil : { go(.item(r.key, .usage)) }
+            return Line(cells: cells, label: spoken, onClick: click)
         }
-        return StatTable(title: title, columns: columns, lines: lines)
+        return StatTable(title: title, columns: columns, lines: rows.map { line($0, footer: false) }, footer: total.map { line($0, footer: true) })
     }
 }
