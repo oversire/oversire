@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   test:
-    runs-on: macos-15
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'macos-15' || fromJSON('["self-hosted","macOS","ARM64"]') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -22,7 +22,17 @@ jobs:
           persist-credentials: false
       # The pinned packages need Swift 6.2 or later.
       - name: Select Xcode
-        run: sudo xcode-select -s "/Applications/Xcode_$(tr -d '[:space:]' < .xcode-version).app" && xcodebuild -version
+        # DEVELOPER_DIR, not sudo xcode-select: the self-hosted Mac has no sudo without a password.
+        run: |
+          v=$(tr -d '[:space:]' < .xcode-version)
+          for app in "/Applications/Xcode_$v.app" /Applications/Xcode.app; do
+            [ "$(defaults read "$app/Contents/version" CFBundleShortVersionString 2>/dev/null)" = "$v" ] || continue
+            echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
+            DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version
+            exit 0
+          done
+          echo "::error::Xcode $v is not installed."
+          exit 1
       - name: SwiftPM cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -47,7 +57,7 @@ jobs:
           exit 0
 
   selftest:
-    runs-on: macos-15
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'macos-15' || fromJSON('["self-hosted","macOS","ARM64"]') }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -55,7 +65,17 @@ jobs:
           persist-credentials: false
       # The pinned packages need Swift 6.2 or later.
       - name: Select Xcode
-        run: sudo xcode-select -s "/Applications/Xcode_$(tr -d '[:space:]' < .xcode-version).app" && xcodebuild -version
+        # DEVELOPER_DIR, not sudo xcode-select: the self-hosted Mac has no sudo without a password.
+        run: |
+          v=$(tr -d '[:space:]' < .xcode-version)
+          for app in "/Applications/Xcode_$v.app" /Applications/Xcode.app; do
+            [ "$(defaults read "$app/Contents/version" CFBundleShortVersionString 2>/dev/null)" = "$v" ] || continue
+            echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
+            DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version
+            exit 0
+          done
+          echo "::error::Xcode $v is not installed."
+          exit 1
       - name: SwiftPM cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -70,7 +90,7 @@ jobs:
           ./OverSire.app/Contents/MacOS/oversire --selftest
 
   layers:
-    runs-on: ubuntu-latest
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-latest' || fromJSON('["self-hosted","Linux","X64"]') }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

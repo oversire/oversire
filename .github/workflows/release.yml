@@ -27,7 +27,7 @@ jobs:
   test:
     # Only the owner can release. Runs for other actors and in forks skip these jobs.
     if: github.repository == 'oversire/oversire' && github.actor == 'flarco'
-    runs-on: macos-15
+    runs-on: [self-hosted, macOS, ARM64]
     # A hung test fails here and does not run for hours.
     timeout-minutes: 30
     permissions:
@@ -39,7 +39,17 @@ jobs:
 
       # The pinned packages need Swift 6.2 or later.
       - name: Select Xcode
-        run: sudo xcode-select -s "/Applications/Xcode_$(tr -d '[:space:]' < .xcode-version).app" && xcodebuild -version
+        # DEVELOPER_DIR, not sudo xcode-select: the self-hosted Mac has no sudo without a password.
+        run: |
+          v=$(tr -d '[:space:]' < .xcode-version)
+          for app in "/Applications/Xcode_$v.app" /Applications/Xcode.app; do
+            [ "$(defaults read "$app/Contents/version" CFBundleShortVersionString 2>/dev/null)" = "$v" ] || continue
+            echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
+            DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version
+            exit 0
+          done
+          echo "::error::Xcode $v is not installed."
+          exit 1
 
       - name: SwiftPM cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -55,7 +65,7 @@ jobs:
 
   build:
     if: github.repository == 'oversire/oversire' && github.actor == 'flarco'
-    runs-on: macos-15
+    runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 30
     permissions:
       contents: read
@@ -70,7 +80,17 @@ jobs:
 
       # The pinned packages need Swift 6.2 or later.
       - name: Select Xcode
-        run: sudo xcode-select -s "/Applications/Xcode_$(tr -d '[:space:]' < .xcode-version).app" && xcodebuild -version
+        # DEVELOPER_DIR, not sudo xcode-select: the self-hosted Mac has no sudo without a password.
+        run: |
+          v=$(tr -d '[:space:]' < .xcode-version)
+          for app in "/Applications/Xcode_$v.app" /Applications/Xcode.app; do
+            [ "$(defaults read "$app/Contents/version" CFBundleShortVersionString 2>/dev/null)" = "$v" ] || continue
+            echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
+            DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version
+            exit 0
+          done
+          echo "::error::Xcode $v is not installed."
+          exit 1
 
       - name: SwiftPM cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -98,7 +118,7 @@ jobs:
     needs: [test, build]
     # A dispatch from a branch runs the tests and the builds, and skips the release.
     if: github.repository == 'oversire/oversire' && github.actor == 'flarco' && github.ref == 'refs/heads/main'
-    runs-on: macos-15
+    runs-on: [self-hosted, macOS, ARM64]
     timeout-minutes: 45
     # The signing secrets live in this environment. It accepts the main branch only.
     environment: release
@@ -112,7 +132,17 @@ jobs:
 
       # The pinned packages need Swift 6.2 or later.
       - name: Select Xcode
-        run: sudo xcode-select -s "/Applications/Xcode_$(tr -d '[:space:]' < .xcode-version).app" && xcodebuild -version
+        # DEVELOPER_DIR, not sudo xcode-select: the self-hosted Mac has no sudo without a password.
+        run: |
+          v=$(tr -d '[:space:]' < .xcode-version)
+          for app in "/Applications/Xcode_$v.app" /Applications/Xcode.app; do
+            [ "$(defaults read "$app/Contents/version" CFBundleShortVersionString 2>/dev/null)" = "$v" ] || continue
+            echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
+            DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version
+            exit 0
+          done
+          echo "::error::Xcode $v is not installed."
+          exit 1
 
       - name: Compute version
         id: version
