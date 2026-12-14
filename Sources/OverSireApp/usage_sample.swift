@@ -91,8 +91,8 @@ enum UsageSample {
 
     /// The members of the sample epic of the epic tab, in order. A shot sets them to real items.
     nonisolated(unsafe) static var epicMembers: [String] = []
-    /// The tokens of the work agent of each member. The first 6 are the auto-approve epic. 0: an item with no agent.
-    static let memberTokens = [5_330_000, 0, 9_810_000, 9_520_000, 9_320_000, 28_240_000, 4_100_000, 3_200_000]
+    /// The tokens of the work agent of each member. The 6 values are the auto-approve epic. 0: an item with no agent. A member after the sixth has no agent.
+    static let memberTokens = [5_330_000, 0, 9_810_000, 9_520_000, 9_320_000, 28_240_000]
 
     /// Counts that add up to `total`.
     private static func exact(_ total: Int) -> TokenCounts {
@@ -104,7 +104,7 @@ enum UsageSample {
     static func epicPool(eventKey: String, members: [String], now: Date) -> [Agent] {
         var pool = epicAgents(key: eventKey, now: now, members: 6)
         for (i, key) in members.enumerated() {
-            let total = memberTokens[i % memberTokens.count]
+            let total = i < memberTokens.count ? memberTokens[i] : 0
             guard total > 0 else { continue }
             pool.append(Agent(session: session, subagent: String(format: "%016x", 0xa1b2_c3d4 + i * 7919), task: "Implement \(key)", type: "general-purpose",
                               phase: .work, item: key, account: claudeMax, model: "claude-sonnet-5-5", messages: total / 180_000, tokens: exact(total),
