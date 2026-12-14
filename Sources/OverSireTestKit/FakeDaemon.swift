@@ -45,6 +45,9 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     private var _agentTest: AgentTestResult?
     private var _agentImport: AgentAccountImportResult?
     private var _prices: PricesPage?
+    private var _usage: (UsageQuery) -> TokenUsagePage? = { _ in nil }
+    private var _usageStatus: (code: Int, text: String)?
+    private var _usageQueries: [URLComponents] = []
     private var _priceConflicts = 0
     private var _approvals: ApprovalSettings?
     private var _approvalActivity: ApprovalActivity?
@@ -128,6 +131,12 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     public var agentImport: AgentAccountImportResult? { get { with { _agentImport } } set { with { _agentImport = newValue } } }
     /// GET /v1/prices, the card routes and the price routes of the accounts. nil gives 404, like a home with no feature prices.
     public var prices: PricesPage? { get { with { _prices } } set { with { _prices = newValue } } }
+    /// GET /v1/usage. The closure gets the parsed query. nil gives 404, like an old daemon.
+    public var usage: (UsageQuery) -> TokenUsagePage? { get { with { _usage } } set { with { _usage = newValue } } }
+    /// A forced status for GET /v1/usage, for example a 400 or a 503 with its text.
+    public var usageStatus: (code: Int, text: String)? { get { with { _usageStatus } } set { with { _usageStatus = newValue } } }
+    /// The query of each GET /v1/usage call.
+    public var usageQueries: [URLComponents] { with { _usageQueries } }
     /// The next puts of a card or an account price answer 409.
     public var priceConflicts: Int { get { with { _priceConflicts } } set { with { _priceConflicts = newValue } } }
     /// The bodies of POST /v1/agent-accounts/ack.
@@ -260,6 +269,7 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
         case ("GET", ["v1", "agent-accounts"]): return try _agentAccounts.map(ok) ?? missing
         case ("GET", ["v1", "agents"]): return try _agentList.map(ok) ?? missing
         case ("GET", ["v1", "prices"]): return try _prices.map(ok) ?? missing
+        case ("GET", ["v1", "usage"]): return try usageRoute(url)
         case (_, let p) where p.count == 4 && p[1] == "prices" && p[2] == "cards": return try priceCard(method, p[3], url, body: body)
         case (_, let p) where p.count == 4 && p[1] == "agent-accounts" && p[3] == "price": return try priceAccount(method, p[2], body: body)
         case ("POST", ["v1", "agent-accounts", "import"]): return try _agentImport.map(ok) ?? missing
@@ -479,6 +489,21 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     }
 
     // Runs under the lock.
+    // Runs under the lock.
+    private func usageRoute(_ url: URL) throws -> (Int, Data) {
+        guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return missing }
+        _usageQueries.append(c)
+        if let s = _usageStatus { return (s.code, Data("{\"error\":\"\(s.text)\"}".utf8)) }
+        let v = Dictionary((c.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { $1 })
+        let time = { (k: String) -> Date? in v[k].flatMap { ISO8601DateFormatter().date(from: $0) } }
+        let q = UsageQuery(by: (v["by"] ?? "").split(separator: ",").map { UsageDimension(rawValue: String($0)) }, agent: v["agent"],
+                           account: v["account"], item: v["item"], epic: v["epic"], project: v["project"], model: v["model"],
+                           phase: v["phase"], harness: v["harness"], machine: v["machine"], session: v["session"], scope: v["scope"],
+                           day: v["day"], tree: v["tree"] == "1", cost: v["cost"] == "1", since: time("since"), until: time("until"),
+                           tz: v["tz"], limit: v["limit"].flatMap(Int.init))
+        return try _usage(q).map(ok) ?? missing
+    }
+
     private func priceAccount(_ method: String, _ id: String, body: Data?) throws -> (Int, Data) {
         guard var page = _prices, let i = page.accounts.firstIndex(where: { $0.account == id }) else { return missing }
         switch method {
