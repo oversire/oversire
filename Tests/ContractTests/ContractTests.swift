@@ -253,6 +253,13 @@ final class ContractTests: XCTestCase {
         "agent-account-import-result": roundTrip(AgentAccountImportResult.self),
         "agent-list": roundTrip(AgentList.self),
         "agent-test-result": roundTrip(AgentTestResult.self),
+        "rate-card": roundTrip(RateCard.self),
+        "account-pricing": roundTrip(AccountPricing.self),
+        "usage-cost": roundTrip(UsageCost.self),
+        "rate-card-view": roundTrip(RateCardView.self),
+        "account-price-view": roundTrip(AccountPriceView.self),
+        "agent-price-view": roundTrip(AgentPriceView.self),
+        "prices-page": roundTrip(PricesPage.self),
     ]
 
     // Fixture folders that hold test cases, not a wire type.
@@ -271,7 +278,7 @@ final class ContractTests: XCTestCase {
         "link.json": 1,
         "verify-run.json": 1, "test-map.json": 1, "verify-finding.json": 1, "ci-stats.json": 1, "verify-stats.json": 1,
         "verify-findings-ai.json": 1, "cli-access.json": 1, "alerts.json": 1,
-        "agent-account.json": 1, "approvals.json": 1, "token-usage.json": 1, "agents.json": 1,
+        "agent-account.json": 1, "approvals.json": 1, "token-usage.json": 1, "agents.json": 1, "prices.json": 1,
     ]
 
     static func roundTrip<T: Codable>(_: T.Type) -> @Sendable (Data) throws -> Data {
@@ -426,7 +433,7 @@ final class ContractTests: XCTestCase {
         let catalog = try EventCatalog.load(contract: Self.root)
         let dir = Self.root.appendingPathComponent("fixtures/event")
         let names = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".json") }
-        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json", "wait.started-turn-end.json", "agent.changed-cli.json", "account.changed-imported.json", "secret.resolved-account.json", "session.started-defined-account.json"]
+        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json", "wait.started-turn-end.json", "agent.changed-cli.json", "account.changed-imported.json", "secret.resolved-account.json", "session.started-defined-account.json", "price.changed-account.json", "price.changed-removed.json"]
         XCTAssertEqual(Set(names).subtracting(special), Set(catalog.kinds.keys.map { "\($0).json" }), "one fixture for each kind")
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601

@@ -44,7 +44,7 @@ An `epic.*` row has the epic as its `parent_item`. The key of the epic is `Epic.
 | Domain | Kinds |
 |---|---|
 | agent | `session.started`, `session.ended`, `session.claimed`, `turn.started`, `turn.ended`, `turn.interrupted`, `wait.started`, `wait.ended`, `context.compacted`, `subagent.ended`, `review.ready`, `groom.applied`, `groom.undone`, `sweep.applied`, `worker.started`, `worker.answered`, `worker.nudged`, `worker.escalated`, `worker.done` |
-| human | `agent.changed`, `agent.removed`, `account.changed`, `account.removed`, `account.secret_set`, `verify.finding.changed`, `verify.map.changed`, `prompt.submitted`*, `question.answered`, `review.submitted`, `review.approved`, `review.unapproved`, `review.viewed`, `review.unviewed`, `item.shipped`, `plan.started`, `item.state_changed`, `item.areas_set`, `item.viewed`, `item.favorited`, `item.unfavorited`, `project.settings_changed`, `link.opened`, `alert.channel_added`, `alert.channel_removed`, `alert.channel_tested`, `limits.acknowledged` |
+| human | `agent.changed`, `agent.removed`, `account.changed`, `account.removed`, `account.secret_set`, `price.changed`, `verify.finding.changed`, `verify.map.changed`, `prompt.submitted`*, `question.answered`, `review.submitted`, `review.approved`, `review.unapproved`, `review.viewed`, `review.unviewed`, `item.shipped`, `plan.started`, `item.state_changed`, `item.areas_set`, `item.viewed`, `item.favorited`, `item.unfavorited`, `project.settings_changed`, `link.opened`, `alert.channel_added`, `alert.channel_removed`, `alert.channel_tested`, `limits.acknowledged` |
 | git | `worktree.added`, `worktree.removed`, `git.commit`, `git.rebase`, `git.reset`, `git.merge`, `git.push` |
 | ci | `ci.queued`, `ci.started`, `ci.completed`, `ci.rerun`, `ci.cancelled`, `ci.dispatched`, `ci.approved`, `ci.stuck`, `verify.run.ended`, `verify.status.posted`, `verify.toolchain.installed`, `verify.deps.installed` |
 | codehost | `pr.opened`, `pr.updated`, `pr.merged`, `pr.closed`, `release.published` |
@@ -73,6 +73,11 @@ The home daemon and the app write the rows of the agents and the defined account
 - The id of `account.changed` is `account:<id>:<ms>`, of `account.removed` `account:<id>:rm:<ms>`, and of `account.secret_set` `secret:account/<id>/<KEY>:<ms>`.
 - No row holds a secret value, a base URL with a query, or a script path. `importedFrom` holds the script name only.
 - `secret.resolved` has `account` when the start uses a defined account. `session.started` has `definedAccount`.
+
+The home daemon writes `price.changed` when a rate card or the pricing of an account changes (`prices.json`, `store.json`). Its actor type is `human` or `agent`. The daemon writes it with the actor `oversire` (type system) and `reason: account-removed` when it removes the pricing of a removed account. `target` is `card` or `account`. `action` is `created`, `saved`, `imported`, `removed` or `reset`. `models` names the models with a new, changed or removed row. `fields` names the changed fields.
+
+- The id is `price:card:<card>:<unix ms>` or `price:account:<account>:<unix ms>`. The account id keeps its `:`.
+- No row and no summary holds a fee, a rate or a cost.
 
 The row `review.ready` has `mode` and the list `prs` (repo, number, url, state) for a review in pull request mode. An agent that opens or merges a PR through an app call (`review.openPR`, `review.mergePR`) writes `pr.opened`, `pr.updated` or `pr.merged` at once, with the agent as the actor. The later poll row has the same id and is a repeat. An epic that the automation closes writes `epic.closed` with the actor `epic-auto-close` (type system) and the payload `reason: all-items-done`. A change of the Epic auto-close setting writes `project.settings_changed` with the field `epicAutoClose`.
 

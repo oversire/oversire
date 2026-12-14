@@ -135,7 +135,7 @@ public struct TokenUsageRowsPage: Codable, Hashable, Sendable {
     }
 }
 
-/// The total of one group of rows. The prices ticket adds an optional `cost`.
+/// The total of one group of rows. `cost` is optional.
 public struct TokenUsageGroup: Codable, Hashable, Sendable {
     /// Dimension to value. No value: the empty string.
     public var key: [String: String]
@@ -150,9 +150,12 @@ public struct TokenUsageGroup: Codable, Hashable, Sendable {
     public var subagentType: String?
     public var subagentTask: String?
     public var phase: UsagePhase?
+    /// Only with `cost=1` on a home with the feature `prices`.
+    public var cost: UsageCost?
 
     public init(key: [String: String], tokens: TokenCounts, messages: Int, first: Date, last: Date, models: [String],
-                agents: Int? = nil, subagentType: String? = nil, subagentTask: String? = nil, phase: UsagePhase? = nil) {
+                agents: Int? = nil, subagentType: String? = nil, subagentTask: String? = nil, phase: UsagePhase? = nil,
+                cost: UsageCost? = nil) {
         self.key = key
         self.tokens = tokens
         self.messages = messages
@@ -163,19 +166,23 @@ public struct TokenUsageGroup: Codable, Hashable, Sendable {
         self.subagentType = subagentType
         self.subagentTask = subagentTask
         self.phase = phase
+        self.cost = cost
     }
 }
 
 public struct TokenUsageTotal: Codable, Hashable, Sendable {
     public var tokens: TokenCounts
     public var messages: Int
-    public init(tokens: TokenCounts, messages: Int) {
+    /// Only with `cost=1` on a home with the feature `prices`.
+    public var cost: UsageCost?
+    public init(tokens: TokenCounts, messages: Int, cost: UsageCost? = nil) {
         self.tokens = tokens
         self.messages = messages
+        self.cost = cost
     }
 }
 
-/// The answer of `GET /v1/usage`. The prices ticket adds an optional `cost` to `total` and to each group.
+/// The answer of `GET /v1/usage`. `cost` is optional on `total` and on each group.
 public struct TokenUsagePage: Codable, Hashable, Sendable {
     public var since: Date
     public var until: Date

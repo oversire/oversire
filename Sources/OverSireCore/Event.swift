@@ -261,6 +261,7 @@ extension Event {
         public static let accountChanged: Kind = "account.changed"
         public static let accountRemoved: Kind = "account.removed"
         public static let accountSecretSet: Kind = "account.secret_set"
+        public static let priceChanged: Kind = "price.changed"
         public static let appModeChanged: Kind = "app.mode_changed"
         public static let appOpened: Kind = "app.opened"
         public static let daemonMoved: Kind = "daemon.moved"
