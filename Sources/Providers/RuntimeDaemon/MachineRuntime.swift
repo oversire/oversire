@@ -112,6 +112,8 @@ public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, Workspace
     /// Starts the session on the first reachable runtime with workspaces, else on the first reachable runtime.
     public func launch(_ r: LaunchRequest) async throws -> Launch {
         try await checkEnv(plain: r.env?.isEmpty == false, secrets: r.envSecrets?.isEmpty == false)
+        var r = r
+        if try await !acceptsDefs(agent: r.profile ?? r.agent.rawValue, account: r.definedAccount, mode: r.mode) { r.mode = nil }
         let rts = try await refresh().filter(\.reachable)
         guard let rt = (rts.first { $0.capabilities.contains("workspaces") } ?? rts.first)?.id else {
             throw ProviderError.transport("\(machine) has no agent runtime that runs")
@@ -128,6 +130,7 @@ public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, Workspace
     public static let noLaunchEnv = "no_launch_env"
     public static let noAgentSecrets = "no_agent_secrets"
     public static let noKeepGoing = "no_keep_going"
+    public static let noAgentDefs = "no_agent_defs"
 
     /// An old daemon drops the env with no word. A start with env asks it first (OVERSIRE-399).
     func checkEnv(plain: Bool, secrets: Bool) async throws {
@@ -139,6 +142,17 @@ public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, Workspace
         if !me.has(DaemonInfo.launchEnv) {
             throw ProviderError.vendor(code: Self.noLaunchEnv, message: "\(machine) does not know agent env. Update oversire on \(machine).")
         }
+    }
+
+    /// An old daemon refuses a start with an account. It does not know a mode, so the caller drops it (the command has its flags).
+    /// false: the daemon has no agent-defs.
+    func acceptsDefs(agent: String, account: String?, mode: String?) async throws -> Bool {
+        guard account != nil || mode != nil else { return true }
+        if try await client.whoami().has(DaemonInfo.agentDefs) { return true }
+        if let account {
+            throw ProviderError.vendor(code: Self.noAgentDefs, message: "Update the daemon on \(machine) to start \(agent) with the account \(account).")
+        }
+        return false
     }
 
     /// Turns Keep going on or off for one session. A daemon without the feature gives `noKeepGoing`.

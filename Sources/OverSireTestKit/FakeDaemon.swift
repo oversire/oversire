@@ -40,6 +40,10 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     private var _secrets: [String: (value: String, at: Date)] = [:]   // "scope/agent/key"
     private var _agentAccounts: AgentAccountsPage?
     private var _agentAckRequests: [AgentAccountAckRequest] = []
+    private var _agentList: AgentList?
+    private var _agentCheck: AgentAccountCheck?
+    private var _agentTest: AgentTestResult?
+    private var _agentImport: AgentAccountImportResult?
     private var _approvals: ApprovalSettings?
     private var _approvalActivity: ApprovalActivity?
     private var sockets: [FakeDaemonSocket] = []
@@ -112,6 +116,14 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     public var models: [String: AgentModels] { get { with { _models } } set { with { _models = newValue } } }
     /// GET /v1/agent-accounts. nil gives 404, like an old home.
     public var agentAccounts: AgentAccountsPage? { get { with { _agentAccounts } } set { with { _agentAccounts = newValue } } }
+    /// GET /v1/agents. nil gives 404, like a daemon with no feature agent-defs.
+    public var agentList: AgentList? { get { with { _agentList } } set { with { _agentList = newValue } } }
+    /// The answer of POST /v1/agent-accounts/{id}/check. nil gives 404.
+    public var agentCheck: AgentAccountCheck? { get { with { _agentCheck } } set { with { _agentCheck = newValue } } }
+    /// The answer of POST /v1/agents/{name}/test. nil gives 404.
+    public var agentTest: AgentTestResult? { get { with { _agentTest } } set { with { _agentTest = newValue } } }
+    /// The answer of POST /v1/agent-accounts/import. nil gives 404.
+    public var agentImport: AgentAccountImportResult? { get { with { _agentImport } } set { with { _agentImport = newValue } } }
     /// The bodies of POST /v1/agent-accounts/ack.
     public var agentAckRequests: [AgentAccountAckRequest] { with { _agentAckRequests } }
     /// GET and PUT /v1/approvals/settings. nil gives 404, like an old daemon. A PUT needs the current revision, else 409.
@@ -239,6 +251,10 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
             }
             return try ok(AgentSecretList(secrets: keys))
         case ("GET", ["v1", "agent-accounts"]): return try _agentAccounts.map(ok) ?? missing
+        case ("GET", ["v1", "agents"]): return try _agentList.map(ok) ?? missing
+        case ("POST", ["v1", "agent-accounts", "import"]): return try _agentImport.map(ok) ?? missing
+        case ("POST", let p) where p.count == 4 && p[1] == "agent-accounts" && p[3] == "check": return try _agentCheck.map(ok) ?? missing
+        case ("POST", let p) where p.count == 4 && p[1] == "agents" && p[3] == "test": return try _agentTest.map(ok) ?? missing
         case ("POST", ["v1", "agent-accounts", "ack"]):
             guard _agentAccounts != nil else { return missing }
             return try ackAgentAccounts(try DaemonClient.decode(body ?? Data()))
