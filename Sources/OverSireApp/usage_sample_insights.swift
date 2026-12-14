@@ -42,7 +42,7 @@ extension UsageSample {
         "OVERSIRE-838": "OVERSIRE-838 · CLI reporter", "OVERSIRE-859": "OVERSIRE-859 · Hook approver",
     ]
 
-    private static func counts(_ total: Int) -> TokenCounts {
+    private static func insightsCounts(_ total: Int) -> TokenCounts {
         let read = Int(Double(total) * 0.973), out = total * 6 / 1000, input = total / 1000
         return TokenCounts(input: input, output: out, cacheRead: read, cacheWrite5m: total - read - out - input)
     }
@@ -136,7 +136,7 @@ extension UsageSample {
         for p in parts {
             let provisional = p.key["epic"] == "EPIC-CLOUDALERTS" && p.agents != nil
             let c: UsageCost? = p.usd.map { cost($0, provisional: provisional) }
-            groups.append(TokenUsageGroup(key: p.key, tokens: counts(p.tokens), messages: max(1, p.tokens / 60_000), first: since,
+            groups.append(TokenUsageGroup(key: p.key, tokens: insightsCounts(p.tokens), messages: max(1, p.tokens / 60_000), first: since,
                                           last: until.addingTimeInterval(-60), models: [model], agents: p.agents, cost: c))
         }
         let total = groups.reduce(TokenCounts()) { $0.adding($1.tokens) }
