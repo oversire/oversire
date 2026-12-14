@@ -167,6 +167,7 @@ public struct KeepGoingPlan: Codable, Hashable, Sendable {
         public static let notGoOn: Reason = "notGoOn"
         public static let choice: Reason = "choice"
         public static let options: Reason = "options"
+        public static let inquiry: Reason = "inquiry"
         public static let notAnswerable: Reason = "notAnswerable"
         public static let held: Reason = "held"
         public static let limit: Reason = "limit"

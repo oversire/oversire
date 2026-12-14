@@ -128,6 +128,20 @@ final class ApprovalsPageTests: XCTestCase {
         XCTAssertEqual(rows[0].why, "OVERSIRE-856 · a choice, not a go on question · waits for you")
     }
 
+    func testRecentRowInquiry() throws {
+        let json = """
+        {"seq": 605, "id": "keepgoing:turn:cli:7c6b5a49:1797000400000:skipped", "at": "2026-12-13T09:50:10Z",
+         "seenAt": "2026-12-13T09:50:11Z", "kind": "keepgoing.skipped", "item": "OVERSIRE-856", "project": "oversire",
+         "machine": "mini", "session": "work:OVERSIRE-856", "actorType": "system", "actor": "oversire", "via": "daemon",
+         "summary": "Keep going did not answer: a reply to your question",
+         "payload": {"reason": "inquiry", "question": "Do you want me to add it to your dce.yaml?", "inRow": 0}}
+        """
+        let event: Event = try DaemonClient.decode(Data(json.utf8))
+        let row = try XCTUnwrap(ApprovalsModel.row(event))
+        XCTAssertEqual(row.what, .notAnswered)
+        XCTAssertEqual(row.why, "OVERSIRE-856 · a reply to your question · waits for you")
+    }
+
     func testReplyRefusesNewlineAndEmpty() async throws {
         let d = try daemon()
         let m = model(d)

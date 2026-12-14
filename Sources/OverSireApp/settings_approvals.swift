@@ -212,6 +212,7 @@ final class ApprovalsModel {
         case "notGoOn": return "not a go on question · waits for you"
         case "choice": return "a choice, not a go on question · waits for you"
         case "options": return "a question with options · waits for you"
+        case "inquiry": return "a reply to your question · waits for you"
         case "notAnswerable": return "cannot send to this session · waits for you"
         case "held": return "you pressed Wait for me · waits for you"
         case "limit": return "Keep going is at its limit · waits for you"
