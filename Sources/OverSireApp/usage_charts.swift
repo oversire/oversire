@@ -369,3 +369,282 @@ extension StatTable {
         return StatTable(title: title, columns: columns, lines: lines)
     }
 }
+
+// ─── Insights › Usage charts (OVERSIRE-895) ──────────────────────────────────
+
+extension UsageColor {
+    /// The color of a series. The dark theme gets a lighter blue, the light theme a darker tone.
+    static func series(_ look: SeriesLook) -> NSColor {
+        switch look {
+        case .phase(let p): return phase(p)
+        case .other: return Palette.dim
+        case .okabe(let i):
+            let hex = SeriesLook.okabeHex[i % SeriesLook.okabeHex.count]
+            let dark = i == 0 ? 0x3D8FD1 : hex
+            func rgb(_ v: UInt32, _ k: CGFloat) -> NSColor {
+                NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255 * k, green: CGFloat((v >> 8) & 0xFF) / 255 * k, blue: CGFloat(v & 0xFF) / 255 * k, alpha: 1)
+            }
+            return NSColor(name: nil) { a in Palette.isDark(a) ? rgb(dark, 1) : rgb(hex, 0.9) }
+        }
+    }
+}
+
+/// Fills a segment with the look of a series: a solid color, a dot pattern or the Orchestration hatch.
+private func drawSeries(_ s: UsageFigures.Series, in r: NSRect, radius: CGFloat) {
+    let fill = UsageColor.series(s.look)
+    if case .phase(let p) = s.look, PhaseLook.of(p).hatch {
+        drawHatch(in: r, radius: radius, base: fill, line: fill.blended(withFraction: 0.35, of: .white) ?? fill)
+        return
+    }
+    fill.setFill()
+    NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius).fill()
+    guard s.pattern, r.width >= 3, r.height >= 3 else { return }
+    NSGraphicsContext.saveGraphicsState()
+    NSBezierPath(roundedRect: r, xRadius: radius, yRadius: radius).addClip()
+    UsageColor.ink(on: fill).withAlphaComponent(0.55).setFill()
+    var y = r.minY + 1.5
+    var row = 0
+    while y < r.maxY {
+        var x = r.minX + (row % 2 == 0 ? 1.5 : 3.5)
+        while x < r.maxX {
+            NSBezierPath(ovalIn: NSRect(x: x, y: y, width: 1.4, height: 1.4)).fill()
+            x += 4
+        }
+        y += 3
+        row += 1
+    }
+    NSGraphicsContext.restoreGraphicsState()
+}
+
+extension UsageFigures {
+    typealias Series = InsightsUsage.Series
+    typealias StackedDay = InsightsUsage.StackedDay
+}
+
+// One bar for each day. The segments stack by series, the first series at the bottom.
+final class StackedDayBars: NSView {
+    private let days: [UsageFigures.StackedDay]
+    private let series: [UsageFigures.Series]
+    private let measure: UsageMeasure
+    private let zone: TimeZone
+    private var cells: [NSAccessibilityElement] = []
+    static let height: CGFloat = 170
+    private let left: CGFloat = 44, bottom: CGFloat = 18, top: CGFloat = 16
+
+    init(_ days: [UsageFigures.StackedDay], series: [UsageFigures.Series], measure: UsageMeasure, zone: TimeZone) {
+        self.days = days
+        self.series = series
+        self.measure = measure
+        self.zone = zone
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: Self.height).isActive = true
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel(measure == .cost ? "Est. cost each day" : "Tokens each day")
+        cells = days.map { d in
+            let e = NSAccessibilityElement()
+            e.setAccessibilityRole(.staticText)
+            e.setAccessibilityLabel(Self.spoken(d, series: series, measure: measure, zone: zone))
+            e.setAccessibilityParent(self)
+            return e
+        }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// "Dec 11: 833 thousand tokens. Opus 5.5 708 thousand, Sonnet 5.5 125 thousand".
+    static func spoken(_ d: UsageFigures.StackedDay, series: [UsageFigures.Series], measure: UsageMeasure, zone: TimeZone) -> String {
+        func text(_ v: Double) -> String { measure == .cost ? CostFormat.usd(v) : UsageFormat.words(Int(v.rounded())).replacingOccurrences(of: " tokens", with: "") }
+        let total = d.total(measure)
+        let head = measure == .cost ? CostFormat.usd(total) : UsageFormat.words(Int(total.rounded()))
+        let parts = series.indices.filter { d.value(measure, $0) > 0 }.map { "\(series[$0].name) \(text(d.value(measure, $0)))" }
+        return "\(UsageFigures.dayLabel(d.day, zone: zone)): \(head)" + (parts.isEmpty ? "" : ". " + parts.joined(separator: ", "))
+    }
+
+    /// The accessibility labels, for tests.
+    var spoken: [String] { cells.map { $0.accessibilityLabel() ?? "" } }
+
+    override var isFlipped: Bool { false }
+    override func accessibilityChildren() -> [Any]? { cells }
+
+    private func slot(_ i: Int) -> NSRect {
+        let w = (bounds.width - left) / CGFloat(max(1, days.count))
+        return NSRect(x: left + CGFloat(i) * w, y: bottom, width: w, height: bounds.height - top - bottom)
+    }
+
+    override func layout() {
+        super.layout()
+        for (i, e) in cells.enumerated() { e.setAccessibilityFrameInParentSpace(slot(i)) }
+    }
+
+    /// Two grid values: a round number at or under the peak, and its half. 833 gives 800 and 400.
+    static func gridValues(peak: Double) -> [Double] {
+        guard peak > 0 else { return [] }
+        let e = pow(10, floor(log10(peak)))
+        let m = peak / e
+        let top = ([1.0, 2, 4, 6, 8].last { $0 <= m } ?? 1) * e
+        return [top / 2, top]
+    }
+
+    private func label(_ v: Double) -> String { measure == .cost ? CostFormat.usd(v) : UsageFormat.tokens(Int(v.rounded())) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let dim: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5), .foregroundColor: Palette.dim]
+        let plot = NSRect(x: left, y: bottom, width: bounds.width - left, height: bounds.height - top - bottom)
+        let peak = max(1, days.map { $0.total(measure) }.max() ?? 1)
+        let scale = plot.height / CGFloat(peak)
+        Palette.line.setFill()
+        NSRect(x: plot.minX, y: bottom, width: plot.width, height: 1).fill()
+        for v in Self.gridValues(peak: peak) {
+            let y = bottom + CGFloat(v) * scale
+            Palette.line.setStroke()
+            let p = NSBezierPath()
+            p.setLineDash([3, 3], count: 2, phase: 0)
+            p.lineWidth = 1
+            p.move(to: NSPoint(x: plot.minX, y: y))
+            p.line(to: NSPoint(x: plot.maxX, y: y))
+            p.stroke()
+            NSAttributedString(string: label(v), attributes: dim).draw(at: NSPoint(x: 0, y: y - 6))
+        }
+        let topIndex = days.indices.max { days[$0].total(measure) < days[$1].total(measure) }
+        for (i, d) in days.enumerated() {
+            let s = slot(i)
+            let bw = max(2, s.width - 3)
+            var y = bottom
+            for (k, ser) in series.enumerated() {
+                let v = d.value(measure, k)
+                guard v > 0 else { continue }
+                let h = max(1, CGFloat(v) * scale - 1)
+                drawSeries(ser, in: NSRect(x: s.midX - bw / 2, y: y, width: bw, height: h), radius: 1.5)
+                y += h + 1
+            }
+            if i == topIndex, d.total(measure) > 0 {
+                let t = NSAttributedString(string: label(d.total(measure)), attributes: [
+                    .font: NSFont.monospacedDigitSystemFont(ofSize: 10.5, weight: .semibold), .foregroundColor: Palette.fg])
+                let x = min(max(plot.minX, s.midX - t.size().width / 2), bounds.width - t.size().width)
+                t.draw(at: NSPoint(x: x, y: y + 1))
+            }
+        }
+        guard !days.isEmpty else { return }
+        for i in Set([0, days.count / 2, days.count - 1]).sorted() {
+            let t = NSAttributedString(string: UsageFigures.dayLabel(days[i].day, zone: zone), attributes: dim)
+            let x = min(max(plot.minX, slot(i).midX - t.size().width / 2), bounds.width - t.size().width)
+            t.draw(at: NSPoint(x: x, y: 1))
+        }
+    }
+}
+
+// A small square with the look of a series.
+private final class SeriesSwatch: NSView {
+    private let series: UsageFigures.Series
+
+    init(_ s: UsageFigures.Series) {
+        series = s
+        super.init(frame: NSRect(x: 0, y: 0, width: 12, height: 12))
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: 12).isActive = true
+        heightAnchor.constraint(equalToConstant: 12).isActive = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) { drawSeries(series, in: bounds, radius: 2) }
+}
+
+// The legend under the day bars: the swatch, the name and the total of each series, then the peak.
+final class SeriesLegend: NSStackView {
+    init(_ series: [UsageFigures.Series], measure: UsageMeasure, peak: (day: Date, value: Double)?, zone: TimeZone) {
+        super.init(frame: .zero)
+        orientation = .vertical
+        alignment = .leading
+        translatesAutoresizingMaskIntoConstraints = false
+        var items: [NSView] = []
+        for s in series {
+            let total = measure == .cost ? (UsageFormat.cost(s.cost) ?? "–") : UsageFormat.tokens(s.total)
+            let item = NSStackView(h: [SeriesSwatch(s), NSTextField.text("\(s.name) · \(total)", size: 11.5, color: Palette.mut)], spacing: 5)
+            item.setAccessibilityElement(true)
+            item.setAccessibilityRole(.staticText)
+            item.setAccessibilityLabel("\(s.name), \(total)")
+            items.append(item)
+        }
+        if let peak {
+            let v = measure == .cost ? CostFormat.usd(peak.value) : UsageFormat.tokens(Int(peak.value.rounded()))
+            let text = "Peak: \(UsageFigures.dayLabel(peak.day, zone: zone)), \(v)"
+            let t = NSTextField.text(text, size: 11.5, color: Palette.mut)
+            t.setAccessibilityLabel(text)
+            items.append(t)
+        }
+        addFull(Wrap(items))
+    }
+    required init(coder: NSCoder) { fatalError() }
+}
+
+// One row of a card: the name, a bar that shows the size, the value as text and an optional second value (the cost).
+// A row with a `note` shows the note in place of the bar.
+final class UsageBarRow: NSStackView {
+    init(name: String, fraction: Double, value: String, extra: String? = nil, color: NSColor, hatch: Bool = false, dim: Bool = false,
+         note: String? = nil, nameWidth: CGFloat = 110) {
+        super.init(frame: .zero)
+        orientation = .horizontal
+        spacing = 8
+        alignment = .centerY
+        translatesAutoresizingMaskIntoConstraints = false
+        let n = NSTextField.text(name, size: 12, color: dim ? Palette.mut : Palette.fg)
+        n.lineBreakMode = .byTruncatingTail
+        n.toolTip = name
+        n.widthAnchor.constraint(equalToConstant: nameWidth).isActive = true
+        let middle: NSView
+        if let note {
+            middle = NSTextField.text(note, size: 11.5, color: Palette.dim)
+        } else {
+            let track = Box(fill: Palette.raise, border: Palette.line, radius: 3)
+            let bar = BarFill(color: color, hatch: hatch)
+            bar.translatesAutoresizingMaskIntoConstraints = false
+            track.addSubview(bar)
+            NSLayoutConstraint.activate([
+                track.heightAnchor.constraint(equalToConstant: 10),
+                bar.leadingAnchor.constraint(equalTo: track.leadingAnchor),
+                bar.topAnchor.constraint(equalTo: track.topAnchor), bar.bottomAnchor.constraint(equalTo: track.bottomAnchor),
+                bar.widthAnchor.constraint(equalTo: track.widthAnchor, multiplier: max(0.005, min(1, fraction))),
+            ])
+            middle = track
+        }
+        middle.setContentHuggingPriority(.init(1), for: .horizontal)
+        let v = NSTextField.text(value, size: 12, weight: .medium, color: note == nil ? Palette.fg : Palette.dim)
+        v.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        v.alignment = .right
+        v.widthAnchor.constraint(equalToConstant: 52).isActive = true
+        var views: [NSView] = [n, middle, v]
+        if let extra {
+            let x = NSTextField.text(extra, size: 12, color: Palette.mut)
+            x.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+            x.alignment = .right
+            x.widthAnchor.constraint(equalToConstant: 56).isActive = true
+            views.append(x)
+        }
+        views.forEach(addArrangedSubview)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel([name + ": " + (note ?? value), extra].compactMap { $0 }.joined(separator: ", "))
+    }
+    required init(coder: NSCoder) { fatalError() }
+}
+
+private final class BarFill: NSView {
+    private let color: NSColor
+    private let hatch: Bool
+
+    init(color: NSColor, hatch: Bool) {
+        self.color = color
+        self.hatch = hatch
+        super.init(frame: .zero)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        if hatch { drawHatch(in: bounds, radius: 3, base: color, line: color.blended(withFraction: 0.35, of: .white) ?? color) }
+        else {
+            color.setFill()
+            NSBezierPath(roundedRect: bounds, xRadius: 3, yRadius: 3).fill()
+        }
+    }
+}

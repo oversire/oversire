@@ -91,4 +91,45 @@ final class UsageChartsTests: XCTestCase {
         XCTAssertEqual(went, [.item("K-2", .usage)])
         XCTAssertNil((t.descendant { ($0 as? Row)?.accessibilityLabel() == "This item (own work): 1 thousand tokens" } as? Row)?.onClick)
     }
+
+    private func stacked(days n: Int) -> ([UsageFigures.StackedDay], [UsageFigures.Series]) {
+        let series = [UsageFigures.Series(name: "Opus 5.5", look: .okabe(0), total: 0, cost: .absent, pattern: false),
+                      UsageFigures.Series(name: "Sonnet 5.5", look: .okabe(1), total: 0, cost: .absent, pattern: false),
+                      UsageFigures.Series(name: "Fable", look: .okabe(2), total: 0, cost: .absent, pattern: false),
+                      UsageFigures.Series(name: "Gamma", look: .okabe(3), total: 0, cost: .absent, pattern: true)]
+        let days = (0..<n).map { i in
+            UsageFigures.StackedDay(day: t0.addingTimeInterval(Double(i) * 86_400), values: [708_000, 125_000, 0, i == 0 ? 0 : 9_000], costs: [0, 0, 0, 0])
+        }
+        return (days, series)
+    }
+
+    func testStackedDayBarsElements() {
+        let (days, series) = stacked(days: 31)
+        let bars = StackedDayBars(days, series: series, measure: .tokens, zone: utc)
+        XCTAssertEqual(bars.spoken.count, 31)
+        XCTAssertTrue(bars.spoken[0].hasSuffix(": 833 thousand tokens. Opus 5.5 708 thousand, Sonnet 5.5 125 thousand"), bars.spoken[0])
+        XCTAssertTrue(bars.spoken[1].hasSuffix("Gamma 9 thousand"), bars.spoken[1])
+        bars.frame = NSRect(x: 0, y: 0, width: 700, height: StackedDayBars.height)
+        bars.layoutSubtreeIfNeeded()
+        XCTAssertNotNil(bars.bitmapImageRepForCachingDisplay(in: bars.bounds))
+    }
+
+    func testStackedDayBarsCostWords() {
+        let (days, series) = stacked(days: 1)
+        let d = UsageFigures.StackedDay(day: days[0].day, values: days[0].values, costs: [708, 125, 0, 0])
+        XCTAssertTrue(StackedDayBars.spoken(d, series: series, measure: .cost, zone: utc).hasSuffix(": $833. Opus 5.5 $708, Sonnet 5.5 $125"))
+    }
+
+    func testGridValues() {
+        XCTAssertEqual(StackedDayBars.gridValues(peak: 833), [400, 800])
+        XCTAssertEqual(StackedDayBars.gridValues(peak: 1_100_000_000), [500_000_000, 1_000_000_000])
+        XCTAssertEqual(StackedDayBars.gridValues(peak: 0), [])
+    }
+
+    func testPatternAfterThreeSeries() {
+        let (_, series) = stacked(days: 1)
+        XCTAssertEqual(series.map(\.pattern), [false, false, false, true])
+        let legend = SeriesLegend(series, measure: .tokens, peak: (t0, 833_000), zone: utc)
+        XCTAssertNotNil(legend.descendant { ($0 as? NSTextField)?.stringValue.hasPrefix("Peak: ") == true })
+    }
 }

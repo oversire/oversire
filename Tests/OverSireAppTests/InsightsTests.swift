@@ -8,7 +8,7 @@ final class InsightsRouteTests: XCTestCase {
     func testInsightsPathsRoundTrip() {
         let routes: [(Route, String)] = [
             (.insights(.overview), "insights"), (.insights(.ci), "insights/ci"), (.insights(.ci, focus: "oversire/cli"), "insights/ci/oversire/cli"),
-            (.insights(.load), "insights/load"), (.insights(.findings), "insights/findings"),
+            (.insights(.load), "insights/load"), (.insights(.findings), "insights/findings"), (.insights(.usage), "insights/usage"),
             (.insights(.findings, focus: "vf_1"), "insights/findings/vf_1"),
         ]
         for (r, path) in routes {
@@ -51,12 +51,24 @@ final class InsightsRouteTests: XCTestCase {
 final class InsightsPageTests: XCTestCase {
     func testTabStripShowsFindingsCount() {
         let none = InsightsPage.tabs(newCount: 0)
-        XCTAssertEqual(none.map(\.title), ["Overview", "CI", "Test load", "Findings"])
+        XCTAssertEqual(none.map(\.title), ["Overview", "CI", "Test load", "Findings", "Usage"])
         XCTAssertTrue(none[3].trail.isEmpty)
         let some = InsightsPage.tabs(newCount: 6)
         XCTAssertEqual(some[3].label, "Findings, 6 new findings")
         XCTAssertEqual((some[3].trail.first as? Pill).map { _ in true }, true)
         XCTAssertEqual(InsightsPage.tabs(newCount: 1)[3].label, "Findings, 1 new finding")
+    }
+
+    @MainActor
+    func testUsageTabWithoutCIStats() {
+        let d = TestAppData()
+        let router = Router()
+        let page = InsightsPage(.insights(.usage), data: d, router: router)
+        let ids = page.sections()?.first { $0.id == "usage" }?.rows.map(\.id)
+        XCTAssertEqual(ids?.count, 1)
+        XCTAssertNotEqual(ids, ["legacy"])
+        XCTAssertNotEqual(ids, ["loading"])
+        XCTAssertEqual(page.sections()?.first { $0.id == "top" }?.rows.map(\.id), ["header", "tabs"])
     }
 
     @MainActor
