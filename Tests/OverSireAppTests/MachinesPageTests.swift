@@ -800,6 +800,94 @@ final class MachinesModelTests: XCTestCase {
         XCTAssertEqual(moving.dataTitle, "Data from box")
         XCTAssertEqual(moving.dataNote, "Home moved to box. Reading the data from box…")
     }
+
+    // OVERSIRE-936
+    private func device(_ id: String, _ name: String, _ kind: DeviceKind, _ m: MachineName, paired: TimeInterval = 86400 * 3,
+                        seen: TimeInterval?) -> GroupDevice {
+        GroupDevice(deviceId: id, name: name, kind: kind, machine: m, issuedBy: "mbp", issuedAt: now.addingTimeInterval(-paired),
+                    lastSeen: seen.map { now.addingTimeInterval(-$0) })
+    }
+
+    private func withDevices() -> MachinesSnapshot {
+        var s = snapshot()
+        s.group?.devices = [device("d-mbp", "mbp", .daemon, "mbp", seen: 0), device("d-cli", "oversire CLI on mba", .cli, "mba", seen: 20),
+                            device("d-app", "OverSire on mba", .app, "mba", seen: 180), device("d-new", "oversire CLI on mbp", .cli, "mbp", seen: nil),
+                            device("d-watch", "watch", "watch", "mba", seen: nil)]
+        return s
+    }
+
+    func testPairedDevicesListAppAndCLIDevices() {
+        let m = MachinesModel(withDevices(), config: MachinesConfig(), now: now)
+        XCTAssertEqual(m.devices.map(\.id), ["d-app", "d-cli", "d-watch", "d-new"], "no daemons; by machine, then name")
+        XCTAssertEqual(m.devices.map(\.kind), [.app, .cli, "watch", .cli])
+        XCTAssertEqual(m.devices.map(\.isThisMac), [false, false, false, true])
+        XCTAssertTrue(MachinesModel(snapshot(), config: MachinesConfig(), now: now).devices.isEmpty)
+    }
+
+    func testPairedDeviceTexts() throws {
+        let m = MachinesModel(withDevices(), config: MachinesConfig(), now: now)
+        let cli = try XCTUnwrap(m.devices.first { $0.id == "d-cli" })
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "MMM d"
+        let paired = "Paired \(f.string(from: now.addingTimeInterval(-86400 * 3)))"
+        XCTAssertEqual(cli.pairedText, paired)
+        XCTAssertEqual(cli.seenText, "Last seen 20 s ago")
+        XCTAssertEqual(cli.kindText, "CLI")
+        XCTAssertEqual(cli.symbol, "terminal")
+        XCTAssertEqual(cli.detail, "mba · \(paired) · Last seen 20 s ago")
+        XCTAssertEqual(cli.label, "oversire CLI on mba, CLI, on mba, \(paired), Last seen 20 s ago")
+        XCTAssertEqual(cli.confirmTitle, "Revoke oversire CLI on mba?")
+        XCTAssertEqual(cli.confirmInfo, "oversire CLI on mba on mba loses access to the daemons of the group. Its next call fails. To use it again, pair it again.")
+        let app = try XCTUnwrap(m.devices.first { $0.id == "d-app" })
+        XCTAssertEqual(app.seenText, "Last seen 3 min ago")
+        XCTAssertEqual(app.kindText, "App")
+        XCTAssertNotEqual(app.symbol, cli.symbol, "the glyph tells the kind")
+        let new = try XCTUnwrap(m.devices.first { $0.id == "d-new" })
+        XCTAssertEqual(new.seenText, "Never seen")
+        XCTAssertTrue(new.detail.hasPrefix("mbp (this Mac) · "), new.detail)
+        let old = MachinesModel.Device(device("d-old", "old", .cli, "mba", paired: 86400 * 400, seen: nil), thisMac: "mbp", now: now)
+        XCTAssertTrue(old.pairedText.contains(","), old.pairedText)
+    }
+
+    func testRevokeIsOffWithoutALocalDaemon() {
+        XCTAssertNil(MachinesModel(withDevices(), config: MachinesConfig(), now: now).revokeTip)
+        var s = withDevices()
+        s.info = nil
+        let m = MachinesModel(s, config: MachinesConfig(), now: now)
+        XCTAssertEqual(m.devices.count, 4)
+        XCTAssertEqual(m.revokeTip, "Revoke it on mbp.")
+    }
+
+    func testApproveSheetNamesTheCLI() {
+        func frame(_ kind: DeviceKind) -> JoinRequestFrame {
+            JoinRequestFrame(request: "r-1", machine: "mba", host: "100.71.4.12", kind: kind, confirm: "4821", expiresAt: now)
+        }
+        let cli = MachineSheets.approveTexts(frame(.cli))
+        XCTAssertEqual(cli.note, "Approve only if mba shows the same code. mba can then run oversire commands on this Mac, also app commands and vendor CLIs.")
+        XCTAssertEqual(cli.from, "from 100.71.4.12 · the oversire CLI on mba")
+        XCTAssertEqual(MachineSheets.approveTexts(frame(.app)).from, "from 100.71.4.12 · the app on mba")
+        XCTAssertTrue(MachineSheets.approveTexts(frame(.daemon)).note.hasSuffix("and send work orders."))
+    }
+
+    func testRevokeCallsTheDeleteRoute() async throws {
+        var g = group([member("mbp", "100.97.81.23")])
+        g.devices = [device("d-cli", "oversire CLI on mba", .cli, "mba", seen: 20)]
+        let local = FakeDaemon(machine: "mbp", group: g)
+        let c = MachinesController()
+        c.frozen = true
+        c.changed = {}
+        c.local = client(local)
+        var s = withDevices()
+        s.group = g
+        c.use(s)
+        let d = try XCTUnwrap(c.model.devices.first)
+        await c.revoke(d)
+        XCTAssertTrue(local.calls.contains("DELETE /v1/group/devices/d-cli"), "\(local.calls)")
+        XCTAssertNil(c.notice)
+        await c.revoke(d)
+        XCTAssertNotNil(c.notice, "a second revoke finds no device")
+    }
 }
 
 // MARK: Update

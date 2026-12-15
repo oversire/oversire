@@ -908,4 +908,31 @@ final class VendorCallsTests: XCTestCase {
         XCTAssertEqual(after.first { $0.provider == "plane" }?.source, .oversire)
         XCTAssertEqual(after.first { $0.provider == "plane" }?.ownVersion, "0.2.2")
     }
+
+    // OVERSIRE-936
+    private func remoteCall(cwd: String?) -> AppCall {
+        var c = call(project: "OVERSIRE", cwd: cwd)
+        c.client = MemberCaller(machine: "mba", name: "oversire CLI on mba")
+        return c
+    }
+
+    func testRemoteCallerIgnoresCwd() async throws {
+        let (calls, runner, _) = rig()
+        desk.machine = { "mbp" }
+        let r = await calls.handle(remoteCall(cwd: "/Users/someone/no-such-folder"))
+        XCTAssertEqual(r.status, .ok, r.summary)
+        XCTAssertNil(try XCTUnwrap(runner.launches.first).cwd)
+    }
+
+    func testRemoteCallerRowNamesTheClient() async throws {
+        let (calls, _, o) = rig()
+        desk.machine = { "mbp" }
+        _ = await calls.handle(remoteCall(cwd: nil))
+        let all = await rows(o, count: 1)
+        let e = try XCTUnwrap(all.first)
+        XCTAssertEqual(e.kind, .vendorCall)
+        XCTAssertEqual(e.actorType, .agent)
+        XCTAssertEqual(e.actor, "claude s1")
+        XCTAssertEqual(e.via, "cli@mba")
+    }
 }

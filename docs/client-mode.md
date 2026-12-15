@@ -51,6 +51,36 @@ When the home moves to another machine, the new home starts with an empty feed a
 
 The home knows its readers. The page Settings > Machines shows the chiplet CLIENT on each Mac that read the feed in the last 10 min. The page reads the head with `?peek=1`, so that the view of the page does not count as a reader.
 
+## CLI in client mode
+
+A Mac with no daemon can use the `oversire` CLI as a client of a daemon of the group (OVERSIRE-932). The CLI pairs as a device of kind `cli`. It needs no daemon and no service on its own Mac. It sends each command over Tailscale to the paired daemon, with its own credential.
+
+1. Install the CLI:
+
+   ```sh
+   curl -fsSL https://raw.githubusercontent.com/oversire/cli/main/install.sh | sh
+   ```
+
+2. Pair the CLI with a daemon of the group: `oversire client pair <host>`. The CLI shows a code.
+3. On the home, approve the request. The approve sheet names "the oversire CLI". Make sure that the code is the same.
+4. Run `oversire client status` to see the paired daemon, the device and the link.
+5. To stop, run `oversire client unpair`. It revokes the device and forgets the link.
+
+What runs on the target:
+
+- The item, epic, intake, CI, vendor and other commands of the daemon. The daemon treats the paired CLI as a caller on its own Mac.
+- The app commands. The app of the target runs them. The rows show `cli@<machine>` and the agent.
+- `vendor run`. The app runs the vendor CLI with no working folder. The CLI sends no folder, and the app ignores a folder of a paired CLI.
+- The app refuses the actions that change the setup or the Keychain of its Mac (cloud login, logout and setEnabled, vendor account add and remove, the login item, vendor install and remove): "<action> runs only from a CLI on <Mac>."
+
+What stays local: `daemon`, `hooks` (also the hook ingest), `orca`, `join`, `update`, `ticket`, `digest` and `visor`.
+
+A command that uses a folder of this Mac stops with: "This command uses a folder of this machine. <target> cannot read it. Run it on <target>."
+
+Settings › Machines on the target lists the paired apps and CLIs under "Paired devices", with the pair date and the time of the last call. Revoke stops the credential of one device. The next call of that device fails. Revoke needs a daemon on the Mac where you click.
+
+To send one command to the local daemon in place of the target, set `OVERSIRE_CLIENT=off`.
+
 ## Log
 
 Each change of the state writes one log line: `client link homeOffline since=<time>`.

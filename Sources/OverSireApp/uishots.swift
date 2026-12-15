@@ -1959,7 +1959,8 @@ extension MachinesSnapshot {
                                          "machines-auto-owner", "machines-auto-other", "machines-auto-paused", "machines-app-only",
                                          "machines-mode-full", "machines-mode-disabled", "machines-mode-confirm", "machines-mode-client",
                                          "machines-auto-client", "machines-auto-client-none", "machines-client-offline", "machines-two-clients",
-                                         "machines-verify", "machines-verify-full", "machines-verify-hooks", "machines-stale-copy", "machines-update-failed"]
+                                         "machines-verify", "machines-verify-full", "machines-verify-hooks", "machines-stale-copy", "machines-update-failed",
+                                         "machines-devices"]
 
     /// The scenes where this Mac is a client of mbp, as mba.
     static let clientScenes: Set<String> = ["machines-mode-client", "machines-auto-client", "machines-auto-client-none", "machines-client-offline"]
@@ -2079,6 +2080,19 @@ extension MachinesSnapshot {
             s.sessions["mini"] = []
             s.features["mini"] = []
             s.updates["mini"] = DaemonUpdate(checkedAt: now.addingTimeInterval(-600), latest: "0.4.1", error: "update: no write access to /usr/local/bin", fix: .move)
+        case "machines-devices":
+            // mba has no daemon: its app and its CLI pair with mbp (OVERSIRE-932).
+            s.group?.members.removeAll { $0.machine == "mba" }
+            s.health["mba"] = nil
+            s.sessions["mba"] = nil
+            s.runtimes["mba"] = nil
+            func device(_ id: String, _ name: String, _ kind: DeviceKind, _ m: MachineName, paired: TimeInterval, seen: TimeInterval?) -> GroupDevice {
+                GroupDevice(deviceId: id, name: name, kind: kind, machine: m, issuedBy: "mbp", issuedAt: now.addingTimeInterval(-86400 * paired),
+                            lastSeen: seen.map { now.addingTimeInterval(-$0) })
+            }
+            s.group?.devices = [device("d-mbp", "mbp", .daemon, "mbp", paired: 9, seen: 0), device("d-devbox", "devbox", .daemon, "devbox", paired: 9, seen: 7300),
+                                device("d-mba-app", "OverSire on mba", .app, "mba", paired: 6, seen: 180),
+                                device("d-mba-cli", "oversire CLI on mba", .cli, "mba", paired: 1, seen: 20)]
         default: break
         }
         return s
@@ -2358,7 +2372,7 @@ extension UIShots {
         c.installed = { scene != "machines-empty" && scene != "machines-app-only" }
         c.use(MachinesSnapshot.sample(scene), loaded: scene != "machines-loading")
         w.router.go(.settings(.general))   // a fresh page, so the pane takes the new height
-        w.router.go(scene.hasPrefix("machines-verify") ? SettingsAnchor.verify.route : .settings(.machines))
+        w.router.go(scene.hasPrefix("machines-verify") ? SettingsAnchor.verify.route : scene == "machines-devices" ? SettingsAnchor.devices.route : .settings(.machines))
         let now = Date()
         let r = JoinRequestFrame(request: "r-1", machine: "mba", host: "100.71.4.12", confirm: "4821", expiresAt: now.addingTimeInterval(292))
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {

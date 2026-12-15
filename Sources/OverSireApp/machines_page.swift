@@ -100,6 +100,46 @@ struct MachinesModel: Equatable {
         }
     }
 
+    /// A paired app or CLI of the group. A daemon shows as a machine.
+    struct Device: Equatable {
+        var id: String
+        var name: String
+        var kind: DeviceKind
+        var machine: String
+        /// "Paired Dec 12".
+        var pairedText: String
+        /// "Last seen 3 min ago", or "Never seen".
+        var seenText: String
+        var isThisMac: Bool
+
+        init(_ d: GroupDevice, thisMac: String?, now: Date) {
+            id = d.deviceId
+            name = d.name
+            kind = d.kind
+            machine = d.machine.rawValue
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.dateFormat = Calendar.current.isDate(d.issuedAt, equalTo: now, toGranularity: .year) ? "MMM d" : "MMM d, yyyy"
+            pairedText = "Paired \(f.string(from: d.issuedAt))"
+            if let seen = d.lastSeen {
+                let s = max(0, now.timeIntervalSince(seen))
+                seenText = "Last seen " + (s < 60 ? "\(Int(s)) s ago" : MachinesModel.ago(seen, now: now))
+            } else {
+                seenText = "Never seen"
+            }
+            isThisMac = thisMac == machine
+        }
+
+        var kindText: String { kind == .cli ? "CLI" : kind == .app ? "App" : kind.rawValue }
+        var symbol: String { kind == .cli ? "terminal" : "macwindow" }
+        var detail: String { "\(machine)\(isThisMac ? " (this Mac)" : "") · \(pairedText) · \(seenText)" }
+        var label: String { "\(name), \(kindText), on \(machine), \(pairedText), \(seenText)" }
+        var confirmTitle: String { "Revoke \(name)?" }
+        var confirmInfo: String {
+            "\(name) on \(machine) loses access to the daemons of the group. Its next call fails. To use it again, pair it again."
+        }
+    }
+
     struct Found: Equatable {
         var info: DaemonInfo
         var name: String { info.machine.rawValue }
@@ -306,6 +346,10 @@ struct MachinesModel: Equatable {
     var state: State
     var groupName: String
     var machines: [Machine]
+    /// The paired apps and CLIs of the group.
+    var devices: [Device]
+    /// Why Revoke is off: no local daemon. nil: on.
+    var revokeTip: String?
     var found: [Found]
     var hooks: [Hook]
     /// The switch "Send CI polls to OverSire". nil: an old daemon.
@@ -412,6 +456,10 @@ struct MachinesModel: Equatable {
         } else {
             mismatch = nil
         }
+        devices = (s.group?.devices ?? []).filter { $0.kind != .daemon }
+            .sorted { ($0.machine.rawValue, $0.name) < ($1.machine.rawValue, $1.name) }
+            .map { Device($0, thisMac: me, now: now) }
+        revokeTip = s.info == nil ? "Revoke it on \(s.group?.home.rawValue ?? "the home")." : nil
         let known = Set(members.map(\.machine))
         found = state == .solo
             ? s.peers.filter { $0.machine.rawValue != me && !known.contains($0.machine) }.map(Found.init)
@@ -902,6 +950,12 @@ final class MachinesController {
 
     func setHome(_ machine: String) { let l = local; run("Make home") { try await l.setHome(machine).warning } }
     func remove(_ machine: String) { let l = local; run("Remove \(machine)") { try await l.remove(machine); return nil } }
+
+    /// Revokes the credential of a paired app or CLI, then reloads.
+    @MainActor
+    func revoke(_ d: MachinesModel.Device) async {
+        await call("Revoke \(d.name)") { try await $0.removeDevice(d.id); return nil }
+    }
     func installHooks(_ names: [String]) { let l = local; run("Install hooks") { _ = try await l.hooks(install: names); return nil } }
     func removeHooks(_ names: [String]) { let l = local; run("Remove hooks") { _ = try await l.removeHooks(names); return nil } }
 
@@ -1037,6 +1091,7 @@ extension SettingsPage {
         if m.state == .noDaemon { machineSetup(b, m) }
         if m.state == .solo && !m.found.isEmpty { machineFound(b, m) }
         if m.state != .noDaemon || !m.machines.isEmpty { machineList(b, m) }
+        if !m.devices.isEmpty { machineDevices(b, m) }
         machineVerify(b, m)
         machineRuntimes(b, m)
         if m.state != .noDaemon { machineAgents(b, m); machineHooks(b, m); machineDaemon(b, m) }
@@ -1236,6 +1291,28 @@ extension SettingsPage {
         v.addFull(NSTextField.text("Home keeps the shared OverSire state. Use the row menu to make another machine home.",
                                    size: 11.5, color: Palette.dim, lines: 2))
         v.identifier = SettingsAnchor.machines.id
+        b.addFull(v)
+    }
+
+    private func machineDevices(_ b: NSStackView, _ m: MachinesModel) {
+        let rows: [NSView] = m.devices.map { d in
+            let title = NSStackView(h: [NSTextField.text(d.name, size: 13, weight: .medium), Chiplet(d.kindText.uppercased(), symbol: d.symbol)], spacing: 6)
+            let name = NSStackView(v: [title, NSTextField.text(d.detail, size: 11.5, color: Palette.dim, mono: true)], spacing: 3)
+            name.setContentHuggingPriority(.init(1), for: .horizontal)
+            let revoke = ActionButton("Revoke…") { [weak self] in self?.confirmRevoke(d) }
+            revoke.isEnabled = m.revokeTip == nil
+            revoke.toolTip = m.revokeTip
+            revoke.setAccessibilityLabel("Revoke \(d.name)")
+            return Row([Glyph(d.symbol, color: Palette.mut, size: 16), name, Spacer(), revoke], height: 54, label: d.label)
+        }
+        let v = NSStackView(v: [SectionTitle(SettingsAnchor.devices.title)], spacing: 6)
+        let card = ListCard()
+        rows.forEach { card.add($0) }
+        v.addFull(card)
+        let note = m.revokeTip.map { "Apps and CLIs that use the daemons of the group. \($0)" }
+            ?? "Apps and CLIs that use the daemons of the group. Revoke stops the credential of one device."
+        v.addFull(NSTextField.text(note, size: 11.5, color: Palette.dim, lines: 2))
+        v.identifier = SettingsAnchor.devices.id
         b.addFull(v)
     }
 
@@ -1473,6 +1550,12 @@ extension SettingsPage {
         AlertConfirm.ask("Unpair \(r.title)?",
                          info: "The session view goes back to text only. The daemon forgets the link. The device stays in \(r.name) › Settings until you remove it there.",
                          button: "Unpair", in: view.window) { MachinesController.shared.unpair(r.machine, runtime: r.id) }
+    }
+
+    private func confirmRevoke(_ d: MachinesModel.Device) {
+        AlertConfirm.ask(d.confirmTitle, info: d.confirmInfo, button: "Revoke", in: view.window) {
+            Task { @MainActor in await MachinesController.shared.revoke(d) }
+        }
     }
 
     private func confirmRemove(_ machine: String, group: String) {
@@ -1754,10 +1837,10 @@ enum MachineSheets {
     @discardableResult
     static func approve(_ r: JoinRequestFrame, group: String, over w: NSWindow?, decide: @escaping (Bool) -> Void) -> DialogSheet {
         let s = DialogSheet(title: ApproveCenter.title(r, group: group))
-        _ = s.note("Approve only if \(r.machine) shows the same code. \(r.machine) can then see the sessions of all members"
-                   + (r.kind == .daemon ? " and send work orders." : "."))
+        let t = approveTexts(r)
+        _ = s.note(t.note)
         s.code(r.confirm, label: "Code \(r.confirm)")
-        _ = s.note("from \(r.host) · \(r.kind == .app ? "the app" : "the daemon") on \(r.machine)", mono: true)
+        _ = s.note(t.from, mono: true)
         _ = s.countdown(to: r.expiresAt) { "The request expires in \($0)." }
         s.buttons(cancel: "Deny", primary: "Approve", onCancel: { [weak s] in decide(false); s?.dismiss() }) { [weak s] in
             decide(true)
@@ -1765,6 +1848,20 @@ enum MachineSheets {
         }
         s.present(over: w)
         return s
+    }
+
+    /// The note and the source line of the approve sheet.
+    static func approveTexts(_ r: JoinRequestFrame) -> (note: String, from: String) {
+        let check = "Approve only if \(r.machine) shows the same code. "
+        switch r.kind {
+        case .cli:
+            return (check + "\(r.machine) can then run oversire commands on this Mac, also app commands and vendor CLIs.",
+                    "from \(r.host) · the oversire CLI on \(r.machine)")
+        case .app:
+            return (check + "\(r.machine) can then see the sessions of all members.", "from \(r.host) · the app on \(r.machine)")
+        default:
+            return (check + "\(r.machine) can then see the sessions of all members and send work orders.", "from \(r.host) · the daemon on \(r.machine)")
+        }
     }
 
     @discardableResult

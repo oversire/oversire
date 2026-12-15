@@ -4,6 +4,7 @@ import OverSireCore
 
 // The vendor CLI pass-through of `oversire vendor` (OVERSIRE-567). Only AppCalls calls it. Thus the assistant, the ⌘K
 // palette, the member calls and the forwards of a client app never reach it: the local daemon is the only caller.
+// A paired CLI on another Mac also comes through the local daemon. Its rows name that Mac, and it gives no folder.
 // The token goes to the child in its environment, never in argv, and the app removes it from the output.
 
 enum VendorCallError: Error, Equatable {
@@ -181,7 +182,7 @@ final class VendorCalls: @unchecked Sendable {
             guard let a = try? JSONValue.decode(VendorActionArgs.self, from: call.args), !a.vendor.isEmpty else {
                 return AppCallResult(id: call.id, status: .notAllowed, summary: "Give one vendor id, for example plane.")
             }
-            let caller = ActionCaller.cli(agent: call.agent)
+            let caller = call.caller(thisMac: events.machine())
             let o = call.action == "vendor.install" ? await install(a.vendor, caller: caller) : await remove(a.vendor, caller: caller)
             return AppCallResult(id: call.id, status: o.status, summary: o.summary, data: o.change.flatMap { JSONValue(encoding: $0) })
         default:
@@ -322,7 +323,8 @@ final class VendorCalls: @unchecked Sendable {
             token = t
         }
         var cwd: URL?
-        if let dir = a.cwd, !dir.isEmpty {
+        // A folder of another Mac means nothing here.
+        if case .cli = call.caller(thisMac: events.machine()), let dir = a.cwd, !dir.isEmpty {
             var isDir: ObjCBool = false
             guard dir.hasPrefix("/"), FileManager.default.fileExists(atPath: dir, isDirectory: &isDir), isDir.boolValue else { return notAllowed(.badFolder(dir)) }
             cwd = URL(fileURLWithPath: dir)
@@ -358,7 +360,7 @@ final class VendorCalls: @unchecked Sendable {
 
     /// One `vendor.call` row. The summary and the payload have the subcommand words, never the args.
     private func record(_ call: AppCall, _ out: VendorRunOutput, words: [String], project: String?) {
-        let actor = ActionCaller.cli(agent: call.agent).actor
+        let actor = call.caller(thisMac: events.machine()).actor
         var payload: [String: JSONValue] = ["vendor": .string(out.vendor), "account": .string(out.account), "command": .string(words.joined(separator: " ")),
                                             "exit": .int(out.exit), "ms": .int(out.ms)]
         if out.truncated == true { payload["truncated"] = .bool(true) }

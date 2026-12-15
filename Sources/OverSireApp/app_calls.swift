@@ -126,17 +126,26 @@ final class AppCalls: @unchecked Sendable {
         // F-MISC project, item, people, insights, groom, intake and daemon
     ]
 
+    /// Actions that change the setup or the Keychain of this Mac. A paired CLI on another Mac cannot run them.
+    static let thisMacOnly: Set<String> = [
+        "cloud.login", "cloud.logout", "cloud.setEnabled", "vendorAccount.add", "vendorAccount.remove", "app.setLoginItem",
+        "vendor.install", "vendor.remove",
+    ]
+
     private let catalog: any ActionCatalog
     private let vendor: VendorCalls?
     private let humanOnlyIds: Set<String>
+    private let machine: @Sendable () -> String
     private let post: @Sendable (AppCallResult) async throws -> Void
 
     /// `post` sends the result to the daemon that sent the call. `vendor` runs the vendor CLI calls. Not in the catalog.
-    /// `humanOnly` is a test hook. The app uses `AppCalls.humanOnly`.
-    init(catalog: any ActionCatalog, vendor: VendorCalls? = nil, humanOnly: Set<String> = AppCalls.humanOnly, post: @escaping @Sendable (AppCallResult) async throws -> Void) {
+    /// `humanOnly` is a test hook. The app uses `AppCalls.humanOnly`. `machine` is the name of this Mac in the group.
+    init(catalog: any ActionCatalog, vendor: VendorCalls? = nil, humanOnly: Set<String> = AppCalls.humanOnly,
+         machine: @escaping @Sendable () -> String = { EVENTS.machine() }, post: @escaping @Sendable (AppCallResult) async throws -> Void) {
         self.catalog = catalog
         self.vendor = vendor
         humanOnlyIds = humanOnly
+        self.machine = machine
         self.post = post
     }
 
@@ -153,14 +162,27 @@ final class AppCalls: @unchecked Sendable {
         if call.agent != nil, humanOnlyIds.contains(call.action) {
             return AppCallResult(id: call.id, status: .notAllowed, summary: "An agent cannot run \(call.action). Ask the user to run it.")
         }
+        let thisMac = machine()
+        let caller = call.caller(thisMac: thisMac)
+        if case .remoteCLI = caller, Self.thisMacOnly.contains(call.action) {
+            return AppCallResult(id: call.id, status: .notAllowed, summary: "\(call.action) runs only from a CLI on \(thisMac).")
+        }
         if VendorCalls.actions.contains(call.action) {
             guard let vendor else { return AppCallResult(id: call.id, status: .notAllowed, summary: "The app does not run \(call.action) from the CLI.") }
             return await vendor.handle(call)
         }
-        switch await catalog.run(call.action, ActionArgs(call.args, caller: .cli(agent: call.agent))) {
+        switch await catalog.run(call.action, ActionArgs(call.args, caller: caller)) {
         case .ok(let summary, let data, _): return AppCallResult(id: call.id, status: .ok, summary: summary, data: data)
         case .failed(let m): return AppCallResult(id: call.id, status: .failed, summary: m)
         case .notAllowed(let m): return AppCallResult(id: call.id, status: .notAllowed, summary: m)
         }
+    }
+}
+
+extension AppCall {
+    /// The caller of a call. A paired CLI on another Mac runs as that Mac (the rule of MemberCalls).
+    func caller(thisMac: String) -> ActionCaller {
+        guard let client, client.machine != thisMac else { return .cli(agent: agent) }
+        return .remoteCLI(machine: client.machine, agent: agent)
     }
 }

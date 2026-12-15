@@ -409,4 +409,63 @@ final class AppCallsTests: XCTestCase {
             XCTAssertEqual(r.map(\.status), [.ok], id)
         }
     }
+
+    // OVERSIRE-936
+    private func callerRig() -> (AppCalls, Posted, Posted) {
+        let seen = Posted(), results = Posted()
+        let spec = ActionSpec(id: "item.list", title: "List", help: "", kind: .read) { a in
+            await seen.saw(a.caller)
+            return .ok(summary: "listed")
+        }
+        let calls = AppCalls(catalog: ActionList([spec]), machine: { "mbp" }) { await results.add($0) }
+        return (calls, seen, results)
+    }
+
+    func testClientCallRunsAsRemoteCLI() async {
+        let (calls, seen, results) = callerRig()
+        await calls.handle(AppCall(id: "r", action: "item.list", agent: "codex", client: MemberCaller(machine: "mba", name: "oversire CLI on mba", device: "d-1")))
+        let callers = await seen.callers
+        XCTAssertEqual(callers, [.remoteCLI(machine: "mba", agent: "codex")])
+        XCTAssertEqual(callers.first?.actor.via, "cli@mba")
+        let r = await results.results
+        XCTAssertEqual(r.map(\.status), [.ok])
+    }
+
+    func testCallWithoutClientRunsAsCLI() async {
+        let (calls, seen, _) = callerRig()
+        await calls.handle(AppCall(id: "l", action: "item.list", agent: "codex"))
+        await calls.handle(AppCall(id: "h", action: "item.list"))
+        let callers = await seen.callers
+        XCTAssertEqual(callers, [.cli(agent: "codex"), .cli(agent: nil)])
+    }
+
+    func testClientOfThisMacRunsAsCLI() async {
+        let (calls, seen, _) = callerRig()
+        await calls.handle(AppCall(id: "t", action: "item.list", client: MemberCaller(machine: "mbp", name: "oversire CLI on mbp")))
+        let callers = await seen.callers
+        XCTAssertEqual(callers, [.cli(agent: nil)])
+    }
+
+    func testRemoteClientCannotRunThisMacActions() async {
+        XCTAssertTrue(AppCalls.thisMacOnly.isSubset(of: AppCalls.allowed.union(AppCalls.humanOnly)))
+        let ran = Posted(), results = Posted()
+        let specs = AppCalls.thisMacOnly.filter { !VendorCalls.actions.contains($0) }.map { id in
+            ActionSpec(id: id, title: id, help: "", kind: .settings) { a in
+                await ran.saw(a.caller)
+                return .ok(summary: "ran")
+            }
+        }
+        let calls = AppCalls(catalog: ActionList(specs), machine: { "mbp" }) { await results.add($0) }
+        let mba = MemberCaller(machine: "mba", name: "oversire CLI on mba")
+        for id in AppCalls.thisMacOnly.sorted() { await calls.handle(AppCall(id: id, action: id, client: mba)) }
+        let r = await results.results
+        XCTAssertEqual(r.map(\.status), Array(repeating: .notAllowed, count: AppCalls.thisMacOnly.count))
+        XCTAssertEqual(r.first { $0.id == "cloud.login" }?.summary, "cloud.login runs only from a CLI on mbp.")
+        let none = await ran.callers
+        XCTAssertTrue(none.isEmpty)
+        await calls.handle(AppCall(id: "here", action: "cloud.login", client: MemberCaller(machine: "mbp", name: "oversire CLI on mbp")))
+        await calls.handle(AppCall(id: "plain", action: "cloud.login"))
+        let local = await results.results.suffix(2).map(\.status)
+        XCTAssertEqual(local, [.ok, .ok])
+    }
 }
