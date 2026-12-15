@@ -3,8 +3,10 @@ import OverSireCore
 
 // The Settings › Agents scenes of --uishots (OVERSIRE-888). The catalog is the temp store of the run: no real store, no daemon.
 extension UIShots {
-    /// settings-agents, -edit (claude-max) and -import (banner and sheet); settings-accounts and -edit (Z.ai); settings-queue.
-    static let agentScenes: Set<String> = ["settings-agents", "settings-agents-edit", "settings-agents-import", "settings-accounts", "settings-accounts-edit",
+    /// settings-agents, -edit (claude-max), -import (banner and sheet) and -offline (home does not answer); settings-accounts and -edit (Z.ai);
+    /// settings-queue.
+    static let agentScenes: Set<String> = ["settings-agents", "settings-agents-edit", "settings-agents-import", "settings-agents-offline",
+                                           "settings-accounts", "settings-accounts-edit",
                                            "settings-queue", "settings-prices", "settings-prices-card", "settings-prices-new-date", "settings-prices-unpriced"]
 
     /// The scripts of the board. A fake path and no value: a plan holds names and env keys only.
@@ -59,7 +61,7 @@ extension UIShots {
             c.homeDefs = { .yes }
             c.now = { Date().addingTimeInterval(-86400) }
             c.machine = { "mbp" }
-            seedAgentsTab(c, imported: imported, prices: scene.hasPrefix("settings-prices"))
+            seedAgentsTab(c, imported: imported, prices: scene.hasPrefix("settings-prices"), offline: scene == "settings-agents-offline")
             PRICES.set(page: Self.pricesBoard(), frozen: true)
             let calls = AgentCalls(importer: { _ in throw NoDaemon.shot }, check: { _ in throw NoDaemon.shot },
                                    test: { _ in throw NoDaemon.shot })
@@ -122,33 +124,40 @@ extension UIShots {
         }
     }
 
-    private func seedAgentsTab(_ c: AgentCatalog, imported: Bool, prices: Bool = false) {
-        for a in c.agents { c.remove(a.name, scope: a.scope) }
-        for a in c.accounts.accounts { try? c.accounts.remove(a.id) }
-        try? c.accounts.save(AgentAccountDef(id: "claude:personal", harness: "claude", provider: .anthropic, login: .subscription))
-        try? c.accounts.save(AgentAccountDef(id: "codex:personal", harness: "codex", provider: .openai, login: .subscription))
+    private func seedAgentsTab(_ c: AgentCatalog, imported: Bool, prices: Bool = false, offline: Bool = false) {
+        var cfg = c.config()
+        for a in c.local { cfg.remove(a.name) }
+        c.setConfig(cfg)
+        var accounts = [AgentAccountDef(id: "claude:personal", harness: "claude", provider: .anthropic, login: .subscription),
+                        AgentAccountDef(id: "codex:personal", harness: "codex", provider: .openai, login: .subscription)]
+        var agents: [AgentDef] = []
         if imported {
-            try? c.accounts.save(AgentAccountDef(id: "claude:zai", label: "Z.ai", harness: "claude", provider: .zai, login: .apiKey, secretKey: "ANTHROPIC_AUTH_TOKEN",
-                                                 baseUrl: "https://api.z.ai/api/anthropic",
-                                                 models: ["opus": "GLM-5.3", "sonnet": "GLM-5.3", "haiku": "GLM-5.3-Air"],
-                                                 env: [EnvVar(key: "API_TIMEOUT_MS", value: "3000000"),
-                                                       EnvVar(key: "CLAUDE_CODE_AUTO_COMPACT_WINDOW", value: "4000000")], importedFrom: "claudez"))
+            accounts.append(AgentAccountDef(id: "claude:zai", label: "Z.ai", harness: "claude", provider: .zai, login: .apiKey, secretKey: "ANTHROPIC_AUTH_TOKEN",
+                                            baseUrl: "https://api.z.ai/api/anthropic",
+                                            models: ["opus": "GLM-5.3", "sonnet": "GLM-5.3", "haiku": "GLM-5.3-Air"],
+                                            env: [EnvVar(key: "API_TIMEOUT_MS", value: "3000000"),
+                                                  EnvVar(key: "CLAUDE_CODE_AUTO_COMPACT_WINDOW", value: "4000000")], importedFrom: "claudez"))
         }
         if prices {
             for id in ["btd", "ocral", "sling"] {
-                try? c.accounts.save(AgentAccountDef(id: "claude:\(id)", harness: "claude", provider: .anthropic, login: .oauth, secretKey: "CLAUDE_CODE_OAUTH_TOKEN"))
+                accounts.append(AgentAccountDef(id: "claude:\(id)", harness: "claude", provider: .anthropic, login: .oauth, secretKey: "CLAUDE_CODE_OAUTH_TOKEN"))
             }
-            try? c.accounts.save(AgentAccountDef(id: "claude:zai", label: "Z.ai", harness: "claude", provider: .zai, login: .apiKey, secretKey: "ANTHROPIC_AUTH_TOKEN"))
-            try? c.save(AgentDef(name: "glm", cli: "claude", account: "claude:zai", mode: .skip), scope: .shared)
-            try? c.save(AgentDef(name: "codex", cli: "codex", account: "codex:personal"), scope: .shared)
+            accounts.append(AgentAccountDef(id: "claude:zai", label: "Z.ai", harness: "claude", provider: .zai, login: .apiKey, secretKey: "ANTHROPIC_AUTH_TOKEN",
+                                            baseUrl: AgentProvider.presets[.zai]?.baseUrl))
+            agents.append(AgentDef(name: "glm", cli: "claude", account: "claude:zai", mode: .skip))
+            agents.append(AgentDef(name: "codex", cli: "codex", account: "codex:personal"))
         }
         let skip = AgentMode.skip
         let me = "claude:personal"
-        try? c.save(AgentDef(name: "claude", cli: "claude", account: me, mode: skip), scope: .shared)
-        try? c.save(AgentDef(name: "claude-max", cli: "claude", account: me, model: "opus", effort: "max", mode: skip), scope: .shared)
-        try? c.save(AgentDef(name: "clause-sonnet", cli: "claude", account: me, model: "sonnet", effort: "high", mode: skip), scope: .shared)
-        try? c.save(AgentDef(name: "claude-btd", cli: "claude", account: prices ? "claude:btd" : nil, mode: skip), scope: .shared)
-        try? c.save(AgentDef(name: "intake", cli: "claude", account: me, mode: .plan), scope: .shared)
+        agents += [AgentDef(name: "claude", cli: "claude", account: me, mode: skip),
+                   AgentDef(name: "claude-max", cli: "claude", account: me, model: "opus", effort: "max", mode: skip),
+                   AgentDef(name: "clause-sonnet", cli: "claude", account: me, model: "sonnet", effort: "high", mode: skip),
+                   AgentDef(name: "claude-btd", cli: "claude", account: prices ? "claude:btd" : nil, mode: skip),
+                   AgentDef(name: "intake", cli: "claude", account: me, mode: .plan)]
+        let at = c.now()
+        c.seed(agents: agents.map { var d = $0; d.updatedAt = at; d.updatedBy = "mbp"; return d },
+               accounts: accounts.map { var a = $0; a.updatedAt = at; a.updatedBy = "mbp"; return a },
+               status: offline ? .offline("mini") : .ok, readAt: offline ? Date().addingTimeInterval(-7200) : nil)
         var lists: [String: AgentModelBook.Entry] = [:]
         for cli in RuntimeConfig.baseCLIs { lists[cli] = .init(models: [], warning: nil) }
         lists["claude"] = .init(models: [AgentModel(id: "opus", name: "Opus 5.5", isDefault: true), AgentModel(id: "sonnet", name: "Sonnet 5.5"),

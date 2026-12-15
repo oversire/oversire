@@ -29,7 +29,7 @@ An agent is a name, a base CLI, a command, a model and an effort. Examples: `cla
 
 Settings › Agents has two lists:
 
-- **Shared · all my Macs**: the home store keeps these agents. Each Mac of the group gets them.
+- **Shared · all my Macs**: the home daemon keeps these agents and their accounts. Each app reads them from the `/v1` API of home, as the CLI does, and keeps a copy in `home-defs.json` for a start when home is offline (OVERSIRE-937). A change on home reads the list again. The cloud store does not keep them.
 - **This Mac only**: only this app sees these agents. A dashed box marks them. When a name is in both lists, the agent of this Mac wins on this Mac.
 
 Each agent has env rows, and **Env for all agents** has rows for each agent. The env of an agent wins on the same key. A value takes `{name}`, `{KEY}`, `{key}` and `{title}`.

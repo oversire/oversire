@@ -42,7 +42,7 @@ final class TestAppData: AppData {
     lazy var repoCatalog = RepoCatalog(path: tmp + "/repo-cache.json")
     lazy var projectCatalog = ProjectCatalog(trackers: trackers ?? ENV, path: tmp + "/plane-cache.json")
     lazy var agentCatalog: AgentCatalog = {
-        let c = AgentCatalog(writes: writes)
+        let c = AgentCatalog(home: { .failure(.noHome) })
         c.record = { _, _, _, _ in }
         return c
     }()

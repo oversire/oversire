@@ -415,21 +415,25 @@ final class AccountEditor: NSStackView {
         if a.login == .subscription { a.secretKey = nil } else if a.secretKey?.isEmpty ?? true { a.secretKey = AgentText.secretKey(harness: a.harness, login: a.login, provider: a.provider) }
         if a.baseUrl?.isEmpty ?? false { a.baseUrl = nil }
         if draft.isNew, env.catalog.accounts.account(id) != nil { return fail("An account with the id \(id) is in the list. Use another name.") }
-        do {
-            try env.catalog.accounts.save(a)
-        } catch {
-            return fail(error.localizedDescription)
-        }
         let value = draft.secret
         let key = a.secretKey
         let old = draft.original
         let secrets = env.secrets
         let window = env.window()
         let changed = env.changed
-        AccountDraft.current = nil
-        window?.makeFirstResponder(nil)
-        if !value.isEmpty, let key {
-            Task { @MainActor in
+        let catalog = env.catalog
+        draft.message = nil
+        showStatus()
+        Task { @MainActor [weak self] in
+            do {
+                try await catalog.accounts.save(a)
+            } catch {
+                self?.fail(error.localizedDescription)
+                return
+            }
+            AccountDraft.current = nil
+            window?.makeFirstResponder(nil)
+            if !value.isEmpty, let key {
                 do {
                     try await secrets.set(account: id, key: key, value: value)
                     if let old, let ok = old.secretKey, ok != key { try? await secrets.remove(account: id, key: ok) }
@@ -438,8 +442,8 @@ final class AccountEditor: NSStackView {
                     AlertConfirm.tell("The account is saved, but the secret did not reach home", info: error.localizedDescription, in: window)
                 }
             }
+            changed()
         }
-        changed()
     }
 
     private func check() {
@@ -471,15 +475,18 @@ final class AccountEditor: NSStackView {
         AlertConfirm.ask("Remove \(o.displayLabel)?", info: "OverSire also removes its secrets from home. The login of a Mac stays.",
                          button: "Remove", critical: true, in: env.window()) { [weak self] in
             guard let self else { return }
-            do {
-                try self.env.catalog.accounts.remove(o.id)
-            } catch {
-                return self.fail(error.localizedDescription)
+            let env = self.env
+            Task { @MainActor [weak self] in
+                do {
+                    try await env.catalog.accounts.remove(o.id)
+                } catch {
+                    self?.fail(error.localizedDescription)
+                    return
+                }
+                try? await env.secrets.drop(account: o.id)
+                AccountDraft.current = nil
+                env.changed()
             }
-            let secrets = self.env.secrets
-            Task { try? await secrets.drop(account: o.id) }
-            AccountDraft.current = nil
-            self.env.changed()
         }
     }
 }
@@ -537,6 +544,7 @@ extension SettingsPage {
         let env = agentsEnv
         AgentKeyCache.load(data.agentSecrets)
         ImportScan.shared.scanIfDue(env.calls)
+        homeDefsWatch(b)
         let observed = LIMITS.page?.accounts ?? []
         let input = AccountsModel.Input(accounts: data.agentCatalog.accounts.accounts, agents: data.agentCatalog.agents, observed: observed,
                                         plan: ImportScan.shared.plan, keys: AgentKeyCache.keys, prices: PRICES.page)

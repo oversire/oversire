@@ -14,6 +14,7 @@ extension SettingsPage {
         let env = agentsEnv
         AgentKeyCache.load(data.agentSecrets)
         ImportScan.shared.scanIfDue(env.calls)
+        homeDefsWatch(b)
         orcaStatus(b)
         if !ImportScan.shared.pending.isEmpty, !ImportScan.shared.failed {
             b.addFull(ImportBanner(plan: ImportScan.shared.pending, env: env))
@@ -38,6 +39,17 @@ extension SettingsPage {
             for m in list.models { if let n = m.name, n != m.id { out[m.id] = n } }
         }
         return out
+    }
+
+    /// Reads home when the last read is old, and builds again when the agents change. A failed read shows a banner.
+    func homeDefsWatch(_ b: NSStackView) {
+        let catalog = data.agentCatalog
+        catalog.refreshIfDue()
+        b.addArrangedSubview(AlertsWatch(AgentCatalog.changed) { [weak self] in self?.reloadWhenIdle() })
+        guard let text = catalog.status.text else { return }
+        let copy = catalog.readAt.map { "The list is the copy of home from \(MachinesModel.ago($0, now: Date()))." } ?? "OverSire has no copy of the list."
+        b.addFull(Banner(.warning, title: "OverSire cannot read the agents and the accounts from home.", body: "\(text) \(copy)",
+                         actions: [ActionButton("Machines ›") { [weak self] in self?.go(.settings(.machines)) }]))
     }
 
     // Only when OverSire cannot reach the sessions machine. The project settings page has the workspace of each project.
@@ -75,7 +87,15 @@ extension SettingsPage {
                                     failed: { [weak self] what, e in AlertConfirm.tell("OverSire could not \(what) the secret", info: e.localizedDescription, in: self?.view.window) })
         let catalog = env.catalog
         c.add(EnvEditor(agent: AgentDef.allAgents, env: catalog.allEnv, secrets: ops,
-                        noSecrets: AgentSecrets.Failure.noHome.localizedDescription) { try catalog.saveAllEnv($0) })
+                        noSecrets: AgentSecrets.Failure.noHome.localizedDescription) { [weak self] rows in
+            let errors = AgentEnv.errors(rows)
+            guard errors.isEmpty else { throw CatalogError.env(errors) }
+            Task { @MainActor in
+                do { try await catalog.saveAllEnv(rows) } catch {
+                    AlertConfirm.tell("OverSire could not save the env for all agents", info: error.localizedDescription, in: self?.view.window)
+                }
+            }
+        })
         b.addFull(c)
     }
 

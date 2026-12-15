@@ -86,11 +86,11 @@ final class AccountsTabTests: XCTestCase {
         XCTAssertTrue(login.hasPrefix("API key · on home, set "), login)
     }
 
-    func testPresetFillsURL() throws {
+    func testPresetFillsURL() async throws {
         let app = try rig.app("mbp")
         var a = AgentAccountDef(id: "claude:z", harness: "claude", provider: .zai, login: .apiKey, secretKey: "ANTHROPIC_AUTH_TOKEN")
         a.baseUrl = nil
-        try app.catalog.accounts.save(a)
+        try await app.catalog.accounts.save(a)
         XCTAssertEqual(app.catalog.accounts.account("claude:z")?.baseUrl, "https://api.z.ai/api/anthropic")
         XCTAssertEqual(AgentProvider.presets[.openrouter]?.baseUrl, "https://openrouter.ai/api")
         XCTAssertEqual(AgentText.provider(.zai, harness: "claude"), "Z.ai (Anthropic format)")
@@ -122,11 +122,12 @@ final class AccountsTabTests: XCTestCase {
         XCTAssertFalse(AgentText.checkLine(bad).ok)
     }
 
-    func testRemoveIsBlockedWhileAnAgentUsesTheAccount() throws {
+    func testRemoveIsBlockedWhileAnAgentUsesTheAccount() async throws {
         let app = try rig.app("mbp")
-        try app.catalog.accounts.save(me)
-        try app.catalog.save(AgentDef(name: "claude", cli: "claude", account: "claude:personal"), scope: .shared)
-        XCTAssertThrowsError(try app.catalog.accounts.remove("claude:personal"))
+        try await app.catalog.accounts.save(me)
+        try await app.catalog.save(AgentDef(name: "claude", cli: "claude", account: "claude:personal"), scope: .shared)
+        let e = await thrown { try await app.catalog.accounts.remove("claude:personal") }
+        XCTAssertNotNil(e)
         XCTAssertEqual(app.catalog.accounts.agents(of: "claude:personal"), ["claude"])
     }
 }

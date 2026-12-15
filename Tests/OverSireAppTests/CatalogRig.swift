@@ -1,28 +1,28 @@
 import XCTest
 import OverSireCore
-import OverSireSync
 import OverSireTestKit
 @testable import OverSireApp
 
-/// Apps with a store each, joined by a fake hub, and a catalog for each app.
+/// Apps on Macs of one group, each with a catalog, and the home daemon of the group (OVERSIRE-937).
 @MainActor
 final class CatalogRig {
     static let at = Date(timeIntervalSince1970: 1_793_650_000)
 
     final class App {
-        let store: SyncedStore
-        let writes: StoreWrites
         let catalog: AgentCatalog
         var cfg = RuntimeConfig()
         var events: [(String, [String: JSONValue])] = []
         var kinds: [Event.Kind] = []
         var actors: [EventActor] = []
         var home = HomeDefs.yes
+        /// False: home does not answer.
+        var online = true
 
-        init(store: SyncedStore, name: String) {
-            self.store = store
-            writes = StoreWrites(store: store)
-            catalog = AgentCatalog(writes: writes)
+        init(daemon: FakeDaemon, name: String, cache: String?) {
+            let client = DaemonClient(base: URL(string: "http://mini:7690")!, token: nil, http: daemon)
+            weak var me: App?
+            catalog = AgentCatalog(home: { me?.online == false ? .failure(.homeOffline("mini")) : .success(("mini", client)) }, cache: cache)
+            me = self
             catalog.config = { [unowned self] in self.cfg }
             catalog.setConfig = { [unowned self] in self.cfg = $0 }
             catalog.machine = { name }
@@ -36,30 +36,42 @@ final class CatalogRig {
         }
     }
 
-    let hub = FakeStoreHub()
+    /// The home daemon, with feature agent-defs.
+    let daemon: FakeDaemon
     private let root = FileManager.default.temporaryDirectory.appendingPathComponent("catalog-rig-\(UUID().uuidString)")
 
-    func app(_ name: String) throws -> App {
-        let dir = root.appendingPathComponent(name)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let store = SyncedStore(local: LocalStore(dir: dir.appendingPathComponent("store")), replication: hub.replication(), device: name,
-                                dir: dir.appendingPathComponent("sync"), cursors: CursorStore(url: dir.appendingPathComponent("cursors.json")),
-                                autoSync: false)
-        return App(store: store, name: name)
+    init() {
+        daemon = FakeDaemon(machine: "mini")
+        daemon.agentDefs = []
+        daemon.now = { CatalogRig.at }
     }
 
-    /// Waits for the queued writes, sends them, and reads them in `to` as the watch of a remote change does.
-    func sync(_ from: App, _ to: App, until: @escaping () -> Bool) async throws {
-        for _ in 0..<100 {
-            await from.store.sync()
-            await to.store.sync()
-            to.writes.changed(AgentDef.collection)
-            to.writes.changed(AgentAccountDef.collection)
-            if until() { return }
-            try await Task.sleep(nanoseconds: 10_000_000)
-        }
-        XCTFail("no sync")
+    /// `cache` keeps the last answer of home in a file of the rig.
+    func app(_ name: String, cache: Bool = false) throws -> App {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        return App(daemon: daemon, name: name, cache: cache ? root.appendingPathComponent("\(name)-home-defs.json").path : nil)
+    }
+
+    /// The home rows of the four kinds of agents and accounts: kind, summary, actor type.
+    var rows: [(Event.Kind, String, ActorType)] { daemon.rows.map { ($0.kind, $0.summary, $0.actorType) } }
+
+    /// `to` reads home, as after an event frame.
+    func sync(_ from: App, _ to: App, until: @escaping () -> Bool, line: UInt = #line) async throws {
+        await to.catalog.load()
+        XCTAssertTrue(until(), "no sync", line: line)
     }
 
     func cleanUp() { try? FileManager.default.removeItem(at: root) }
+}
+
+/// The error of an async call that must throw. Fails the test when it does not throw.
+@MainActor
+func thrown(_ body: () async throws -> Void, line: UInt = #line) async -> Error? {
+    do {
+        try await body()
+        XCTFail("no error", line: line)
+        return nil
+    } catch {
+        return error
+    }
 }

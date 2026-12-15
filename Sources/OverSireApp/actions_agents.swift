@@ -2,7 +2,8 @@ import Foundation
 import OverSireCore
 import OverSireAssistant
 
-// The agent and account actions (OVERSIRE-887). The list, get, save and remove actions use AgentCatalog and AccountCatalog.
+// The agent and account actions (OVERSIRE-887). The list, get, save and remove actions use AgentCatalog and AccountCatalog,
+// which read and write the home daemon (OVERSIRE-937).
 // The test, check and import actions call the daemon of this Mac. No action takes a secret value:
 // a person sets the secrets of an account in Settings › Agents or with `oversire agent secret set`.
 struct AgentActions {
@@ -53,7 +54,7 @@ struct AgentActions {
                        "env": ("object", "Plain env rows, key to value. It replaces the plain rows. Secret rows stay."),
                    ], required: ["name"])) { a in
             await catalogReady()
-            return await onMain { c, _ in
+            return await onMainAsync { c, _ in
                 guard let name = a.string("name"), !name.isEmpty, name != AgentDef.allAgents else { return .notAllowed("Give the name of the agent.") }
                 let scope = Self.scope(a)
                 let old = c.agent(name, scope: scope)
@@ -70,7 +71,7 @@ struct AgentActions {
                     d.env = d.env.filter(\.secret) + env.sorted { $0.key < $1.key }.compactMap { k, v in v.string.map { EnvVar(key: k, value: $0) } }
                 }
                 if let cli = d.cli, RuntimeConfig.baseCLI(cli) == nil { return .notAllowed("Unknown harness \(cli).") }
-                do { try c.save(d, scope: scope, by: a.caller.actor) } catch { return .notAllowed(error.localizedDescription) }
+                do { try await c.save(d, scope: scope, by: a.caller.actor) } catch { return .notAllowed(error.localizedDescription) }
                 let saved = c.agent(name, scope: scope) ?? d
                 return .ok(summary: "Agent \(name) \(old == nil ? "created" : "saved").", data: Self.row(CatalogAgent(scope: scope, def: saved), c))
             }
@@ -80,11 +81,11 @@ struct AgentActions {
     private var agentRemove: ActionSpec {
         ActionSpec(id: "agent.remove", title: "Remove agent", help: "Removes an agent. The sessions that run now go on.", kind: .settings,
                    input: ActionSpec.args(["name": Self.name, "scope": Self.scope], required: ["name"])) { a in
-            await onMain { c, _ in
+            await onMainAsync { c, _ in
                 let name = a.string("name") ?? ""
                 let scope = Self.scope(a)
                 guard name != AgentDef.allAgents, c.agent(name, scope: scope) != nil else { return .notAllowed("No agent \(name).") }
-                c.remove(name, scope: scope, by: a.caller.actor)
+                do { try await c.remove(name, scope: scope, by: a.caller.actor) } catch { return .notAllowed(error.localizedDescription) }
                 return .ok(summary: "Agent \(name) removed.")
             }
         }
@@ -144,7 +145,7 @@ struct AgentActions {
                        "machines": ("array", "The machines that can use the account. Empty: all."),
                    ], required: ["id"])) { a in
             await catalogReady()
-            return await onMain { c, _ in
+            return await onMainAsync { c, _ in
                 guard let id = a.string("id"), AgentAccountDef.validID(id), let harness = id.split(separator: ":").first.map(String.init) else {
                     return .notAllowed(AgentAccountProblem.badID.description)
                 }
@@ -164,7 +165,7 @@ struct AgentActions {
                     d.env = d.env.filter(\.secret) + env.sorted { $0.key < $1.key }.compactMap { k, v in v.string.map { EnvVar(key: k, value: $0) } }
                 }
                 if a["machines"] != nil { d.machines = a.list("machines").isEmpty ? nil : a.list("machines") }
-                do { try c.accounts.save(d, by: a.caller.actor) } catch { return .notAllowed(error.localizedDescription) }
+                do { try await c.accounts.save(d, by: a.caller.actor) } catch { return .notAllowed(error.localizedDescription) }
                 let saved = c.accounts.account(id) ?? d
                 return .ok(summary: "Account \(id) \(old == nil ? "created" : "saved").", data: JSONValue(encoding: Self.view(saved, c, [])))
             }
@@ -174,11 +175,11 @@ struct AgentActions {
     private var accountRemove: ActionSpec {
         ActionSpec(id: "account.remove", title: "Remove agent account", help: "Removes an account and its secrets on home. An agent that uses the account blocks it.", kind: .settings,
                    input: ActionSpec.args(["id": Self.account], required: ["id"])) { a in
-            let removed = await onMain { c, _ in
+            let removed = await onMainAsync { c, _ in
                 switch Self.resolve(a.string("id") ?? "", c) {
                 case .failure(let f): return .notAllowed(f.text)
                 case .success(let def):
-                    do { try c.accounts.remove(def.id, by: a.caller.actor) } catch { return .notAllowed(error.localizedDescription) }
+                    do { try await c.accounts.remove(def.id, by: a.caller.actor) } catch { return .notAllowed(error.localizedDescription) }
                     return .ok(summary: def.id)
                 }
             }
@@ -246,6 +247,14 @@ struct AgentActions {
 
     private func onMain(_ body: @escaping @MainActor (AgentCatalog, AgentSecrets) -> ActionResult) async -> ActionResult {
         await link.run { d, done in done(MainActor.assumeIsolated { body(d.agentCatalog, d.agentSecrets) }) }
+    }
+
+    /// Like `onMain`, for a body that waits for home.
+    private func onMainAsync(_ body: @escaping @MainActor (AgentCatalog, AgentSecrets) async -> ActionResult) async -> ActionResult {
+        await link.run { d, done in
+            let (c, s) = (d.agentCatalog, d.agentSecrets)
+            Task { @MainActor in done(await body(c, s)) }
+        }
     }
 
     /// An action that saves asks the home daemon for its features first, when the app does not know them.

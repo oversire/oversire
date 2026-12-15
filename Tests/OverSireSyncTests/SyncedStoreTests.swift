@@ -418,4 +418,25 @@ final class SyncedStoreTests: XCTestCase {
         XCTAssertEqual(seen.first?.held.map(\.collection), ["queue-triggers"])
         XCTAssertEqual(seen.first?.replica, SyncedStore.cloudReplica)
     }
+
+    /// The agents and the accounts live on home (OVERSIRE-937): no op goes up, and an old op in the outbox is dropped.
+    func testAgentsDoNotSync() async throws {
+        let hub = FakeStoreHub()
+        let sync = root.appendingPathComponent("a/sync")
+        try FileManager.default.createDirectory(at: sync, withIntermediateDirectories: true)
+        let old = StoreOp(collection: AgentDef.collection, id: "intake", op: .put, record: .object(["name": .string("intake")]),
+                          hlc: "001790000000000000000-a", device: "a")
+        try JSONEncoder().encode([old]).write(to: sync.appendingPathComponent("outbox.json"))
+        let a = client("a", hub)
+        try await a.put(AgentDef(name: "glm", cli: "claude"))
+        try await a.put(AgentAccountDef(id: "claude:zai", harness: "claude", provider: .zai, login: .apiKey))
+        try await a.put(note("kept"))
+        await a.sync()
+        let ops = await hub.ops()
+        XCTAssertEqual(ops.map(\.collection), ["notes"])
+        let pending = await a.pending
+        XCTAssertEqual(pending, 0, "the old agents op is dropped")
+        let kept = try await a.get(AgentDef.self, id: "glm")
+        XCTAssertEqual(kept?.cli, "claude", "the record stays on disk")
+    }
 }

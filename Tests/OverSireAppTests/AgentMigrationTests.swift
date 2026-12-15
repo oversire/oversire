@@ -2,7 +2,7 @@ import XCTest
 import OverSireCore
 @testable import OverSireApp
 
-/// The local agents move to the home store, one time (OVERSIRE-887).
+/// The local agents move to the home daemon, one time (OVERSIRE-887).
 @MainActor
 final class AgentMigrationTests: XCTestCase {
     private var rig = CatalogRig()
@@ -104,11 +104,13 @@ final class AgentMigrationTests: XCTestCase {
         XCTAssertTrue(plan.accounts.isEmpty)
     }
 
-    func testConflictKeepsLocal() throws {
+    func testConflictKeepsLocal() async throws {
         let mba = try rig.app("mba")
         mba.cfg = try userConfig()
-        try mba.catalog.save(AgentDef(name: "claude-max", cli: "claude", model: "claude-opus-5-5"), scope: .shared)
-        let out = try XCTUnwrap(mba.catalog.migrateLocal())
+        await mba.catalog.load()
+        try await mba.catalog.save(AgentDef(name: "claude-max", cli: "claude", model: "claude-opus-5-5"), scope: .shared)
+        let got = await mba.catalog.migrateLocal()
+        let out = try XCTUnwrap(got)
         XCTAssertEqual(out.blocked, ["claude-max"])
         XCTAssertEqual(out.moved, ["claude", "claude-btd", "clause-sonnet", "intake"])
         XCTAssertTrue(mba.cfg.isLocal("claude-max"), "the local entry stays")
@@ -117,22 +119,24 @@ final class AgentMigrationTests: XCTestCase {
         XCTAssertEqual(mba.catalog.blockedNote, "1 agent of this Mac has the name of a shared agent")
     }
 
-    func testRunsOnce() throws {
+    func testRunsOnce() async throws {
         let mba = try rig.app("mba")
         mba.cfg = try userConfig()
-        let out = try XCTUnwrap(mba.catalog.migrateLocal())
+        do { let r = await mba.catalog.migrateLocal(); XCTAssertNil(r, "no move before a good read of home") }
+        await mba.catalog.load()
+        let got = await mba.catalog.migrateLocal()
+        let out = try XCTUnwrap(got)
         XCTAssertEqual(out.moved.count, 5)
         XCTAssertEqual(out.accounts, ["claude:personal"])
         XCTAssertTrue(mba.cfg.agentsMigrated)
         XCTAssertTrue(mba.cfg.commands.isEmpty && mba.cfg.profiles.isEmpty)
         XCTAssertEqual(mba.catalog.shared.map(\.name), ["claude", "claude-btd", "claude-max", "clause-sonnet", "intake"])
-        XCTAssertEqual(Set(mba.kinds), [.accountChanged, .agentChanged])
-        XCTAssertEqual(mba.events.filter { $0.1["action"] == .string("moved") }.count, 5, "one row for each agent")
+        XCTAssertEqual(rig.rows.map(\.0), [.accountChanged] + Array(repeating: .agentChanged, count: 5), "home writes one row for each record")
 
-        let rows = mba.events.count
+        let rows = rig.rows.count
         mba.cfg.commands["new"] = "claude -n {name}"
-        XCTAssertNil(mba.catalog.migrateLocal())
-        XCTAssertEqual(mba.events.count, rows)
+        do { let r = await mba.catalog.migrateLocal(); XCTAssertNil(r) }
+        XCTAssertEqual(rig.rows.count, rows)
         XCTAssertTrue(mba.cfg.isLocal("new"), "an agent after the move stays local")
 
         let l = mba.cfg.launch("claude-max", name: "ENG-4", key: "ENG-4", title: "t", device: "app-1")
@@ -145,19 +149,20 @@ final class AgentMigrationTests: XCTestCase {
         XCTAssertNil(mba.catalog.blockedNote)
     }
 
-    func testOldHomeNoMigration() throws {
+    func testOldHomeNoMigration() async throws {
         let mba = try rig.app("mba")
         mba.cfg = try userConfig()
+        await mba.catalog.load()
         mba.home = .old("mini")
-        XCTAssertNil(mba.catalog.migrateLocal())
+        do { let r = await mba.catalog.migrateLocal(); XCTAssertNil(r) }
         mba.home = .unknown
-        XCTAssertNil(mba.catalog.migrateLocal())
+        do { let r = await mba.catalog.migrateLocal(); XCTAssertNil(r) }
         XCTAssertFalse(mba.cfg.agentsMigrated)
         XCTAssertEqual(mba.cfg.commands.count, 5)
-        XCTAssertTrue(mba.events.isEmpty)
+        XCTAssertTrue(rig.rows.isEmpty)
     }
 
-    func testSecretRowListedNoValueMoved() throws {
+    func testSecretRowListedNoValueMoved() async throws {
         let mba = try rig.app("mba")
         mba.cfg.add("claude-key", cli: "claude")
         mba.cfg.env["claude-key"] = [EnvVar(key: "PLANE_API_TOKEN", secret: true), EnvVar(key: "PLANE_ITEM", value: "{KEY}")]
@@ -165,7 +170,9 @@ final class AgentMigrationTests: XCTestCase {
         let plan = AgentMigration.plan(mba.cfg, shared: [], accounts: [], machine: "mba")
         XCTAssertEqual(plan.keys, ["claude-key": ["PLANE_API_TOKEN"]])
 
-        let out = try XCTUnwrap(mba.catalog.migrateLocal())
+        await mba.catalog.load()
+        let got = await mba.catalog.migrateLocal()
+        let out = try XCTUnwrap(got)
         XCTAssertEqual(out.keys, ["claude-key": ["PLANE_API_TOKEN"]])
         let d = try XCTUnwrap(mba.catalog.sharedDef("claude-key"))
         XCTAssertEqual(d.env, [EnvVar(key: "PLANE_API_TOKEN", secret: true), EnvVar(key: "PLANE_ITEM", value: "{KEY}")])

@@ -169,15 +169,15 @@ enum AgentMigration {
 
     /// Writes the accounts and the agents. An agent that does not save stays in config.json. The caller sets `agentsMigrated`.
     @discardableResult
-    static func apply(_ p: Plan, catalog: AgentCatalog) -> Outcome {
+    @MainActor static func apply(_ p: Plan, catalog: AgentCatalog) async -> Outcome {
         var out = Outcome(blocked: p.blocked)
-        var cfg = catalog.config()
         for a in p.accounts {
-            do { try catalog.accounts.save(a); out.accounts.append(a.id) } catch { out.failed[a.id] = error.localizedDescription }
+            do { try await catalog.accounts.save(a); out.accounts.append(a.id) } catch { out.failed[a.id] = error.localizedDescription }
         }
+        var cfg = catalog.config()
         for d in p.agents {
             do {
-                try catalog.save(d, scope: .shared, action: "moved")
+                try await catalog.save(d, scope: .shared, action: "moved")
                 cfg.remove(d.name)
                 out.moved.append(d.name)
                 if let k = p.keys[d.name] { out.keys[d.name] = k }
@@ -191,13 +191,13 @@ enum AgentMigration {
 }
 
 extension AgentCatalog {
-    /// Moves the local agents to the shared list, one time. nil: not now (no home with agent-defs yet, or done already).
+    /// Moves the local agents to the shared list, one time. nil: not now (no good read of a home with agent-defs yet, or done already).
     @discardableResult
-    func migrateLocal() -> AgentMigration.Outcome? {
+    @MainActor func migrateLocal() async -> AgentMigration.Outcome? {
         let cfg = config()
-        guard !cfg.agentsMigrated, homeDefs() == .yes else { return nil }
+        guard !cfg.agentsMigrated, homeDefs() == .yes, status == .ok else { return nil }
         let plan = AgentMigration.plan(cfg, shared: sharedDefs, accounts: accounts.accounts, machine: machine())
-        let out = AgentMigration.apply(plan, catalog: self)
+        let out = await AgentMigration.apply(plan, catalog: self)
         var after = config()
         after.agentsMigrated = true
         setConfig(after)

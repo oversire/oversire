@@ -18,7 +18,7 @@ final class AgentActionsTests: XCTestCase {
         rig = CatalogRig()
         RuntimeConfig.shared = SharedAgents()
         app = try rig.app("mini")
-        home = FakeDaemon(machine: "mini")
+        home = rig.daemon
         let client = DaemonClient(base: URL(string: "http://mini:7690")!, token: nil, http: home)
         data = TestAppData()
         data.agentCatalog = app.catalog
@@ -44,10 +44,10 @@ final class AgentActionsTests: XCTestCase {
     private let zai = AgentAccountDef(id: "claude:zai", harness: "claude", provider: .zai, login: .apiKey, secretKey: "ANTHROPIC_AUTH_TOKEN",
                                       models: ["opus": "glm-4.6"])
 
-    private func seed() throws {
-        try app.catalog.accounts.save(zai)
-        try app.catalog.save(AgentDef(name: "glm", cli: "claude", account: "claude:zai", model: "glm-4.6", mode: .skip, flags: ["--verbose"]), scope: .shared)
-        try app.catalog.save(AgentDef(name: "scratch", cli: "claude"), scope: .local)
+    private func seed() async throws {
+        try await app.catalog.accounts.save(zai)
+        try await app.catalog.save(AgentDef(name: "glm", cli: "claude", account: "claude:zai", model: "glm-4.6", mode: .skip, flags: ["--verbose"]), scope: .shared)
+        try await app.catalog.save(AgentDef(name: "scratch", cli: "claude"), scope: .local)
     }
 
     func testEachActionHasASpec() {
@@ -56,7 +56,7 @@ final class AgentActionsTests: XCTestCase {
     }
 
     func testListAndGet() async throws {
-        try seed()
+        try await seed()
         let list = ok(await run("agent.list"))
         XCTAssertEqual(list.summary, "2 agents.")
         XCTAssertEqual(list.data?.array?.compactMap { $0["scope"]?.string }.sorted(), ["local", "shared"])
@@ -71,7 +71,7 @@ final class AgentActionsTests: XCTestCase {
     }
 
     func testSaveAsAnAgent() async throws {
-        try seed()
+        try await seed()
         let r = ok(await run("agent.save", ["name": .string("glm-big"), "cli": .string("claude"), "account": .string("claude:zai"),
                                             "model": .string("glm-5"), "mode": .string("plan"), "flags": .array([.string("--verbose")]),
                                             "runsOn": .array([.string("mba"), .string("mini")])], as: .cli(agent: "claude/s1")))
@@ -79,8 +79,9 @@ final class AgentActionsTests: XCTestCase {
         let saved = try XCTUnwrap(app.catalog.agent("glm-big", scope: .shared))
         XCTAssertEqual([saved.account, saved.model, saved.mode?.rawValue, saved.flags?.first], ["claude:zai", "glm-5", "plan", "--verbose"])
         XCTAssertEqual(saved.runsOn, ["mba", "mini"])
-        XCTAssertEqual(app.kinds.last, .agentChanged)
-        XCTAssertEqual(app.actors.last, EventActor(type: .agent, name: "claude/s1"))
+        XCTAssertEqual(rig.rows.last?.0, .agentChanged)
+        XCTAssertEqual(rig.rows.last?.2, .agent, "home makes the agent the actor")
+        XCTAssertEqual(home.requests.last { $0.httpMethod == "PUT" }?.value(forHTTPHeaderField: DaemonClient.agentHeader), "claude/s1")
 
         let again = ok(await run("agent.save", ["name": .string("glm-big"), "mode": .string(""), "flags": .array([])]))
         XCTAssertEqual(again.summary, "Agent glm-big saved.")
@@ -116,10 +117,10 @@ final class AgentActionsTests: XCTestCase {
     }
 
     func testRemoveAnAgent() async throws {
-        try seed()
+        try await seed()
         let r = ok(await run("agent.remove", ["name": .string("glm")]))
         XCTAssertEqual(r.summary, "Agent glm removed.")
-        XCTAssertEqual(app.kinds.last, .agentRemoved)
+        XCTAssertEqual(rig.rows.last?.0, .agentRemoved)
         let again = await run("agent.remove", ["name": .string("glm")])
         XCTAssertEqual(again, .notAllowed("No agent glm."))
         _ = ok(await run("agent.remove", ["name": .string("scratch"), "scope": .string("local")]))
@@ -133,7 +134,7 @@ final class AgentActionsTests: XCTestCase {
         let a = try XCTUnwrap(app.catalog.accounts.account("claude:zai"))
         XCTAssertEqual(a.login, .apiKey, "a secret key makes an api_key login")
         XCTAssertEqual(a.baseUrl, "https://api.z.ai/api/anthropic")
-        XCTAssertEqual(app.kinds.last, .accountChanged)
+        XCTAssertEqual(rig.rows.last?.0, .accountChanged)
 
         try await DaemonClient(base: URL(string: "http://mini:7690")!, token: nil, http: home)
             .setAgentSecret(scope: "account", agent: "claude:zai", key: "ANTHROPIC_AUTH_TOKEN", value: "sk-never-shown")
@@ -149,14 +150,14 @@ final class AgentActionsTests: XCTestCase {
         let bad = await run("account.save", ["id": .string("zai")])
         guard case .notAllowed = bad else { return XCTFail("\(bad)") }
 
-        try app.catalog.save(AgentDef(name: "glm", cli: "claude", account: "claude:zai"), scope: .shared)
+        try await app.catalog.save(AgentDef(name: "glm", cli: "claude", account: "claude:zai"), scope: .shared)
         let busy = await run("account.remove", ["id": .string("claude:zai")])
         guard case .notAllowed(let why) = busy else { return XCTFail("\(busy)") }
         XCTAssertTrue(why.contains("glm"), why)
-        app.catalog.remove("glm", scope: .shared)
+        try await app.catalog.remove("glm", scope: .shared)
         let s2 = ok(await run("account.remove", ["id": .string("claude:zai")])).summary
         XCTAssertEqual(s2, "Account claude:zai removed.")
-        XCTAssertEqual(app.kinds.last, .accountRemoved)
+        XCTAssertEqual(rig.rows.last?.0, .accountRemoved)
         XCTAssertTrue(home.secrets.isEmpty, "the secrets of the account go too")
     }
 

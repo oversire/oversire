@@ -291,25 +291,36 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     lazy var aiOutputs = AIOutputBook(writes: STORE_WRITES)
     lazy var homeDefsFeed = HomeFeatures { [weak self] in self?.relay.group?.secretsHome() ?? .failure(.noHome) }
     lazy var agentCatalog: AgentCatalog = {
-        let c = AgentCatalog(writes: STORE_WRITES)
+        let c = AgentCatalog(home: { [weak self] in self?.relay.group?.secretsHome() ?? .failure(.noHome) },
+                             cache: CommandLine.arguments.contains("--selftest") ? nil : HOME_DEFS_PATH)
         c.machine = { [weak self] in self?.relay.group?.selfName ?? ProcessInfo.processInfo.hostName.components(separatedBy: ".").first ?? "Mac" }
         c.homeDefs = { [weak self] in self?.homeDefsFeed.defs ?? .unknown }
         c.refreshHome = { [weak self] in await self?.homeDefsFeed.refresh(force: true) }
         return c
     }()
-    /// Reads the home features and moves the local agents to the home store, one time.
+    /// Reads the agents and the accounts from home, and reads again on an event of home (OVERSIRE-937).
+    /// After a good read, the records of the old store copy go to home once, then the local agents of config.json.
     func watchAgentDefs() {
-        let run: () -> Void = { [weak self] in
+        let catalog = agentCatalog
+        let run: (Bool) -> Void = { [weak self] force in
             guard let self else { return }
-            Task {
-                await self.homeDefsFeed.settle(self.agentCatalog) {
-                    guard let synced = STORE_WRITES.store as? SyncedStore else { return true }
-                    return await synced.lastSync != nil
+            Task { @MainActor in
+                await self.homeDefsFeed.refresh()
+                if force { await catalog.load() } else { catalog.refreshIfDue() }
+                let identity = (STORE_WRITES.store as? SyncedStore)?.device ?? "local"
+                if let out = await catalog.moveStore(agents: STORE_WRITES.load(AgentDef.self), accounts: STORE_WRITES.load(AgentAccountDef.self),
+                                                     identity: identity) {
+                    log.info("Store agents to home: agents=\(out.agents, privacy: .public) accounts=\(out.accounts, privacy: .public) refused=\(out.refused.keys.sorted(), privacy: .public) open=\(out.open)")
                 }
+                await catalog.migrateLocal()
             }
         }
-        for delay in [3.0, 20, 90] { DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: run) }
-        NotificationCenter.default.addObserver(forName: MachineHub.changed, object: machineHub, queue: .main) { _ in run() }
+        DispatchQueue.main.async { run(true) }
+        for delay in [20.0, 90] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { run(true) } }
+        NotificationCenter.default.addObserver(forName: MachineHub.changed, object: machineHub, queue: .main) { _ in run(false) }
+        NotificationCenter.default.addObserver(forName: EventDesk.received, object: nil, queue: .main) { n in
+            (n.object as? Event).map(catalog.received)
+        }
     }
     lazy var agentSecrets = AgentSecrets { [weak self] in self?.relay.group?.secretsHome() ?? .failure(.noHome) }
     /// With no group, the daemon of this Mac is the home.

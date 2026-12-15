@@ -41,6 +41,8 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     private var _agentAccounts: AgentAccountsPage?
     private var _agentAckRequests: [AgentAccountAckRequest] = []
     private var _agentList: AgentList?
+    private var _agentDefs: [String: AgentDef]?
+    private var _accountDefs: [String: AgentAccountDef] = [:]
     private var _agentCheck: AgentAccountCheck?
     private var _agentTest: AgentTestResult?
     private var _agentImport: AgentAccountImportResult?
@@ -128,6 +130,18 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     public var agentAccounts: AgentAccountsPage? { get { with { _agentAccounts } } set { with { _agentAccounts = newValue } } }
     /// GET /v1/agents. nil gives 404, like a daemon with no feature agent-defs.
     public var agentList: AgentList? { get { with { _agentList } } set { with { _agentList = newValue } } }
+    /// The agents of a home with feature agent-defs (with the record `*`). Set it to serve GET, PUT and DELETE
+    /// /v1/agents[/{name}], the PUT and DELETE of /v1/agent-accounts/{id}, and `defined` in GET /v1/agent-accounts.
+    /// nil: GET /v1/agents gives `agentList`. A put stamps `updatedAt` with `now` and adds an event row, as home does.
+    public var agentDefs: [AgentDef]? {
+        get { with { _agentDefs.map { $0.values.sorted { $0.name < $1.name } } } }
+        set { with { _agentDefs = newValue.map { Dictionary($0.map { ($0.name, $0) }, uniquingKeysWith: { _, b in b }) } } }
+    }
+    /// The defined accounts of the home. They serve only when `agentDefs` is set.
+    public var accountDefs: [AgentAccountDef] {
+        get { with { _accountDefs.values.sorted { $0.id < $1.id } } }
+        set { with { _accountDefs = Dictionary(newValue.map { ($0.id, $0) }, uniquingKeysWith: { _, b in b }) } }
+    }
     /// The answer of POST /v1/agent-accounts/{id}/check. nil gives 404.
     public var agentCheck: AgentAccountCheck? { get { with { _agentCheck } } set { with { _agentCheck = newValue } } }
     /// The answer of POST /v1/agents/{name}/test. nil gives 404.
@@ -228,7 +242,10 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
             _requests.append(request)
             guard _online else { throw ProviderError.transport("connection refused") }
             guard authorized(request) else { return (401, Data(#"{"error":"unauthorized"}"#.utf8)) }
-            return parts.starts(with: ["v1", "runbook-runs"]) ? (0, Data()) : try route(request.httpMethod ?? "GET", url, body: request.httpBody)
+            if parts.starts(with: ["v1", "runbook-runs"]) { return (0, Data()) }
+            let method = request.httpMethod ?? "GET"
+            if let r = try defsRoute(method, parts, body: request.httpBody, agent: request.value(forHTTPHeaderField: DaemonClient.agentHeader)) { return r }
+            return try route(method, url, body: request.httpBody)
         }
         // Out of the lock: a change of a run pushes a frame.
         if status == 0 {
@@ -557,6 +574,71 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
             _prices = page
             return try ok(page.accounts[i])
         default: return missing
+        }
+    }
+
+    // Runs under the lock. nil: not a route of the defs, or `agentDefs` is not set.
+    private func defsRoute(_ method: String, _ parts: [String], body: Data?, agent: String?) throws -> (Int, Data)? {
+        guard var agents = _agentDefs, parts.count >= 2, parts[0] == "v1" else { return nil }
+        func refuse(_ code: Int, _ text: String) throws -> (Int, Data) { (code, try JSONSerialization.data(withJSONObject: ["error": text])) }
+        func view(_ d: AgentDef) -> AgentView { AgentView(def: d, command: AgentCommand.derived(d).template, accountLabel: d.account.flatMap { _accountDefs[$0]?.displayLabel }) }
+        func row(_ kind: Event.Kind, _ id: String, _ summary: String) {
+            addRows([EventDraft(id: "fake:\(id):\(_rows.count)", at: now(), kind: kind, actorType: agent == nil ? .human : .agent, actor: agent ?? "",
+                                via: "app", summary: summary)])
+        }
+        // The JSON of the fake has whole seconds, so the stamp has too.
+        func stamp() -> Date { Date(timeIntervalSince1970: now().timeIntervalSince1970.rounded(.down)) }
+        defer { _agentDefs = agents }
+        switch (method, Array(parts.dropFirst())) {
+        case ("GET", ["agents"]):
+            return try ok(AgentList(agents: agents.values.filter { $0.name != AgentDef.allAgents }.sorted { $0.name < $1.name }.map(view)))
+        case ("GET", let p) where p.count == 2 && p[0] == "agents":
+            return try agents[p[1]].map { try ok(view($0)) } ?? refuse(404, "No agent \(p[1]).")
+        case ("PUT", let p) where p.count == 2 && p[0] == "agents":
+            var d = try Self.decoder.decode(AgentDef.self, from: body ?? Data())
+            guard d.name == p[1] else { return try refuse(400, "The name in the body must be the name in the path.") }
+            if let id = d.account, _accountDefs[id] == nil { return try refuse(400, "The account \(id) does not exist.") }
+            let old = agents[d.name]
+            if let old, d.updatedAt < old.updatedAt { return try refuse(409, "The agent \(d.name) changed after you read it. Read it again.") }
+            if let old, old.sameDefinition(as: d) { return try ok(view(old)) }
+            d.updatedAt = stamp()
+            d.updatedBy = agent ?? "app"
+            agents[d.name] = d
+            row(.agentChanged, d.name, "Agent \(d.name) \(old == nil ? "created" : "saved") (shared)")
+            return try ok(view(d))
+        case ("DELETE", let p) where p.count == 2 && p[0] == "agents":
+            guard agent == nil else { return try refuse(403, "only a person removes an agent") }
+            guard agents.removeValue(forKey: p[1]) != nil else { return try refuse(404, "No agent \(p[1]).") }
+            row(.agentRemoved, p[1], "Agent \(p[1]) removed (shared)")
+            return (204, Data())
+        case ("GET", ["agent-accounts"]):
+            var page = _agentAccounts ?? AgentAccountsPage(accounts: [], acks: [], levels: .defaults)
+            page.defined = _accountDefs.values.sorted { $0.id < $1.id }.map { a in
+                AgentAccountView(def: a, agents: agents.values.filter { $0.account == a.id }.map(\.name).sorted(), env: a.envPreview())
+            }
+            return try ok(page)
+        case ("PUT", let p) where p.count == 2 && p[0] == "agent-accounts" && p[1] != "levels":
+            var a = try Self.decoder.decode(AgentAccountDef.self, from: body ?? Data())
+            guard a.id == p[1] else { return try refuse(400, "The id in the body must be the id in the path.") }
+            let old = _accountDefs[a.id]
+            if let old, a.updatedAt < old.updatedAt { return try refuse(409, "The account \(a.id) changed after you read it. Read it again.") }
+            if old.map({ !$0.sameDefinition(as: a) }) ?? true {
+                a.updatedAt = stamp()
+                a.updatedBy = agent ?? "app"
+                _accountDefs[a.id] = a
+                row(.accountChanged, a.id, "Account \(a.id) \(old == nil ? "created" : "saved")")
+            }
+            return try ok(AgentAccountView(def: _accountDefs[a.id]!, env: a.envPreview()))
+        case ("DELETE", let p) where p.count == 2 && p[0] == "agent-accounts":
+            guard agent == nil else { return try refuse(403, "only a person removes an account") }
+            guard _accountDefs[p[1]] != nil else { return try refuse(404, "No account \(p[1]).") }
+            let users = agents.values.filter { $0.account == p[1] }.map(\.name).sorted()
+            guard users.isEmpty else { return try refuse(409, "The account \(p[1]) is used by the agents \(users.joined(separator: ", ")).") }
+            _accountDefs[p[1]] = nil
+            row(.accountRemoved, p[1], "Account \(p[1]) removed")
+            return (204, Data())
+        default:
+            return nil
         }
     }
 

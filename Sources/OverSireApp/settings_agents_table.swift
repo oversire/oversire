@@ -523,20 +523,26 @@ final class AgentEditor: NSStackView {
                 return fail("An agent with the name \(name) is in this list. Use another name.")
             }
         }
-        do {
-            try env.catalog.save(d, scope: draft.scope)
-            if let o = draft.original, let was = draft.originalScope, renamed || moved {
-                env.catalog.remove(o.name, scope: was)
+        let def = d, scope = draft.scope, original = draft.original, was = draft.originalScope
+        draft.message = nil
+        showStatus()
+        Task { @MainActor [weak self, env] in
+            do {
+                try await env.catalog.save(def, scope: scope)
+                if let o = original, let was, renamed || moved {
+                    try await env.catalog.remove(o.name, scope: was)
+                }
+            } catch {
+                self?.fail(error.localizedDescription)
+                return
             }
-        } catch {
-            return fail(error.localizedDescription)
+            let secrets = def.env.filter(\.secret).map(\.key)
+            let note = moved && !secrets.isEmpty ? " Type the secret values again: \(secrets.joined(separator: ", "))." : ""
+            AgentDraft.current = nil
+            env.window()?.makeFirstResponder(nil)
+            env.changed()
+            if !note.isEmpty { AlertConfirm.tell("Type the secret values again", info: "OverSire cannot move a secret value.\(note)", in: env.window()) }
         }
-        let secrets = d.env.filter(\.secret).map(\.key)
-        let note = moved && !secrets.isEmpty ? " Type the secret values again: \(secrets.joined(separator: ", "))." : ""
-        AgentDraft.current = nil
-        env.window()?.makeFirstResponder(nil)
-        env.changed()
-        if !note.isEmpty { AlertConfirm.tell("Type the secret values again", info: "OverSire cannot move a secret value.\(note)", in: env.window()) }
     }
 
     private func fail(_ text: String) {
@@ -549,23 +555,30 @@ final class AgentEditor: NSStackView {
         AlertConfirm.input("Duplicate \(o.name)", info: "The new agent gets the fields and the env of \(o.name). A secret row comes with no value: type it again.",
                            placeholder: o.name + "-fast", button: "Duplicate", in: env.window()) { [weak self] n in
             guard let self else { return }
-            do {
-                try self.env.catalog.duplicate(o.name, scope: self.draft.originalScope ?? self.draft.scope, as: n)
-                if let copy = self.env.catalog.agents.first(where: { $0.name == n }) { AgentDraft.current = AgentDraft(editing: copy) }
-            } catch {
-                return AlertConfirm.tell("OverSire cannot make \(n)", info: error.localizedDescription, in: self.env.window())
+            let env = self.env, scope = self.draft.originalScope ?? self.draft.scope
+            Task { @MainActor in
+                do {
+                    try await env.catalog.duplicate(o.name, scope: scope, as: n)
+                    if let copy = env.catalog.agents.first(where: { $0.name == n }) { AgentDraft.current = AgentDraft(editing: copy) }
+                } catch {
+                    return AlertConfirm.tell("OverSire cannot make \(n)", info: error.localizedDescription, in: env.window())
+                }
+                env.changed()
             }
-            self.env.changed()
         }
     }
 
     private func remove() {
         guard let o = draft.original, let scope = draft.originalScope else { return }
-        AlertConfirm.ask("Remove \(o.name)?", info: scope == .shared ? "The other Macs lose \(o.name) at their next sync." : "This Mac loses \(o.name).",
-                         button: "Remove", critical: true, in: env.window()) { [weak self] in
-            self?.env.catalog.remove(o.name, scope: scope)
-            AgentDraft.current = nil
-            self?.env.changed()
+        AlertConfirm.ask("Remove \(o.name)?", info: scope == .shared ? "All your Macs lose \(o.name)." : "This Mac loses \(o.name).",
+                         button: "Remove", critical: true, in: env.window()) { [env] in
+            Task { @MainActor in
+                do { try await env.catalog.remove(o.name, scope: scope) } catch {
+                    return AlertConfirm.tell("OverSire cannot remove \(o.name)", info: error.localizedDescription, in: env.window())
+                }
+                AgentDraft.current = nil
+                env.changed()
+            }
         }
     }
 

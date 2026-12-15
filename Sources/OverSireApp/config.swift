@@ -862,6 +862,8 @@ struct RuntimeConfig: Codable, Equatable {
     var intakeAgent = RuntimeConfig.intakeKey
     /// The local agents moved to the home store one time (OVERSIRE-887).
     var agentsMigrated = false
+    /// The store identities whose agents and accounts went to the home daemon (OVERSIRE-937).
+    var homeDefsMoved: [String] = []
 
     init() { runbooks = defaultRunbooks }
 
@@ -881,6 +883,7 @@ struct RuntimeConfig: Codable, Equatable {
         runbookNote = try c.decodeIfPresent(String.self, forKey: .runbookNote)
         intakeAgent = try c.decodeIfPresent(String.self, forKey: .intakeAgent) ?? Self.intakeKey
         agentsMigrated = try c.decodeIfPresent(Bool.self, forKey: .agentsMigrated) ?? false
+        homeDefsMoved = try c.decodeIfPresent([String].self, forKey: .homeDefsMoved) ?? []
         if let saved = try c.decodeIfPresent([Runbook].self, forKey: .runbooks) {
             let m = Self.migrate(saved, defaults: defaultRunbooks)
             if let n = m.note { runbookNote = n }
@@ -1276,6 +1279,8 @@ let CONFIG_PATH = (CONFIG_DIR as NSString).appendingPathComponent("config.json")
 let REPO_CACHE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("repo-cache.json")
 let PROJECT_CACHE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("plane-cache.json")
 let PROJECT_STATE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("plane-state.json")
+/// The last answer of the home daemon for the agents and the accounts (OVERSIRE-937).
+let HOME_DEFS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("home-defs.json")
 let QUEUE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("queue.json")
 let WRITEBACK_PATH = (CONFIG_DIR as NSString).appendingPathComponent("writeback.json")
 let PARENT_GUARD_PATH = (CONFIG_DIR as NSString).appendingPathComponent("parent-guard.json")

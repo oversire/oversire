@@ -1,7 +1,7 @@
 import Foundation
 import OverSireCore
 
-// The agents of the user (OVERSIRE-399): the shared agents of the home store, for all Macs of the group,
+// The agents of the user (OVERSIRE-399): the shared agents of the home daemon, for all Macs of the group (OVERSIRE-937),
 // and the agents of this Mac only, in config.json. A local agent hides a shared agent of the same name on this Mac.
 
 /// One row of Settings › Agents.
@@ -48,6 +48,8 @@ enum CatalogError: LocalizedError, Equatable {
     case account([AgentAccountProblem])
     case accountInUse(id: String, agents: [String])
     case missingAccount(String)
+    /// A refusal or a failure of home, with its text.
+    case home(String)
 
     var errorDescription: String? {
         switch self {
@@ -65,6 +67,7 @@ enum CatalogError: LocalizedError, Equatable {
         case .account(let p): return p.map(\.description).joined(separator: " ")
         case .accountInUse(let id, let agents): return "\(id) is in use by \(agents.joined(separator: ", ")). Change these agents first."
         case .missingAccount(let id): return "No account \(id)."
+        case .home(let t): return t
         }
     }
 }
@@ -87,19 +90,72 @@ extension AgentDef {
     }
 }
 
-/// Main thread only.
+/// The last answer of home, on disk. The app shows it at start and while home is offline.
+struct HomeDefsCache: Codable, Equatable {
+    var machine: String
+    var readAt: Date
+    var agents: [AgentDef]
+    var accounts: [AgentAccountDef]
+
+    static func read(_ path: String?) -> HomeDefsCache? {
+        guard let path, let data = FileManager.default.contents(atPath: path) else { return nil }
+        return try? DaemonClient.decoder.decode(HomeDefsCache.self, from: data)
+    }
+
+    func write(_ path: String?) {
+        guard let path else { return }
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        enc.outputFormatting = [.prettyPrinted, .sortedKeys]
+        guard let data = try? enc.encode(self) else { return }
+        try? data.write(to: URL(fileURLWithPath: path), options: .atomic)
+    }
+}
+
+/// Main thread only. The shared agents and the accounts live on the home daemon (OVERSIRE-937). The catalog reads them
+/// at start, on an event of home and on a page open, and keeps the last answer in memory and on disk.
 final class AgentCatalog {
     static let changed = Notification.Name("AgentCatalogChanged")
 
-    private let writes: StoreWrites
+    enum Status: Equatable {
+        case idle, ok, noHome
+        case offline(String)
+        /// Home has no agent routes yet.
+        case oldHome(String)
+        case failed(String)
+
+        var text: String? {
+            switch self {
+            case .idle, .ok: return nil
+            case .noHome: return AgentSecrets.Failure.noHome.localizedDescription
+            case .offline(let m): return AgentSecrets.Failure.homeOffline(m).localizedDescription
+            case .oldHome(let m): return CatalogError.oldHome(m).localizedDescription
+            case .failed(let t): return t
+            }
+        }
+    }
+
+    /// The least time between two reads that a page open asks for.
+    static let every: TimeInterval = 30
+
+    /// The home daemon: the home of the group, else the daemon of this Mac.
+    var home: () -> HomeFeatures.Home
+    private let cachePath: String?
     private var records: [String: AgentDef] = [:]
-    private var observer: NSObjectProtocol?
+    private(set) var status: Status = .idle
+    /// The time of the last good read of home, from the cache at start.
+    private(set) var readAt: Date?
+    private var readFrom: String?
+    private var triedAt: Date?
+    private var busy = false
+    private var again = false
 
     var config: () -> RuntimeConfig = { PROJECTS_CFG.runtime }
     var setConfig: (RuntimeConfig) -> Void = { PROJECTS_CFG.runtime = $0; saveConfig() }
-    /// The machine name for "edited on".
+    /// The machine name for "edited on" of a local change.
     var machine: () -> String = { ProcessInfo.processInfo.hostName.components(separatedBy: ".").first ?? "Mac" }
     var now: () -> Date = Date.init
+    /// The event of a local change. Home writes the event of a shared change.
     var record: (_ kind: Event.Kind, _ summary: String, _ payload: [String: JSONValue], _ by: EventActor) -> Void = { kind, s, p, by in
         let who = p["agent"]?.string ?? p["account"]?.string ?? "-"
         EVENTS.action(kind, item: nil, verb: "\(kind.rawValue):\(who)", s, payload: p, actorType: by.type, actor: by.name, via: by.via)
@@ -109,24 +165,100 @@ final class AgentCatalog {
     /// Reads the home features again. An action calls it when `homeDefs` is unknown.
     var refreshHome: () async -> Void = {}
 
-    /// The defined accounts of the home store.
-    private(set) lazy var accounts = AccountCatalog(owner: self, writes: writes)
+    /// The defined accounts of home.
+    private(set) lazy var accounts = AccountCatalog(owner: self)
 
-    init(writes: StoreWrites) {
-        self.writes = writes
-        reload()
-        observer = NotificationCenter.default.addObserver(forName: StoreWrites.remoteChanged, object: writes, queue: .main) { [weak self] n in
-            guard let self, n.userInfo?["collection"] as? String == AgentDef.collection else { return }
-            self.reload()
-            self.post()
+    /// `cache` is the file of the last answer of home. nil: memory only.
+    init(home: @escaping () -> HomeFeatures.Home, cache: String? = nil) {
+        self.home = home
+        cachePath = cache
+        if let c = HomeDefsCache.read(cache) {
+            apply(agents: c.agents, accounts: c.accounts)
+            readAt = c.readAt
+            readFrom = c.machine
+        }
+        publish()
+    }
+
+    // MARK: Reads
+
+    /// Reads the agents, the env for all agents and the accounts from home. A failed read keeps the last records.
+    @MainActor func load() async {
+        if busy {
+            again = true
+            return
+        }
+        busy = true
+        defer { busy = false }
+        repeat {
+            again = false
+            await read()
+        } while again
+    }
+
+    func refreshSoon() { Task { @MainActor in await self.load() } }
+
+    /// A page open calls it: it reads when the last read is old or the home machine changed.
+    func refreshIfDue() {
+        let moved = (try? home().get().machine).map { $0 != readFrom } ?? false
+        guard !busy, moved || triedAt.map({ now().timeIntervalSince($0) >= Self.every }) ?? true else { return }
+        refreshSoon()
+    }
+
+    /// An event of a change on home reads home again.
+    func received(_ e: Event) {
+        if [.agentChanged, .agentRemoved, .accountChanged, .accountRemoved].contains(e.kind) { refreshSoon() }
+    }
+
+    @MainActor private func read() async {
+        triedAt = now()
+        let h: (machine: String, client: DaemonClient)
+        switch home() {
+        case .failure(.noHome): return set(.noHome)
+        case .failure(.homeOffline(let m)): return set(.offline(m))
+        case .success(let ok): h = ok
+        }
+        do {
+            let list = try await h.client.agentList()
+            let all = try await h.client.allAgentsEnv()
+            let defined = try await h.client.agentAccounts().defined ?? []
+            let agents = list.agents.map(\.def) + (all.map { [$0] } ?? [])
+            let accounts = defined.map(\.def)
+            apply(agents: agents, accounts: accounts)
+            readAt = now()
+            readFrom = h.machine
+            status = .ok
+            HomeDefsCache(machine: h.machine, readAt: readAt ?? now(), agents: agents, accounts: accounts).write(cachePath)
+            publish()
+            post()
+        } catch ProviderError.notFound {
+            set(.oldHome(h.machine))
+        } catch ProviderError.transport {
+            set(.offline(h.machine))
+        } catch {
+            set(.failed(DaemonClient.reason(error)))
         }
     }
 
-    deinit { observer.map(NotificationCenter.default.removeObserver) }
+    private func set(_ s: Status) {
+        guard s != status else { return }
+        status = s
+        post()
+    }
 
-    func reload() {
-        records = Dictionary(writes.load(AgentDef.self).map { ($0.name, $0) }, uniquingKeysWith: { a, b in a.updatedAt >= b.updatedAt ? a : b })
+    private func apply(agents: [AgentDef], accounts list: [AgentAccountDef]) {
+        records = Dictionary(agents.map { ($0.name, $0) }, uniquingKeysWith: { a, b in a.updatedAt >= b.updatedAt ? a : b })
+        accounts.set(list)
+    }
+
+    /// For `--uishots` and tests: the records with no call to home. A seed counts as a read, so a page open does not read.
+    func seed(agents: [AgentDef], accounts list: [AgentAccountDef], status s: Status = .ok, readAt at: Date? = nil) {
+        apply(agents: agents, accounts: list)
+        status = s
+        readAt = at ?? now()
+        triedAt = now()
         publish()
+        post()
     }
 
     // MARK: Lists
@@ -177,8 +309,8 @@ final class AgentCatalog {
 
     /// Saves the agent in the list. The env, the flags and the account must have no errors.
     /// The account, the mode and the flags need a home with the feature agent-defs.
-    /// A shared save with no change writes nothing. `action` replaces created or saved in the event.
-    func save(_ d: AgentDef, scope: CatalogAgent.Scope, by: EventActor = .user, action: String? = nil) throws {
+    /// A shared save with no change writes nothing. `action` replaces created or saved in the event of a local change.
+    @MainActor func save(_ d: AgentDef, scope: CatalogAgent.Scope, by: EventActor = .user, action: String? = nil) async throws {
         var d = d
         if d.flags?.isEmpty == true { d.flags = nil }
         let errors = AgentEnv.errors(d.env)
@@ -188,58 +320,56 @@ final class AgentCatalog {
         switch scope {
         case .shared:
             if let old, old.sameDefinition(as: d) { return }
-            put(d)
+            try await put(d, read: old, by: by)
         case .local:
             var cfg = config()
             cfg.setLocal(d)
             setConfig(cfg)
+            let verb = action ?? (old == nil ? "created" : "saved")
+            changed(d.name, .local, verb, fields: d.changedFields(from: old), by: by)
         }
-        let verb = action ?? (old == nil && d.name != AgentDef.allAgents ? "created" : "saved")
-        changed(d.name, scope, verb, fields: d.changedFields(from: old), account: d.account, by: by)
     }
 
     /// Saves the env for all agents.
-    func saveAllEnv(_ env: [EnvVar]) throws {
-        try save(AgentDef(name: AgentDef.allAgents, env: env), scope: .shared)
+    @MainActor func saveAllEnv(_ env: [EnvVar]) async throws {
+        try await save(AgentDef(name: AgentDef.allAgents, env: env), scope: .shared)
     }
 
-    func remove(_ name: String, scope: CatalogAgent.Scope, by: EventActor = .user) {
+    @MainActor func remove(_ name: String, scope: CatalogAgent.Scope, by: EventActor = .user) async throws {
         switch scope {
         case .shared:
-            guard records.removeValue(forKey: name) != nil else { return }
-            writes.delete(AgentDef.self, id: name)
-            publish()
+            guard records[name] != nil else { return }
+            try await removeShared(name, by: by)
         case .local:
             var cfg = config()
             guard cfg.isLocal(name) else { return }
             cfg.remove(name)
             setConfig(cfg)
+            record(.agentRemoved, "Agent \(name) removed (local)", ["agent": .string(name), "scope": .string("local")], by)
+            post()
         }
-        let label = name == AgentDef.allAgents ? "The env for all agents" : "Agent \(name)"
-        record(.agentRemoved, "\(label) removed (\(scope.rawValue))", ["agent": .string(name), "scope": .string(scope.rawValue)], by)
-        post()
     }
 
     /// Moves a local agent to the shared list. A secret value stays under the scope of this Mac:
     /// the result names the keys that need a value again.
     @discardableResult
-    func share(_ name: String) throws -> [String] {
-        var cfg = config()
-        guard let d = cfg.localDef(name) else { throw CatalogError.missing(name) }
+    @MainActor func share(_ name: String) async throws -> [String] {
+        guard let d = config().localDef(name) else { throw CatalogError.missing(name) }
         let errors = AgentEnv.errors(d.env)
         guard errors.isEmpty else { throw CatalogError.env(errors) }
-        put(d)
+        try await put(d, read: records[name], by: .user)
+        var cfg = config()
         cfg.remove(name)
         setConfig(cfg)
-        changed(name, .shared, "moved")
+        post()
         return d.env.filter(\.secret).map(\.key)
     }
 
     /// Shares the agents. The result names the secret keys of each agent that need a value again.
-    func share(_ names: [String]) throws -> [String: [String]] {
+    @MainActor func share(_ names: [String]) async throws -> [String: [String]] {
         var out: [String: [String]] = [:]
         for n in names {
-            let keys = try share(n)
+            let keys = try await share(n)
             if !keys.isEmpty { out[n] = keys }
         }
         closeShareOffer()
@@ -248,36 +378,81 @@ final class AgentCatalog {
 
     /// Moves a shared agent to this Mac only. The other Macs lose it. Secret keys need a value again.
     @discardableResult
-    func keepLocal(_ name: String) throws -> [String] {
+    @MainActor func keepLocal(_ name: String) async throws -> [String] {
         guard let d = records[name] else { throw CatalogError.missing(name) }
+        try await removeShared(name, by: .user)
         var cfg = config()
         cfg.setLocal(d)
         setConfig(cfg)
-        records[name] = nil
-        writes.delete(AgentDef.self, id: name)
-        publish()
         changed(name, .local, "moved")
         return d.env.filter(\.secret).map(\.key)
     }
 
     /// A copy in the same list. Secret rows come with no value.
-    func duplicate(_ name: String, scope: CatalogAgent.Scope, as new: String) throws {
+    @MainActor func duplicate(_ name: String, scope: CatalogAgent.Scope, as new: String) async throws {
         guard var d = agent(name, scope: scope) else { throw CatalogError.missing(name) }
         guard agent(new, scope: scope) == nil else { throw CatalogError.exists(new) }
         d.name = new
-        try save(d, scope: scope)
+        try await save(d, scope: scope)
+    }
+
+    // MARK: Home writes
+
+    /// The client of home, or the error that the user sees.
+    func homeClient() throws -> DaemonClient { try home().get().client }
+
+    /// The text of a failed write. A 409 reads home again first.
+    @MainActor func failure(_ e: Error, what: String) async -> Error {
+        if case ProviderError.vendor("409", let text) = e {
+            await load()
+            return CatalogError.home((text.isEmpty ? "\(what) changed on home." : text) + " OverSire has the new copy now. Save once more.")
+        }
+        let machine = (try? home().get().machine) ?? readFrom ?? "home"
+        if case ProviderError.notFound = e { return CatalogError.oldHome(machine) }
+        if case ProviderError.transport = e { return AgentSecrets.Failure.homeOffline(machine) }
+        if e is AgentSecrets.Failure || e is CatalogError { return e }
+        return CatalogError.home(DaemonClient.reason(e))
+    }
+
+    @MainActor private func put(_ d: AgentDef, read old: AgentDef?, by: EventActor) async throws {
+        var r = d
+        r.updatedAt = old.map { Self.stamp($0.updatedAt) } ?? now()
+        r.updatedBy = nil
+        do {
+            let v = try await homeClient().putAgent(r, agent: by.agentName)
+            records[v.def.name] = v.def
+            saved()
+        } catch {
+            throw await failure(error, what: "The agent \(d.name)")
+        }
+    }
+
+    @MainActor private func removeShared(_ name: String, by: EventActor) async throws {
+        do {
+            try await homeClient().removeAgent(name, agent: by.agentName)
+        } catch ProviderError.notFound where readFrom != nil {
+            // Home has no such agent: the list here is old.
+        } catch {
+            throw await failure(error, what: "The agent \(name)")
+        }
+        records[name] = nil
+        saved()
+    }
+
+    /// Home stamps with fractions of a second. The stale check of home refuses a stamp before its own,
+    /// so the app sends the stamp that it read, rounded up to the second.
+    static func stamp(_ d: Date) -> Date { Date(timeIntervalSince1970: d.timeIntervalSince1970.rounded(.up)) }
+
+    /// After a write: the memory, the cache and the pages.
+    func saved() {
+        if let m = readFrom ?? (try? home().get().machine) {
+            HomeDefsCache(machine: m, readAt: readAt ?? now(), agents: Array(records.values), accounts: accounts.accounts).write(cachePath)
+        }
+        publish()
+        post()
     }
 
     // MARK: Private
-
-    private func put(_ d: AgentDef) {
-        var r = d
-        r.updatedAt = now()
-        r.updatedBy = machine()
-        records[r.name] = r
-        writes.put(r)
-        publish()
-    }
 
     private func localNames(_ cfg: RuntimeConfig) -> [String] {
         Set(cfg.commands.keys).union(cfg.profiles.keys).union(cfg.env.keys).union(cfg.runsOn.keys)
@@ -290,13 +465,10 @@ final class AgentCatalog {
             && d.runsOn == nil && d.env.isEmpty
     }
 
-    private func changed(_ name: String, _ scope: CatalogAgent.Scope, _ action: String, fields: [String]? = nil, account: String? = nil,
-                         by: EventActor = .user) {
-        let label = name == AgentDef.allAgents ? "The env for all agents" : "Agent \(name)"
+    private func changed(_ name: String, _ scope: CatalogAgent.Scope, _ action: String, fields: [String]? = nil, by: EventActor = .user) {
         var p: [String: JSONValue] = ["agent": .string(name), "scope": .string(scope.rawValue), "action": .string(action)]
         if let fields, !fields.isEmpty { p["fields"] = .array(fields.map(JSONValue.string)) }
-        if let account { p["account"] = .string(account) }
-        record(.agentChanged, "\(label) \(action) (\(scope.rawValue))", p, by)
+        record(.agentChanged, "Agent \(name) \(action) (\(scope.rawValue))", p, by)
         post()
     }
 
@@ -320,6 +492,11 @@ final class AgentCatalog {
     private func publish() { RuntimeConfig.shared = SharedAgents(Array(records.values)) }
 
     func post() { NotificationCenter.default.post(name: Self.changed, object: self) }
+}
+
+extension EventActor {
+    /// The name for the agent header of a home write. nil: a person or the app.
+    var agentName: String? { type == .agent ? (name ?? "agent") : nil }
 }
 
 /// The secret env values on the home daemon. The app sets, replaces and removes them. It never reads a value back.

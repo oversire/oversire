@@ -13,11 +13,12 @@ public actor SyncedStore: Store {
     public static let tombstoneDays = 30
     /// The time until a held collection goes again.
     public static let holdRetry: TimeInterval = 3600
-    /// The collections that sync. Derived state and caches do not.
+    /// The collections that sync. Derived state and caches do not. The agents and the agent accounts live on the home
+    /// daemon, and the app reads them through its API (OVERSIRE-937).
     public static let collections: [any StoreRecord.Type] = [
         QueueLane.self, QueueTrigger.self, IgnoredFailure.self, Pin.self, Snooze.self, Note.self, AgentLink.self,
         MemoryEntry.self, AIJob.self, Suggestion.self, ItemAreas.self, PlannerSettings.self, AreaCatalog.self, AreaCandidates.self,
-        ChangedPaths.self, AIOutput.self, AgentDef.self, AgentAccountDef.self, WorktreeBinding.self,
+        ChangedPaths.self, AIOutput.self, WorktreeBinding.self,
     ]
     /// The collections that only the hub writes. They come down and never go up.
     public static let hubOnly: [any StoreRecord.Type] = [BillingState.self, WorkOrder.self, RunnerState.self, RunnerSession.self, AreaClaim.self]
@@ -314,6 +315,9 @@ public actor SyncedStore: Store {
     private func push() async throws {
         guard let replication = replica?.replication else { throw ProviderError.transport("The store has no home now") }
         let start = now()
+        // An op of a collection that stopped to sync (an older version wrote it) does not go.
+        let dropped = outbox.pending.filter { Self.byName[$0.collection] == nil }
+        if !dropped.isEmpty { outbox.remove(dropped) }
         while true {
             let batch = Array(outbox.pending.filter { !isHeld($0.collection, at: start) }.prefix(100))
             if batch.isEmpty { break }

@@ -36,12 +36,4 @@ final class HomeFeatures {
             features = nil
         }
     }
-
-    /// Reads the features, then moves the local agents when the home has agent-defs and the store did sync.
-    func settle(_ catalog: AgentCatalog, synced: () async -> Bool) async {
-        guard await MainActor.run(body: { !catalog.config().agentsMigrated }) else { return }
-        await refresh()
-        guard defs == .yes, await synced() else { return }
-        await MainActor.run { _ = catalog.migrateLocal() }
-    }
 }
