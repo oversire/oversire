@@ -155,6 +155,7 @@ final class PhaseLegend: NSStackView {
 }
 
 // One lane for each agent on a time axis. A bar runs from the first to the last message of the agent.
+// A long gap with no agent active is cut into a narrow "⫽" column (OVERSIRE-939). A bar across a cut is drawn on each side.
 final class AgentLanes: NSView {
     private final class Lane: NSAccessibilityElement {
         var press: () -> Void = {}
@@ -167,12 +168,17 @@ final class AgentLanes: NSView {
     private let zone: TimeZone
     private let onPick: (String) -> Void
     private var lanes: [Lane] = []
+    private var cutCells: [NSAccessibilityElement] = []
     private(set) var selected: Int?
+    let axis: CutAxis
     private let labelWidth: CGFloat = 220, valueWidth: CGFloat = 64, axisHeight: CGFloat = 18, laneHeight: CGFloat = 24
 
-    init(_ rows: [UsageFigures.AgentRow], span: (Date, Date), measure: UsageMeasure, zone: TimeZone, onPick: @escaping (String) -> Void) {
+    /// `active` is the time when an agent is active. Nil: the bar of each row.
+    init(_ rows: [UsageFigures.AgentRow], span: (Date, Date), active: [DateInterval]? = nil, measure: UsageMeasure, zone: TimeZone,
+         onPick: @escaping (String) -> Void) {
         self.rows = rows
         self.span = (span.0, max(span.1, span.0.addingTimeInterval(60)))
+        axis = CutAxis(start: self.span.start, end: self.span.end, active: active ?? rows.map { DateInterval(start: $0.first, end: max($0.first, $0.last)) })
         self.measure = measure
         self.zone = zone
         self.onPick = onPick
@@ -190,8 +196,21 @@ final class AgentLanes: NSView {
             e.press = { onPick(r.id) }
             return e
         }
+        cutCells = Self.cutCells(axis, zone: zone, parent: self)
     }
     required init?(coder: NSCoder) { fatalError() }
+
+    /// One static text for each cut: "Cut: 13 days 19 hours with no agent active, Nov 25 22:05 to Dec 9 18:59".
+    static func cutCells(_ axis: CutAxis, zone: TimeZone, parent: Any) -> [NSAccessibilityElement] {
+        axis.cuts.map { c in
+            let e = NSAccessibilityElement()
+            e.setAccessibilityRole(.staticText)
+            e.setAccessibilityLabel("Cut: \(CutAxis.words(c.duration)) with no agent active, "
+                                    + "\(CutAxis.label(c.start, step: 3600, zone: zone, first: true)) to \(CutAxis.label(c.end, step: 3600, zone: zone, first: true))")
+            e.setAccessibilityParent(parent)
+            return e
+        }
+    }
 
     static func spoken(_ r: UsageFigures.AgentRow, measure: UsageMeasure, zone: TimeZone) -> String {
         let value = measure == .cost ? (UsageFormat.cost(r.cost) ?? UsageFormat.words(r.tokens.total)) : UsageFormat.words(r.tokens.total)
@@ -200,57 +219,64 @@ final class AgentLanes: NSView {
 
     /// The accessibility labels of the lanes, for tests.
     var spoken: [String] { lanes.map { $0.accessibilityLabel() ?? "" } }
+    /// The accessibility labels of the cuts, for tests.
+    var spokenCuts: [String] { cutCells.map { $0.accessibilityLabel() ?? "" } }
     var laneRoles: [NSAccessibility.Role?] { lanes.map { $0.accessibilityRole() } }
     func press(_ i: Int) { _ = lanes[i].accessibilityPerformPress() }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { !rows.isEmpty }
-    override func accessibilityChildren() -> [Any]? { lanes }
+    override func accessibilityChildren() -> [Any]? { lanes + cutCells }
 
     private var track: (x: CGFloat, w: CGFloat) { (labelWidth + 8, max(40, bounds.width - labelWidth - valueWidth - 16)) }
-
-    private func x(_ d: Date) -> CGFloat {
-        let t = track, f = d.timeIntervalSince(span.start) / span.end.timeIntervalSince(span.start)
-        return t.x + t.w * CGFloat(min(1, max(0, f)))
-    }
 
     private func laneRect(_ i: Int) -> NSRect { NSRect(x: 0, y: axisHeight + laneHeight * CGFloat(i), width: bounds.width, height: laneHeight) }
 
     override func layout() {
         super.layout()
         for (i, e) in lanes.enumerated() { e.setAccessibilityFrameInParentSpace(laneRect(i)) }
+        let t = track
+        for (e, f) in zip(cutCells, axis.frames(width: t.w).cuts) {
+            e.setAccessibilityFrameInParentSpace(NSRect(x: t.x + f.x, y: 0, width: f.width, height: bounds.height))
+        }
     }
 
-    /// The hour step of the axis: 4 to 6 ticks, whole hours.
-    static func tickStep(hours: Double) -> Double {
-        [1.0, 2, 3, 6, 12, 24, 48, 96, 168].first { hours / $0 <= 6 } ?? 168
+    /// The hour step of the axis: at most `ticks` ticks, whole hours.
+    static func tickStep(hours: Double, ticks: Int = 6) -> Double {
+        [1.0, 2, 3, 6, 12, 24, 48, 96, 168].first { hours / $0 <= Double(max(1, ticks)) } ?? 168
     }
 
     override func draw(_ dirtyRect: NSRect) {
         let dim: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5), .foregroundColor: Palette.dim]
         let t = track
-        let hours = span.end.timeIntervalSince(span.start) / 3600
-        let step = Self.tickStep(hours: hours) * 3600
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = zone
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = zone
-        f.dateFormat = step >= 86_400 ? "MMM d" : "HH:mm"
-        // The first tick is the first whole step after the start, counted from local midnight.
-        let midnight = cal.startOfDay(for: span.start).timeIntervalSince1970
-        var tick = midnight + (((span.start.timeIntervalSince1970 - midnight) / step).rounded(.up)) * step
+        let frames = axis.frames(width: t.w)
+        // The ticks of each part. With cuts, each part starts with a tick that has the date.
         var lastEnd = t.x - 100
-        while tick <= span.end.timeIntervalSince1970 {
-            let px = x(Date(timeIntervalSince1970: tick))
-            let s = NSAttributedString(string: f.string(from: Date(timeIntervalSince1970: tick)), attributes: dim)
-            if px - s.size().width / 2 > lastEnd + 6, px + s.size().width / 2 <= bounds.width {
-                s.draw(at: NSPoint(x: px - s.size().width / 2, y: 2))
-                lastEnd = px + s.size().width / 2
+        for (p, fr) in zip(axis.parts, frames.parts) {
+            let ticks = axis.isCut ? min(6, max(1, Int(fr.width / 70))) : 6
+            let step = Self.tickStep(hours: p.duration / 3600, ticks: ticks) * 3600
+            let right = axis.isCut ? t.x + fr.maxX : bounds.width
+            if axis.isCut {
+                var s = NSAttributedString(string: CutAxis.label(p.start, step: step, zone: zone, first: true), attributes: dim)
+                if s.size().width > fr.width { s = NSAttributedString(string: CutAxis.label(p.start, step: 86_400, zone: zone), attributes: dim) }
+                let px = t.x + fr.x
+                if s.size().width <= fr.width + 4 {
+                    s.draw(at: NSPoint(x: px + 2, y: 2))
+                    lastEnd = px + 2 + s.size().width
+                }
+                Palette.line.setFill()
+                NSRect(x: px, y: axisHeight - 3, width: 1, height: 3).fill()
             }
-            Palette.line.setFill()
-            NSRect(x: px, y: axisHeight - 3, width: 1, height: 3).fill()
-            tick += step
+            for d in CutAxis.ticks(p, step: step, zone: zone) {
+                let px = t.x + axis.x(d, width: t.w)
+                let s = NSAttributedString(string: CutAxis.label(d, step: step, zone: zone), attributes: dim)
+                if px - s.size().width / 2 > lastEnd + 6, px + s.size().width / 2 <= right {
+                    s.draw(at: NSPoint(x: px - s.size().width / 2, y: 2))
+                    lastEnd = px + s.size().width / 2
+                }
+                Palette.line.setFill()
+                NSRect(x: px, y: axisHeight - 3, width: 1, height: 3).fill()
+            }
         }
         let head = NSAttributedString(string: "Agent", attributes: dim)
         head.draw(at: NSPoint(x: 0, y: 2))
@@ -273,23 +299,43 @@ final class AgentLanes: NSView {
             let label = NSAttributedString(string: r.title + model, attributes: [
                 .font: NSFont.systemFont(ofSize: 12), .foregroundColor: Palette.fg, .paragraphStyle: name])
             label.draw(in: NSRect(x: 4, y: lr.minY + 4, width: labelWidth - 4, height: 16))
-            let bar = NSRect(x: t.x, y: lr.minY + 4, width: t.w, height: 16)
-            Palette.raise.setFill()
-            NSBezierPath(roundedRect: bar, xRadius: 3, yRadius: 3).fill()
-            let from = x(r.first), to = max(from + 4, x(r.last))
-            let b = NSRect(x: from, y: bar.minY, width: min(to - from, t.x + t.w - from), height: bar.height)
+            for fr in frames.parts {
+                Palette.raise.setFill()
+                NSBezierPath(roundedRect: NSRect(x: t.x + fr.x, y: lr.minY + 4, width: fr.width, height: 16), xRadius: 3, yRadius: 3).fill()
+            }
             let fill = UsageColor.phase(r.phase)
-            if PhaseLook.of(r.phase).hatch {
-                drawHatch(in: b, radius: 3, base: fill, line: fill.blended(withFraction: 0.35, of: .white) ?? fill)
-            } else {
-                fill.setFill()
-                NSBezierPath(roundedRect: b, xRadius: 3, yRadius: 3).fill()
+            for seg in axis.segments(r.first, max(r.first, r.last), width: t.w) {
+                let fr = frames.parts[seg.part]
+                let to = max(seg.from + 4, seg.to)
+                let from = min(seg.from, fr.maxX - 4)
+                let b = NSRect(x: t.x + max(fr.x, from), y: lr.minY + 4, width: min(to, fr.maxX) - max(fr.x, from), height: 16)
+                if PhaseLook.of(r.phase).hatch {
+                    drawHatch(in: b, radius: 3, base: fill, line: fill.blended(withFraction: 0.35, of: .white) ?? fill)
+                } else {
+                    fill.setFill()
+                    NSBezierPath(roundedRect: b, xRadius: 3, yRadius: 3).fill()
+                }
             }
             let value = measure == .cost ? (UsageFormat.cost(r.cost) ?? "–") : UsageFormat.tokens(r.tokens.total)
             let vs = NSAttributedString(string: value, attributes: [
                 .font: NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .regular), .foregroundColor: Palette.fg])
             vs.draw(at: NSPoint(x: bounds.width - vs.size().width, y: lr.minY + 5))
         }
+        let lanesBottom = axisHeight + laneHeight * CGFloat(rows.count)
+        for f in frames.cuts { Self.drawCut(x: t.x + f.x + f.width / 2, axis: (0, axisHeight), line: (axisHeight, lanesBottom)) }
+    }
+
+    /// The mark of a cut: "⫽" in the axis row and a dashed line down the lanes.
+    static func drawCut(x: CGFloat, axis: (top: CGFloat, bottom: CGFloat), line: (from: CGFloat, to: CGFloat)) {
+        let mark = NSAttributedString(string: "⫽", attributes: [.font: NSFont.systemFont(ofSize: 14, weight: .bold), .foregroundColor: Palette.fg])
+        mark.draw(at: NSPoint(x: x - mark.size().width / 2, y: axis.top + (axis.bottom - axis.top - mark.size().height) / 2))
+        let p = NSBezierPath()
+        p.setLineDash([2, 3], count: 2, phase: 0)
+        p.lineWidth = 1
+        p.move(to: NSPoint(x: x.rounded() + 0.5, y: line.from))
+        p.line(to: NSPoint(x: x.rounded() + 0.5, y: line.to))
+        Palette.dim.setStroke()
+        p.stroke()
     }
 
     private func lane(at p: NSPoint) -> Int? {
@@ -331,6 +377,23 @@ final class AgentLanes: NSView {
 
     /// Selects a lane. For tests.
     func select(_ i: Int?) { selected = i }
+}
+
+// The line under cut lanes: "⫽ Cut: 13 d 19 h with no agent active".
+final class CutNote: NSStackView {
+    init?(_ axis: CutAxis) {
+        guard let note = axis.note else { return nil }
+        super.init(frame: .zero)
+        orientation = .horizontal
+        translatesAutoresizingMaskIntoConstraints = false
+        spacing = 5
+        addArrangedSubview(NSTextField.text("⫽", size: 14, weight: .bold, color: Palette.fg))
+        addArrangedSubview(NSTextField.text(String(note.dropFirst(2)), size: 11.5, color: Palette.mut))
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel(axis.spoken)
+    }
+    required init(coder: NSCoder) { fatalError() }
 }
 
 // The letter of a phase in a small square of the phase look.

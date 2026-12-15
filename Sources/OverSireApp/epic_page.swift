@@ -462,12 +462,15 @@ final class EpicPage: Page {
             let items = Dictionary(lanes.map { ($0.lane.id, $0.item) }, uniquingKeysWith: { a, _ in a })
             let atWork = t.wall?.atWork ?? []
             rows.append(PageRow("time-lanes", lanes.map(\.lane), atWork) { [weak self] in
-                let note = NSTextField.text("one lane for each agent and its item · a dashed box is a wait on a subagent", size: 11.5, color: Palette.dim)
-                let c = Card(title: "Spans by agent and item", trailing: [note], spacing: 8)
-                c.add(TimeLanesView(lanes.map(\.lane), zone: .current, atWork: atWork) { turn in
+                let view = TimeLanesView(lanes.map(\.lane), zone: .current, atWork: atWork) { turn in
                     guard let key = items[turn.lane] ?? nil, key != epic.eventKey.uppercased() else { return }
                     self?.openTurn(turn, item: key)
-                })
+                }
+                let note = NSTextField.text("one lane for each agent and its item · a dashed box is a wait on a subagent" + (view.cut.isCut ? " · idle days cut" : ""),
+                                            size: 11.5, color: Palette.dim)
+                let c = Card(title: "Spans by agent and item", trailing: [note], spacing: 8)
+                c.add(view)
+                CutNote(view.cut).map(c.add)
                 return c
             })
         } else {

@@ -102,6 +102,27 @@ final class TimeFiguresTests: XCTestCase {
         XCTAssertEqual(axis.x(t0.addingTimeInterval(60 + 50 * 60), width: 400) - axis.x(t0.addingTimeInterval(60), width: 400), 80, accuracy: 0.01)
     }
 
+    @MainActor func testAxisCutsLongIdle() throws {
+        let p = AgentTimePage(key: "K-1", total: AgentTimeSplit(), activeMs: 0, idleMs: 0, openMs: 0)
+        let gap: TimeInterval = 13 * 86_400 + 19 * 3600
+        let spans = [span("m1", .model, 0, 600), span("y", .you, 600, 600 + 50 * 60), span("m2", .model, 600 + 50 * 60, 4000),
+                     span("m3", .model, 4000 + gap, 4600 + gap)]
+        let lanes = F.lanes(p, spans: spans)
+        let lane = try XCTUnwrap(lanes.first)
+        let axis = F.Axis(start: lane.first, end: lane.last, folds: F.folds(lanes), active: F.active(lanes))
+        XCTAssertEqual(axis.cut.cuts, [DateInterval(start: t0.addingTimeInterval(4000), end: t0.addingTimeInterval(4000 + gap))])
+        XCTAssertEqual(axis.folds.count, 1, "the fold in the cut goes; the wait on you stays a fold")
+        XCTAssertEqual(axis.folds.first?.start, t0.addingTimeInterval(600))
+        let f = axis.cut.frames(width: 634)
+        XCTAssertEqual(axis.x(t0.addingTimeInterval(4000), width: 634), f.parts[0].maxX, accuracy: 0.01)
+        XCTAssertEqual(axis.x(t0.addingTimeInterval(4000 + gap), width: 634), f.parts[1].x, accuracy: 0.01)
+        XCTAssertEqual(axis.x(lane.last, width: 634), 634, accuracy: 0.01)
+        XCTAssertGreaterThan(axis.x(t0.addingTimeInterval(600 + 50 * 60), width: 634) - axis.x(t0.addingTimeInterval(600), width: 634), 0)
+        let view = TimeLanesView(lanes, zone: TimeZone(identifier: "UTC")!) { _ in }
+        XCTAssertTrue(view.cut.isCut)
+        XCTAssertEqual(view.spokenCuts.count, 1)
+    }
+
     func testLanesIdleBreak() {
         let p = AgentTimePage(key: "K-1", total: AgentTimeSplit(), activeMs: 0, idleMs: 0, openMs: 0)
         let spans = [span("m1", .model, 0, 60), span("m2", .model, 7200, 7260)]

@@ -264,6 +264,7 @@ final class TimeChip: Chiplet {
 // One lane for each agent on a time axis: each piece to scale, a dashed box for a wait on a subagent, a mark for a long stretch.
 // A click, or Return on the selected turn, opens the turn detail. Up and Down pick the lane; Left and Right pick the turn.
 // With `atWork`, a last row shows the count of agents at work on the same axis (the epic wall time).
+// A long gap with no agent active is cut into a narrow "⫽" column (OVERSIRE-939). Each part has its own ticks.
 final class TimeLanesView: NSView {
     private final class TurnCell: NSAccessibilityElement {
         var press: () -> Void = {}
@@ -275,6 +276,7 @@ final class TimeLanesView: NSView {
     private let zone: TimeZone
     private let onTurn: (TimeFigures.TurnSlice) -> Void
     private var cells: [(lane: Int, turn: Int, cell: TurnCell)] = []
+    private var cutCells: [NSAccessibilityElement] = []
     private(set) var selected: (lane: Int, turn: Int)?
     private let atWork: AtWorkRow?
     private let labelWidth: CGFloat = 200, laneHeight: CGFloat = 38, axisHeight: CGFloat = 20, barHeight: CGFloat = 14, atWorkHeight: CGFloat = 52
@@ -283,7 +285,8 @@ final class TimeLanesView: NSView {
         self.lanes = lanes
         let start = (lanes.map(\.first) + stretches.map(\.start)).min() ?? Date()
         let end = (lanes.map(\.last) + stretches.map(\.end)).max() ?? start
-        axis = TimeFigures.Axis(start: start, end: end, folds: TimeFigures.folds(lanes))
+        let busy = stretches.filter { $0.agents > 0 }.map { DateInterval(start: $0.start, end: max($0.start, $0.end)) }
+        axis = TimeFigures.Axis(start: start, end: end, folds: TimeFigures.folds(lanes), active: TimeFigures.active(lanes) + busy)
         atWork = stretches.isEmpty ? nil : AtWorkRow(stretches, axis: axis)
         self.zone = zone
         self.onTurn = onTurn
@@ -304,7 +307,13 @@ final class TimeLanesView: NSView {
                 cells.append((li, ti, c))
             }
         }
+        cutCells = AgentLanes.cutCells(axis.cut, zone: zone, parent: self)
     }
+
+    /// The cut of the axis: the card adds its note when it cuts.
+    var cut: CutAxis { axis.cut }
+    /// The accessibility labels of the cuts, for tests.
+    var spokenCuts: [String] { cutCells.map { $0.accessibilityLabel() ?? "" } }
     required init?(coder: NSCoder) { fatalError() }
 
     static func spoken(_ t: TimeFigures.TurnSlice, zone: TimeZone) -> String {
@@ -319,7 +328,7 @@ final class TimeLanesView: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { !cells.isEmpty }
     override var canBecomeKeyView: Bool { !cells.isEmpty }
-    override func accessibilityChildren() -> [Any]? { cells.map(\.cell) + (atWork.map { [$0] } ?? []) }
+    override func accessibilityChildren() -> [Any]? { cells.map(\.cell) + cutCells + (atWork.map { [$0] } ?? []) }
 
     /// The height of the "Agents at work" row.
     private var extra: CGFloat { atWork == nil ? 0 : atWorkHeight }
@@ -337,12 +346,15 @@ final class TimeLanesView: NSView {
     override func layout() {
         super.layout()
         for c in cells { c.cell.setAccessibilityFrameInParentSpace(turnRect(c.lane, c.turn)) }
+        for (e, f) in zip(cutCells, axis.cut.frames(width: track.w).cuts) {
+            e.setAccessibilityFrameInParentSpace(NSRect(x: track.x + f.x, y: 0, width: f.width, height: bounds.height))
+        }
         atWork?.frame = NSRect(x: track.x, y: laneHeight * CGFloat(lanes.count) + 4, width: track.w, height: atWorkHeight - 6)
     }
 
-    /// The tick step: 4 to 7 ticks over the time that is not folded.
-    static func tickStep(seconds: TimeInterval) -> TimeInterval {
-        [60.0, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].first { seconds / $0 <= 7 } ?? 86400
+    /// The tick step: at most `ticks` ticks over the time that is not folded.
+    static func tickStep(seconds: TimeInterval, ticks: Int = 7) -> TimeInterval {
+        [60.0, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400].first { seconds / $0 <= Double(max(1, ticks)) } ?? 86400
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -350,31 +362,37 @@ final class TimeLanesView: NSView {
         let small: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5, weight: .medium), .foregroundColor: Palette.mut]
         let t = track
         let axisY = laneHeight * CGFloat(lanes.count) + extra + 4
-        // The axis: ticks on whole steps, none inside a fold.
-        let open = axis.end.timeIntervalSince(axis.start) - axis.folds.reduce(0) { $0 + $1.duration }
-        let step = Self.tickStep(seconds: max(60, open))
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = zone
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = zone
-        f.dateFormat = "HH:mm"
-        let midnight = cal.startOfDay(for: axis.start).timeIntervalSince1970
-        var tick = midnight + ((axis.start.timeIntervalSince1970 - midnight) / step).rounded(.up) * step
+        // The axis: ticks on whole steps of each part, none inside a fold. With cuts, each part starts with a tick that has the date.
+        let frames = axis.cut.frames(width: t.w)
         var lastEnd = t.x - 100
-        while tick <= axis.end.timeIntervalSince1970 {
-            let d = Date(timeIntervalSince1970: tick)
-            tick += step
-            if axis.folds.contains(where: { $0.start < d && d < $0.end }) { continue }
-            let px = x(d)
-            let s = NSAttributedString(string: f.string(from: d), attributes: dim)
-            Palette.line.setFill()
-            NSRect(x: px, y: axisY, width: 1, height: 3).fill()
-            if px - s.size().width / 2 > lastEnd + 6, px + s.size().width / 2 <= bounds.width {
-                s.draw(at: NSPoint(x: px - s.size().width / 2, y: axisY + 4))
-                lastEnd = px + s.size().width / 2
+        for (p, fr) in zip(axis.cut.parts, frames.parts) {
+            let folds = axis.folds(in: p)
+            let open = p.duration - folds.reduce(0) { $0 + $1.duration }
+            let step = Self.tickStep(seconds: max(60, open), ticks: axis.cut.isCut ? min(7, max(1, Int(fr.width / 70))) : 7)
+            let right = axis.cut.isCut ? t.x + fr.maxX : bounds.width
+            if axis.cut.isCut {
+                var s = NSAttributedString(string: CutAxis.label(p.start, step: step, zone: zone, first: true), attributes: dim)
+                if s.size().width > fr.width { s = NSAttributedString(string: CutAxis.label(p.start, step: 86_400, zone: zone), attributes: dim) }
+                let px = t.x + fr.x
+                Palette.line.setFill()
+                NSRect(x: px, y: axisY, width: 1, height: 3).fill()
+                if s.size().width <= fr.width + 4 {
+                    s.draw(at: NSPoint(x: px + 2, y: axisY + 4))
+                    lastEnd = px + 2 + s.size().width
+                }
+            }
+            for d in CutAxis.ticks(p, step: step, zone: zone) where !folds.contains(where: { $0.start < d && d < $0.end }) {
+                let px = x(d)
+                let s = NSAttributedString(string: CutAxis.label(d, step: min(step, 3600), zone: zone), attributes: dim)
+                Palette.line.setFill()
+                NSRect(x: px, y: axisY, width: 1, height: 3).fill()
+                if px - s.size().width / 2 > lastEnd + 6, px + s.size().width / 2 <= right {
+                    s.draw(at: NSPoint(x: px - s.size().width / 2, y: axisY + 4))
+                    lastEnd = px + s.size().width / 2
+                }
             }
         }
+        for f in frames.cuts { AgentLanes.drawCut(x: t.x + f.x + f.width / 2, axis: (axisY + 2, axisY + 18), line: (0, axisY)) }
         // The folds: a light band with two slanted lines.
         for fold in axis.folds {
             let a = x(fold.start), b = x(fold.end)
@@ -415,9 +433,12 @@ final class TimeLanesView: NSView {
             NSAttributedString(string: l.detail, attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: Palette.dim, .paragraphStyle: para])
                 .draw(in: NSRect(x: 0, y: lr.minY + 19, width: labelWidth, height: 15))
             let mid = lr.midY
-            // The run of the lane: a thin line from the first to the last time.
+            // The run of the lane: a thin line from the first to the last time, in each part.
             Palette.line.setFill()
-            NSRect(x: x(l.first), y: mid - 0.5, width: max(1, x(l.last) - x(l.first)), height: 1).fill()
+            for p in axis.cut.parts where l.first <= p.end && l.last >= p.start {
+                let a = x(max(l.first, p.start)), b = x(min(l.last, p.end))
+                NSRect(x: a, y: mid - 0.5, width: max(1, b - a), height: 1).fill()
+            }
             for w in l.waits {
                 let a = x(w.start), b = max(a + 4, x(w.end))
                 let r = NSRect(x: a, y: mid - barHeight / 2 - 2, width: b - a, height: barHeight + 4)
@@ -433,7 +454,7 @@ final class TimeLanesView: NSView {
                 let a = x(p.start), b = max(a + 1.5, x(p.end))
                 TimeColor.draw(p.kind, in: NSRect(x: a, y: mid - barHeight / 2, width: b - a, height: barHeight), radius: 1.5)
             }
-            for br in l.breaks {
+            for br in l.breaks where !axis.cut.cuts.contains(where: { $0.start < br.end && br.start < $0.end }) {
                 let a = x(br.start), b = x(br.end)
                 let r = NSRect(x: a + 2, y: mid - 8, width: b - a - 4, height: 16)
                 Palette.panel.setFill()

@@ -12,7 +12,8 @@ extension ItemPage {
         return (e.eventKey, snap.members(of: id).count)
     }
 
-    /// The queries of the tab. The first three are the item. The fourth is the epic share, when it is on.
+    /// The queries of the tab. The first three are the item. The fourth is the active days of each agent, for the cut of the lanes.
+    /// The fifth is the epic share, when it is on.
     func usageQueries(item: Item, snap: ProjectSnapshot) -> [UsageQuery] {
         UsageFigures.itemQueries(key: item.key, created: item.createdAt, account: usageAccount,
                                  epicKey: usageEpicShare ? usageEpic(item, snap)?.key : nil, now: Date(), zone: .current)
@@ -26,7 +27,8 @@ extension ItemPage {
             return [Self.usageNote(USAGE.status(qs[0]), go: go)]
         }
         let epic = usageEpic(item, snap)
-        let share = qs.count > 3 ? USAGE.page(qs[3]) : nil
+        let days = USAGE.page(qs[3])
+        let share = qs.count > 4 ? USAGE.page(qs[4]) : nil
         let subs = snap.subItemsByKey(of: item.id).map { (key: $0.key, title: $0.title) }
         let labels = UsageLabels.current
         let fig = UsageFigures.item(key: key, subs: subs, byItemPhase: a, bySessionItem: b, bySessionAccount: c,
@@ -52,10 +54,14 @@ extension ItemPage {
             return c
         })
         if let span = fig.span {
-            rows.append(PageRow("usage-lanes", print) { [weak self] in
+            let active = UsageFigures.activity(fig.agents, page: days)
+            rows.append(PageRow("usage-lanes", print, active) { [weak self] in
+                let lanes = AgentLanes(fig.agents, span: span, active: active, measure: measure, zone: .current) { self?.focus($0) }
                 let when = UsageFormat.moment(span.start, zone: .current) + " to " + UsageFormat.moment(span.end, zone: .current) + " · bar = active time"
+                    + (lanes.axis.isCut ? " · idle days cut" : "")
                 let c = Card(title: "Agents over time", trailing: [NSTextField.text(when, size: 11.5, color: Palette.dim)], spacing: 8)
-                c.add(AgentLanes(fig.agents, span: span, measure: measure, zone: .current) { self?.focus($0) })
+                c.add(lanes)
+                CutNote(lanes.axis).map(c.add)
                 return c
             })
         }

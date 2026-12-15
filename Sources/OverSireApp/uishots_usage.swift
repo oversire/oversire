@@ -9,8 +9,9 @@ extension UIShots {
     /// usage:item-account (one account), usage:item-empty, usage:item-olddaemon and usage:item-nodaemon.
     /// usage:epic, usage:epic-split (epic work split over the items), usage:epic-cost (a cost view) and usage:epic-empty.
     /// usage:timeline-cost is the Timeline with the cost of the subagent marks.
+    /// usage:item-gap is a leaf with 13 idle days between two stretches of work: the lanes cut the gap (OVERSIRE-939).
     static let usageScenes: Set<String> = ["usage:item", "usage:item-parent", "usage:item-cost", "usage:item-share", "usage:item-account", "usage:item-empty",
-                                           "usage:item-olddaemon", "usage:item-nodaemon", "usage:timeline", "usage:timeline-cost", "usage:timeline-nobook",
+                                           "usage:item-gap", "usage:item-olddaemon", "usage:item-nodaemon", "usage:timeline", "usage:timeline-cost", "usage:timeline-nobook",
                                            "usage:timeline-rows", "usage:timeline-cost-rows", "usage:timeline-nobook-rows", "usage:epic", "usage:epic-split",
                                            "usage:epic-cost", "usage:epic-empty"]
 
@@ -30,6 +31,7 @@ extension UIShots {
             let share = scene == "usage:item-share"
             let cost = scene == "usage:item-cost"
             UsageSample.costed = cost
+            UsageSample.gap = scene == "usage:item-gap"
             UserDefaults.standard.set(share, forKey: "usageEpicShare")
             if cost { UserDefaults.standard.set("cost", forKey: "usageMeasure") } else { UserDefaults.standard.removeObject(forKey: "usageMeasure") }
             UsageSample.epicKeys = []
@@ -136,6 +138,7 @@ extension UIShots {
         MainActor.assumeIsolated {
             USAGE.clear()
             UsageSample.costed = false
+            UsageSample.gap = false
             UsageSample.epicKeys = []
             UsageSample.epicMembers = []
             UsageSample.members = 6

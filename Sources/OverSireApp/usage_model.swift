@@ -544,9 +544,28 @@ enum UsageFigures {
         let since = since(created, now: c.startOfDay(for: now), zone: zone)
         let base = UsageQuery(account: account, item: key, tree: true, cost: true, since: since)
         func by(_ d: [UsageDimension]) -> UsageQuery { var q = base; q.by = d; return q }
-        var out = [by([.item, .phase]), by([.session, .item]), by([.session, .account])]
+        var day = by([.session, .day])
+        day.limit = 1000
+        var out = [by([.item, .phase]), by([.session, .item]), by([.session, .account]), day]
         if let epicKey { out.append(UsageQuery(by: [.session, .account], account: account, item: epicKey, cost: true, since: since)) }
         return out
+    }
+
+    /// The active time of the agents for the cut of the lanes (OVERSIRE-939): the first to the last message of each agent on each day,
+    /// from the `session,day` page. An agent that the page does not have, or an epic share row, gives its bar. No page, or a page with `more`: the bars.
+    static func activity(_ agents: [AgentRow], page: TokenUsagePage?) -> [DateInterval] {
+        func bar(_ r: AgentRow) -> DateInterval { DateInterval(start: r.first, end: max(r.first, r.last)) }
+        guard let page, !page.more else { return agents.map(bar) }
+        var days: [String: [DateInterval]] = [:]
+        for g in page.groups {
+            guard let s = g.key["session"], !s.isEmpty else { continue }
+            let sub = g.key["subagent"].flatMap { $0.isEmpty ? nil : $0 } ?? "main"
+            days["\(s):\(sub)", default: []].append(DateInterval(start: g.first, end: max(g.first, g.last)))
+        }
+        return agents.flatMap { r -> [DateInterval] in
+            guard r.share == nil, let list = days["\(r.session):\(r.subagent ?? "main")"] else { return [bar(r)] }
+            return list
+        }
     }
 
     // MARK: Time range

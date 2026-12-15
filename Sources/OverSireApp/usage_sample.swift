@@ -16,12 +16,14 @@ enum UsageSample {
         var item: String
         let account: String
         let model: String
-        let messages: Int
-        let tokens: TokenCounts
-        let from: Date
-        let to: Date
+        var messages: Int
+        var tokens: TokenCounts
+        var from: Date
+        var to: Date
         /// The estimated cost of the board. Nil: the sample computes it from the list price.
         var usd: Double? = nil
+        /// The active stretches of the agent for the `day` dimension. Nil: one stretch from `from` to `to`.
+        var bursts: [DateInterval]? = nil
     }
 
     static let session = "aaf2f955-4c1e-4b7a-9d0e-2f6a8c1b7e30"
@@ -42,6 +44,9 @@ enum UsageSample {
             return AgentAccountDef(id: id, label: label, harness: harness, provider: harness == "codex" ? .openai : .anthropic, login: .subscription)
         }
     }
+
+    /// True: the item pages hold the gap sample (OVERSIRE-939).
+    nonisolated(unsafe) static var gap = false
 
     /// True: the pages carry the `cost` object, as a home with prices does.
     nonisolated(unsafe) static var costed = false
@@ -75,6 +80,32 @@ enum UsageSample {
               TokenCounts(input: 186, output: 88_704, cacheRead: 16_582_674, cacheWrite5m: 274_380), day(1, 19, 48, now), day(1, 20, 2, now), 6.46),
             a("c7d2a95e1f03b684", "Check specs against code", "general-purpose", .specCheck, 690,
               TokenCounts(input: 228, output: 58_128, cacheRead: 18_715_044, cacheWrite5m: 257_010), day(1, 20, 3, now), day(1, 20, 13, now), 6.19),
+        ]
+    }
+
+    /// The shape of SLING-349: a day of work 16 days ago, nothing for 13 days, then a night of work 2 days ago.
+    /// One main session works on both sides. The day groups of the sample show its two stretches.
+    static func gapAgents(item: String, now: Date) -> [Agent] {
+        let s1 = "723c6ef0-1d2e-4f3a-9b8c-7d6e5f4a3b21", s2 = "94c1e249-8a7b-4c6d-9e5f-1a2b3c4d5e6f"
+        func a(_ session: String, _ sub: String?, _ task: String?, _ type: String?, _ phase: UsagePhase, _ model: String, _ total: Int,
+               _ from: Date, _ to: Date, bursts: [DateInterval]? = nil) -> Agent {
+            Agent(session: session, subagent: sub, task: task, type: type, phase: phase, item: item, account: claudeMax, model: model,
+                  messages: total / 150_000, tokens: counts(total), from: from, to: to, bursts: bursts)
+        }
+        let opus = "claude-opus-5-5", sonnet = "claude-sonnet-5-5"
+        return [
+            a(s1, "a4460884e1f2a3b4", "Check \(item) spec against code", "general-purpose", .specCheck, opus, 18_900_000, day(16, 11, 14, now), day(16, 12, 40, now)),
+            a(s1, nil, nil, nil, .orchestration, opus, 14_900_000, day(16, 14, 0, now), day(1, 9, 20, now),
+              bursts: [DateInterval(start: day(16, 14, 0, now), end: day(16, 18, 48, now)), DateInterval(start: day(2, 16, 30, now), end: day(1, 9, 20, now))]),
+            a(s1, "a025015e7c8d9e0f", "Pool continuous runs", "general-purpose", .work, sonnet, 14_600_000, day(16, 16, 0, now), day(16, 18, 36, now)),
+            a(s1, "a6d00dc5b1c2d3e4", "Pool limits", "general-purpose", .work, sonnet, 14_200_000, day(16, 18, 24, now), day(16, 21, 0, now)),
+            a(s1, "a33b8095f5e6d7c8", "Plan \(item) backend spec", "Plan", .plan, opus, 12_700_000, day(16, 11, 0, now), day(16, 12, 54, now)),
+            a(s1, "a9fc004a2b3c4d5e", "Stream routes and MCP", "general-purpose", .work, sonnet, 10_600_000, day(16, 16, 0, now), day(16, 18, 24, now)),
+            a(s1, "a72ed1803c4d5e6f", "Sweeps skip continuous", "general-purpose", .work, sonnet, 8_800_000, day(16, 15, 0, now), day(16, 17, 24, now)),
+            a(s2, "a580dd7d4e5f6a7b", "Implement hourly token re-check", "general-purpose", .work, opus, 7_900_000, day(1, 7, 12, now), day(1, 9, 12, now)),
+            a(s2, "a71edffa5f6a7b8c", "Plan hourly token re-check spec", "Plan", .plan, opus, 7_500_000, day(1, 5, 0, now), day(1, 7, 0, now)),
+            a(s2, nil, nil, nil, .orchestration, opus, 11_000_000, day(2, 16, 0, now), day(1, 9, 18, now)),
+            a(s2, "a80cf0fc6a7b8c9d", "Check spec against code", "general-purpose", .specCheck, opus, 5_000_000, day(1, 7, 0, now), day(1, 7, 48, now)),
         ]
     }
 
@@ -153,13 +184,31 @@ enum UsageSample {
         guard let key = q.item?.uppercased() else { return nil }
         let pool: [Agent]
         if epicKeys.contains(key) { pool = epicAgents(key: key, now: now) }
+        else if gap { pool = gapAgents(item: key, now: now) }
         else if key == parent.key.uppercased(), q.tree { pool = parentAgents(now: now) }
         else { pool = [work(item: key, now: now)] }
         return page(q, pool: pool, now: now)
     }
 
     static func page(_ q: UsageQuery, pool: [Agent], now: Date) -> TokenUsagePage {
-        let agents = pool.filter { q.account == nil || $0.account == q.account }
+        var agents = pool.filter { q.account == nil || $0.account == q.account }
+        if q.by.contains(.day) {
+            // One entry for each active stretch, with an equal part of the tokens.
+            agents = agents.flatMap { a -> [Agent] in
+                let bursts = a.bursts ?? [DateInterval(start: a.from, end: a.to)]
+                return bursts.map { b in
+                    var x = a
+                    x.from = b.start
+                    x.to = b.end
+                    x.tokens = a.tokens.divided(bursts.count)
+                    x.messages = a.messages / bursts.count
+                    return x
+                }
+            }
+        }
+        let dayFormat = DateFormatter()
+        dayFormat.locale = Locale(identifier: "en_US_POSIX")
+        dayFormat.dateFormat = "yyyy-MM-dd"
         struct Acc {
             var key: [String: String]
             var tokens = TokenCounts()
@@ -180,6 +229,7 @@ enum UsageSample {
                 case .item: key["item"] = a.item
                 case .phase: key["phase"] = a.phase.rawValue
                 case .account: key["account"] = a.account
+                case .day: key["day"] = dayFormat.string(from: a.from)
                 default: break
                 }
             }

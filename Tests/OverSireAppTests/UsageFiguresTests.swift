@@ -17,7 +17,7 @@ final class UsageFiguresTests: XCTestCase {
         let q = queries(epic: share ? "EPIC-1" : nil)
         let pages = q.map { UsageSample.page($0, now: now)! }
         return F.item(key: "K-1", subs: [], byItemPhase: pages[0], bySessionItem: pages[1], bySessionAccount: pages[2],
-                      epicShare: share ? (pages[3], UsageSample.members) : nil, labels: labels)
+                      epicShare: share ? (pages[4], UsageSample.members) : nil, labels: labels)
     }
 
     private func group(_ key: [String: String], _ t: TokenCounts, task: String? = nil, phase: UsagePhase? = nil, models: [String] = ["claude-opus-5-5"]) -> TokenUsageGroup {
@@ -31,15 +31,34 @@ final class UsageFiguresTests: XCTestCase {
 
     func testItemQueries() {
         let q = queries(epic: "EPIC-1", account: "claude:max")
-        XCTAssertEqual(q.map { $0.by.map(\.rawValue) }, [["item", "phase"], ["session", "item"], ["session", "account"], ["session", "account"]])
-        XCTAssertEqual(q.prefix(3).map(\.item), ["K-1", "K-1", "K-1"])
-        XCTAssertTrue(q.prefix(3).allSatisfy(\.tree))
-        XCTAssertEqual(q[3].item, "EPIC-1")
-        XCTAssertFalse(q[3].tree)
+        XCTAssertEqual(q.map { $0.by.map(\.rawValue) }, [["item", "phase"], ["session", "item"], ["session", "account"], ["session", "day"], ["session", "account"]])
+        XCTAssertEqual(q.prefix(4).map(\.item), ["K-1", "K-1", "K-1", "K-1"])
+        XCTAssertTrue(q.prefix(4).allSatisfy(\.tree))
+        XCTAssertEqual(q[3].limit, 1000, "the active days of each agent")
+        XCTAssertEqual(q[4].item, "EPIC-1")
+        XCTAssertFalse(q[4].tree)
         XCTAssertTrue(q.allSatisfy { $0.account == "claude:max" })
         XCTAssertEqual(queries(), F.itemQueries(key: "K-1", created: nil, account: nil, epicKey: nil, now: now.addingTimeInterval(600), zone: utc),
                        "the same all day")
-        XCTAssertEqual(queries().count, 3)
+        XCTAssertEqual(queries().count, 4)
+    }
+
+    func testActivity() {
+        UsageSample.gap = true
+        defer { UsageSample.gap = false }
+        let q = queries()
+        let p = q.map { UsageSample.page($0, now: now)! }
+        let f = F.item(key: "K-1", subs: [], byItemPhase: p[0], bySessionItem: p[1], bySessionAccount: p[2])
+        let main = try! XCTUnwrap(f.agents.first { $0.phase == .orchestration && $0.first < now.addingTimeInterval(-10 * 86_400) })
+        let active = F.activity(f.agents, page: p[3])
+        XCTAssertEqual(active.count, f.agents.count + 1, "the main session that works on both sides has two stretches")
+        XCTAssertFalse(active.contains(DateInterval(start: main.first, end: main.last)), "not the bar of the main session")
+        var more = p[3]
+        more.more = true
+        XCTAssertEqual(F.activity(f.agents, page: more).count, f.agents.count, "a cut page gives the bars")
+        XCTAssertEqual(F.activity(f.agents, page: nil), f.agents.map { DateInterval(start: $0.first, end: $0.last) })
+        let other = f.agents.filter { $0.subagent != nil }
+        XCTAssertEqual(F.activity(other, page: page([])), other.map { DateInterval(start: $0.first, end: $0.last) }, "an agent with no day group gives its bar")
     }
 
     func testItemTiles() {

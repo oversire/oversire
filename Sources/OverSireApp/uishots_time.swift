@@ -9,9 +9,10 @@ extension UIShots {
     /// time:epic (Epic › Time, agent time), time:epic-waits (the same, scrolled to "Waits on you"), time:epic-wall (wall time)
     /// and time:epic-empty (OVERSIRE-921). time:epic-tie (the Not tied row with "Tie to item…"), time:tie-sheet, time:tie-sheet-error
     /// and time:item-tie (an item with sub-items and time with no item) (OVERSIRE-931).
+    /// time:item-gap: the fixture spans, a copy 20 min later and a copy 13 d 19 h later. The lanes cut the gap (OVERSIRE-939).
     static let timeScenes: Set<String> = ["time:item", "time:item-tree", "time:item-agent", "time:item-empty", "time:item-olddaemon", "time:turn",
                                           "time:timeline-rows", "time:epic", "time:epic-waits", "time:epic-wall", "time:epic-empty",
-                                          "time:epic-tie", "time:tie-sheet", "time:tie-sheet-error", "time:item-tie"]
+                                          "time:epic-tie", "time:tie-sheet", "time:tie-sheet-error", "time:item-tie", "time:item-gap"]
 
     /// Two agents of a planning session with no item, and the Not tied row of their time.
     static func withUntied(_ p: AgentTimePage) -> AgentTimePage {
@@ -36,6 +37,37 @@ extension UIShots {
         out.first = t0.addingTimeInterval(-3 * 3600)
         out.openMs = Int(((p.last ?? t0).timeIntervalSince(out.first!) * 1000).rounded())
         return out
+    }
+
+    /// The sample three times: as it is, 20 min later, and 13 d 19 h later. Each copy has its own span ids and turns.
+    static func withGap(_ s: (page: AgentTimePage, spans: [AgentSpan])) -> (page: AgentTimePage, spans: [AgentSpan]) {
+        let copies: [(shift: TimeInterval, suffix: String, turns: Int)] = [(0, "", 0), (20 * 60, "-b", 10), (13 * 86_400 + 19 * 3600, "-c", 20)]
+        let spans = copies.flatMap { c in
+            s.spans.map { sp -> AgentSpan in
+                var x = sp
+                x.id += c.suffix
+                x.start = sp.start.addingTimeInterval(c.shift)
+                x.end = sp.end.addingTimeInterval(c.shift)
+                x.turn = sp.turn.map { $0 + c.turns }
+                x.parent = sp.parent.map { $0 + c.suffix }
+                return x
+            }
+        }
+        func triple(_ t: AgentTimeSplit) -> AgentTimeSplit {
+            AgentTimeSplit(model: t.model * 3, machine: t.machine * 3, remote: t.remote * 3, you: t.you * 3, tool: t.tool * 3)
+        }
+        var page = s.page
+        let shift = copies.last!.shift
+        page.total = triple(page.total)
+        page.activeMs *= 3
+        page.last = page.last?.addingTimeInterval(shift)
+        if let f = page.first, let l = page.last { page.openMs = Int(l.timeIntervalSince(f) * 1000) }
+        for i in page.agents.indices {
+            page.agents[i].time = triple(page.agents[i].time)
+            page.agents[i].last = page.agents[i].last.addingTimeInterval(shift)
+            page.agents[i].spans *= 3
+        }
+        return (page, spans)
     }
 
     /// The member rows of the epic before a time scene.
@@ -86,7 +118,8 @@ extension UIShots {
             let tree = scene == "time:item-tree" || scene == "time:item-tie"
             let item = tree ? snap.items.filter { !snap.subItemsByKey(of: $0.id).isEmpty }.max { snap.subItemsByKey(of: $0.id).count < snap.subItemsByKey(of: $1.id).count }
                             : snap.rootItems.first { $0.epicId == nil && snap.subItemsByKey(of: $0.id).isEmpty }
-            guard let item, let sample = UIShots.timeSample(key: item.key) else { print("UISHOTS time: no item or no fixture for \(scene)"); return }
+            guard let item, let base = UIShots.timeSample(key: item.key) else { print("UISHOTS time: no item or no fixture for \(scene)"); return }
+            let sample = scene == "time:item-gap" ? UIShots.withGap(base) : base
             let sub = sample.page.agents.first { $0.subagent != nil }
             let agent = scene == "time:item-agent" ? sub?.subagent ?? "" : ""
             let all = AgentTimeQuery(key: item.key, tree: tree)

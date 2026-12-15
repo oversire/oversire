@@ -483,37 +483,58 @@ enum TimeFigures {
 
     // MARK: Axis
 
-    /// A time axis where each fold has the same small width.
+    /// A time axis where each fold has the same small width. A long gap with no agent active is a cut (OVERSIRE-939):
+    /// the axis maps a time to its part first, then through the folds of the part.
     struct Axis {
         let start: Date
         let end: Date
+        /// The folds that are not in a cut.
         let folds: [DateInterval]
         let foldWidth: CGFloat
+        let cut: CutAxis
 
-        init(start: Date, end: Date, folds: [DateInterval], foldWidth: CGFloat = 84) {
+        init(start: Date, end: Date, folds: [DateInterval], foldWidth: CGFloat = 84, active: [DateInterval] = []) {
             let last = max(end, start.addingTimeInterval(1))
             self.start = start
             self.end = last
-            self.folds = folds.filter { $0.start >= start && $0.end <= last }
+            cut = CutAxis(start: start, end: last, active: active)
+            let cuts = cut.cuts
+            self.folds = folds.filter { f in f.start >= start && f.end <= last && !cuts.contains { $0.start < f.end && f.start < $0.end } }
             self.foldWidth = foldWidth
         }
 
+        /// The folds in a part.
+        func folds(in p: DateInterval) -> [DateInterval] { folds.filter { $0.start >= p.start && $0.end <= p.end } }
+
         /// The x of a time in a track of `width`.
         func x(_ d: Date, width: CGFloat) -> CGFloat {
-            let open = end.timeIntervalSince(start) - folds.reduce(0) { $0 + $1.duration }
-            let room = max(1, width - foldWidth * CGFloat(folds.count))
             let t = min(end, max(start, d))
+            guard case .part(let i) = cut.place(t) else { return cut.x(t, width: width) }
+            let fr = cut.frames(width: width).parts[i]
+            return fr.x + Self.foldX(t, part: cut.parts[i], folds: folds(in: cut.parts[i]), width: fr.width, foldWidth: foldWidth)
+        }
+
+        /// The x of a time in one part: each fold has the same width, at most half of the part for all folds.
+        private static func foldX(_ t: Date, part: DateInterval, folds: [DateInterval], width: CGFloat, foldWidth: CGFloat) -> CGFloat {
+            let open = part.duration - folds.reduce(0) { $0 + $1.duration }
+            let fw = folds.isEmpty ? 0 : min(foldWidth, width / CGFloat(2 * folds.count))
+            let room = max(1, width - fw * CGFloat(folds.count))
             var x: CGFloat = 0
-            var at = start
+            var at = part.start
             for f in folds {
                 if t <= f.start { break }
                 x += room * CGFloat(f.start.timeIntervalSince(at) / max(open, 0.001))
-                if t < f.end { return x + foldWidth * CGFloat(t.timeIntervalSince(f.start) / f.duration) }
-                x += foldWidth
+                if t < f.end { return x + fw * CGFloat(t.timeIntervalSince(f.start) / f.duration) }
+                x += fw
                 at = f.end
             }
             return x + room * CGFloat(t.timeIntervalSince(at) / max(open, 0.001))
         }
+    }
+
+    /// The active time of the lanes, for the cut of the axis: the pieces and the waits of all lanes.
+    static func active(_ lanes: [TimeLane]) -> [DateInterval] {
+        lanes.flatMap { l in l.pieces.map { DateInterval(start: $0.start, end: max($0.start, $0.end)) } + l.waits.map { DateInterval(start: $0.start, end: max($0.start, $0.end)) } }
     }
 }
 

@@ -30,7 +30,7 @@ final class UsageChartsTests: XCTestCase {
         UsageSample.epicKeys = ["EPIC-1"]
         let q = UsageFigures.itemQueries(key: "K-1", created: nil, account: nil, epicKey: "EPIC-1", now: t0, zone: utc)
         let p = q.map { UsageSample.page($0, now: t0)! }
-        return UsageFigures.item(key: "K-1", subs: [], byItemPhase: p[0], bySessionItem: p[1], bySessionAccount: p[2], epicShare: (p[3], 6)).agents
+        return UsageFigures.item(key: "K-1", subs: [], byItemPhase: p[0], bySessionItem: p[1], bySessionAccount: p[2], epicShare: (p[4], 6)).agents
     }
 
     func testAgentLanesElements() {
@@ -66,12 +66,34 @@ final class UsageChartsTests: XCTestCase {
         XCTAssertEqual(lanes.selected, 0, "the selection stops at the first lane")
     }
 
+    func testAgentLanesCutTheGap() {
+        UsageSample.gap = true
+        defer { UsageSample.gap = false }
+        let p = UsageFigures.itemQueries(key: "K-1", created: nil, account: nil, epicKey: nil, now: t0, zone: utc).map { UsageSample.page($0, now: t0)! }
+        let f = UsageFigures.item(key: "K-1", subs: [], byItemPhase: p[0], bySessionItem: p[1], bySessionAccount: p[2])
+        let span = try! XCTUnwrap(f.span)
+        let lanes = AgentLanes(f.agents, span: span, active: UsageFigures.activity(f.agents, page: p[3]), measure: .tokens, zone: utc) { _ in }
+        XCTAssertEqual(lanes.axis.cuts.count, 1)
+        XCTAssertEqual(lanes.spoken.count, f.agents.count, "each lane keeps its label")
+        XCTAssertEqual(lanes.spokenCuts.count, 1)
+        // 13 d 19 h, or one hour more or less over a change of the clock.
+        XCTAssertTrue(lanes.spokenCuts[0].hasPrefix("Cut: 13 days "), lanes.spokenCuts[0])
+        XCTAssertTrue(lanes.spokenCuts[0].contains(" with no agent active, "), lanes.spokenCuts[0])
+        XCTAssertEqual(CutNote(lanes.axis)?.accessibilityLabel(), lanes.axis.spoken)
+        let bars = AgentLanes(f.agents, span: span, measure: .tokens, zone: utc) { _ in }
+        XCTAssertFalse(bars.axis.isCut, "the bars alone: the main session covers the gap")
+        lanes.frame = NSRect(x: 0, y: 0, width: 1000, height: 400)
+        lanes.layoutSubtreeIfNeeded()
+        XCTAssertNotNil(lanes.bitmapImageRepForCachingDisplay(in: lanes.bounds))
+    }
+
     func testTickStepGivesAtMostSixTicks() {
         XCTAssertEqual(AgentLanes.tickStep(hours: 5), 1)
         XCTAssertEqual(AgentLanes.tickStep(hours: 5.25), 1)
         XCTAssertEqual(AgentLanes.tickStep(hours: 7), 2)
         XCTAssertEqual(AgentLanes.tickStep(hours: 30), 6)
         XCTAssertEqual(AgentLanes.tickStep(hours: 24 * 20), 96)
+        XCTAssertEqual(AgentLanes.tickStep(hours: 10, ticks: 2), 6, "a narrow part has fewer ticks")
     }
 
     func testLegendNamesAnEmptyPhase() {

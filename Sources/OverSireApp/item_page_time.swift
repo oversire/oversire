@@ -48,10 +48,12 @@ extension ItemPage {
         if let row = timeTieRow(snap: snap, item: item, page: page) { rows.append(row) }
         if let spans, !lanes.isEmpty {
             rows.append(PageRow("time-lanes", lanes) { [weak self] in
-                let note = NSTextField.text("each mark is one span with a start and an end · a gap is idle · a dashed box is a wait on a subagent",
-                                            size: 11.5, color: Palette.dim)
+                let view = TimeLanesView(lanes, zone: .current) { t in self?.openTurn(t.id) }
+                let note = NSTextField.text("each mark is one span with a start and an end · a gap is idle · a dashed box is a wait on a subagent"
+                                            + (view.cut.isCut ? " · idle days cut" : ""), size: 11.5, color: Palette.dim)
                 let c = Card(title: "Spans by agent", trailing: [note], spacing: 8)
-                c.add(TimeLanesView(lanes, zone: .current) { t in self?.openTurn(t.id) })
+                c.add(view)
+                CutNote(view.cut).map(c.add)
                 if spans.isEmpty { c.add(NSTextField.text("No spans in this range.", size: 12.5, color: Palette.dim)) }
                 return c
             })
