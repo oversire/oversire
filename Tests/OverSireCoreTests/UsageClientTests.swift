@@ -30,6 +30,13 @@ final class UsageClientTests: XCTestCase {
         XCTAssertEqual(fake.usageQueries.last?.queryItems?.first { $0.name == "tz" }?.value, "Etc/GMT+1")
     }
 
+    func testUsageWaitsTwentySeconds() async throws {
+        let fake = FakeDaemon()
+        fake.usage = { _ in try? self.page("empty") }
+        _ = try await client(fake).usage(UsageQuery(by: [.day]))
+        XCTAssertEqual(fake.requests.last?.timeoutInterval, 20)
+    }
+
     func testDecodesPage() async throws {
         let fake = FakeDaemon()
         let want = try page("by-session")
