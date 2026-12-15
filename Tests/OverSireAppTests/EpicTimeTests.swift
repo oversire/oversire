@@ -118,6 +118,34 @@ final class EpicTimeTests: XCTestCase {
         XCTAssertNotNil(lanes.subviews.lazy.compactMap { Self.find($0, AtWorkRow.self) }.first, "the lanes end with the agents at work")
     }
 
+    func testNotTiedRowOffersTie() throws {
+        var p = try fixture()
+        p.items.append(.init(item: "", time: AgentTimeSplit(model: 5000), activeMs: 5000, openMs: 5000))
+        let t = EpicTime.build(p, epicKey: p.key, members: members, merges: [:], mode: .agent)
+        func tieButtons(_ v: NSView) -> [ActionButton] {
+            ((v as? ActionButton).map { [$0] } ?? []).filter { $0.title == StatTable.tieTitle } + v.subviews.flatMap(tieButtons)
+        }
+        func notTied(_ table: StatTable) -> Row? {
+            table.descendant { ($0 as? Row)?.accessibilityLabel()?.hasPrefix(EpicTime.notTiedTitle) == true } as? Row
+        }
+        let plain = StatTable.epicAgentTime(t, go: { _ in })
+        XCTAssertTrue(tieButtons(plain).isEmpty)
+        XCTAssertNil(notTied(plain)?.onClick, "the Not tied row opens nothing with no tie")
+
+        var tied = 0
+        let table = StatTable.epicAgentTime(t, go: { _ in }, onTie: { tied += 1 })
+        XCTAssertEqual(tieButtons(table).count, 1)
+        tieButtons(table).first?.performClick(nil)
+        let row = try XCTUnwrap(notTied(table))
+        row.onClick?()
+        XCTAssertEqual(row.menuItems?().map(\.title), [StatTable.tieTitle])
+        XCTAssertTrue(row.accessibilityLabel()?.contains("tie it to an item") == true)
+        XCTAssertEqual(tied, 2)
+
+        let wall = StatTable.epicWallTime(EpicTime.build(p, epicKey: p.key, members: members, merges: [:], mode: .wall), go: { _ in }, onTie: {})
+        XCTAssertEqual(tieButtons(wall).count, 1)
+    }
+
     private static func find<T: NSView>(_ v: NSView, _: T.Type) -> T? {
         if let t = v as? T { return t }
         return v.subviews.lazy.compactMap { find($0, T.self) }.first

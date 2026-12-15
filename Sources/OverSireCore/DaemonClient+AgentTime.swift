@@ -2,6 +2,7 @@ import Foundation
 
 // The agent time of an item on the home daemon (agent-span.json). A member forwards the read to home.
 // An old daemon answers 404: `ProviderError.notFound`. A 400, 409 or 503 keeps the daemon text: `.vendor(code:message:)`.
+// A tie (POST /v1/spans/ties) also keeps the text of a 404 with a JSON error: a session or an agent with no span.
 
 /// The query of `GET /v1/items/{key}/time`.
 public struct AgentTimeQuery: Hashable, Sendable {
@@ -69,6 +70,13 @@ extension DaemonClient {
         if let after, after > 0 { items.append(URLQueryItem(name: "after", value: String(after))) }
         items.append(URLQueryItem(name: "limit", value: String(Self.agentSpanLimit)))
         return try await get("/v1/items/\(Self.escape(q.key))/spans" + Self.encoded(items))
+    }
+
+    /// A manual tie or an untie. The answer comes after the re-tie, so a read of the time routes after it has the new ties.
+    public func tieTime(_ r: AgentSpanTieRequest) async throws -> AgentSpanTieResult {
+        let (data, resp) = try await exchange(try json("POST", "/v1/spans/ties", r))
+        if resp.statusCode == 404, let text = Self.errorText(data) { throw ProviderError.vendor(code: "404", message: text) }
+        return try Self.decode(try Self.check(data, resp))
     }
 
     private static func encoded(_ items: [URLQueryItem]) -> String {

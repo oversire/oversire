@@ -1383,6 +1383,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.glance = self.alertsScene(p, in: w)
         } else if UIShots.usageScenes.contains(p) {
             self.usageScene(p, in: w)
+        } else if p.hasPrefix("time:tie-sheet") {
+            self.glance = self.timeTieSheet(p, in: w)
         } else if UIShots.timeScenes.contains(p) {
             self.timeScene(p, in: w)
         } else if UIShots.insightsUsageScenes.contains(p) {

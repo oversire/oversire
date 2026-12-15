@@ -55,4 +55,24 @@ final class MachineRuntimeAgentTimeTests: XCTestCase {
         } catch ProviderError.notFound {}
         XCTAssertEqual(old.calls.last, "GET /v1/items/K-1/spans")
     }
+
+    func testTieTimeNeedsTheFeature() async throws {
+        let req = AgentSpanTieRequest(item: "K-1", session: "9e4b2d61", agent: "main")
+        let (none, rt) = daemon(features: [DaemonInfo.agentTime])
+        none.timeTie = { r in AgentSpanTieResult(item: r.item, session: r.session, spans: 1, usage: 0) }
+        do {
+            _ = try await rt.tieTime(req)
+            XCTFail("no feature ties")
+        } catch ProviderError.notFound {}
+        XCTAssertEqual(none.calls, ["GET /v1/whoami"])
+        let ready = try await rt.timeTieReady()
+        XCTAssertFalse(ready)
+
+        let (fake, rt2) = daemon(features: [DaemonInfo.agentTime, DaemonInfo.agentTimeTie])
+        fake.timeTie = { r in AgentSpanTieResult(item: r.item, session: r.session + "-full", spans: 3, usage: 2) }
+        let got = try await rt2.tieTime(req)
+        XCTAssertEqual(got, AgentSpanTieResult(item: "K-1", session: "9e4b2d61-full", spans: 3, usage: 2))
+        XCTAssertEqual(fake.calls, ["GET /v1/whoami", "POST /v1/spans/ties"])
+        XCTAssertEqual(fake.timeTieRequests, [req])
+    }
 }

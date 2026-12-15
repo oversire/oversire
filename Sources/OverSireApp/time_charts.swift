@@ -777,10 +777,15 @@ extension StatTable {
 
     // MARK: Epic
 
-    /// The item cell of an epic row: the key (or the title) and the item title under it.
-    private static func epicItemCell(_ r: EpicTime.Row, bold: Bool) -> NSView {
+    /// The item cell of an epic row: the key (or the title) and the item title under it. `onTie` adds "Tie to item…" to the Not tied row.
+    private static func epicItemCell(_ r: EpicTime.Row, bold: Bool, onTie: (() -> Void)? = nil) -> NSView {
         let dim = !r.hasTime && r.key != nil
-        let head = NSTextField.text(r.title, size: 12.5, weight: bold ? .semibold : .medium, color: dim ? Palette.mut : Palette.fg)
+        var head: NSView = NSTextField.text(r.title, size: 12.5, weight: bold ? .semibold : .medium, color: dim ? Palette.mut : Palette.fg)
+        if r.key == "", let onTie {
+            let b = ActionButton(tieTitle, symbol: "link", style: .link, onTie)
+            b.setAccessibilityLabel("Tie the agent time with no item to an item")
+            head = NSStackView(h: [head, b], spacing: 8)
+        }
         guard !r.detail.isEmpty else { return head }
         let detail = NSTextField.text(r.detail, size: 11.5, color: Palette.dim)
         detail.lineBreakMode = .byTruncatingTail
@@ -788,19 +793,33 @@ extension StatTable {
         return NSStackView(v: [head, detail], spacing: 1)
     }
 
-    private static func epicClick(_ r: EpicTime.Row, go: @escaping (Route) -> Void) -> (() -> Void)? {
-        guard let k = r.key, !k.isEmpty else { return nil }
+    private static func epicClick(_ r: EpicTime.Row, go: @escaping (Route) -> Void, onTie: (() -> Void)?) -> (() -> Void)? {
+        if r.key == "" { return onTie }
+        guard let k = r.key else { return nil }
         return { go(.item(k, .time)) }
     }
 
+    static let tieTitle = "Tie to item…"
+
+    /// The menu of the Not tied row.
+    private static func epicMenu(_ r: EpicTime.Row, onTie: (() -> Void)?) -> (() -> [NSMenuItem])? {
+        guard r.key == "", let onTie else { return nil }
+        return { [ClosureItem(tieTitle, onTie)] }
+    }
+
+    /// The words that the Not tied row adds to its label when it offers the tie.
+    private static func tieLabel(_ r: EpicTime.Row, onTie: (() -> Void)?) -> String {
+        r.key == "" && onTie != nil ? ". Press to tie it to an item" : ""
+    }
+
     /// "Agent time by item": the split bar, the five kinds, Active and Open of each row, then the total.
-    static func epicAgentTime(_ t: EpicTime, go: @escaping (Route) -> Void) -> StatTable {
+    static func epicAgentTime(_ t: EpicTime, go: @escaping (Route) -> Void, onTie: (() -> Void)? = nil) -> StatTable {
         var columns: [Column] = [.init(title: "Item", right: false), .init(title: "Split", width: 150, right: false)]
         columns += TimeKind.allCases.map { Column(title: $0.title, width: 64) } + [.init(title: "Active", width: 64), .init(title: "Open", width: 64)]
         let top = max(1, t.rows.map(\.activeMs).max() ?? 0)
         func line(_ r: EpicTime.Row, footer: Bool) -> Line {
             let weight: NSFont.Weight = footer ? .semibold : .regular
-            var cells: [NSView] = [epicItemCell(r, bold: footer)]
+            var cells: [NSView] = [epicItemCell(r, bold: footer, onTie: footer ? nil : onTie)]
             if !footer, !r.hasTime {
                 cells.append(NSTextField.text(r.key == "" || r.key == nil ? "no time" : "no agent yet", size: 12, color: Palette.dim))
             } else {
@@ -816,28 +835,30 @@ extension StatTable {
             cells.append(StatTable.num(r.openMs > 0 ? TimeFigures.duration(r.openMs) : "–", color: footer ? Palette.fg : Palette.mut, weight: weight))
             let label = "\(r.title)\(r.detail.isEmpty ? "" : ", " + r.detail): "
                 + (r.hasTime ? TimeFigures.spoken(r.split) + (r.openMs > 0 ? ", open \(TimeFigures.words(r.openMs))" : "") : "no agent time")
-            return Line(cells: cells, label: label, onClick: footer ? nil : epicClick(r, go: go), height: r.detail.isEmpty ? nil : 42)
+                + (footer ? "" : tieLabel(r, onTie: onTie))
+            return Line(cells: cells, label: label, onClick: footer ? nil : epicClick(r, go: go, onTie: onTie), height: r.detail.isEmpty ? nil : 42,
+                        menu: footer ? nil : epicMenu(r, onTie: onTie))
         }
         return StatTable(title: "Agent time by item", trailing: [TimeLegend()], columns: columns, lines: t.rows.map { line($0, footer: false) },
                          footer: line(t.total, footer: true), empty: "No items.")
     }
 
     /// "By item" of the wall time: the split, the agent time, the wall share, the time that the item ran alone and the tie.
-    static func epicWallTime(_ t: EpicTime, go: @escaping (Route) -> Void) -> StatTable {
+    static func epicWallTime(_ t: EpicTime, go: @escaping (Route) -> Void, onTie: (() -> Void)? = nil) -> StatTable {
         let columns: [Column] = [.init(title: "Item", right: false), .init(title: "Agent time split", width: 300, right: false),
                                  .init(title: "Agent time", width: 90), .init(title: "Wall share", width: 90), .init(title: "Ran alone", width: 90),
                                  .init(title: "Tied by", width: 110)]
         let top = max(1, t.rows.map(\.activeMs).max() ?? 0)
         func line(_ r: EpicTime.Row, footer: Bool) -> Line {
-            let cells: [NSView] = [epicItemCell(r, bold: footer),
+            let cells: [NSView] = [epicItemCell(r, bold: footer, onTie: footer ? nil : onTie),
                                    footer ? NSView() : TimeSplitBar(r.split, share: CGFloat(r.activeMs) / CGFloat(top), width: 290),
                                    StatTable.num(TimeFigures.duration(r.activeMs), weight: footer ? .semibold : .regular),
                                    StatTable.num(TimeFigures.duration(r.wallMs), weight: .semibold),
                                    StatTable.num(TimeFigures.duration(r.aloneMs), weight: footer ? .semibold : .regular),
                                    NSTextField.text(r.tie.isEmpty ? (footer ? "" : "–") : r.tie, size: 12, color: Palette.mut)]
             let label = "\(r.title): agent time \(TimeFigures.words(r.activeMs)), wall share \(TimeFigures.words(r.wallMs)), "
-                + "ran alone \(TimeFigures.words(r.aloneMs))" + (r.tie.isEmpty ? "" : ", tied by \(r.tie)")
-            return Line(cells: cells, label: label, onClick: footer ? nil : epicClick(r, go: go))
+                + "ran alone \(TimeFigures.words(r.aloneMs))" + (r.tie.isEmpty ? "" : ", tied by \(r.tie)") + (footer ? "" : tieLabel(r, onTie: onTie))
+            return Line(cells: cells, label: label, onClick: footer ? nil : epicClick(r, go: go, onTie: onTie), menu: footer ? nil : epicMenu(r, onTie: onTie))
         }
         return StatTable(title: "By item", trailing: [TimeLegend()], columns: columns, lines: t.rows.map { line($0, footer: false) },
                          footer: line(t.total, footer: true), empty: "No agent time.")

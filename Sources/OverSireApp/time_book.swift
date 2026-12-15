@@ -8,6 +8,9 @@ protocol TimeReader: Sendable {
     var machine: String { get }
     func agentTime(_ q: AgentTimeQuery) async throws -> AgentTimePage
     func agentSpans(_ q: AgentSpanQuery, after: Int?) async throws -> AgentSpanPage
+    func tieTime(_ r: AgentSpanTieRequest) async throws -> AgentSpanTieResult
+    /// True when the daemon has the feature `agent-time-tie`.
+    func timeTieReady() async throws -> Bool
 }
 
 extension MachineRuntime: TimeReader {}
@@ -38,6 +41,7 @@ enum TimeStatus: Equatable {
 
 /// The time pages and the spans of the items (OVERSIRE-920), one for each query. It reads the home daemon, else the local one.
 /// A page is good for 60 s. A `turn.ended`, `subagent.ended` or `session.ended` frame with a time block makes the matching pages old.
+/// An `item.time_tied` or `item.time_untied` frame, and a tie of the app, make all pages old.
 /// Use it on the main thread.
 @MainActor
 final class TimeBook {
@@ -62,6 +66,8 @@ final class TimeBook {
     private var tick = 0
     /// False for `--uishots` and tests that seed: the seeded pages stay.
     var reads = true
+    /// True when the reader of the last good page has `agent-time-tie`. The app offers "Tie to item…" only then.
+    var canTie = false
 
     init(reader: @escaping () async -> (any TimeReader)? = TimeBook.homeReader, bus: ChangeBus = .shared, now: @escaping () -> Date = Date.init,
          schedule: @escaping (TimeInterval, @escaping () -> Void) -> Void = ChangeBus.mainAfter) {
@@ -138,11 +144,32 @@ final class TimeBook {
         spanSlots = [:]
     }
 
+    // MARK: Ties
+
+    /// Sends each request in order to the reader, then makes all queries old. It stops at the first error.
+    func tie(_ requests: [AgentSpanTieRequest]) async throws -> [AgentSpanTieResult] {
+        guard let r = await reader() else { throw ProviderError.transport(TimeStatus.noDaemon.text ?? "") }
+        var out: [AgentSpanTieResult] = []
+        defer { if !out.isEmpty { markAllOld() } }
+        for q in requests { out.append(try await r.tieTime(q)) }
+        return out
+    }
+
+    /// A tie can move the time of any item, so each query becomes old. It posts the keys of the queries.
+    private func markAllOld() {
+        var keys = Set<String>()
+        for (q, s) in pages { s.stale = true; keys.insert(q.key) }
+        for (q, s) in spanSlots { s.stale = true; keys.insert(q.key) }
+        if !keys.isEmpty { post(keys) }
+    }
+
     // MARK: Frames
 
     /// An ended row with a time block makes old each query of its item and parent item, and each query with `tree`
     /// (a row carries no epic, so an epic query cannot match by key). It posts the item keys, so the pages build again.
+    /// A tie row makes each query old.
     func received(_ e: Event) {
+        if [Event.Kind.itemTimeTied, .itemTimeUntied].contains(e.kind) { return markAllOld() }
         guard [Event.Kind.turnEnded, .subagentEnded, .sessionEnded].contains(e.kind), e.payload?["time"] != nil else { return }
         let rows = Set([e.item, e.parentItem].compactMap { $0?.uppercased() })
         var keys = rows
@@ -201,7 +228,12 @@ final class TimeBook {
     private func slot(_ q: AgentTimeQuery) -> Slot<AgentTimePage> {
         touch(&pages, q, key: q.key) { [weak self] s in
             guard let self else { throw ProviderError.transport("The time book is gone.") }
-            return try await self.read(s) { try await $0.agentTime(q) }
+            return try await self.read(s) { r in
+                let page = try await r.agentTime(q)
+                let tie = (try? await r.timeTieReady()) ?? false
+                await MainActor.run { if self.canTie != tie { self.canTie = tie; self.post([q.key]) } }
+                return page
+            }
         }
     }
 

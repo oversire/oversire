@@ -51,6 +51,8 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     private var _agentTime: (AgentTimeQuery) -> AgentTimePage? = { _ in nil }
     private var _agentSpans: (AgentSpanQuery, Int?) -> AgentSpanPage? = { _, _ in nil }
     private var _timeQueries: [URLComponents] = []
+    private var _timeTie: (AgentSpanTieRequest) -> AgentSpanTieResult? = { _ in nil }
+    private var _timeTieRequests: [AgentSpanTieRequest] = []
     private var _priceConflicts = 0
     private var _approvals: ApprovalSettings?
     private var _approvalActivity: ApprovalActivity?
@@ -146,6 +148,10 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     public var agentSpans: (AgentSpanQuery, Int?) -> AgentSpanPage? { get { with { _agentSpans } } set { with { _agentSpans = newValue } } }
     /// The query of each time or spans call.
     public var timeQueries: [URLComponents] { with { _timeQueries } }
+    /// POST /v1/spans/ties. nil gives 404 with no JSON, like an old daemon.
+    public var timeTie: (AgentSpanTieRequest) -> AgentSpanTieResult? { get { with { _timeTie } } set { with { _timeTie = newValue } } }
+    /// The bodies of POST /v1/spans/ties.
+    public var timeTieRequests: [AgentSpanTieRequest] { with { _timeTieRequests } }
     /// The next puts of a card or an account price answer 409.
     public var priceConflicts: Int { get { with { _priceConflicts } } set { with { _priceConflicts = newValue } } }
     /// The bodies of POST /v1/agent-accounts/ack.
@@ -414,6 +420,10 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
             let l = try DaemonClient.decode(body ?? Data()) as ItemLinks
             for x in l.links { _links[x.item.uppercased()] = x.parent?.uppercased() }
             return (200, Data(#"{"updated":\#(l.links.count)}"#.utf8))
+        case ("POST", ["v1", "spans", "ties"]):
+            let r = try DaemonClient.decode(body ?? Data()) as AgentSpanTieRequest
+            _timeTieRequests.append(r)
+            return try _timeTie(r).map(ok) ?? (404, Data("404 page not found".utf8))
         case ("GET", let p) where p.count == 4 && p[1] == "items" && (p[3] == "time" || p[3] == "spans"):
             return try timeRoute(p[2], spans: p[3] == "spans", url)
         case ("GET", let p) where p.count == 4 && p[1] == "items" && p[3] == "events":

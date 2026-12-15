@@ -103,6 +103,8 @@ final class StatTable: Card {
         var height: CGFloat?
         /// The identifier of the row view. A page finds the row with it.
         var id: String?
+        /// The entries of the row menu.
+        var menu: (() -> [NSMenuItem])?
     }
 
     static let height: CGFloat = 32
@@ -119,6 +121,7 @@ final class StatTable: Card {
             let row = Row(Self.line(l.cells, columns: columns), height: l.height ?? Self.height, inset: 8, label: l.label, onClick: l.onClick)
             if l.group { row.restFill = Palette.raise }
             l.id.map { row.identifier = NSUserInterfaceItemIdentifier($0) }
+            row.menuItems = l.menu
             add(row)
         }
         if let f = footer {

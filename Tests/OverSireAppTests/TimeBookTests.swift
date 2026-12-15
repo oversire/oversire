@@ -9,7 +9,10 @@ private final class FakeTime: TimeReader, @unchecked Sendable {
     private var _queries: [AgentTimeQuery] = []
     private var _afters: [Int?] = []
     private var _failure: Error?
+    private var _ties: [AgentSpanTieRequest] = []
     let machine = "devbox"
+    var tieReady = true
+    var ties: [AgentSpanTieRequest] { lock.withLock { _ties } }
     var queries: [AgentTimeQuery] { lock.withLock { _queries } }
     var afters: [Int?] { lock.withLock { _afters } }
     var failure: Error? { get { lock.withLock { _failure } } set { lock.withLock { _failure = newValue } } }
@@ -28,6 +31,14 @@ private final class FakeTime: TimeReader, @unchecked Sendable {
                           kind: .model, source: "transcript")
         return AgentSpanPage(spans: [s], next: 7, more: after == nil)
     }
+
+    func tieTime(_ r: AgentSpanTieRequest) async throws -> AgentSpanTieResult {
+        lock.withLock { _ties.append(r) }
+        if let failure { throw failure }
+        return AgentSpanTieResult(item: r.item, session: r.session, spans: 2, usage: 1)
+    }
+
+    func timeTieReady() async throws -> Bool { tieReady }
 }
 
 @MainActor
@@ -118,5 +129,46 @@ final class TimeBookTests: XCTestCase {
         let none = book(nil)
         await load(none, q)
         XCTAssertEqual(none.status(q), .noDaemon)
+    }
+
+    func testTieEventMarksAllQueriesOld() async {
+        let fake = FakeTime()
+        let b = book(fake)
+        let a = AgentTimeQuery(key: "K-2"), tree = AgentTimeQuery(key: "EPIC-1", tree: true), spans = AgentSpanQuery(key: "K-9")
+        for q in [a, tree] { await load(b, q) }
+        b.loadSpans(spans)
+        await b.settledSpans(spans)
+        XCTAssertTrue(b.canTie, "the reader has agent-time-tie")
+        clock.advance(0.25)
+        var posted: Set<String> = []
+        let watch = bus.observe { c in posted.formUnion(c.items) }
+        b.received(event(.itemTimeTied, item: "K-5", time: false))
+        clock.advance(0.25)
+        XCTAssertTrue(b.isStale(a))
+        XCTAssertTrue(b.isStale(tree))
+        XCTAssertEqual(posted, ["K-2", "EPIC-1", "K-9"])
+        withExtendedLifetime(watch) {}
+    }
+
+    func testTieSendsEachRequestAndMarksQueriesOld() async throws {
+        let fake = FakeTime()
+        let b = book(fake)
+        let q = AgentTimeQuery(key: "EPIC-1", tree: true)
+        await load(b, q)
+        let reqs = [AgentSpanTieRequest(item: "K-1", session: "s1", agent: "main"), AgentSpanTieRequest(item: "K-1", session: "s1", agent: "a1")]
+        let r = try await b.tie(reqs)
+        XCTAssertEqual(r.map(\.spans), [2, 2])
+        XCTAssertEqual(fake.ties, reqs)
+        XCTAssertTrue(b.isStale(q))
+        await load(b, q)
+        XCTAssertEqual(fake.queries.count, 2, "the page reads again after the tie")
+    }
+
+    func testNoTieFeature() async {
+        let fake = FakeTime()
+        fake.tieReady = false
+        let b = book(fake)
+        await load(b, AgentTimeQuery(key: "K-1"))
+        XCTAssertFalse(b.canTie)
     }
 }

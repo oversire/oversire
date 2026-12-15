@@ -114,6 +114,8 @@ final class AppCalls: @unchecked Sendable {
         "prices.saveCard": "copy of `agent prices set`",
         "prices.removeCard": "copy of `agent prices rm`",
         "prices.setAccount": "copy of `agent account price`",
+        // Agent time (OVERSIRE-931)
+        "time.tie": "copy of `item time tie`",
         // F-SES sessions and questions
         // F-RB runbooks
         // F-RT runtimes, workspaces and worktrees

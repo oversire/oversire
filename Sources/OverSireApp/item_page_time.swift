@@ -13,7 +13,7 @@ extension ItemPage {
     /// The query of all agents: its page names the agents of the picker.
     func timeAllQuery(item: Item) -> AgentTimeQuery { AgentTimeQuery(key: item.key, tree: timeTree) }
 
-    func timeRows(item: Item) -> [PageRow] {
+    func timeRows(snap: ProjectSnapshot, item: Item) -> [PageRow] {
         let q = timeQuery(item: item), sq = spanQuery(item: item)
         let go: (Route) -> Void = { [weak self] in self?.go($0) }
         guard let page = TIME.page(q) else { return [Self.timeNote(TIME.status(q), go: go)] }
@@ -45,6 +45,7 @@ extension ItemPage {
             c.add(TimeBar(page.total))
             return c
         })
+        if let row = timeTieRow(snap: snap, item: item, page: page) { rows.append(row) }
         if let spans, !lanes.isEmpty {
             rows.append(PageRow("time-lanes", lanes) { [weak self] in
                 let note = NSTextField.text("each mark is one span with a start and an end · a gap is idle · a dashed box is a wait on a subagent",
@@ -78,6 +79,29 @@ extension ItemPage {
                              size: 11.5, color: Palette.dim, lines: 4)
         })
         return rows
+    }
+
+    /// With sub-items: the time with no item, and "Tie to item…" when home ties. The choices are the item and its sub-items.
+    private func timeTieRow(snap: ProjectSnapshot, item: Item, page: AgentTimePage) -> PageRow? {
+        guard timeTree, TIME.canTie, let loose = page.items.first(where: { $0.item.isEmpty }), loose.activeMs > 0 else { return nil }
+        let agents = TimeTie.agents(page)
+        guard !agents.isEmpty else { return nil }
+        let members = [(key: item.key, title: item.title)] + snap.subItemsByKey(of: item.id).map { (key: $0.key, title: $0.title) }
+        let text = "\(TimeFigures.duration(loose.activeMs)) of agent time in these sessions has no item. "
+            + "\(agents.count) agent\(agents.count == 1 ? "" : "s") worked mostly with no item."
+        return PageRow("time-tie", loose, agents) { [weak self] in
+            let c = Card(padding: 12, spacing: 8)
+            let tie = ActionButton(StatTable.tieTitle, symbol: "link") {
+                guard let self else { return }
+                presentTimeTie(from: self, page: page, epicKey: nil, members: members) { [weak self] in self?.reload() }
+            }
+            tie.setAccessibilityLabel("Tie the agent time with no item to an item")
+            let note = NSTextField.text(text, size: 12.5, color: Palette.mut, lines: 2)
+            note.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+            let head = NSTextField.text(EpicTime.notTiedTitle, size: 12.5, weight: .semibold)
+            c.add(NSStackView(h: [Glyph("link.badge.plus", color: Palette.dim, size: 13), head, note, Spacer(), tie], spacing: 8))
+            return c
+        }
     }
 
     /// "Dec 13 19:31 → Dec 14 00:45 · open 5h 14m", or nil with no time.

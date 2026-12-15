@@ -427,6 +427,12 @@ final class EpicPage: Page {
             let text = "No agent time yet. Agent time shows here when an agent works on this epic or on its items."
             return rows + [PageRow("time-empty", text) { EmptyNote(text, symbol: "clock") }]
         }
+        // The Not tied row offers the tie when home ties and the view has agents with no item.
+        let tieAgents = TIME.canTie ? TimeTie.agents(page) : []
+        let onTie: (() -> Void)? = tieAgents.isEmpty ? nil : { [weak self] in
+            guard let self else { return }
+            presentTimeTie(from: self, page: page, epicKey: epic.eventKey, members: list) { [weak self] in self?.reload() }
+        }
         switch t.tiles {
         case .agent(let tiles):
             rows.append(PageRow("time-tiles", t) { InsightTile.line(ItemPage.timeTiles(tiles, active: "active agent time · epic and items")) })
@@ -434,7 +440,7 @@ final class EpicPage: Page {
             rows.append(PageRow("time-tiles", t) { InsightTile.line(tiles.map { InsightTile($0.value, $0.caption) }) })
         }
         if mode == .agent {
-            rows.append(PageRow("time-items", t) { StatTable.epicAgentTime(t, go: go) })
+            rows.append(PageRow("time-items", t, tieAgents) { StatTable.epicAgentTime(t, go: go, onTie: onTie) })
             rows.append(PageRow("time-waits", t.waits) { StatTable.epicWaits(t.waits) })
             rows.append(PageRow("time-foot") {
                 NSTextField.text("Open is the clock time from the first span of an item to its last merge. Active is the sum of the spans of all agents. "
@@ -472,7 +478,7 @@ final class EpicPage: Page {
                 return c
             })
         }
-        rows.append(PageRow("time-items", t) { StatTable.epicWallTime(t, go: go) })
+        rows.append(PageRow("time-items", t, tieAgents) { StatTable.epicWallTime(t, go: go, onTie: onTie) })
         rows.append(PageRow("time-foot") {
             NSTextField.text("Wall share: each second of wall time is split between the agents at work in it, so the shares add up to the wall time. "
                              + "Ran alone: the time when no other agent was at work. Blocked on you: each agent at work waits on you.",
