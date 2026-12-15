@@ -76,4 +76,40 @@ final class AgentBinderEngineTests: XCTestCase {
             guard case .unavailable = error as? AIError else { return XCTFail("\(error)") }
         }
     }
+
+    func testTheEngineAsksForNoOpenCodeSessionTitle() async throws {
+        let driver = RecordingDriver(script: #"""
+            read -r line
+            echo '{"type":"result","subtype":"success","text":"pong"}'
+            """#)
+        let rt = Runtime(options: .init(clientName: "oversire-tests", useLoginShellPath: false))
+        await rt.setDriver(driver, for: .fake)
+        let e = AgentBinderEngine(config: LocalCLIConfig(harness: "fake", timeout: .seconds(10)), runtime: rt, limits: PlanLimits())
+        let reply = try await e.send(prompt)
+        XCTAssertEqual(reply, "pong")
+        let raw = try XCTUnwrap(driver.requests.first?.raw)
+        XCTAssertEqual(raw["no_session_title"], .bool(true))
+        XCTAssertEqual(raw["sandbox"], .string("read-only"))
+    }
+}
+
+/// Records each start request and runs the fake driver.
+final class RecordingDriver: Driver, @unchecked Sendable {
+    let inner: FakeDriver
+    private let lock = NSLock()
+    private var _requests: [StartRequest] = []
+    var requests: [StartRequest] { lock.withLock { _requests } }
+    var name: String { "recording" }
+
+    init(script: String) { inner = FakeDriver(script: script) }
+
+    func start(_ r: StartRequest, runtime: RuntimeContext) async throws -> any Session {
+        lock.withLock { _requests.append(r) }
+        return try await inner.start(r, runtime: runtime)
+    }
+
+    func resume(_ r: StartRequest, runtime: RuntimeContext) async throws -> any Session {
+        lock.withLock { _requests.append(r) }
+        return try await inner.resume(r, runtime: runtime)
+    }
 }

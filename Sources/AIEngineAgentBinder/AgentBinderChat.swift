@@ -120,6 +120,7 @@ actor ChatLinks {
                                permissions: PermissionPolicy(mode: .ask, allowTools: [AgentBinderChat.toolPrefix + "*"]),
                                mcpServers: servers)
         req.raw["sandbox"] = .string("read-only")
+        req.raw["no_session_title"] = .bool(true)
         var session: (any Session)?
         if let id = r.session, (await features()).resume {
             req.sessionID = id

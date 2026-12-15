@@ -172,6 +172,23 @@ final class AgentBinderChatTests: XCTestCase {
         XCTAssertFalse(ok)
     }
 
+    func testAChatSessionAsksForNoOpenCodeSessionTitle() async throws {
+        let driver = RecordingDriver(script: #"""
+            read -r line
+            echo '{"type":"result","subtype":"success","text":"ok"}'
+            """#)
+        let rt = Runtime(options: .init(clientName: "oversire-tests", useLoginShellPath: false))
+        await rt.setDriver(driver, for: .fake)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("oversire-chat-\(UUID().uuidString)")
+        let e = AgentBinderChat(config: LocalCLIConfig(harness: "fake"), runtime: rt, limits: PlanLimits(), tools: Host(),
+                                workRoot: root, features: { _ in Self.full })
+        let ev = try await collect(e.turn(request(["Hi"])))
+        XCTAssertEqual(text(ev), "ok")
+        let raw = try XCTUnwrap(driver.requests.first?.raw)
+        XCTAssertEqual(raw["no_session_title"], .bool(true))
+        XCTAssertEqual(raw["sandbox"], .string("read-only"))
+    }
+
     func testConformance() async throws {
         let e = await engine(#"""
             while read -r line; do

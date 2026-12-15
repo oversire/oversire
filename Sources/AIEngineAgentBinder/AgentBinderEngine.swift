@@ -93,6 +93,7 @@ public struct AgentBinderEngine: AIEngine {
                              instructions: p.system + "\n\nAnswer in text only. You have no tools.",
                              permissions: PermissionPolicy(mode: .ask))
         r.raw["sandbox"] = .string("read-only")
+        r.raw["no_session_title"] = .bool(true)
         let s: any Session
         do { s = try await runtime.start(r) } catch {
             throw AIError.unavailable("\(h) did not start: \(error)")
