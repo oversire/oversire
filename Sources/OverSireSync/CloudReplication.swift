@@ -52,6 +52,7 @@ public struct CloudReplication: StoreReplication {
         let (data, resp) = answer
         switch resp.statusCode {
         case 200..<300: break
+        case 400: throw StoreRefused.parse(data)
         case 401: throw ProviderError.unauthorized
         case 409: throw Self.notHome(data)
         case 429: throw ProviderError.rateLimited(retryAfter: resp.value(forHTTPHeaderField: "Retry-After").flatMap(Int.init).map { .seconds($0) })

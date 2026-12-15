@@ -28,6 +28,8 @@ final class StoreWrites: @unchecked Sendable {
     private let local: LocalStore?
     private var home: StoreHome?           // main thread only
     private var watch: Task<Void, Never>?   // main thread only
+    private var health: Task<Void, Never>?  // main thread only
+    private let syncReport = StoreSyncReport()
     private var last: Task<Void, Never>?   // main thread only
     /// The replica after a 409 of the old home. nil: none now. GroupSync sets it.
     var rehome: @Sendable (StoreNotHome) async -> StoreReplica? = { _ in nil }
@@ -57,10 +59,16 @@ final class StoreWrites: @unchecked Sendable {
         }
         guard let identity = next.identity else { return }
         watch?.cancel()
+        health?.cancel()
         if let synced { Task { await synced.stop() } }
         let rehome = self.rehome
         let made = ENV.store(local: local, identity: identity, replica: replica, rehome: { await rehome($0) })
         lock.withLock { current = made }
+        health = Task { [syncReport] in
+            for await h in await made.healthChanges() {
+                await MainActor.run { if let e = syncReport.entry(h) { APP_LOG.write(e) } }
+            }
+        }
         watch = Task {
             for await c in await made.remoteChanges() {
                 await MainActor.run {
@@ -96,6 +104,68 @@ final class StoreWrites: @unchecked Sendable {
                 log.error("Store write \(what, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
             }
         }
+    }
+}
+
+/// Turns the sync health of the store into log lines. An error line opens the problem "Store sync". The next ok line clears it.
+/// Main thread only.
+final class StoreSyncReport: @unchecked Sendable {
+    static let job = "Store sync"
+    /// A failure shows after this time. A short outage shows nothing.
+    static let failAfter: TimeInterval = 300
+    /// The same line again after this time keeps the problem open: ProblemTracker closes a problem after 24 h with no error.
+    static let refresh: TimeInterval = 3600
+
+    private var last: (message: String, at: Date)?
+    /// Nil until the first health after the launch.
+    private var clear: Bool?
+
+    /// The line for a new health, or nil when nothing changed.
+    func entry(_ h: StoreSyncHealth) -> LogEntry? {
+        if let m = Self.message(h) {
+            if let last, last.message == m, h.at.timeIntervalSince(last.at) < Self.refresh { return nil }
+            last = (m, h.at)
+            clear = false
+            let names = h.held.map(\.collection).joined(separator: ", ")
+            return LogEntry(at: h.at, level: .error, area: .sync, job: Self.job, subject: names.isEmpty ? nil : names, message: m)
+        }
+        // A short failure keeps the last state.
+        guard h.error == nil, clear != true else { return nil }
+        // The first good health after a launch clears a problem of the last run, with a quiet line.
+        let launch = clear == nil
+        clear = true
+        last = nil
+        var e = LogEntry(at: h.at, level: .ok, area: .sync, job: Self.job, message: launch ? "The store syncs." : "The store syncs again.")
+        if launch { e.verbose = true }
+        return e
+    }
+
+    /// The problem text, or nil when the store syncs.
+    static func message(_ h: StoreSyncHealth) -> String? {
+        var parts: [String] = []
+        if !h.held.isEmpty {
+            var seen = Set<String>()
+            let why = h.held.map(\.message).filter { seen.insert($0).inserted }.map(trim).joined(separator: "; ")
+            let names = h.held.map(\.collection).joined(separator: ", ")
+            let wait = h.heldOps == 1 ? "1 change waits" : "\(h.heldOps) changes wait"
+            parts.append("The store does not sync \(names): \(owner(h.replica)) refuses \(h.held.count == 1 ? "it" : "them") (\(why)). \(wait).")
+        }
+        if let error = h.error, let since = h.failingSince, h.at.timeIntervalSince(since) >= failAfter {
+            parts.append("The store does not sync: \(trim(error)).")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " ")
+    }
+
+    /// "the cloud", or "the home Mac mini" for "member:<group>/mini".
+    static func owner(_ replica: String?) -> String {
+        guard let replica else { return "the store home" }
+        if replica == SyncedStore.cloudReplica { return "the cloud" }
+        guard replica.hasPrefix("member:"), let slash = replica.lastIndex(of: "/") else { return "the store home" }
+        return "the home Mac \(replica[replica.index(after: slash)...])"
+    }
+
+    private static func trim(_ s: String) -> String {
+        s.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
     }
 }
 

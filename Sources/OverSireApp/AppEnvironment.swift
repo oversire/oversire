@@ -434,7 +434,8 @@ extension AppEnvironment {
                rehome: @escaping @Sendable (StoreNotHome) async -> StoreReplica?) -> SyncedStore {
         let folder = identity == Self.appDevice ? "app" : identity
         let dir = URL(fileURLWithPath: CONFIG_DIR).appendingPathComponent("sync").appendingPathComponent(folder)
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         return SyncedStore(local: local, replica: replica, device: identity, dir: dir,
-                           cursors: CursorStore(url: dir.appendingPathComponent("cursor.json")), rehome: rehome)
+                           cursors: CursorStore(url: dir.appendingPathComponent("cursor.json")), version: version, rehome: rehome)
     }
 }

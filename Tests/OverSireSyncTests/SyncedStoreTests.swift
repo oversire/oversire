@@ -20,12 +20,14 @@ final class SyncedStoreTests: XCTestCase {
         var date: Date { Date(timeIntervalSince1970: ms / 1000) }
     }
 
-    func client(_ name: String, _ hub: FakeStoreHub, wall: Wall = Wall(1_790_000_000_000)) -> SyncedStore {
+    func client(_ name: String, _ hub: FakeStoreHub, wall: Wall = Wall(1_790_000_000_000), version: String = "1") -> SyncedStore {
         let dir = root.appendingPathComponent(name)
         return SyncedStore(local: LocalStore(dir: dir.appendingPathComponent("store")), replication: hub.replication(), device: name,
                            dir: dir.appendingPathComponent("sync"), cursors: CursorStore(url: dir.appendingPathComponent("cursors.json")),
-                           now: { wall.date }, autoSync: false)
+                           now: { wall.date }, autoSync: false, version: version)
     }
+
+    func trigger(_ key: String = "P-1") -> QueueTrigger { QueueTrigger(key: key, at: Date(timeIntervalSince1970: 0)) }
 
     func note(_ text: String, id: String = "n1") -> Note { Note(id: id, subject: subject, text: text, at: Date(timeIntervalSince1970: 0)) }
 
@@ -275,5 +277,145 @@ final class SyncedStoreTests: XCTestCase {
                               StoreChange(collection: "notes", id: "n1", deleted: false)])
         let fromServer = await take(1, from: remote)
         XCTAssertEqual(fromServer, [StoreChange(collection: "notes", id: "n1", deleted: false)], "the own write is not remote")
+    }
+
+    // MARK: Refused ops (OVERSIRE-938)
+
+    func testARefusedCollectionIsHeldAndTheRestSyncs() async throws {
+        let hub = FakeStoreHub()
+        await hub.refuse("queue-triggers")
+        let b = client("b", hub)
+        try await b.put(note("remote", id: "r1"))
+        await b.sync()
+        let a = client("a", hub)
+        try await a.put(trigger())
+        try await a.put(note("local"))
+        await a.sync()
+
+        let ids = await hub.ops().map { "\($0.collection)/\($0.id)" }.sorted()
+        XCTAssertEqual(ids, ["notes/n1", "notes/r1"], "the other ops go")
+        let pending = await a.pending
+        XCTAssertEqual(pending, 1, "the refused op stays in the outbox")
+        let pulled = try await a.get(Note.self, id: "r1")
+        XCTAssertEqual(pulled?.text, "remote", "the pull runs")
+        let h = await a.health
+        XCTAssertEqual(h.held.map(\.collection), ["queue-triggers"])
+        XCTAssertEqual(h.held.first?.message, "queue-triggers does not sync")
+        XCTAssertEqual(h.heldOps, 1)
+        XCTAssertNil(h.error)
+        XCTAssertNotNil(h.lastSync)
+
+        let pushes = await hub.pushes
+        try await a.put(note("again", id: "n2"))
+        await a.sync()
+        let after = await hub.pushes
+        XCTAssertEqual(after - pushes, 1, "a held collection does not go again before its time")
+    }
+
+    func testARefusalWithNoOpSplitsTheBatch() async throws {
+        let hub = FakeStoreHub()
+        await hub.refuse("queue-triggers", named: false)
+        let a = client("a", hub)
+        for i in 1...3 { try await a.put(note("n\(i)", id: "n\(i)")) }
+        try await a.put(trigger())
+        try await a.put(note("n4", id: "n4"))
+        await a.sync()
+
+        let ids = await hub.ops().map(\.id).sorted()
+        XCTAssertEqual(ids, ["n1", "n2", "n3", "n4"])
+        let pending = await a.pending
+        XCTAssertEqual(pending, 1)
+        let held = await a.health.held
+        XCTAssertEqual(held.map(\.collection), ["queue-triggers"])
+        XCTAssertEqual(held.first?.message, "unknown store schema 9")
+    }
+
+    func testAHeldCollectionTriesAgainAfterTheRetryTime() async throws {
+        let hub = FakeStoreHub()
+        await hub.refuse("queue-triggers")
+        let wall = Wall(1_790_000_000_000)
+        let a = client("a", hub, wall: wall)
+        try await a.put(trigger())
+        await a.sync()
+        await hub.allow("queue-triggers")
+
+        wall.ms += 30 * 60_000
+        await a.sync()
+        let early = await a.pending
+        XCTAssertEqual(early, 1, "before the retry time")
+
+        wall.ms += 31 * 60_000
+        await a.sync()
+        let pending = await a.pending
+        XCTAssertEqual(pending, 0)
+        let held = await a.health.held
+        XCTAssertEqual(held, [], "the hold ends")
+        let ops = await hub.ops().map(\.collection)
+        XCTAssertEqual(ops, ["queue-triggers"])
+    }
+
+    func testANewAppVersionTriesAHeldCollectionAgain() async throws {
+        let hub = FakeStoreHub()
+        await hub.refuse("queue-triggers")
+        let first = client("a", hub, version: "1")
+        try await first.put(trigger())
+        await first.sync()
+
+        let restart = client("a", hub, version: "1")
+        let kept = await restart.health.held.map(\.collection)
+        XCTAssertEqual(kept, ["queue-triggers"], "the hold survives a restart")
+        await hub.allow("queue-triggers")
+        await restart.sync()
+        let still = await restart.pending
+        XCTAssertEqual(still, 1, "the same version waits for the retry time")
+
+        let update = client("a", hub, version: "2")
+        await update.sync()
+        let pending = await update.pending
+        XCTAssertEqual(pending, 0)
+        let held = await update.health.held
+        XCTAssertEqual(held, [])
+    }
+
+    func testAServerErrorKeepsAllOpsAndStillPulls() async throws {
+        let hub = FakeStoreHub()
+        let b = client("b", hub)
+        try await b.put(note("remote", id: "r1"))
+        await b.sync()
+        let wall = Wall(1_790_000_000_000)
+        let a = client("a", hub, wall: wall)
+        try await a.put(note("local"))
+        try await a.put(trigger())
+        await hub.failPushes(1)
+        await a.sync()
+
+        let pending = await a.pending
+        XCTAssertEqual(pending, 2, "a 5xx is not a refusal")
+        let pulled = try await a.get(Note.self, id: "r1")
+        XCTAssertNotNil(pulled, "the pull runs")
+        var h = await a.health
+        XCTAssertEqual(h.error, "unavailable")
+        XCTAssertEqual(h.failingSince, wall.date)
+        XCTAssertEqual(h.held, [])
+
+        wall.ms += 60_000
+        await a.sync()
+        let after = await a.pending
+        XCTAssertEqual(after, 0)
+        h = await a.health
+        XCTAssertNil(h.error)
+        XCTAssertNil(h.failingSince)
+    }
+
+    func testHealthComesAfterEachSync() async throws {
+        let hub = FakeStoreHub()
+        await hub.refuse("queue-triggers")
+        let a = client("a", hub)
+        let stream = await a.healthChanges()
+        try await a.put(trigger())
+        await a.sync()
+        let seen = await take(1, from: stream)
+        XCTAssertEqual(seen.first?.held.map(\.collection), ["queue-triggers"])
+        XCTAssertEqual(seen.first?.replica, SyncedStore.cloudReplica)
     }
 }

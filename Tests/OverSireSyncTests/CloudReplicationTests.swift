@@ -33,4 +33,27 @@ final class CloudReplicationTests: XCTestCase {
             XCTAssertEqual(error as? ProviderError, .unauthorized)
         }
     }
+
+    func testA400IsARefusal() async {
+        let http = RecordedHTTP()
+        http.on("POST", "https://cloud.test/v1/store/ops", 400, #"{"error":"ops[0]: agent-accounts does not sync"}"#)
+        do {
+            _ = try await CloudReplication(base: base, token: "tok", http: http).push([op])
+            XCTFail("no error")
+        } catch {
+            XCTAssertEqual(error as? StoreRefused, StoreRefused(op: 0, message: "agent-accounts does not sync"))
+        }
+    }
+
+    func testTheRefusalsOfTheReplicasParse() {
+        let cases: [(String, StoreRefused)] = [
+            (#"{"error":"ops[12]: only the hub writes billing"}"#, StoreRefused(op: 12, message: "only the hub writes billing")),
+            (#"{"error":"ops[3].record.provider: not a string"}"#, StoreRefused(op: 3, message: "record.provider: not a string")),
+            (#"{"error":"ops[0].hlc: not a hybrid clock"}"#, StoreRefused(op: 0, message: "hlc: not a hybrid clock")),
+            (#"{"error":"unknown store schema 9"}"#, StoreRefused(op: nil, message: "unknown store schema 9")),
+            (#"{"error":"ops must be an array of at most 100"}"#, StoreRefused(op: nil, message: "ops must be an array of at most 100")),
+            ("Bad Request", StoreRefused(op: nil, message: "Bad Request")),
+        ]
+        for (body, want) in cases { XCTAssertEqual(StoreRefused.parse(Data(body.utf8)), want, body) }
+    }
 }

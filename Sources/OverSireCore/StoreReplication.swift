@@ -48,3 +48,25 @@ public struct StoreNotHome: Error, Hashable, Sendable {
         self.message = message
     }
 }
+
+/// A replica refuses a batch (400) when one op breaks its rules. `op` is the index of that op in the sent batch,
+/// nil when the answer names no op. `message` is the error with its `ops[i]` start removed.
+public struct StoreRefused: Error, Hashable, Sendable {
+    public var op: Int?
+    public var message: String
+
+    public init(op: Int?, message: String) {
+        self.op = op
+        self.message = message
+    }
+
+    /// The body is {"error": "ops[0]: agent-accounts does not sync"} from the cloud hub and the daemon.
+    public static func parse(_ body: Data) -> StoreRefused {
+        struct Body: Decodable { let error: String? }
+        let text = (try? JSONDecoder().decode(Body.self, from: body))?.error ?? String(decoding: body.prefix(200), as: UTF8.self)
+        guard let m = text.wholeMatch(of: /ops\[(\d+)\](?::\s*|\.)(.*)/.dotMatchesNewlines()) else {
+            return StoreRefused(op: nil, message: text)
+        }
+        return StoreRefused(op: Int(m.1), message: String(m.2))
+    }
+}
