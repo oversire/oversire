@@ -20,7 +20,9 @@ final class PricesClientTests: XCTestCase {
         let http = RecordedHTTP()
         http.on("GET", base + "/v1/prices", 200, try body("prices-page", "board"))
         let page = try await client(http).prices()
-        XCTAssertEqual(page.accounts.count, 6)
+        XCTAssertEqual(page.accounts.count, 7)
+        XCTAssertEqual(page.accounts.last?.macLogin, true)
+        XCTAssertEqual(page.accounts.last?.referenceCard, "anthropic-api")
         XCTAssertEqual(page.cards.map(\.card.id), ["anthropic-api", "zai"])
     }
 

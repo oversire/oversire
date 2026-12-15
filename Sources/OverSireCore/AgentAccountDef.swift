@@ -70,6 +70,7 @@ public enum AgentAccountProblem: Error, Hashable, Sendable, CustomStringConverti
     case tooManyEnv
     case env(EnvProblem)
     case setByAccount(String)
+    case reservedName
 
     public var description: String {
         switch self {
@@ -85,6 +86,7 @@ public enum AgentAccountProblem: Error, Hashable, Sendable, CustomStringConverti
         case .tooManyEnv: "An account has at most \(AgentAccountDef.maxEnv) env rows."
         case .env(let p): p.description
         case .setByAccount(let k): "The account sets \(k) already. Remove the env row."
+        case .reservedName: "The name \(AgentAccountDef.loginName) is for the usage with no account. Use another name."
         }
     }
 }
@@ -155,6 +157,18 @@ public struct AgentAccountDef: StoreRecord {
         s.wholeMatch(of: /[a-z][a-z0-9-]{0,31}:[a-z0-9][a-z0-9-]{0,47}/) != nil
     }
 
+    /// The reserved name of the Mac login row of the prices: the usage with no defined account.
+    public static let loginName = "login"
+
+    /// "claude:login": the id of the Mac login row of a harness.
+    public static func loginID(harness: String) -> String { harness + ":" + loginName }
+
+    /// The harness of a Mac login id, else nil.
+    public static func loginHarness(_ id: String) -> String? {
+        guard validID(id), id.hasSuffix(":" + loginName) else { return nil }
+        return String(id.dropLast(loginName.count + 1))
+    }
+
     /// The name: the part of the id after the colon.
     public var name: String { id.split(separator: ":", maxSplits: 1).last.map(String.init) ?? id }
 
@@ -221,6 +235,7 @@ public struct AgentAccountDef: StoreRecord {
         } else if let h = id.split(separator: ":").first, String(h) != harness {
             out.append(.harnessMismatch(harness: String(h)))
         }
+        if Self.loginHarness(id) != nil { out.append(.reservedName) }
         if let l = label, l.isEmpty || l.count > Self.maxLabel { out.append(.badLabel) }
         if login == .subscription {
             if secretKey != nil { out.append(.secretKeyOnSubscription) }

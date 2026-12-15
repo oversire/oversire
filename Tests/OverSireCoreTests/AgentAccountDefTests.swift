@@ -30,6 +30,14 @@ final class AgentAccountDefTests: XCTestCase {
         XCTAssertTrue(account().problems().isEmpty)
     }
 
+    func testLoginNameIsReserved() {
+        XCTAssertEqual(account("claude:login").problems(), [.reservedName])
+        XCTAssertEqual(AgentAccountDef.loginID(harness: "codex"), "codex:login")
+        XCTAssertEqual(AgentAccountDef.loginHarness("codex:login"), "codex")
+        XCTAssertNil(AgentAccountDef.loginHarness("claude:login-2"))
+        XCTAssertNil(AgentAccountDef.loginHarness("claude:btd"))
+    }
+
     func testDisplayLabel() {
         XCTAssertEqual(account().displayLabel, "Claude · Btd")
         var a = account()

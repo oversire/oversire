@@ -352,7 +352,7 @@ public struct CostExample: Codable, Hashable, Sendable {
     }
 }
 
-/// One defined account with its pricing, its tokens and its cost in the period.
+/// One defined account, or the Mac login of one harness, with its pricing, its tokens and its cost in the period.
 public struct AccountPriceView: Codable, Hashable, Sendable {
     public var account: String
     public var label: String?
@@ -366,9 +366,15 @@ public struct AccountPriceView: Codable, Hashable, Sendable {
     /// Subscription only: the weighed value of all rows of the account in the period.
     public var weighedUsd: Double?
     public var example: CostExample?
+    /// The usage with no defined account of one harness. The account is `<harness>:login`.
+    public var macLogin: Bool?
+    /// Kind none only: the value of the tokens on `referenceCard`, the reference card of the provider.
+    public var referenceUsd: Double?
+    public var referenceCard: String?
 
     public init(account: String, label: String? = nil, pricing: AccountPricing, period: AccountPeriod, tokens: Int, cost: UsageCost,
-                factor: Double? = nil, weighedUsd: Double? = nil, example: CostExample? = nil) {
+                factor: Double? = nil, weighedUsd: Double? = nil, example: CostExample? = nil, macLogin: Bool? = nil,
+                referenceUsd: Double? = nil, referenceCard: String? = nil) {
         self.account = account
         self.label = label
         self.pricing = pricing
@@ -378,6 +384,9 @@ public struct AccountPriceView: Codable, Hashable, Sendable {
         self.factor = factor
         self.weighedUsd = weighedUsd
         self.example = example
+        self.macLogin = macLogin
+        self.referenceUsd = referenceUsd
+        self.referenceCard = referenceCard
     }
 }
 

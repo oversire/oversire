@@ -4,10 +4,11 @@ import OverSireCore
 // The Settings › Agents scenes of --uishots (OVERSIRE-888). The catalog is the temp store of the run: no real store, no daemon.
 extension UIShots {
     /// settings-agents, -edit (claude-max), -import (banner and sheet) and -offline (home does not answer); settings-accounts and -edit (Z.ai);
-    /// settings-queue.
+    /// settings-queue; settings-prices and -idle (the fold open).
     static let agentScenes: Set<String> = ["settings-agents", "settings-agents-edit", "settings-agents-import", "settings-agents-offline",
                                            "settings-accounts", "settings-accounts-edit",
-                                           "settings-queue", "settings-prices", "settings-prices-card", "settings-prices-new-date", "settings-prices-unpriced"]
+                                           "settings-queue", "settings-prices", "settings-prices-card", "settings-prices-new-date", "settings-prices-unpriced",
+                                           "settings-prices-idle"]
 
     /// The scripts of the board. A fake path and no value: a plan holds names and env keys only.
     static func importPlan(imported: Bool = false) -> [ImportScript] {
@@ -28,7 +29,8 @@ extension UIShots {
 
     private enum NoDaemon: Error { case shot }
 
-    /// The page of the board in the contract fixtures, with one more idle account so that the empty rows fold, and no second Z.ai account (the import folds it). Nil when the file is missing.
+    /// The page of the board in the contract fixtures, with one more idle account so that the empty rows fold, and no second Z.ai account (the import folds it).
+    /// The fixture has the Mac login row of claude. Nil when the file is missing.
     static func pricesBoard(file: String = #filePath) -> PricesPage? {
         let root = URL(fileURLWithPath: file).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let url = root.appendingPathComponent("Contract/fixtures/prices-page/board.json")
@@ -96,6 +98,10 @@ extension UIShots {
                 PricesState.account = "claude:personal"
                 w.router.go(.settings(.agents, tab: .prices))
                 if scene == "settings-prices-unpriced" { UIShots.scrollTo(RateCardsView.self, in: w) }
+            case "settings-prices-idle":
+                PricesState.account = "claude:login"
+                PricesState.idleOpen = true
+                w.router.go(.settings(.agents, tab: .prices))
             case "settings-prices-card":
                 PricesState.account = "claude:zai"
                 PricesState.card = "zai"

@@ -22,7 +22,7 @@ final class PricesTabTests: XCTestCase {
 
     func testAccountRows() throws {
         let rows = try model().rows
-        XCTAssertEqual(rows.count, 6)
+        XCTAssertEqual(rows.count, 7, "one idle account is a plain row")
         let personal = rows[0]
         XCTAssertEqual(personal.title, "Claude · Personal")
         XCTAssertEqual(personal.kind, "Subscription")
@@ -31,30 +31,89 @@ final class PricesTabTests: XCTestCase {
         XCTAssertEqual(personal.list, "$6,610")
         XCTAssertEqual(personal.cost, "$200")
         XCTAssertEqual(personal.share, "3.0%")
-        let codex = try XCTUnwrap(rows.first { $0.accounts == ["codex:personal"] })
+        let codex = try XCTUnwrap(rows.first { $0.account == "codex:personal" })
         XCTAssertEqual(codex.list, "⚠ not priced")
         XCTAssertTrue(codex.listWarn)
         XCTAssertNil(codex.share, "no share without a list value")
-        let zai = try XCTUnwrap(rows.first { $0.accounts == ["claude:zai"] })
+        let zai = try XCTUnwrap(rows.first { $0.account == "claude:zai" })
         XCTAssertEqual(zai.mark, "▦")
         XCTAssertEqual(zai.cost, "$77.04", "a final cost has no ≈")
         XCTAssertEqual(zai.sub, "glm · API key on home")
     }
 
-    func testIdleAccountsFoldIntoOneRow() throws {
+    private func withSling() throws -> PricesPage {
         var page = try PricesFixture.page()
         var sling = try XCTUnwrap(page.accounts.first { $0.account == "claude:ocral" })
         sling.account = "claude:sling"
         sling.label = "Claude · Sling"
         sling.pricing.account = "claude:sling"
         page.accounts.append(sling)
-        let rows = try model(page).rows
-        let folded = try XCTUnwrap(rows.last)
-        XCTAssertTrue(folded.folded)
-        XCTAssertEqual(folded.accounts, ["claude:ocral", "claude:sling"])
-        XCTAssertEqual(folded.title, "Claude · Ocral, Claude · Sling")
-        XCTAssertEqual(rows.count, 6)
+        return page
     }
+
+    func testIdleAccountsFold() throws {
+        let m = try model(withSling())
+        XCTAssertEqual(m.idleTitle, "2 idle accounts")
+        XCTAssertEqual(m.idle.map(\.account), ["claude:ocral", "claude:sling"])
+        XCTAssertEqual(m.idle.map(\.title), ["Claude · Ocral", "Claude · Sling"], "each idle account keeps its own title")
+        XCTAssertEqual(m.idle[0].sub, "no agent yet · OAuth token on home")
+        XCTAssertFalse(m.rows.contains { $0.account == "claude:ocral" })
+        XCTAssertEqual(m.rows.count, 6)
+        XCTAssertEqual(m.firstShown, "claude:personal")
+        XCTAssertEqual(m.row(for: "claude:sling")?.title, "Claude · Sling")
+    }
+
+    func testOneIdleAccountStaysARow() throws {
+        let m = try model()
+        XCTAssertTrue(m.idle.isEmpty)
+        XCTAssertEqual(m.row(for: "claude:ocral")?.kind, "Not priced")
+    }
+
+    func testMacLoginRow() throws {
+        let page = try PricesFixture.page()
+        let login = try XCTUnwrap(model(page).rows.first { $0.account == "claude:login" })
+        XCTAssertEqual(login.title, "Claude · Mac login")
+        XCTAssertEqual(login.sub, "no account set")
+        XCTAssertEqual(login.login, "each Mac")
+        XCTAssertEqual(login.tokens, "2.4B")
+        XCTAssertEqual(login.list, "$1,843", "the value at the reference card")
+        XCTAssertEqual(login.cost, "○ not priced")
+        let v = try XCTUnwrap(page.accounts.first { $0.account == "claude:login" })
+        let agents = [CatalogAgent(scope: .shared, def: AgentDef(name: "claude", cli: "claude")),
+                      CatalogAgent(scope: .shared, def: AgentDef(name: "codex", cli: "codex")),
+                      CatalogAgent(scope: .shared, def: AgentDef(name: "glm", cli: "claude", account: "claude:zai"))]
+        XCTAssertEqual(v.agentNames(agents), ["claude"], "the agents of the harness with no account")
+    }
+
+    func testFoldButtonTogglesInPlace() throws {
+        PricesState.reset()
+        defer { PricesState.reset() }
+        var picked: String?
+        let table = AccountPricesTable(model: try model(withSling()), selected: "claude:sling") { picked = $0 }
+        let fold = try XCTUnwrap(find(table) as IdleFoldRow?)
+        let button = fold.button
+        XCTAssertEqual(button.accessibilityLabel(), "Show the 2 idle accounts")
+        XCTAssertFalse(button.refusesFirstResponder, "the button takes the focus")
+        XCTAssertFalse(fold.canBecomeKeyView)
+        XCTAssertTrue(fold.selected, "a closed fold shows the selected account in it")
+        let sling = try XCTUnwrap(rows(table).first { $0.accessibilityLabel()?.hasPrefix("Claude · Sling.") == true })
+        XCTAssertTrue(sling.isHidden, "closed by default")
+        button.state = .on
+        XCTAssertTrue(button.sendAction(button.action, to: button.target))
+        XCTAssertTrue(PricesState.idleOpen)
+        XCTAssertFalse(sling.isHidden)
+        XCTAssertEqual(button.accessibilityLabel(), "Hide the 2 idle accounts")
+        XCTAssertFalse(fold.selected)
+        sling.onClick?()
+        XCTAssertEqual(picked, "claude:sling")
+        fold.onClick?()
+        XCTAssertTrue(sling.isHidden)
+        XCTAssertEqual(button.state, .off)
+    }
+
+    private func find<T: NSView>(_ v: NSView) -> T? { (v as? T) ?? v.subviews.lazy.compactMap { self.find($0) as T? }.first }
+
+    private func rows(_ v: NSView) -> [Row] { (v as? Row).map { [$0] } ?? v.subviews.flatMap(rows) }
 
     func testMathComesFromTheView() throws {
         let page = try PricesFixture.page()

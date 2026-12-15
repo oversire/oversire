@@ -72,7 +72,7 @@ enum PriceText {
 
 /// One line of the account table.
 struct PriceRowModel: Equatable {
-    var accounts: [String]
+    var account: String
     var title: String
     var sub: String
     var login: String
@@ -84,7 +84,6 @@ struct PriceRowModel: Equatable {
     var listWarn: Bool
     var cost: String
     var share: String?
-    var folded: Bool
 
     var label: String {
         var out = "\(title). \(kind)\(detail.isEmpty ? "" : ", " + detail). \(tokens) tokens"
@@ -95,16 +94,23 @@ struct PriceRowModel: Equatable {
 }
 
 struct PricesTabModel: Equatable {
+    /// The rows that show with the fold closed, in the order of the page.
     var rows: [PriceRowModel]
+    /// The accounts with no tokens and no price, in the fold. Empty with fewer than two: one idle account is a plain row.
+    var idle: [PriceRowModel]
     var unpriced: [UnpricedModel]
+
+    static let idleSub = "no tokens, not priced"
+    var idleTitle: String { "\(idle.count) idle accounts" }
 
     init(page: PricesPage, accounts: [AgentAccountDef], agents: [CatalogAgent]) {
         func defOf(_ id: String) -> AgentAccountDef? { accounts.first { $0.id == id } }
-        func sub(_ id: String) -> String {
-            let names = agents.filter { $0.def.account == id }.map(\.name).sorted()
+        func sub(_ v: AccountPriceView) -> String {
+            if v.macLogin == true { return "no account set" }
+            let names = v.agentNames(agents)
             let who = names.isEmpty ? "no agent yet" : names.count <= 2 ? names.joined(separator: ", ") : "\(names.count) agents"
             let how: String
-            switch defOf(id)?.login {
+            switch defOf(v.account)?.login {
             case .subscription?: how = "each Mac login"
             case .oauth?: how = "OAuth token on home"
             case .apiKey?: how = "API key on home"
@@ -112,20 +118,21 @@ struct PricesTabModel: Equatable {
             }
             return how.isEmpty ? who : who + " · " + how
         }
-        func login(_ id: String) -> String {
-            switch defOf(id)?.login {
-            case .subscription?: "subscription"
-            case .oauth?: "token"
-            case .apiKey?: "api_key"
-            default: "—"
+        func login(_ v: AccountPriceView) -> String {
+            if v.macLogin == true { return "each Mac" }
+            switch defOf(v.account)?.login {
+            case .subscription?: return "subscription"
+            case .oauth?: return "token"
+            case .apiKey?: return "api_key"
+            default: return "—"
             }
         }
         func row(_ v: AccountPriceView) -> PriceRowModel {
             let p = v.pricing
             let c = v.cost
-            var m = PriceRowModel(accounts: [v.account], title: v.label ?? defOf(v.account)?.displayLabel ?? v.account, sub: sub(v.account),
-                                  login: login(v.account), mark: "○", kind: "Not priced", detail: "", tokens: v.tokens == 0 ? "—" : CostFormat.tokens(v.tokens),
-                                  list: "—", listWarn: false, cost: "—", share: nil, folded: false)
+            var m = PriceRowModel(account: v.account, title: v.label ?? defOf(v.account)?.displayLabel ?? v.account, sub: sub(v),
+                                  login: login(v), mark: "○", kind: "Not priced", detail: "", tokens: v.tokens == 0 ? "—" : CostFormat.tokens(v.tokens),
+                                  list: "—", listWarn: false, cost: "—", share: nil)
             switch p.kind {
             case .subscription:
                 m.mark = "◷"
@@ -140,6 +147,7 @@ struct PricesTabModel: Equatable {
             }
             guard v.tokens > 0 else { return m }
             if p.kind == .none {
+                if let r = v.referenceUsd { m.list = CostFormat.usd(r) }
                 m.cost = "○ not priced"
                 return m
             }
@@ -156,21 +164,17 @@ struct PricesTabModel: Equatable {
             if p.kind == .subscription, c.listUsd > 0 { m.share = CostFormat.percent(c.usd / c.listUsd) }
             return m
         }
-        let idleIDs = Set(page.accounts.filter { $0.tokens == 0 && $0.pricing.kind == .none }.map(\.account))
-        let all = page.accounts.map(row)
-        let idle = all.filter { idleIDs.contains($0.accounts[0]) }
-        var rows = idleIDs.count < 2 ? all : all.filter { !idleIDs.contains($0.accounts[0]) }
-        if idle.count >= 2, var first = idle.first {
-            first.accounts = idle.flatMap(\.accounts)
-            first.title = idle.map(\.title).joined(separator: ", ")
-            first.folded = true
-            rows.append(first)
-        }
-        self.rows = rows
+        let isIdle = { (v: AccountPriceView) in v.tokens == 0 && v.pricing.kind == .none && v.macLogin != true }
+        let fold = page.accounts.filter(isIdle).count >= 2
+        rows = page.accounts.filter { !(fold && isIdle($0)) }.map(row)
+        idle = fold ? page.accounts.filter(isIdle).map(row) : []
         unpriced = page.unpriced
     }
 
-    func row(for account: String) -> PriceRowModel? { rows.first { $0.accounts.contains(account) } }
+    func row(for account: String) -> PriceRowModel? { (rows + idle).first { $0.account == account } }
+
+    /// The first row of the table with the fold closed.
+    var firstShown: String? { rows.first?.account ?? idle.first?.account }
 }
 
 // MARK: Pricing editor
@@ -378,6 +382,9 @@ extension RateCard {
 }
 
 extension AccountPriceView {
-    /// The agents of the account, for the editor title.
-    func agentNames(_ agents: [CatalogAgent]) -> [String] { agents.filter { $0.def.account == account }.map(\.name).sorted() }
+    /// The agents of the account, for the editor title. A Mac login row has the agents of its harness with no account.
+    func agentNames(_ agents: [CatalogAgent]) -> [String] {
+        let harness = macLogin == true ? AgentAccountDef.loginHarness(account) : nil
+        return agents.filter { a in harness.map { a.def.account == nil && a.def.cli == $0 } ?? (a.def.account == account) }.map(\.name).sorted()
+    }
 }

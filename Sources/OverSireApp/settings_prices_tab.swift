@@ -15,8 +15,11 @@ enum PricesState {
     static var pending: PendingRate?
     static var focusPending = false
     static var cardMessage: (ok: Bool, text: String)?
+    /// The fold of the idle accounts is open.
+    static var idleOpen = false
 
     static func reset() {
+        idleOpen = false
         account = nil
         anchor = nil
         drafts = [:]
@@ -133,7 +136,7 @@ extension SettingsPage {
             PricesState.anchor = a
             PricesState.account = a
         }
-        let id = PricesState.account.flatMap { a in page.accounts.contains { $0.account == a } ? a : nil } ?? page.accounts.first?.account
+        let id = PricesState.account.flatMap { a in page.accounts.contains { $0.account == a } ? a : nil } ?? model.firstShown
         PricesState.account = id
         b.addFull(AccountsPriceCard(model: model, selected: id) { PricesState.account = $0; env.changed() })
         var cards: [NSView] = []
@@ -186,19 +189,46 @@ final class AccountsPriceCard: Card {
 final class AccountPricesTable: ColumnTable {
     static let titles = ["Account", "Login", "Pricing", "Tokens", "At list price", "Est. cost"]
 
+    /// The rows of the idle accounts and their rules. The fold hides them in place, so the focus stays on its button.
+    private var idleViews: [NSView] = []
+    private var fold: IdleFoldRow?
+    private var selectedIdle = false
+
     init(model: PricesTabModel, selected: String?, onSelect: @escaping (String) -> Void) {
         super.init(shares: [0.22, 0.12, 0.32, 0.11, 0.11, 0.12])
         identifier = NSUserInterfaceItemIdentifier("prices-accounts")
         setAccessibilityLabel("Agent accounts and their prices")
         head(Self.titles, right: [3, 4, 5])
-        for m in model.rows {
+        func addRow(_ m: PriceRowModel) {
             let cells = Self.cells(m)
-            let row = Row(cells, height: 48, inset: Self.inset, label: m.label) { onSelect(m.accounts[0]) }
-            row.selected = selected.map { m.accounts.contains($0) } ?? false
+            let row = Row(cells, height: 48, inset: Self.inset, label: m.label) { onSelect(m.account) }
+            row.selected = selected == m.account
             add(row, cells: row.stack.arrangedSubviews)
         }
+        model.rows.forEach(addRow)
+        guard !model.idle.isEmpty else { return }
+        let fold = IdleFoldRow(title: model.idleTitle, count: model.idle.count, open: PricesState.idleOpen) { [weak self] in self?.toggleIdle() }
+        selectedIdle = selected.map { s in model.idle.contains { $0.account == s } } ?? false
+        add(fold, cells: [])
+        self.fold = fold
+        let before = arrangedSubviews.count
+        model.idle.forEach(addRow)
+        idleViews = Array(arrangedSubviews[before...])
+        applyIdle()
     }
     required init(coder: NSCoder) { fatalError() }
+
+    private func toggleIdle() {
+        PricesState.idleOpen.toggle()
+        applyIdle()
+    }
+
+    private func applyIdle() {
+        let open = PricesState.idleOpen
+        idleViews.forEach { $0.isHidden = !open }
+        fold?.selected = selectedIdle && !open
+        fold?.show(open: open, selectedInside: selectedIdle)
+    }
 
     private static func wrapped(_ v: NSView) -> NSView {
         v.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -224,6 +254,46 @@ final class AccountPricesTable: ColumnTable {
             v.setContentHuggingPriority(.init(1), for: .horizontal)
             return v
         }
+    }
+}
+
+/// The row "4 idle accounts" with its disclosure button. The button takes the focus, not the row.
+final class IdleFoldRow: Row {
+    let button: NSButton
+    private let title: String
+    private let count: Int
+
+    init(title: String, count: Int, open: Bool, toggle: @escaping () -> Void) {
+        self.title = title
+        self.count = count
+        let button = NSButton(title: "", target: nil, action: nil)
+        button.bezelStyle = .disclosure
+        button.setButtonType(.pushOnPushOff)
+        button.state = open ? .on : .off
+        self.button = button
+        let text = NSStackView(v: [NSTextField.text(title, size: 12, weight: .semibold, lines: 1),
+                                   NSTextField.text(PricesTabModel.idleSub, size: 11, color: Palette.mut, lines: 2)], spacing: 1)
+        let account = NSStackView(h: [button, text], spacing: 6)
+        account.setContentHuggingPriority(.init(1), for: .horizontal)
+        super.init([account, Spacer()], height: 48, inset: ColumnTable.inset, label: title, onClick: toggle)
+        button.target = self
+        button.action = #selector(press)
+        setAccessibilityRole(.group)
+        show(open: open, selectedInside: false)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    @objc private func press() { onClick?() }
+
+    override var acceptsFirstResponder: Bool { false }
+    override var canBecomeKeyView: Bool { false }
+
+    func show(open: Bool, selectedInside: Bool) {
+        button.state = open ? .on : .off
+        let verb = open ? "Hide" : "Show"
+        button.setAccessibilityLabel("\(verb) the \(count) idle accounts")
+        button.setAccessibilityExpanded(open)
+        setAccessibilityLabel("\(title), \(PricesTabModel.idleSub)" + (selectedInside && !open ? ". The selected account is in it." : ""))
     }
 }
 
@@ -266,7 +336,8 @@ final class PricingEditor: Card {
 
     private func build(_ agents: [String]) {
         content.clear()
-        let who = agents.isEmpty ? "no agent yet" : "agents " + agents.joined(separator: ", ")
+        let none = view.macLogin == true ? "sessions with no account" : "no agent yet"
+        let who = agents.isEmpty ? none : "agents " + agents.joined(separator: ", ")
         let name = NSTextField.text(title, size: 13, weight: .semibold)
         name.setContentCompressionResistancePriority(.init(800), for: .horizontal)
         content.addFull(NSStackView(h: [name, NSTextField.text(who, size: 11.5, color: Palette.mut), Spacer()], spacing: 8))

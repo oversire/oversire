@@ -28,7 +28,7 @@ final class PriceBookTests: XCTestCase {
         await f.book.load()
         XCTAssertEqual(f.book.status, .ok)
         XCTAssertTrue(f.book.available)
-        XCTAssertEqual(f.book.page?.accounts.count, 6)
+        XCTAssertEqual(f.book.page?.accounts.count, 7)
         XCTAssertEqual(f.book.agentPrice("claude-max")?.factor, 0.030257)
         XCTAssertEqual(f.book.card("zai")?.card.name, "Z.ai")
     }

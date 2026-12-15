@@ -8,7 +8,17 @@ The price is on the account, not on the agent. The record `agent-prices` of an a
 |---|---|
 | `subscription` | The fee, spread over the work of its period by list value. |
 | `card` | Tokens times the price of the model on the rate card, less the card discount and the account discount. The two discounts multiply. |
-| `none` | No cost. The tokens show as not priced. An account with no record, an observed account with no link and the account `unknown` are the same. |
+| `none` | No cost. The tokens show as not priced. An account with no record is the same. The page shows the value of the tokens at the reference card of the provider (`referenceUsd`). |
+
+## The Mac login
+
+A session with no defined account uses the login of the Mac for its harness. Its usage rows have no account, or an observed account with no link. The prices count this usage as the Mac login of the harness: the id `<harness>:login`, for example `claude:login`, and the label "Claude · Mac login". One row counts all the Macs of the group.
+
+- The name `login` is reserved. A defined account cannot have the id `<harness>:login`, so the two cannot clash.
+- The page has one login row for each harness with such usage in the last 31 days, or with a login pricing of kind `subscription` or `card`. A row with no tokens in its period and no price is not on the page.
+- The user prices the row like an account: in Settings › Agents › Prices, or with `oversire agent account price claude:login ...`. The record is in `agent-prices` with the id `claude:login`.
+- The engine prices the usage with no defined account with this record, also in `GET /v1/usage?cost=1`. An agent with no account gets the price of the login row of its harness.
+- The reference card of a row that is not priced: the built-in card for the provider `anthropic`, else the first card of the provider, else the built-in card. A login row of `codex` has the provider `openai`; another harness has `anthropic`.
 
 ## Rate cards
 
