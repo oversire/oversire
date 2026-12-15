@@ -22,6 +22,7 @@ final class EpicPage: Page {
     var changesShowApproved = false
     var usageMeasure = UsageMeasure.saved
     var usageSplit = UserDefaults.standard.bool(forKey: "usageEpicSplit")
+    var timeMode: EpicTimeMode = .agent
     private var changesHidden: Set<FileGroup> = []
     /// One choice with the item Changes tab.
     private var changesView: FileView {
@@ -121,6 +122,9 @@ final class EpicPage: Page {
         case .usage:
             let q = usageQueries(epic)
             out += [USAGE.part(q.items, title: "Token usage"), USAGE.part(q.sessions, title: "Token usage")]
+        case .time:
+            out += [TIME.part(timeQuery(epic), title: "Agent time"), EPIC_BURNUPS.part(epic.eventKey)]
+            if timeMode == .wall { out.append(TIME.spansPart(spanQuery(epic), title: "Agent spans")) }
         default: out += [JOURNAL.part(epic.eventKey), EPIC_BURNUPS.part(epic.eventKey)]
         }
         return out
@@ -139,6 +143,10 @@ final class EpicPage: Page {
                 let q = usageQueries(epic)
                 USAGE.load(q.items)
                 USAGE.load(q.sessions)
+            case .time:
+                TIME.load(timeQuery(epic))
+                if timeMode == .wall { TIME.loadSpans(spanQuery(epic)) }
+                EPIC_BURNUPS.load(epic.eventKey, members: keys)
             default:
                 JOURNAL.load(epic.eventKey)
                 EPIC_BURNUPS.load(epic.eventKey, members: keys)
@@ -172,6 +180,7 @@ final class EpicPage: Page {
         case .items: rows = [itemsRow(snap, r)]
         case .changes: rows = changesRows(snap, r)
         case .usage: rows = usageRows(snap, r)
+        case .time: rows = timeRows(snap, r)
         case .timeline: rows = [timelineRow(snap, r)]
         }
         return [PageSection("top", pinned: true, rows: top), PageSection(tab.rawValue, rows: rows)]
@@ -301,6 +310,7 @@ final class EpicPage: Page {
                 case .items: return TabStrip.Tab(title: "Items", count: total)
                 case .changes: return TabStrip.Tab(title: "Changes", count: files)
                 case .usage: return TabStrip.Tab(title: "Usage")
+                case .time: return TabStrip.Tab(title: "Time")
                 case .timeline: return TabStrip.Tab(title: "Timeline")
                 }
             }, selected: tabs.firstIndex(of: tab) ?? 0)
@@ -392,6 +402,108 @@ final class EpicPage: Page {
             out.append(InsightTile("\(u.agents)", "agent\(u.agents == 1 ? "" : "s") · \(u.sessions) session\(u.sessions == 1 ? "" : "s")"))
         }
         return out
+    }
+
+    // MARK: Time
+
+    func timeQuery(_ epic: Epic) -> AgentTimeQuery { AgentTimeQuery(key: epic.eventKey, tree: true, wall: timeMode == .wall) }
+
+    func spanQuery(_ epic: Epic) -> AgentSpanQuery { AgentSpanQuery(key: epic.eventKey, tree: true) }
+
+    private func timeRows(_ snap: ProjectSnapshot, _ r: EpicRollup) -> [PageRow] {
+        let epic = r.epic
+        let q = timeQuery(epic)
+        let go: (Route) -> Void = { [weak self] in self?.go($0) }
+        let mode = timeMode
+        let page = TIME.page(q)
+        let list = members(snap, epic).map { (key: $0.key, title: $0.loaded?.title ?? "") }
+        let merges = EpicTime.merges(EPIC_BURNUPS.rows(epic.eventKey) ?? [])
+        let t = page.map { EpicTime.build($0, epicKey: epic.eventKey, members: list, merges: merges, mode: mode) }
+        let note = mode == .wall ? "Each second counts once. When agents run at the same time, the second is split between them."
+            : t.map { $0.total.openMs > 0 ? "open \(TimeFigures.duration($0.total.openMs)), first start to last merge" : "" } ?? ""
+        var rows = [PageRow("time-controls", mode.rawValue, note) { [unowned self] in self.timeControls(note: note) }]
+        guard let page, let t else { return rows + [ItemPage.timeNote(TIME.status(q), go: go)] }
+        if page.activeMs == 0, page.agents.isEmpty {
+            let text = "No agent time yet. Agent time shows here when an agent works on this epic or on its items."
+            return rows + [PageRow("time-empty", text) { EmptyNote(text, symbol: "clock") }]
+        }
+        switch t.tiles {
+        case .agent(let tiles):
+            rows.append(PageRow("time-tiles", t) { InsightTile.line(ItemPage.timeTiles(tiles, active: "active agent time · epic and items")) })
+        case .wall(let tiles):
+            rows.append(PageRow("time-tiles", t) { InsightTile.line(tiles.map { InsightTile($0.value, $0.caption) }) })
+        }
+        if mode == .agent {
+            rows.append(PageRow("time-items", t) { StatTable.epicAgentTime(t, go: go) })
+            rows.append(PageRow("time-waits", t.waits) { StatTable.epicWaits(t.waits) })
+            rows.append(PageRow("time-foot") {
+                NSTextField.text("Open is the clock time from the first span of an item to its last merge. Active is the sum of the spans of all agents. "
+                                 + "The rest is idle: no agent worked on the item. A time with ≈ includes the run of the tool after an approval.",
+                                 size: 11.5, color: Palette.dim, lines: 3)
+            })
+            return rows
+        }
+        if let wall = t.wall {
+            rows.append(PageRow("time-compare", page.total, wall.time) {
+                let c = Card(title: "Agent time against wall time", trailing: [TimeLegend()], spacing: 8)
+                c.add(TimeCompareBars(agent: page.total, wall: wall.time))
+                return c
+            })
+        }
+        let sq = spanQuery(epic)
+        if let spans = TIME.spans(sq) {
+            let lanes = EpicTime.lanes(page, spans: spans, epicKey: epic.eventKey)
+            let items = Dictionary(lanes.map { ($0.lane.id, $0.item) }, uniquingKeysWith: { a, _ in a })
+            let atWork = t.wall?.atWork ?? []
+            rows.append(PageRow("time-lanes", lanes.map(\.lane), atWork) { [weak self] in
+                let note = NSTextField.text("one lane for each agent and its item · a dashed box is a wait on a subagent", size: 11.5, color: Palette.dim)
+                let c = Card(title: "Spans by agent and item", trailing: [note], spacing: 8)
+                c.add(TimeLanesView(lanes.map(\.lane), zone: .current, atWork: atWork) { turn in
+                    guard let key = items[turn.lane] ?? nil, key != epic.eventKey.uppercased() else { return }
+                    self?.openTurn(turn, item: key)
+                })
+                return c
+            })
+        } else {
+            let st = TIME.spanStatus(sq)
+            rows.append(PageRow("time-lanes", st.text ?? "loading") {
+                let c = Card(title: "Spans by agent and item")
+                c.add(st.text.map { NSTextField.text($0, size: 12.5, color: Palette.mut, lines: 2) } ?? LoadingNote("Loading spans"))
+                return c
+            })
+        }
+        rows.append(PageRow("time-items", t) { StatTable.epicWallTime(t, go: go) })
+        rows.append(PageRow("time-foot") {
+            NSTextField.text("Wall share: each second of wall time is split between the agents at work in it, so the shares add up to the wall time. "
+                             + "Ran alone: the time when no other agent was at work. Blocked on you: each agent at work waits on you.",
+                             size: 11.5, color: Palette.dim, lines: 3)
+        })
+        return rows
+    }
+
+    private func timeControls(note: String) -> NSView {
+        let pick = Segmented(["Agent time", "Wall time"], selected: timeMode == .wall ? 1 : 0, label: "Count", saves: false) { [weak self] i in
+            self?.setTimeMode(i == 1 ? .wall : .agent)
+        }
+        var views: [NSView] = [NSTextField.text("Count", size: 12, color: Palette.mut), pick]
+        if timeMode == .wall {
+            views += [NSTextField.text(note, size: 12, color: Palette.mut), Spacer()]
+        } else {
+            views += [Spacer(), NSTextField.text(note, size: 12, color: Palette.mut)]
+        }
+        return NSStackView(h: views, spacing: 8)
+    }
+
+    func setTimeMode(_ m: EpicTimeMode) {
+        timeMode = m
+        reload()
+    }
+
+    /// Opens the item Time tab at the turn of a lane.
+    private func openTurn(_ t: TimeFigures.TurnSlice, item: String) {
+        let ms = { (d: Date) in Int((d.timeIntervalSince1970 * 1000).rounded()) }
+        let focus = "\(TimeFigures.focusPrefix)\(ms(t.window.start))-\(ms(t.window.end))"
+        if let w = view.window?.windowController as? AppWindow { w.go(.item(item, .time), focus: focus) } else { go(.item(item, .time)) }
     }
 
     // MARK: Changes

@@ -7,7 +7,7 @@ enum Route: Equatable {
     // Lanes is the board of the queue lanes. It has no tab: the Up next group links to it.
     enum WorkTab: String, CaseIterable { case items, epics, review, worktrees, lanes }
     enum ItemTab: String, CaseIterable { case overview, plan, runbook, session, changes, subitems, usage, time, activity }
-    enum EpicTab: String, CaseIterable { case overview, steps, items, changes, usage, timeline }
+    enum EpicTab: String, CaseIterable { case overview, steps, items, changes, usage, time, timeline }
     enum InsightsTab: String, CaseIterable { case overview, ci, load, findings, usage }
     enum SettingsPage: String, CaseIterable {
         case general, accounts, projects, agents, machines, ai, notifications, logs

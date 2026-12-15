@@ -146,8 +146,8 @@ extension ItemPage {
         }
     }
 
-    static func timeTiles(_ t: TimeFigures.Tiles) -> [InsightTile] {
-        var out = [InsightTile(TimeFigures.duration(t.active), "active agent time")]
+    static func timeTiles(_ t: TimeFigures.Tiles, active: String = "active agent time") -> [InsightTile] {
+        var out = [InsightTile(TimeFigures.duration(t.active), active, captionLines: 3)]
         for k in TimeKind.allCases {
             var value = TimeFigures.duration(k.ms(t.split))
             if k == .you, t.youApprox { value = TimeFigures.approx(value) }

@@ -6,8 +6,13 @@ import OverSireCore
 extension UIShots {
     /// time:item (a leaf, this item only), time:item-tree (an item with sub-items), time:item-agent (the subagent only),
     /// time:item-empty, time:item-olddaemon, time:turn (the turn detail) and time:timeline-rows (the Timeline with the time chips).
+    /// time:epic (Epic › Time, agent time), time:epic-waits (the same, scrolled to "Waits on you"), time:epic-wall (wall time)
+    /// and time:epic-empty (OVERSIRE-921).
     static let timeScenes: Set<String> = ["time:item", "time:item-tree", "time:item-agent", "time:item-empty", "time:item-olddaemon", "time:turn",
-                                          "time:timeline-rows"]
+                                          "time:timeline-rows", "time:epic", "time:epic-waits", "time:epic-wall", "time:epic-empty"]
+
+    /// The member rows of the epic before a time scene.
+    private static var savedBurnUp: (key: String, rows: [Event])?
 
     /// The time page and all spans of the fixtures (agent-time-page/item.json and agent-span/*.json), with the key of `key`.
     static func timeSample(key: String, file: String = #filePath) -> (page: AgentTimePage, spans: [AgentSpan])? {
@@ -46,6 +51,7 @@ extension UIShots {
 
     func timeScene(_ scene: String, in w: AppWindow) {
         if scene == "time:timeline-rows" { return timeTimeline(in: w) }
+        if scene.hasPrefix("time:epic") { return timeEpic(scene, in: w) }
         MainActor.assumeIsolated {
             guard let snap = projectStore.snapshot("OVERSIRE") else { print("UISHOTS time: no OVERSIRE project"); return }
             TIME.reads = false
@@ -122,11 +128,67 @@ extension UIShots {
         }
     }
 
-    /// Puts the book back after a time scene.
+    /// The page of agent-time-page/epic-wall.json for the epic "Review desk": its items go to two open members of the epic.
+    /// The first member gets a merge 40 minutes after its last span, so its open time ends at the merge.
+    private func timeEpic(_ scene: String, in w: AppWindow) {
+        MainActor.assumeIsolated {
+            guard let snap = projectStore.snapshot("OVERSIRE"), let epic = snap.epic(UIShots.epicID) else { print("UISHOTS time: no epic"); return }
+            let all = snap.members(of: epic.id).sorted { !snap.isClosed($0.state) && snap.isClosed($1.state) }.compactMap(\.key)
+            var seen = Set<String>()
+            let keys = all.filter { seen.insert($0).inserted }
+            let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Contract/fixtures/agent-time-page/epic-wall.json")
+            guard keys.count >= 2, let data = try? Data(contentsOf: root), var page: AgentTimePage = try? DaemonClient.decode(data) else {
+                print("UISHOTS time: no epic members or no fixture")
+                return
+            }
+            let map = [page.key: epic.eventKey, page.items[0].item: keys[0], page.items[1].item: keys[1]]
+            func key(_ k: String?) -> String? { k.map { map[$0] ?? $0 } }
+            page.key = epic.eventKey
+            for i in page.items.indices { page.items[i].item = key(page.items[i].item) ?? "" }
+            for i in page.agents.indices { page.agents[i].item = key(page.agents[i].item) }
+            for i in page.longest.indices {
+                page.longest[i].item = key(page.longest[i].item)
+                page.longest[i].parentItem = key(page.longest[i].parentItem)
+            }
+            TIME.reads = false
+            TIME.clear()
+            if UIShots.savedBurnUp == nil { UIShots.savedBurnUp = (epic.eventKey, EPIC_BURNUPS.rows(epic.eventKey) ?? []) }
+            let last = page.items[0].last ?? Date()
+            let merge = Event(seq: 9900, seenAt: last, draft: EventDraft(id: "uishots-time-merge", at: last.addingTimeInterval(40 * 60), kind: .gitMerge, item: keys[0],
+                                                                       project: "oversire", actorType: .agent, actor: "claude", via: "git", summary: "Merged \(keys[0])"))
+            EPIC_BURNUPS.enabled = false
+            EPIC_BURNUPS.seed(epic.eventKey, (UIShots.savedBurnUp?.rows ?? []) + [merge])
+            let mode: EpicTimeMode = scene == "time:epic-wall" ? .wall : .agent
+            w.router.go(.epic("OVERSIRE", UIShots.epicID.rawValue, .time))
+            guard let p = w.page as? EpicPage else { return }
+            p.timeMode = mode
+            if scene == "time:epic-empty" {
+                TIME.seed(p.timeQuery(epic), AgentTimePage(key: epic.eventKey, total: AgentTimeSplit(), activeMs: 0, idleMs: 0, openMs: 0))
+            } else {
+                TIME.seed(p.timeQuery(epic), page)
+                TIME.seedSpans(p.spanQuery(epic), page.longest)
+            }
+            p.reload()
+            guard scene == "time:epic-waits" else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                guard let row = w.page?.scroll.row("time-waits"), let s = row.enclosingScrollView else { return }
+                let r = s.contentView.convert(row.bounds, from: row)
+                s.contentView.scroll(to: NSPoint(x: 0, y: max(0, r.maxY + 80 - s.contentView.bounds.height)))
+                s.reflectScrolledClipView(s.contentView)
+            }
+        }
+    }
+
+    /// Puts the book and the member rows back after a time scene.
     func endTime() {
         MainActor.assumeIsolated {
             TIME.reads = true
             TIME.clear()
+            if let s = UIShots.savedBurnUp {
+                EPIC_BURNUPS.seed(s.key, s.rows)
+                UIShots.savedBurnUp = nil
+            }
         }
     }
 }

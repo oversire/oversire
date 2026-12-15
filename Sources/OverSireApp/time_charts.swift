@@ -263,6 +263,7 @@ final class TimeChip: Chiplet {
 
 // One lane for each agent on a time axis: each piece to scale, a dashed box for a wait on a subagent, a mark for a long stretch.
 // A click, or Return on the selected turn, opens the turn detail. Up and Down pick the lane; Left and Right pick the turn.
+// With `atWork`, a last row shows the count of agents at work on the same axis (the epic wall time).
 final class TimeLanesView: NSView {
     private final class TurnCell: NSAccessibilityElement {
         var press: () -> Void = {}
@@ -275,18 +276,21 @@ final class TimeLanesView: NSView {
     private let onTurn: (TimeFigures.TurnSlice) -> Void
     private var cells: [(lane: Int, turn: Int, cell: TurnCell)] = []
     private(set) var selected: (lane: Int, turn: Int)?
-    private let labelWidth: CGFloat = 200, laneHeight: CGFloat = 38, axisHeight: CGFloat = 20, barHeight: CGFloat = 14
+    private let atWork: AtWorkRow?
+    private let labelWidth: CGFloat = 200, laneHeight: CGFloat = 38, axisHeight: CGFloat = 20, barHeight: CGFloat = 14, atWorkHeight: CGFloat = 52
 
-    init(_ lanes: [TimeFigures.TimeLane], zone: TimeZone, onTurn: @escaping (TimeFigures.TurnSlice) -> Void) {
+    init(_ lanes: [TimeFigures.TimeLane], zone: TimeZone, atWork stretches: [AgentTimePage.AtWork] = [], onTurn: @escaping (TimeFigures.TurnSlice) -> Void) {
         self.lanes = lanes
-        let start = lanes.map(\.first).min() ?? Date()
-        let end = lanes.map(\.last).max() ?? start
+        let start = (lanes.map(\.first) + stretches.map(\.start)).min() ?? Date()
+        let end = (lanes.map(\.last) + stretches.map(\.end)).max() ?? start
         axis = TimeFigures.Axis(start: start, end: end, folds: TimeFigures.folds(lanes))
+        atWork = stretches.isEmpty ? nil : AtWorkRow(stretches, axis: axis)
         self.zone = zone
         self.onTurn = onTurn
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        heightAnchor.constraint(equalToConstant: laneHeight * CGFloat(lanes.count) + axisHeight + 4).isActive = true
+        atWork.map(addSubview)
+        heightAnchor.constraint(equalToConstant: laneHeight * CGFloat(lanes.count) + extra + axisHeight + 4).isActive = true
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Spans by agent")
@@ -315,7 +319,10 @@ final class TimeLanesView: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { !cells.isEmpty }
     override var canBecomeKeyView: Bool { !cells.isEmpty }
-    override func accessibilityChildren() -> [Any]? { cells.map(\.cell) }
+    override func accessibilityChildren() -> [Any]? { cells.map(\.cell) + (atWork.map { [$0] } ?? []) }
+
+    /// The height of the "Agents at work" row.
+    private var extra: CGFloat { atWork == nil ? 0 : atWorkHeight }
 
     private var track: (x: CGFloat, w: CGFloat) { (labelWidth + 8, max(40, bounds.width - labelWidth - 8)) }
     private func x(_ d: Date) -> CGFloat { track.x + axis.x(d, width: track.w) }
@@ -330,6 +337,7 @@ final class TimeLanesView: NSView {
     override func layout() {
         super.layout()
         for c in cells { c.cell.setAccessibilityFrameInParentSpace(turnRect(c.lane, c.turn)) }
+        atWork?.frame = NSRect(x: track.x, y: laneHeight * CGFloat(lanes.count) + 4, width: track.w, height: atWorkHeight - 6)
     }
 
     /// The tick step: 4 to 7 ticks over the time that is not folded.
@@ -341,7 +349,7 @@ final class TimeLanesView: NSView {
         let dim: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5), .foregroundColor: Palette.dim]
         let small: [NSAttributedString.Key: Any] = [.font: NSFont.systemFont(ofSize: 10.5, weight: .medium), .foregroundColor: Palette.mut]
         let t = track
-        let axisY = laneHeight * CGFloat(lanes.count) + 4
+        let axisY = laneHeight * CGFloat(lanes.count) + extra + 4
         // The axis: ticks on whole steps, none inside a fold.
         let open = axis.end.timeIntervalSince(axis.start) - axis.folds.reduce(0) { $0 + $1.duration }
         let step = Self.tickStep(seconds: max(60, open))
@@ -382,6 +390,13 @@ final class TimeLanesView: NSView {
             }
         }
 
+        if let row = atWork {
+            let y = laneHeight * CGFloat(lanes.count) + 4
+            NSAttributedString(string: "Agents at work", attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold), .foregroundColor: Palette.fg])
+                .draw(at: NSPoint(x: 0, y: y + 8))
+            NSAttributedString(string: "0 to \(row.peak) · dots: all wait on you", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: Palette.dim])
+                .draw(at: NSPoint(x: 0, y: y + 24))
+        }
         for (li, l) in lanes.enumerated() {
             let lr = laneRect(li)
             if let sel = selected, sel.lane == li {
@@ -475,6 +490,122 @@ final class TimeLanesView: NSView {
         }
         needsDisplay = true
     }
+}
+
+// The count of agents at work over time, as a step area. A band with the dots of You marks the time when each agent at work waits on you.
+final class AtWorkRow: NSView {
+    private let stretches: [AgentTimePage.AtWork]
+    private let axis: TimeFigures.Axis
+    let peak: Int
+
+    init(_ stretches: [AgentTimePage.AtWork], axis: TimeFigures.Axis) {
+        self.stretches = stretches
+        self.axis = axis
+        peak = max(1, stretches.map(\.agents).max() ?? 0)
+        super.init(frame: .zero)
+        let blocked = stretches.filter(\.blocked).reduce(0) { $0 + Int(($1.end.timeIntervalSince($1.start) * 1000).rounded()) }
+        setAccessibilityElement(true)
+        setAccessibilityRole(.image)
+        setAccessibilityLabel("Agents at work: at most \(peak), blocked on you \(TimeFigures.words(blocked))")
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func x(_ d: Date) -> CGFloat { axis.x(d, width: bounds.width) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let room = bounds.height - 2
+        for s in stretches where s.blocked {
+            let a = x(s.start), b = max(a + 2, x(s.end))
+            NSGraphicsContext.saveGraphicsState()
+            NSGraphicsContext.current?.cgContext.setAlpha(0.6)
+            TimeColor.draw(.you, in: NSRect(x: a, y: 0, width: b - a, height: bounds.height), radius: 1)
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        let line = NSBezierPath()
+        line.lineWidth = 1.2
+        line.move(to: NSPoint(x: 0, y: 0.5))
+        for s in stretches {
+            let a = x(s.start), b = x(s.end)
+            let h = 0.5 + room * CGFloat(s.agents) / CGFloat(peak)
+            line.line(to: NSPoint(x: a, y: h))
+            line.line(to: NSPoint(x: b, y: h))
+            if s.agents > 0 {
+                Palette.acc.withAlphaComponent(0.16).setFill()
+                NSRect(x: a, y: 0, width: b - a, height: h).fill()
+            }
+        }
+        line.line(to: NSPoint(x: x(stretches.last?.end ?? axis.end), y: 0.5))
+        Palette.acc.setStroke()
+        line.stroke()
+        Palette.line.setFill()
+        NSRect(x: 0, y: 0, width: bounds.width, height: 1).fill()
+    }
+}
+
+// The split of one row, scaled to the largest row of a table: no words, the patterns only.
+final class TimeSplitBar: NSView {
+    private let split: AgentTimeSplit
+    private let share: CGFloat
+
+    init(_ split: AgentTimeSplit, share: CGFloat, width: CGFloat, height: CGFloat = 12) {
+        self.split = split
+        self.share = min(1, max(0, share))
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        heightAnchor.constraint(equalToConstant: height).isActive = true
+        widthAnchor.constraint(equalToConstant: width).isActive = true
+        setAccessibilityElement(false)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let parts = TimeKind.allCases.map { (kind: $0, ms: $0.ms(split)) }.filter { $0.ms > 0 }
+        let total = parts.reduce(0) { $0 + $1.ms }
+        guard total > 0 else { return }
+        let gap: CGFloat = 2
+        let room = max(0, bounds.width * share - gap * CGFloat(parts.count - 1))
+        var x: CGFloat = 0
+        for p in parts {
+            let w = max(3, room * CGFloat(p.ms) / CGFloat(total))
+            TimeColor.draw(p.kind, in: NSRect(x: x, y: 0, width: w, height: bounds.height), radius: 2)
+            x += w + gap
+        }
+    }
+}
+
+// Two bars on one scale: the agent time and the wall time, each split by kind, with the total at the end.
+final class TimeCompareBars: NSStackView {
+    init(agent: AgentTimeSplit, wall: AgentTimeSplit) {
+        super.init(frame: .zero)
+        orientation = .vertical
+        spacing = 8
+        translatesAutoresizingMaskIntoConstraints = false
+        let top = max(1, agent.active, wall.active)
+        for (title, split) in [("Agent time", agent), ("Wall time", wall)] {
+            let name = NSTextField.text(title, size: 12.5)
+            name.widthAnchor.constraint(equalToConstant: 110).isActive = true
+            let track = NSView()
+            track.translatesAutoresizingMaskIntoConstraints = false
+            track.setContentHuggingPriority(.init(1), for: .horizontal)
+            let bar = TimeBar(split, label: title, height: 22)
+            track.addSubview(bar)
+            NSLayoutConstraint.activate([
+                track.heightAnchor.constraint(equalToConstant: 22),
+                bar.leadingAnchor.constraint(equalTo: track.leadingAnchor), bar.topAnchor.constraint(equalTo: track.topAnchor),
+                bar.bottomAnchor.constraint(equalTo: track.bottomAnchor),
+                bar.widthAnchor.constraint(equalTo: track.widthAnchor, multiplier: max(0.005, CGFloat(split.active) / CGFloat(top))),
+            ])
+            let value = StatTable.num(TimeFigures.duration(split.active), weight: .semibold)
+            value.alignment = .right
+            value.widthAnchor.constraint(equalToConstant: 70).isActive = true
+            let line = NSStackView(h: [name, track, value], spacing: 10)
+            line.setAccessibilityElement(true)
+            line.setAccessibilityRole(.group)
+            line.setAccessibilityLabel("\(title): \(TimeFigures.spoken(split).replacingOccurrences(of: "agent time ", with: ""))")
+            addFull(line)
+        }
+    }
+    required init(coder: NSCoder) { fatalError() }
 }
 
 // The turn to scale: each piece of the turn on a linear axis from +0m.
@@ -642,5 +773,98 @@ extension StatTable {
         }
         let body = rows.filter { $0.phase != nil }
         return StatTable(title: "By phase", columns: columns, lines: body.map(line), footer: rows.last { $0.phase == nil }.map(line), empty: "No agent time.")
+    }
+
+    // MARK: Epic
+
+    /// The item cell of an epic row: the key (or the title) and the item title under it.
+    private static func epicItemCell(_ r: EpicTime.Row, bold: Bool) -> NSView {
+        let dim = !r.hasTime && r.key != nil
+        let head = NSTextField.text(r.title, size: 12.5, weight: bold ? .semibold : .medium, color: dim ? Palette.mut : Palette.fg)
+        guard !r.detail.isEmpty else { return head }
+        let detail = NSTextField.text(r.detail, size: 11.5, color: Palette.dim)
+        detail.lineBreakMode = .byTruncatingTail
+        detail.toolTip = r.detail
+        return NSStackView(v: [head, detail], spacing: 1)
+    }
+
+    private static func epicClick(_ r: EpicTime.Row, go: @escaping (Route) -> Void) -> (() -> Void)? {
+        guard let k = r.key, !k.isEmpty else { return nil }
+        return { go(.item(k, .time)) }
+    }
+
+    /// "Agent time by item": the split bar, the five kinds, Active and Open of each row, then the total.
+    static func epicAgentTime(_ t: EpicTime, go: @escaping (Route) -> Void) -> StatTable {
+        var columns: [Column] = [.init(title: "Item", right: false), .init(title: "Split", width: 150, right: false)]
+        columns += TimeKind.allCases.map { Column(title: $0.title, width: 64) } + [.init(title: "Active", width: 64), .init(title: "Open", width: 64)]
+        let top = max(1, t.rows.map(\.activeMs).max() ?? 0)
+        func line(_ r: EpicTime.Row, footer: Bool) -> Line {
+            let weight: NSFont.Weight = footer ? .semibold : .regular
+            var cells: [NSView] = [epicItemCell(r, bold: footer)]
+            if !footer, !r.hasTime {
+                cells.append(NSTextField.text(r.key == "" || r.key == nil ? "no time" : "no agent yet", size: 12, color: Palette.dim))
+            } else {
+                cells.append(footer ? NSView() : TimeSplitBar(r.split, share: CGFloat(r.activeMs) / CGFloat(top), width: 140))
+            }
+            for k in TimeKind.allCases {
+                let ms = k.ms(r.split)
+                var text = ms > 0 ? TimeFigures.duration(ms) : "–"
+                if footer, k == .you, t.youApprox, ms > 0 { text = TimeFigures.approx(text) }
+                cells.append(StatTable.num(text, color: ms > 0 ? Palette.fg : Palette.dim, weight: weight))
+            }
+            cells.append(StatTable.num(r.activeMs > 0 ? TimeFigures.duration(r.activeMs) : "–", color: r.activeMs > 0 ? Palette.fg : Palette.dim, weight: .semibold))
+            cells.append(StatTable.num(r.openMs > 0 ? TimeFigures.duration(r.openMs) : "–", color: footer ? Palette.fg : Palette.mut, weight: weight))
+            let label = "\(r.title)\(r.detail.isEmpty ? "" : ", " + r.detail): "
+                + (r.hasTime ? TimeFigures.spoken(r.split) + (r.openMs > 0 ? ", open \(TimeFigures.words(r.openMs))" : "") : "no agent time")
+            return Line(cells: cells, label: label, onClick: footer ? nil : epicClick(r, go: go), height: r.detail.isEmpty ? nil : 42)
+        }
+        return StatTable(title: "Agent time by item", trailing: [TimeLegend()], columns: columns, lines: t.rows.map { line($0, footer: false) },
+                         footer: line(t.total, footer: true), empty: "No items.")
+    }
+
+    /// "By item" of the wall time: the split, the agent time, the wall share, the time that the item ran alone and the tie.
+    static func epicWallTime(_ t: EpicTime, go: @escaping (Route) -> Void) -> StatTable {
+        let columns: [Column] = [.init(title: "Item", right: false), .init(title: "Agent time split", width: 300, right: false),
+                                 .init(title: "Agent time", width: 90), .init(title: "Wall share", width: 90), .init(title: "Ran alone", width: 90),
+                                 .init(title: "Tied by", width: 110)]
+        let top = max(1, t.rows.map(\.activeMs).max() ?? 0)
+        func line(_ r: EpicTime.Row, footer: Bool) -> Line {
+            let cells: [NSView] = [epicItemCell(r, bold: footer),
+                                   footer ? NSView() : TimeSplitBar(r.split, share: CGFloat(r.activeMs) / CGFloat(top), width: 290),
+                                   StatTable.num(TimeFigures.duration(r.activeMs), weight: footer ? .semibold : .regular),
+                                   StatTable.num(TimeFigures.duration(r.wallMs), weight: .semibold),
+                                   StatTable.num(TimeFigures.duration(r.aloneMs), weight: footer ? .semibold : .regular),
+                                   NSTextField.text(r.tie.isEmpty ? (footer ? "" : "–") : r.tie, size: 12, color: Palette.mut)]
+            let label = "\(r.title): agent time \(TimeFigures.words(r.activeMs)), wall share \(TimeFigures.words(r.wallMs)), "
+                + "ran alone \(TimeFigures.words(r.aloneMs))" + (r.tie.isEmpty ? "" : ", tied by \(r.tie)")
+            return Line(cells: cells, label: label, onClick: footer ? nil : epicClick(r, go: go))
+        }
+        return StatTable(title: "By item", trailing: [TimeLegend()], columns: columns, lines: t.rows.map { line($0, footer: false) },
+                         footer: line(t.total, footer: true), empty: "No agent time.")
+    }
+
+    /// "Waits on you": one column for each kind of wait, with the count, the total, the median and the longest.
+    static func epicWaits(_ rows: [EpicTime.WaitRow]) -> Card {
+        let c = Card(title: "Waits on you", spacing: 8)
+        let columns = rows.map { w -> NSView in
+            let head = NSMutableAttributedString(string: "\(w.count)", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 16, weight: .semibold),
+                                                                                    .foregroundColor: Palette.fg])
+            let noun = w.count == 1 ? String(w.title.dropLast()) : w.title
+            head.append(NSAttributedString(string: " \(noun)" + (w.count > 0 ? " · " : ""), attributes: [.font: NSFont.systemFont(ofSize: 12.5), .foregroundColor: Palette.fg]))
+            if w.count > 0 {
+                head.append(NSAttributedString(string: TimeFigures.duration(w.totalMs), attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold),
+                                                                                                  .foregroundColor: Palette.fg]))
+            }
+            let first = NSTextField(labelWithAttributedString: head)
+            let longest = TimeFigures.duration(w.longestMs) + (w.longestName.map { " (\($0))" } ?? "")
+            let detail = w.count > 0 ? "median \(TimeFigures.duration(w.medianMs)) · longest \(longest)" : "none"
+            let col = NSStackView(v: [first, NSTextField.text(detail, size: 12, color: Palette.mut)], spacing: 2)
+            col.setAccessibilityElement(true)
+            col.setAccessibilityRole(.staticText)
+            col.setAccessibilityLabel("\(w.count) \(noun), \(TimeFigures.words(w.totalMs))" + (w.count > 0 ? ", median \(TimeFigures.words(w.medianMs)), longest \(TimeFigures.words(w.longestMs))" : ""))
+            return col
+        }
+        c.add(Grid(columns, columns: max(1, columns.count)))
+        return c
     }
 }
