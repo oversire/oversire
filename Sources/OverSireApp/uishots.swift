@@ -1383,6 +1383,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.glance = self.alertsScene(p, in: w)
         } else if UIShots.usageScenes.contains(p) {
             self.usageScene(p, in: w)
+        } else if UIShots.timeScenes.contains(p) {
+            self.timeScene(p, in: w)
         } else if UIShots.insightsUsageScenes.contains(p) {
             self.insightsUsageScene(p, in: w)
         } else if UIShots.limitScenes.contains(p) {
@@ -1443,6 +1445,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         if p.hasPrefix("startup:") { UIShots.endStartup() }
         if UIShots.limitScenes.contains(p) { endLimits() }
         if UIShots.usageScenes.contains(p) { endUsage() }
+        if UIShots.timeScenes.contains(p) { endTime() }
         if UIShots.insightsUsageScenes.contains(p) { endInsightsUsage() }
         if UIShots.approvalScenes.contains(p) { endApprovals() }
         if UIShots.agentScenes.contains(p) {

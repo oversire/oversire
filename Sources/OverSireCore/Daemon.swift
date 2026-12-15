@@ -325,6 +325,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let usage = "usage"
     public static let agentDefs = "agent-defs"
     public static let prices = "prices"
+    public static let agentTime = "agent-time"
 
     public func has(_ feature: String) -> Bool { features?.contains(feature) ?? false }
 

@@ -9,10 +9,10 @@ final class InsightTile: Row {
         let spoken: String
     }
 
-    init(_ value: String, _ caption: String, delta: Delta? = nil, note: String? = nil, onClick: (() -> Void)? = nil) {
+    init(_ value: String, _ caption: String, delta: Delta? = nil, note: String? = nil, captionLines: Int = 2, onClick: (() -> Void)? = nil) {
         let v = NSTextField.text(value, size: 21, weight: .semibold)
         v.font = .monospacedDigitSystemFont(ofSize: 21, weight: .semibold)
-        var lines: [NSView] = [v, NSTextField.text(caption, size: 12, color: Palette.mut, lines: 2)]
+        var lines: [NSView] = [v, NSTextField.text(caption, size: 12, color: Palette.mut, lines: captionLines)]
         if let delta { lines.append(NSTextField.text(delta.text, size: 11.5, weight: .medium, color: delta.color)) }
         if let note { lines.append(NSTextField.text(note, size: 11.5, color: Palette.dim, lines: 2)) }
         let col = NSStackView(v: lines, spacing: 2)

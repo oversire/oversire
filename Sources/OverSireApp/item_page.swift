@@ -63,6 +63,11 @@ final class ItemPage: Page, NSTextFieldDelegate {
     var usageEpicShare = UserDefaults.standard.bool(forKey: "usageEpicShare")
     var usageMeasure = UsageMeasure.saved
     var usageAccounts: [String] = []
+    /// The Time tab (OVERSIRE-920): the agent filter, the sub-items switch, the open turn detail and the turn that a Timeline chip asked for.
+    var timeAgent = ""
+    var timeTree = true
+    var timeTurn: String?
+    var timeWantedTurn: DateInterval?
     /// Your last look of the item on this Mac before this visit, and the time of this visit (OVERSIRE-383).
     private var localLook: Date?
     private var openedAt = Date()
@@ -140,6 +145,10 @@ final class ItemPage: Page, NSTextFieldDelegate {
                 recapOpen = false
                 timelinePin = nil
                 timelineOpen = nil
+                timeAgent = ""
+                timeTree = true
+                timeTurn = nil
+                timeWantedTurn = nil
                 JOURNAL.look(k, at: openedAt)
             }
             tailAt = .distantPast
@@ -180,7 +189,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         switch tab {
         case .overview: d.formUnion([.relations, .planner, .runs, .prs, .events])
         case .activity: d.formUnion([.runs, .prs, .events, .usage])
-        case .usage: d.formUnion([.usage, .events])
+        case .usage, .time: d.formUnion([.usage, .events])
         case .session: d.formUnion([.runs, .prs])
         case .runbook, .subitems, .plan, .changes: break
         }
@@ -208,6 +217,11 @@ final class ItemPage: Page, NSTextFieldDelegate {
             if tab == .overview || tab == .activity { JOURNAL.load(item.key) }
             if tab == .activity, let p = item.parentId.flatMap({ snap.key(of: $0) }) { JOURNAL.load(p) }
             if tab == .usage { usageQueries(item: item, snap: snap).forEach { USAGE.load($0) } }
+            if tab == .time {
+                TIME.load(timeQuery(item: item))
+                if !timeAgent.isEmpty { TIME.load(timeAllQuery(item: item)) }
+                TIME.loadSpans(spanQuery(item: item))
+            }
             if tab == .activity, JOURNAL.rows(key)?.contains(where: { $0.tokens != nil }) == true { USAGE.load(timelineUsageQuery(item)) }
             if tab == .overview, let (snap, cu) = catchUp(), let rows = JOURNAL.rows(key) {
                 RECAPS.want(key, title: item.title, since: cu.since, rows: cu.fresh.isEmpty ? [] : rows.filter { r in cu.fresh.contains { $0.id == r.id } },
@@ -250,6 +264,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         case .subitems: rows = subItems(snap: snap, item: item)
         case .activity: rows = activity(item: item, stream: stream)
         case .usage: rows = usageRows(snap: snap, item: item)
+        case .time: rows = timeRows(item: item)
         case .plan: rows = reviewRows(.plan) { planTab.rows($0) }
         case .changes: rows = reviewRows(.code) { changesTab.rows($0) }
         }
@@ -289,6 +304,10 @@ final class ItemPage: Page, NSTextFieldDelegate {
             if let (_, snap, item) = data.projectStore.item(key: key) {
                 out += usageQueries(item: item, snap: snap).map { USAGE.part($0, title: "Token usage") }
             }
+        case .time:
+            if let (_, _, item) = data.projectStore.item(key: key) {
+                out += [TIME.part(timeQuery(item: item), title: "Agent time"), TIME.spansPart(spanQuery(item: item), title: "Agent spans")]
+            }
         case .session, .subitems: break
         }
         return out
@@ -306,6 +325,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
     /// A sub-item key as the focus of the Changes tab shows only the files of that sub-item.
     override func focus(_ id: String) {
         if tab == .usage, id.hasPrefix("usage-agent:"), revealAgent(id) { return }
+        if tab == .time, id.hasPrefix(TimeFigures.focusPrefix), revealTurn(id) { return }
         if tab == .changes, let desk = reviewDesk(.code), desk.summary.part(id) != nil {
             desk.filter.item = id
             reload()
@@ -386,6 +406,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
                 case .changes: return Self.reviewTab("Changes", code, count: code?.fileCount)
                 case .subitems: return sub
                 case .usage: return TabStrip.Tab(title: "Usage")
+                case .time: return TabStrip.Tab(title: "Time")
                 case .activity: return TabStrip.Tab(title: "Timeline")
                 }
             }, selected: tabs.firstIndex(of: tab) ?? 0)
@@ -1830,6 +1851,9 @@ final class ItemPage: Page, NSTextFieldDelegate {
         let marks = Dictionary(uniqueKeysWithValues: shown.compactMap { e in
             e.item?.uppercased() == parent?.key.uppercased() ? nil : UsageFigures.mark(e, page: usagePage, labels: .current).map { (e.id, $0) }
         })
+        let timeMarks = Dictionary(uniqueKeysWithValues: shown.compactMap { e in
+            e.item?.uppercased() == parent?.key.uppercased() ? nil : TimeFigures.mark(e).map { (e.id, $0) }
+        })
         var out: [PageRow] = []
         if let n = UsageFigures.soFar(own, page: usagePage) {
             let k = item.key
@@ -1871,8 +1895,8 @@ final class ItemPage: Page, NSTextFieldDelegate {
                 } + [Spacer()], spacing: 6)
             },
             PageRow("compose", pending != nil) { [unowned self] in self.composeRow() },
-            PageRow("tl-rows", Self.sig(shown.map(\.id)), marks, shown.filter { $0.kind == .gitMerge }.map { REVIEWS.review($0.item ?? key, kind: .code) != nil }, pending, open?.id, body, bodyPart?.state, bodyPart?.retry, mode) { [unowned self] in
-                self.eventList(shown, pending: pending, open: open.map { ($0, body, bodyPart, mode) }, marks: marks, now: now)
+            PageRow("tl-rows", Self.sig(shown.map(\.id)), marks, timeMarks, shown.filter { $0.kind == .gitMerge }.map { REVIEWS.review($0.item ?? key, kind: .code) != nil }, pending, open?.id, body, bodyPart?.state, bodyPart?.retry, mode) { [unowned self] in
+                self.eventList(shown, pending: pending, open: open.map { ($0, body, bodyPart, mode) }, marks: marks, timeMarks: timeMarks, now: now)
             },
         ]
         return out
@@ -1885,7 +1909,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
 
     /// The Timeline table. A click, Return or Space opens a row in place. Esc closes it.
     private func eventList(_ shown: [OverSireCore.Event], pending: String?, open: (OverSireCore.Event, CommentBook.Body?, PagePart?, EventDetailCard.Mode)?,
-                           marks: [String: TokenMark] = [:], now: Date) -> NSView {
+                           marks: [String: TokenMark] = [:], timeMarks: [String: TimeMark] = [:], now: Date) -> NSView {
         let list = ListCard()
         func fixed(_ v: NSView, _ w: CGFloat) -> NSView {
             let box = NSView()
@@ -1940,6 +1964,11 @@ final class ItemPage: Page, NSTextFieldDelegate {
                 tail.insert(chip, at: 0)
                 spoken = ", " + m.spoken
             }
+            if let m = timeMarks[id] {
+                let chip = TimeChip(m) { [weak self] in self?.openTime(m) }
+                tail.insert(chip, at: marks[id] == nil ? 0 : 1)
+                spoken += ", " + m.spoken
+            }
             let row = EventRow(zip(cols, widths).map { fixed($0, $1) } + [body] + tail, height: 30,
                                label: "\(dayTime(e.at, now: now)), \(item), \(who), \(tag.word): \(text)\(spoken). \(isOpen ? "Open" : "Closed")") { [weak self] in
                 self?.toggleEvent(id)
@@ -1976,6 +2005,13 @@ final class ItemPage: Page, NSTextFieldDelegate {
         }
         if shown.isEmpty { list.add(EmptyNote("No rows for this filter.")) }
         return list
+    }
+
+    /// Opens the Time tab at the turn of a Timeline row.
+    func openTime(_ m: TimeMark) {
+        timeWantedTurn = TimeFigures.window(m.focus)
+        timeTurn = nil
+        go(.item(key, .time))
     }
 
     /// Opens a row of the Timeline table, or closes the open row. The row keeps the focus.

@@ -48,6 +48,9 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     private var _usage: (UsageQuery) -> TokenUsagePage? = { _ in nil }
     private var _usageStatus: (code: Int, text: String)?
     private var _usageQueries: [URLComponents] = []
+    private var _agentTime: (AgentTimeQuery) -> AgentTimePage? = { _ in nil }
+    private var _agentSpans: (AgentSpanQuery, Int?) -> AgentSpanPage? = { _, _ in nil }
+    private var _timeQueries: [URLComponents] = []
     private var _priceConflicts = 0
     private var _approvals: ApprovalSettings?
     private var _approvalActivity: ApprovalActivity?
@@ -137,6 +140,12 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     public var usageStatus: (code: Int, text: String)? { get { with { _usageStatus } } set { with { _usageStatus = newValue } } }
     /// The query of each GET /v1/usage call.
     public var usageQueries: [URLComponents] { with { _usageQueries } }
+    /// GET /v1/items/{key}/time. nil gives 404, like an old daemon.
+    public var agentTime: (AgentTimeQuery) -> AgentTimePage? { get { with { _agentTime } } set { with { _agentTime = newValue } } }
+    /// GET /v1/items/{key}/spans with the seq `after`. nil gives 404, like an old daemon.
+    public var agentSpans: (AgentSpanQuery, Int?) -> AgentSpanPage? { get { with { _agentSpans } } set { with { _agentSpans = newValue } } }
+    /// The query of each time or spans call.
+    public var timeQueries: [URLComponents] { with { _timeQueries } }
     /// The next puts of a card or an account price answer 409.
     public var priceConflicts: Int { get { with { _priceConflicts } } set { with { _priceConflicts = newValue } } }
     /// The bodies of POST /v1/agent-accounts/ack.
@@ -405,6 +414,8 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
             let l = try DaemonClient.decode(body ?? Data()) as ItemLinks
             for x in l.links { _links[x.item.uppercased()] = x.parent?.uppercased() }
             return (200, Data(#"{"updated":\#(l.links.count)}"#.utf8))
+        case ("GET", let p) where p.count == 4 && p[1] == "items" && (p[3] == "time" || p[3] == "spans"):
+            return try timeRoute(p[2], spans: p[3] == "spans", url)
         case ("GET", let p) where p.count == 4 && p[1] == "items" && p[3] == "events":
             let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             let tree = q.first { $0.name == "tree" }?.value == "1"
@@ -502,6 +513,19 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
                            day: v["day"], tree: v["tree"] == "1", cost: v["cost"] == "1", since: time("since"), until: time("until"),
                            tz: v["tz"], limit: v["limit"].flatMap(Int.init))
         return try _usage(q).map(ok) ?? missing
+    }
+
+    private func timeRoute(_ key: String, spans: Bool, _ url: URL) throws -> (Int, Data) {
+        guard let c = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return missing }
+        _timeQueries.append(c)
+        let v = Dictionary((c.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { $1 })
+        let time = { (k: String) -> Date? in parseISO(v[k]) }
+        if spans {
+            let q = AgentSpanQuery(key: key, tree: v["tree"] == "1", agent: v["agent"] ?? "", since: time("since"), until: time("until"))
+            return try _agentSpans(q, v["after"].flatMap(Int.init)).map(ok) ?? missing
+        }
+        let q = AgentTimeQuery(key: key, tree: v["tree"] == "1", wall: v["wall"] == "1", agent: v["agent"] ?? "", since: time("since"), until: time("until"))
+        return try _agentTime(q).map(ok) ?? missing
     }
 
     private func priceAccount(_ method: String, _ id: String, body: Data?) throws -> (Int, Data) {
