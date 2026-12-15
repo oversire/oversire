@@ -32,6 +32,16 @@ final class AgentTimeTests: XCTestCase {
             .replacingOccurrences(of: "2026-12-13T19:31:05.874Z", with: "yesterday").utf8)))
     }
 
+    func testTieRequestOmitsAbsentFields() throws {
+        let untie = AgentSpanTieRequest(session: "9e4b2d61", untie: true)
+        let text = String(decoding: try JSONEncoder().encode(untie), as: UTF8.self)
+        XCTAssertFalse(text.contains("item"), text)
+        XCTAssertFalse(text.contains("since"), text)
+        XCTAssertEqual(try JSONDecoder().decode(AgentSpanTieRequest.self, from: Data(text.utf8)), untie)
+        let tie = AgentSpanTieRequest(item: "OVERSIRE-901", session: "9e4b2d61", since: Date(timeIntervalSince1970: 1.5))
+        XCTAssertTrue(String(decoding: try JSONEncoder().encode(tie), as: UTF8.self).contains("\"1970-01-01T00:00:01.500Z\""))
+    }
+
     func testApproxIsOptional() throws {
         let plain = try JSONDecoder().decode(AgentSpan.self, from: span)
         XCTAssertNil(plain.approx)

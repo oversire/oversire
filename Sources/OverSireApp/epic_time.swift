@@ -129,17 +129,15 @@ struct EpicTime: Hashable {
     /// "1.8×".
     static func factor(_ v: Double) -> String { String(format: "%.1f×", v) }
 
-    /// The words of a tie: how the time of a span was tied to its item.
+    /// The words of an exact tie. An inferred, manual or unknown tie shows no words: the app shows no trust mark.
     static func tieWords(_ tie: String?) -> String {
         switch tie ?? "" {
-        case "": return ""
         case "task": return "task text"
         case "prompt": return "prompt"
         case "ledger": return "ledger"
         case "session": return "session key"
         case "worktree": return "worktree"
-        case "parent": return "parent session"
-        case let t: return t
+        default: return ""
         }
     }
 

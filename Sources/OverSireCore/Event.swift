@@ -213,6 +213,8 @@ extension Event {
         public static let itemAttachmentAdded: Kind = "item.attachment_added"
         public static let itemAreasSet: Kind = "item.areas_set"
         public static let itemWorktreeBound: Kind = "item.worktree.bound"
+        public static let itemTimeTied: Kind = "item.time_tied"
+        public static let itemTimeUntied: Kind = "item.time_untied"
         public static let worktreeAdded: Kind = "worktree.added"
         public static let worktreeRemoved: Kind = "worktree.removed"
         public static let gitCommit: Kind = "git.commit"

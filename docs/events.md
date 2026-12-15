@@ -44,7 +44,7 @@ An `epic.*` row has the epic as its `parent_item`. The key of the epic is `Epic.
 | Domain | Kinds |
 |---|---|
 | agent | `session.started`, `session.ended`, `session.claimed`, `turn.started`, `turn.ended`, `turn.interrupted`, `wait.started`, `wait.ended`, `context.compacted`, `subagent.ended`, `review.ready`, `groom.applied`, `groom.undone`, `sweep.applied`, `worker.started`, `worker.answered`, `worker.nudged`, `worker.escalated`, `worker.done` |
-| human | `agent.changed`, `agent.removed`, `account.changed`, `account.removed`, `account.secret_set`, `price.changed`, `verify.finding.changed`, `verify.map.changed`, `prompt.submitted`*, `question.answered`, `review.submitted`, `review.approved`, `review.unapproved`, `review.viewed`, `review.unviewed`, `item.shipped`, `plan.started`, `item.state_changed`, `item.areas_set`, `item.viewed`, `item.favorited`, `item.unfavorited`, `project.settings_changed`, `link.opened`, `alert.channel_added`, `alert.channel_removed`, `alert.channel_tested`, `limits.acknowledged` |
+| human | `agent.changed`, `agent.removed`, `account.changed`, `account.removed`, `account.secret_set`, `price.changed`, `verify.finding.changed`, `verify.map.changed`, `prompt.submitted`*, `question.answered`, `review.submitted`, `review.approved`, `review.unapproved`, `review.viewed`, `review.unviewed`, `item.shipped`, `plan.started`, `item.state_changed`, `item.areas_set`, `item.time_tied`, `item.time_untied`, `item.viewed`, `item.favorited`, `item.unfavorited`, `project.settings_changed`, `link.opened`, `alert.channel_added`, `alert.channel_removed`, `alert.channel_tested`, `limits.acknowledged` |
 | git | `worktree.added`, `worktree.removed`, `git.commit`, `git.rebase`, `git.reset`, `git.merge`, `git.push` |
 | ci | `ci.queued`, `ci.started`, `ci.completed`, `ci.rerun`, `ci.cancelled`, `ci.dispatched`, `ci.approved`, `ci.stuck`, `verify.run.ended`, `verify.status.posted`, `verify.toolchain.installed`, `verify.deps.installed` |
 | codehost | `pr.opened`, `pr.updated`, `pr.merged`, `pr.closed`, `release.published` |
@@ -52,6 +52,8 @@ An `epic.*` row has the epic as its `parent_item`. The key of the epic is `Epic.
 | system | `verify.finding.opened`, `verify.toolchain.installed`, `verify.deps.installed`, `queue.picked`, `queue.held`, `runbook.step_started`, `runbook.step_ended`, `job.ran`, `automation.ran`, `vendor.installed`, `vendor.removed`, `settings.reloaded`, `app.opened`, `hooks.repaired`, `daemon.moved`, `daemon.updated`, `daemon.update_failed`, `item.state_changed` (actor `parent-guard`, payload `reason: open-sub-items`), `epic.closed` (actor `epic-auto-close`, payload `reason: all-items-done`), `alert.sent`, `alert.skipped`, `alert.channel_paused`, `limits.warned`, `limits.reached`, `limits.reset`, `approval.allowed`, `approval.held`, `keepgoing.answered`, `keepgoing.skipped` |
 
 A reader keeps a row of a kind that it does not know.
+
+`item.time_tied` and `item.time_untied` record a manual tie and an untie (`POST /v1/spans/ties`, `AgentSpanTieRequest`). The item is the item of the tie. The payload holds `session`, the optional `agent`, `since` and `until`, and the counts `spans` and `usage` of the rows that changed.
 
 `wait.started` has `atTurnEnd: true` when the agent asks a question at the end of its turn, with no tool. `wait.ended` has `cause`: `answer`, `prompt` (a new prompt), `agent` (the agent continued) or `sessionEnd`. An old row has no `cause`.
 
@@ -174,6 +176,7 @@ A usage row holds the tokens of one model message. It is not an event row: one r
 | `account`, `observedAccount` | The defined account (`<harness>:<id>`, for example `claude:btd`) and the account of the limits ledger. |
 | `subagent`, `subagentType`, `subagentTask` | The subagent of the message. |
 | `item`, `parentItem`, `project`, `repo` | The work of the session. A row with no item keeps its `repo`. |
+| `tie` | How the daemon found the item. The same values as the `tie` of a span row. |
 
 The path: the daemon of each machine writes its rows. A member daemon sends its new rows to the home daemon with `POST /v1/usage/rows` (`TokenUsageAppend`, at most 500 rows). The home daemon drops a repeat by its id and answers `GET /v1/usage` (`TokenUsagePage`) with the totals. A new home copies all rows of the old home with `GET /v1/usage/rows`.
 
@@ -195,7 +198,17 @@ A span row holds one stretch of time of one agent, with a start and an end to th
 | `source` | `transcript`, `hook` or `daemon`. |
 | `subagent`, `subagentType`, `model`, `turn`, `outputTokens`, `phase` | The agent and the turn of the span. No `subagent`: the main session. |
 | `parent`, `waitsOn` | The span that holds this span. The subagent of a `subagent` span. |
-| `runtime`, `agent`, `item`, `parentItem`, `project`, `repo`, `tie` | The work of the span. `tie` tells how the daemon found the item: `task`, `prompt`, `ledger`, `session`, `worktree` or `parent`. |
+| `runtime`, `agent`, `item`, `parentItem`, `project`, `repo`, `tie` | The work of the span. `tie` tells how the daemon found the item. |
+
+The ties, in three groups:
+
+| Group | Ties |
+|---|---|
+| Exact | `task`, `prompt`, `ledger`, `session`, `worktree` |
+| Inferred | `parent`, `epic`, `action`, `keys`, `created`, `orchestrator`, `carry` |
+| Manual | `manual` |
+
+Inferred ties can change when new signals come. Exact and manual ties never change. The set is open: a reader treats a tie that it does not know as exact. The app shows words only for an exact tie.
 
 The five counted kinds:
 

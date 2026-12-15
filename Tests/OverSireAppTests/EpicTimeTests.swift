@@ -56,6 +56,12 @@ final class EpicTimeTests: XCTestCase {
         XCTAssertEqual(EpicTime.merges(rows), ["OVERSIRE-861": t0.addingTimeInterval(300)])
     }
 
+    func testTieWordsHideInferredTies() {
+        XCTAssertEqual(EpicTime.tieWords("worktree"), "worktree")
+        XCTAssertEqual(EpicTime.tieWords("session"), "session key")
+        for t in ["carry", "action", "parent", "manual", "made-up", "", nil] { XCTAssertEqual(EpicTime.tieWords(t), "", t ?? "nil") }
+    }
+
     func testWallTiles() {
         let w = AgentTimePage.Wall(wallMs: 7_800_000, agentMs: 14_040_000, parallel: 1.8, blockedMs: 730_000, idleMs: 300_000, time: AgentTimeSplit(), atWork: [])
         let tiles = EpicTime.wallTiles(w)

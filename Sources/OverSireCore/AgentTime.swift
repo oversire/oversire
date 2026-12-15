@@ -95,7 +95,7 @@ public struct AgentSpan: Codable, Hashable, Sendable, Identifiable {
     public var parentItem: String?
     public var project: String?
     public var repo: String?
-    /// task, prompt, ledger, session, worktree or parent.
+    /// Exact: task, prompt, ledger, session, worktree. Inferred: parent, epic, action, keys, created, orchestrator, carry. Or manual.
     public var tie: String?
 
     public init(id: String, start: Date, end: Date, machine: MachineName, harness: String, session: String, kind: AgentSpanKind,
@@ -291,6 +291,135 @@ public struct AgentSpanPage: Codable, Hashable, Sendable {
         self.spans = spans
         self.next = next
         self.more = more
+    }
+}
+
+/// The body of `POST /v1/spans/ties`: a manual tie, or an untie. `item` is required when `untie` is absent.
+public struct AgentSpanTieRequest: Codable, Hashable, Sendable {
+    public var item: String?
+    /// The harness session id, or a unique prefix of 8 or more characters.
+    public var session: String
+    /// `main` or a subagent id. Absent: all agents.
+    public var agent: String?
+    public var since: Date?
+    public var until: Date?
+    public var untie: Bool?
+
+    public init(item: String? = nil, session: String, agent: String? = nil, since: Date? = nil, until: Date? = nil, untie: Bool? = nil) {
+        self.item = item
+        self.session = session
+        self.agent = agent
+        self.since = since
+        self.until = until
+        self.untie = untie
+    }
+
+    enum CodingKeys: String, CodingKey { case item, session, agent, since, until, untie }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        item = try c.decodeIfPresent(String.self, forKey: .item)
+        session = try c.decode(String.self, forKey: .session)
+        agent = try c.decodeIfPresent(String.self, forKey: .agent)
+        since = try c.decodeISOIfPresent(forKey: .since)
+        until = try c.decodeISOIfPresent(forKey: .until)
+        untie = try c.decodeIfPresent(Bool.self, forKey: .untie)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(item, forKey: .item)
+        try c.encode(session, forKey: .session)
+        try c.encodeIfPresent(agent, forKey: .agent)
+        try c.encodeISOIfPresent(since, forKey: .since)
+        try c.encodeISOIfPresent(until, forKey: .until)
+        try c.encodeIfPresent(untie, forKey: .untie)
+    }
+}
+
+/// The answer of `POST /v1/spans/ties`: the count of the rows that the request changed.
+public struct AgentSpanTieResult: Codable, Hashable, Sendable {
+    public var item: String?
+    /// The full harness session id.
+    public var session: String
+    public var spans: Int
+    public var usage: Int
+
+    public init(item: String? = nil, session: String, spans: Int, usage: Int) {
+        self.item = item
+        self.session = session
+        self.spans = spans
+        self.usage = usage
+    }
+}
+
+/// The untied time of one session.
+public struct AgentUntiedSession: Codable, Hashable, Sendable {
+    public var session: String
+    public var harness: String
+    public var machine: MachineName
+    public var repo: String?
+    public var agents: Int
+    public var spans: Int
+    public var first: Date
+    public var last: Date
+    public var activeMs: Int
+    public var time: AgentTimeSplit
+
+    public init(session: String, harness: String, machine: MachineName, repo: String? = nil, agents: Int, spans: Int, first: Date, last: Date,
+                activeMs: Int, time: AgentTimeSplit) {
+        self.session = session
+        self.harness = harness
+        self.machine = machine
+        self.repo = repo
+        self.agents = agents
+        self.spans = spans
+        self.first = first
+        self.last = last
+        self.activeMs = activeMs
+        self.time = time
+    }
+
+    enum CodingKeys: String, CodingKey { case session, harness, machine, repo, agents, spans, first, last, activeMs, time }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        session = try c.decode(String.self, forKey: .session)
+        harness = try c.decode(String.self, forKey: .harness)
+        machine = try c.decode(MachineName.self, forKey: .machine)
+        repo = try c.decodeIfPresent(String.self, forKey: .repo)
+        agents = try c.decode(Int.self, forKey: .agents)
+        spans = try c.decode(Int.self, forKey: .spans)
+        first = try c.decodeISO(forKey: .first)
+        last = try c.decodeISO(forKey: .last)
+        activeMs = try c.decode(Int.self, forKey: .activeMs)
+        time = try c.decode(AgentTimeSplit.self, forKey: .time)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(session, forKey: .session)
+        try c.encode(harness, forKey: .harness)
+        try c.encode(machine, forKey: .machine)
+        try c.encodeIfPresent(repo, forKey: .repo)
+        try c.encode(agents, forKey: .agents)
+        try c.encode(spans, forKey: .spans)
+        try c.encodeISO(first, forKey: .first)
+        try c.encodeISO(last, forKey: .last)
+        try c.encode(activeMs, forKey: .activeMs)
+        try c.encode(time, forKey: .time)
+    }
+}
+
+/// The answer of `GET /v1/spans/untied`: the largest first. `activeMs` counts all sessions that agree with the query.
+public struct AgentUntiedPage: Codable, Hashable, Sendable {
+    public static let maxSessions = 200
+    public var sessions: [AgentUntiedSession]
+    public var activeMs: Int
+
+    public init(sessions: [AgentUntiedSession], activeMs: Int) {
+        self.sessions = sessions
+        self.activeMs = activeMs
     }
 }
 

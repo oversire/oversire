@@ -78,12 +78,14 @@ public struct TokenUsage: Codable, Hashable, Sendable, Identifiable {
     public var parentItem: String?
     public var project: String?
     public var repo: String?
+    /// How the daemon found the item: the tie values of `AgentSpan`.
+    public var tie: String?
 
     public init(id: String, at: Date, machine: MachineName, harness: String, model: String, session: String,
                 phase: UsagePhase, tokens: TokenCounts, runtime: String? = nil, agent: String? = nil,
                 account: String? = nil, observedAccount: AgentAccountID? = nil, subagent: String? = nil,
                 subagentType: String? = nil, subagentTask: String? = nil, role: String? = nil, item: String? = nil,
-                parentItem: String? = nil, project: String? = nil, repo: String? = nil) {
+                parentItem: String? = nil, project: String? = nil, repo: String? = nil, tie: String? = nil) {
         self.id = id
         self.at = at
         self.machine = machine
@@ -104,6 +106,7 @@ public struct TokenUsage: Codable, Hashable, Sendable, Identifiable {
         self.parentItem = parentItem
         self.project = project
         self.repo = repo
+        self.tie = tie
     }
 }
 
