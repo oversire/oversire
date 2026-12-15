@@ -55,6 +55,7 @@ final class StoreWrites: @unchecked Sendable {
         let synced = store as? SyncedStore
         if let synced, next.identity == nil || next.identity == synced.device {
             Task { await synced.use(replica) }
+            changed(AIOutput.collection)
             return
         }
         guard let identity = next.identity else { return }
@@ -64,6 +65,7 @@ final class StoreWrites: @unchecked Sendable {
         let rehome = self.rehome
         let made = ENV.store(local: local, identity: identity, replica: replica, rehome: { await rehome($0) })
         lock.withLock { current = made }
+        changed(AIOutput.collection)
         health = Task { [syncReport] in
             for await h in await made.healthChanges() {
                 await MainActor.run { if let e = syncReport.entry(h) { APP_LOG.write(e) } }

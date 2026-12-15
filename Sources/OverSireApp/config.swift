@@ -1131,7 +1131,6 @@ struct AIConfig: Codable, Equatable {
     var queueOrder = true
     var intakeAgent = true
     var sessionSummary = true
-    var itemSummary = true              // summarize the long descriptions of open items
     var ciExplain = true                // a short cause of a failed run that no agent watches
     var flaky = true                    // mark a run that failed, then passed on the same commit
     var digest = false                  // morning digest on Home
@@ -1164,7 +1163,6 @@ struct AIConfig: Codable, Equatable {
         queueOrder = try c.decodeIfPresent(Bool.self, forKey: .queueOrder) ?? true
         intakeAgent = try c.decodeIfPresent(Bool.self, forKey: .intakeAgent) ?? true
         sessionSummary = try c.decodeIfPresent(Bool.self, forKey: .sessionSummary) ?? true
-        itemSummary = try c.decodeIfPresent(Bool.self, forKey: .itemSummary) ?? true
         ciExplain = try c.decodeIfPresent(Bool.self, forKey: .ciExplain) ?? true
         flaky = try c.decodeIfPresent(Bool.self, forKey: .flaky) ?? true
         digest = try c.decodeIfPresent(Bool.self, forKey: .digest) ?? false
@@ -1288,7 +1286,6 @@ let EPIC_AUTOCLOSE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("epic-
 let STATUS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("session-status.json")
 let SESSIONS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("sessions.json")
 let CI_ASSIST_PATH = (CONFIG_DIR as NSString).appendingPathComponent("ci-assist.json")
-let ITEM_SUMMARIES_PATH = (CONFIG_DIR as NSString).appendingPathComponent("summaries.json")
 let WORK_STATS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("work-stats.json")
 let LOGS_DIR = (CONFIG_DIR as NSString).appendingPathComponent("logs")
 let PROBLEMS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("problems.json")

@@ -110,6 +110,23 @@ final class HomeSettingsTests: XCTestCase {
         XCTAssertEqual(merged.hashes, homeSettings(from: a).adopting(.repos, from: homeSettings(from: AppConfig(repos: ["a/a"]))).hashes)
     }
 
+    func testAIJobsKeepsTheLegacyItemSummaryOff() throws {
+        let jobs = AIJobs(AIConfig())
+        XCTAssertFalse(jobs.itemSummary)
+        let encoded = try JSONEncoder().encode(jobs)
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertEqual(obj["itemSummary"] as? Bool, false)
+
+        var old = obj
+        old["itemSummary"] = true
+        let legacy = try JSONDecoder().decode(AIJobs.self, from: try JSONSerialization.data(withJSONObject: old))
+        XCTAssertTrue(legacy.itemSummary)
+        var c = AIConfig()
+        c.titleAndFields = false
+        legacy.apply(to: &c)
+        XCTAssertTrue(c.titleAndFields, "the other switches apply")
+    }
+
     func testKeysOfASection() {
         let old = homeSettings(from: AppConfig(repos: []))
         var c = AppConfig(repos: [])

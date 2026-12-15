@@ -18,6 +18,18 @@ struct Recap: Codable, Equatable {
         SHA256.hash(data: Data(rows.map(\.id).joined(separator: "\n").utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 
+    // Cuts the text at the last sentence end, else the last word end, and adds "…".
+    static func clip(_ text: String, _ n: Int) -> String {
+        guard text.count > n else { return text }
+        let head = String(text.prefix(n - 1))
+        if let end = head.indices.last(where: { i in ".!?".contains(head[i]) && (head.index(after: i) == head.endIndex || head[head.index(after: i)] == " ") }),
+           head.distance(from: head.startIndex, to: end) > n / 3 {
+            return String(head[...end])
+        }
+        let word = head.range(of: " ", options: .backwards).map { String(head[..<$0.lowerBound]) } ?? head
+        return word.trimmingCharacters(in: CharacterSet(charactersIn: " ,;:-")) + "…"
+    }
+
     /// Compact rows, newest kept when the budget is short. No payloads, no transcripts.
     static func input(key: String, title: String, since: Date?, rows: [Event]) -> AIInput {
         var lines: [String] = []
@@ -42,7 +54,7 @@ struct Recap: Codable, Equatable {
                 let ids = (e["ids"] as? [Any] ?? []).compactMap { $0 as? String }.filter { at[$0] != nil }
                 guard !ids.isEmpty else { return nil }
                 let reason = (e["reason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                return CatchUp.Line(mark: mark, text: ItemSummary.clip(t, 140), at: ids.compactMap { at[$0] }.max(), ids: ids,
+                return CatchUp.Line(mark: mark, text: Recap.clip(t, 140), at: ids.compactMap { at[$0] }.max(), ids: ids,
                                     reason: reason?.isEmpty == false ? reason : nil)
             }.prefix(n).map { $0 }
         }

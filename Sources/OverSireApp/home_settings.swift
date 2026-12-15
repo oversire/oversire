@@ -58,7 +58,7 @@ struct AIJobs: Codable, Equatable {
         queueOrder = c.queueOrder
         intakeAgent = c.intakeAgent
         sessionSummary = c.sessionSummary
-        itemSummary = c.itemSummary
+        itemSummary = false
         ciExplain = c.ciExplain
         flaky = c.flaky
         digest = c.digest
@@ -73,7 +73,6 @@ struct AIJobs: Codable, Equatable {
         c.queueOrder = queueOrder
         c.intakeAgent = intakeAgent
         c.sessionSummary = sessionSummary
-        c.itemSummary = itemSummary
         c.ciExplain = ciExplain
         c.flaky = flaky
         c.digest = digest

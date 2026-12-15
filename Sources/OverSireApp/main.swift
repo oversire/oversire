@@ -287,7 +287,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
         return h
     }()
-    lazy var itemSummaries = ItemSummaries(path: ITEM_SUMMARIES_PATH)
     lazy var aiOutputs = AIOutputBook(writes: STORE_WRITES)
     lazy var homeDefsFeed = HomeFeatures { [weak self] in self?.relay.group?.secretsHome() ?? .failure(.noHome) }
     lazy var agentCatalog: AgentCatalog = {
@@ -423,6 +422,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         log.info("OverSire launching — repos: \(REPOS.count), poll: \(POLL_NORMAL)s/\(POLL_ACTIVE)s")
         if LegacyMigration().run() { log.info("migrated the Cat Eye data") }
         loadConfig()
+        LegacyMigration.removeItemSummaryCache()
         UILog.watchMenus()
         // The loads of the store owners must see the moved records.
         Task { @MainActor in
@@ -665,7 +665,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         let sources: [(Notification.Name, DataDomains)] = [
             (WorkQueue.changed, .queue), (WorkStats.changed, .stats), (StatusJob.changed, .summaries), (EnhanceAgent.changed, .intake), (GroomAgent.changed, .intake),
             (SessionNotes.changed, .agents), (CIAssist.changed, .runs), (ItemAreaBook.changed, .planner), (SuggestionBook.changed, .planner),
-            (PlannerBook.changed, .planner), (ItemSummaries.changed, .summaries), (AttachmentBook.changed, .projects),
+            (PlannerBook.changed, .planner), (AttachmentBook.changed, .projects),
         ]
         for (n, d) in sources {
             NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
@@ -1394,7 +1394,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             findingsAI = job
             VERIFY.rank = job
         }
-        itemSummaries.mayAct = may
         statusJob.mayAct = may
         _ = agentCatalog
         watchAgentDefs()
@@ -1403,7 +1402,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             UsageLabels.current = .live(source)
             USAGE.watchAccounts(signature: { source.signature })
         }
-        itemSummaries.outputs = aiOutputs
         ciAssist.outputs = aiOutputs
         statusJob.outputs = aiOutputs
         enhanceAgent.outputs = aiOutputs
@@ -1525,11 +1523,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         queue.tick(workstreams: workstreams)
         statusJob.tick(workstreams: workstreams, store: projectStore)
         sessions.tick()
-        if AI_CFG.itemSummary {
-            itemSummaries.tick(projectStore.snapshots.values.flatMap { snap in
-                snap.items.map { ($0, !snap.isFinished($0)) }
-            })
-        }
         if !firstLoad, ciAssist.digestDue() {
             let intake = projectStore.snapshots.values.reduce(0) { $0 + ($1.intake?.count ?? 0) }
             ciAssist.makeDigest(facts: CIAssist.digestFacts(runs: grouped, agents: Array(agentIndex.agents.values), queued: queue.count, intake: intake))

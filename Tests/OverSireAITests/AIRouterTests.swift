@@ -80,7 +80,7 @@ final class AIRouterTests: XCTestCase {
         for kind: AITaskKind in [.ping, .draft, .tidy, .order, .sessionSummary, .question, .failureReason, .digest] {
             XCTAssertNoThrow(try kind.prompt(AIInput(text: "x")), "\(kind)")
         }
-        for kind: AITaskKind in ["check", "sessionEnd", .triage] {
+        for kind: AITaskKind in ["check", "sessionEnd", .triage, "itemSummary"] {
             XCTAssertThrowsError(try kind.prompt(AIInput(text: "x")), "\(kind)") {
                 XCTAssertEqual($0 as? AIError, .unsupported(kind))
             }

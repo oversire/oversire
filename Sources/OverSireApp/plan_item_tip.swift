@@ -15,7 +15,6 @@ struct PlanItemFacts {
     let epic: EpicID?
     let epicName: String?
     let title: String
-    let summary: String?
     let stateText: String
     let stateColor: NSColor
     let dates: String
@@ -36,7 +35,6 @@ struct PlanItemFacts {
         epic = n.epic
         epicName = n.epic.map(m.name)
         title = n.title
-        summary = m.gists[k]
         (stateText, stateColor) = Self.state(n, m)
 
         if let slot {
@@ -242,7 +240,6 @@ final class PlanItemTip: Box {
             if let e = f.epicName { head.append(PlanItemKit.epicChip(e)) }
             col.addArrangedSubview(NSStackView(h: head + [Spacer()], spacing: 8))
             col.addArrangedSubview(PlanItemKit.wrap(f.title, size: 14, weight: .bold, width: w))
-            if let s = f.summary { col.addArrangedSubview(PlanItemKit.wrap(s, size: 12, color: Palette.mut, width: w)) }
             col.addArrangedSubview(PlanItemKit.row("State", PlanItemKit.wrap(f.stateText, size: 12, color: f.stateColor, width: w - 72), width: w))
             col.addArrangedSubview(PlanItemKit.row("Dates", PlanItemKit.wrap(f.dates, size: 12, width: w - 72), width: w))
             if let q = f.question { col.addArrangedSubview(PlanItemKit.callout("▲", q, color: Palette.warn, width: w)) }

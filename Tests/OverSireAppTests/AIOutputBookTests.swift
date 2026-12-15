@@ -16,8 +16,6 @@ final class AIOutputBookTests: XCTestCase {
         let store: SyncedStore
         let writes: StoreWrites
         let book: AIOutputBook
-        let engine: FakeAIEngine
-        let sums: ItemSummaries
     }
 
     override func setUp() async throws {
@@ -33,52 +31,12 @@ final class AIOutputBookTests: XCTestCase {
                                 dir: dir.appendingPathComponent("sync"), cursors: CursorStore(url: dir.appendingPathComponent("cursors.json")),
                                 autoSync: false)
         let writes = StoreWrites(store: store)
-        let engine = FakeAIEngine()
-        engine.on(.itemSummary, .success(#"{"gist":"The page shows the status.","points":["a"],"open":[]}"#))
-        let sums = ItemSummaries(path: dir.path + "/sums.json") { AIClient(cfg: AIConfig(), router: AIRouter(engines: [engine])) }
         let book = AIOutputBook(writes: writes)
-        sums.outputs = book
-        return App(store: store, writes: writes, book: book, engine: engine, sums: sums)
+        return App(store: store, writes: writes, book: book)
     }
 
-    private func item(_ body: String) -> Item {
-        Item(id: "A-1", key: "A-1", title: "Title", url: "", statusOptionId: nil, fields: [:], assignees: [], labels: [], author: nil,
-             updatedBy: nil, updatedAt: now, activityAt: now.addingTimeInterval(-3600), commentCount: 0, lastComment: nil, mentionsMe: false, body: body)
-    }
-
-    private func summarize(_ a: App, _ body: String) async {
-        let done = expectation(forNotification: ItemSummaries.changed, object: a.sums) { _ in a.sums.busy.isEmpty && a.sums.summary("A-1")?.hash == ItemSummary.hash(body) }
-        a.sums.tick([(item(body), true)], now: now)
-        await fulfillment(of: [done], timeout: 5)
-    }
-
-    /// Waits for the queued store writes, sends them, and reads them in `to` as the watch of a remote change does.
-    private func sync(_ from: App, _ to: App, hash: String) async throws {
-        _ = await Wait.until(timeout: .seconds(1)) { (try? await from.store.local.all(AIOutput.self).contains(where: { $0.hash == hash })) ?? false }
-        await from.store.sync()
-        await to.store.sync()
-        let got = expectation(forNotification: ItemSummaries.changed, object: to.sums) { _ in to.sums.summary("A-1")?.hash == hash }
-        to.writes.changed(AIOutput.collection)
-        await fulfillment(of: [got], timeout: 5)
-    }
-
-    func testTheOtherAppShowsTheSummaryWithNoAICall() async throws {
-        let owner = try app("mbp"), other = try app("mba")
-        let body = String(repeating: "A long description. ", count: 100) + "End."
-        await summarize(owner, body)
-        XCTAssertEqual(owner.engine.tasks.count, 1)
-
-        try await sync(owner, other, hash: ItemSummary.hash(body))
-        XCTAssertEqual(other.sums.summary("A-1")?.gist, "The page shows the status.")
-        other.sums.tick([(item(body), true)], now: now)
-        XCTAssertEqual(other.engine.tasks.count, 0, "the record matches the text: no AI call")
-
-        let changed = body + " More."
-        XCTAssertTrue(other.sums.isStale("A-1", body: changed))
-        await summarize(owner, changed)
-        XCTAssertEqual(owner.engine.tasks.count, 2, "a new body hash runs the job again")
-        try await sync(owner, other, hash: ItemSummary.hash(changed))
-        XCTAssertFalse(other.sums.isStale("A-1", body: changed))
+    private func output(_ kind: String, _ subject: String, _ body: JSONValue) -> AIOutput {
+        AIOutput(kind: kind, subject: subject, hash: "h", body: body, at: now)
     }
 
     func testTheOtherAppShowsTheDigestAndKeepsItsDismiss() async throws {
@@ -100,12 +58,47 @@ final class AIOutputBookTests: XCTestCase {
         XCTAssertEqual(b.digest?.facts, [], "a dismiss stays on this Mac")
     }
 
-    func testTheLocalFileGoesToTheStoreOnce() async throws {
-        let a = try app("mbp")
-        let body = String(repeating: "A long description. ", count: 100) + "End."
-        await summarize(a, body)
-        let b = try app("mbp")   // the same folder: a new start with the file
-        XCTAssertTrue(b.book.contains(.itemSummary, "A-1"))
-        XCTAssertNotNil(b.sums.summary("A-1"))
+    func testLegacyItemSummaryRecordsAreDeletedOnBothMacs() async throws {
+        let owner = try app("mbp"), other = try app("mba")
+        let legacy = output("item-summary", "A-1", .object(["gist": .string("Old summary.")]))
+        let digest = output("ci-digest", "today", .object(["facts": .array([.string("2 runs failed.")])]))
+        try await owner.store.put(legacy)
+        try await owner.store.put(digest)
+
+        owner.writes.changed(AIOutput.collection)
+        let removed = await Wait.until(timeout: .seconds(1)) {
+            let all = (try? await owner.store.local.all(AIOutput.self)) ?? []
+            return !all.contains { $0.kind == "item-summary" }
+        }
+        XCTAssertTrue(removed, "the owner deletes the legacy record")
+        let pushed = await Wait.until(timeout: .seconds(1)) {
+            await owner.store.sync()
+            return await hub.ops().contains { $0.id == legacy.id && $0.op == .delete }
+        }
+        XCTAssertTrue(pushed, "the delete goes to the hub")
+        await other.store.sync()
+        other.writes.changed(AIOutput.collection)
+
+        for a in [owner, other] {
+            let all = try await a.store.local.all(AIOutput.self)
+            XCTAssertFalse(all.contains { $0.kind == "item-summary" }, "no item-summary record")
+            XCTAssertTrue(all.contains { $0.kind == "ci-digest" }, "the digest stays")
+            XCTAssertTrue(a.book.contains(.ciDigest, "today"))
+        }
+    }
+
+    func testRemoveItemSummaryCache() throws {
+        let dir = root.appendingPathComponent("cache")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let cache = dir.appendingPathComponent("summaries.json")
+        let other = dir.appendingPathComponent("recaps.json")
+        try Data("{}".utf8).write(to: cache)
+        try Data("{}".utf8).write(to: other)
+
+        LegacyMigration.removeItemSummaryCache(dir: dir.path)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cache.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.path), "a different file stays")
+        LegacyMigration.removeItemSummaryCache(dir: dir.path)
+        LegacyMigration.removeItemSummaryCache(dir: root.appendingPathComponent("missing").path)
     }
 }

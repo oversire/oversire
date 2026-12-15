@@ -35,7 +35,6 @@ protocol AppData: AnyObject {
     var ciJobs: CIJobsKeeper { get }
     /// Fetches the runs and the PRs of one repo once. `done` gets false when the fetch failed.
     func ciRefresh(_ repo: String, done: @escaping (Bool) -> Void)
-    var itemSummaries: ItemSummaries { get }
     var stats: WorkStats { get }
     var busy: BusyTracker { get }
     var updater: Updater { get }

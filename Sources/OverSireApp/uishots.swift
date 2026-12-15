@@ -96,8 +96,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             WorkStats.Merged(repo: repo, number: 200 + n, at: week[d].addingTimeInterval(36000)) })
         return s
     }()
-    lazy var itemSummaries = ItemSummaries(path: UIShots.tmp + "/summaries.json",
-                                           ai: { UIShots.aiKey.map { AIClient(cfg: AI_CFG, key: $0) } })
     lazy var statusJob = StatusJob(path: UIShots.tmp + "/session-status.json", agents: agentIndex, queue: queue)
     /// Scripted engines and sample tools. Nil while a shot shows the panel with no assistant.
     lazy var shotAssistant = makeAssistant()
@@ -270,21 +268,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         }
         return [order("o-h1", "OVERSIRE-85", WorkOrderHold(blockers: [item("OVERSIRE-84")], since: Date().addingTimeInterval(-1800))),
                 order("o-h2", "OVERSIRE-90", WorkOrderHold(areas: ["contract"], since: Date().addingTimeInterval(-600)))]
-    }
-
-    // OVERSIRE_UISHOTS_SUMMARY=KEY-1,KEY-2: a summary for each item. A key with "~" at the end gets a stale summary.
-    private func seedSummaries() {
-        for k in (ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_SUMMARY"] ?? "").split(separator: ",").map(String.init) {
-            let stale = k.hasSuffix("~")
-            let key = stale ? String(k.dropLast()) : k
-            guard let item = projectStore.item(key: key)?.item else { print("UISHOTS no item \(key)"); continue }
-            let body = (item.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            itemSummaries.seed(key, ItemSummary(gist: "\(item.title): a sample summary from `--uishots`, not from the AI.",
-                                                points: ["The first key fact of the description.", "A step with the path `Sources/OverSireApp/item_page.swift`.",
-                                                         "A decision and its reason."],
-                                                open: ["One open question."], hash: stale ? "old" : ItemSummary.hash(body),
-                                                at: Date().addingTimeInterval(stale ? -3 * 86_400 : -7200)))
-        }
     }
 
     private func seedSessions() {
@@ -1113,7 +1096,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         UIShots.shooting = true
         RunsPage.defaults = UserDefaults(suiteName: "oversire-uishots")!
         seedPlanner()
-        seedSummaries()
         seedSessions()
         seedCleanup()
         seedDescription()

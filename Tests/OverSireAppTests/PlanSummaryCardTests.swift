@@ -107,4 +107,10 @@ final class PlanSummaryCardTests: XCTestCase {
         XCTAssertEqual(c.border, Palette.acc)
         XCTAssertEqual(c.revealViews.first?.alphaValue, 1)
     }
+
+    func testStepTextUsesTheItemTitle() {
+        XCTAssertNotNil(model.graph.nodes["ENG-8"])
+        XCTAssertEqual(model.stepText("ENG-8"), "Item 8")
+        XCTAssertEqual(model.stepText("eng-8"), "Item 8")
+    }
 }

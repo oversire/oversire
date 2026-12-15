@@ -74,7 +74,6 @@ final class TestAppData: AppData {
     lazy var ciAssist = CIAssist(path: tmp + "/ci.json")
     lazy var questions = QuestionHub(agents: agentIndex, writes: writes)
     lazy var stats = WorkStats(path: tmp + "/work-stats.json") { _ in nil }
-    lazy var itemSummaries = ItemSummaries(path: tmp + "/summaries.json", ai: { nil })
     lazy var statusJob = StatusJob(path: tmp + "/session-status.json", agents: agentIndex, queue: queue)
     let relay = LiveSync(secrets: SecretStore(service: "com.oversire.app.tests"), cursors: CursorStore(url: nil))
     var logs: LogStore? { nil }

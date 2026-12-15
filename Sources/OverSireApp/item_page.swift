@@ -21,7 +21,7 @@ final class MenuChip: Chiplet {
     required init?(coder: NSCoder) { fatalError() }
 }
 
-// The page of one work item: its summary, status, session, sub-items and activity.
+// The page of one work item: its description, status, session, sub-items and activity.
 final class ItemPage: Page, NSTextFieldDelegate {
     override var fillsHeight: Bool { tab == .subitems || tab == .changes }
     private let subTable = ColumnLayout(id: "subitems-2", columns: ItemLine.columns())
@@ -40,10 +40,6 @@ final class ItemPage: Page, NSTextFieldDelegate {
     private var lastCurrent: CurrentBody?
     private var titleTries = 0
     private var keyMonitor: Any?
-    private let summaryMarkdown = MarkdownView(width: 600)
-    private var summaryHeight: NSLayoutConstraint?
-    private var descriptionOpen = false
-    private var hiddenSummaries: Set<String> = []
     private var timeline: [ActivityEntry]?
     /// The source app of a client did not give the timeline.
     private var timelineFailed = false
@@ -130,15 +126,13 @@ final class ItemPage: Page, NSTextFieldDelegate {
         markdown.translatesAutoresizingMaskIntoConstraints = true
         markdown.onHeight = { [weak self] h in self?.markdownHeight?.constant = max(24, h) }
         markdown.onDoubleClick = { [weak self] in self?.beginDescriptionEdit() }
-        summaryMarkdown.translatesAutoresizingMaskIntoConstraints = true
-        summaryMarkdown.onHeight = { [weak self] h in self?.summaryHeight?.constant = max(20, h) }
         super.viewDidLoad()
     }
 
     override func show(_ r: Route) {
         if case .item(let k, let t) = r, k != key || t != tab {
             if k != key {
-                timeline = nil; timelineFailed = false; tail = []; descriptionOpen = false
+                timeline = nil; timelineFailed = false; tail = []
                 descEditor = nil; savedAt = nil; lastCurrent = nil
                 localLook = JOURNAL.lastLook(k)
                 openedAt = Date()
@@ -828,20 +822,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
     // MARK: Overview
 
     private func overview(pk: String, snap: ProjectSnapshot, item: Item, stream: Workstream?) -> [PageRow] {
-        let body = (item.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let sums = data.itemSummaries
-        let k = item.key.uppercased()
-        let long = ItemSummaries.offers(body)
-        let summary = hiddenSummaries.contains(item.key) ? nil : sums.summary(item.key)
-        let busy = sums.busy.contains(k)
         var rows: [PageRow] = []
-        if summary != nil || busy || (long && (sums.hasEngine || sums.errors[k] != nil)) {
-            let linked = ItemPage.linkedKeys(body, except: k).filter { data.projectStore.item(key: $0) != nil }
-            rows.append(PageRow("summary", Self.sig(summary), busy, sums.errors[k], summary != nil && sums.isStale(k, body: body), sums.hasEngine,
-                                AI_CFG.itemSummary, linked, body.count) { [unowned self] in
-                self.summaryPanel(item, body: body, summary: summary, busy: busy, linked: linked)
-            })
-        }
         if let r = enhanceRow(pk: pk) { rows.append(r) }
         rows += questionRows()
         rows.append(statusRow(stream: stream))
@@ -853,14 +834,13 @@ final class ItemPage: Page, NSTextFieldDelegate {
         if let r = plannerRow(item) { rows.append(r) }
         if let r = attachmentRow(snap: snap, item: item) { rows.append(r) }
         if let r = epicRow(snap: snap, item: item) { rows.append(r) }
-        let open = descriptionOpen, hasSummary = summary != nil
         let parts = DescriptionParts.split(item.body ?? ""), draft = data.descriptionDrafts[DescriptionDrafts.key(item: item.key)]
         let hasDraft = draft.map { $0.text != $0.base } ?? false
         // The open editor is one view. Its text and draft never change the hash, so typing keeps the focus.
         let key: [AnyHashable] = descEditor.map { [ObjectIdentifier($0)] }
-            ?? [parts.text.trimmed, parts.block != nil, hasSummary, open, pk, hasDraft, savedAt, data.actions.refusal("item.edit")]
+            ?? [parts.text.trimmed, parts.block != nil, pk, hasDraft, savedAt, data.actions.refusal("item.edit")]
         rows.append(PageRow("description", hash: PageRow.hash(key)) { [unowned self] in
-            self.descriptionCard(item, parts: parts, hasDraft: hasDraft, pk: pk, hasSummary: hasSummary, open: open)
+            self.descriptionCard(item, parts: parts, hasDraft: hasDraft, pk: pk)
         })
         return rows
     }
@@ -1045,7 +1025,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         return PageRow("attachments", hash: PageRow.hash(AttachmentStrip.sig(files, of: ref, book: book))) { AttachmentStrip(files, of: ref, book: book) }
     }
 
-    private func descriptionCard(_ item: Item, parts: DescriptionParts, hasDraft: Bool, pk: String, hasSummary: Bool, open: Bool) -> NSView {
+    private func descriptionCard(_ item: Item, parts: DescriptionParts, hasDraft: Bool, pk: String) -> NSView {
         if let e = descEditor {
             e.removeFromSuperview()
             return e
@@ -1067,18 +1047,8 @@ final class ItemPage: Page, NSTextFieldDelegate {
         if body.isEmpty {
             d.add(NSTextField.text("No description.", size: 12.5, color: Palette.dim))
         } else {
-            if hasSummary {
-                d.add(Row([Glyph(open ? "chevron.down" : "chevron.right", color: Palette.dim, size: 11),
-                           NSTextField.text(open ? "Hide full description" : "Show full description", size: 12.5, color: Palette.mut), Spacer()],
-                          height: 26, inset: 2, label: open ? "Hide full description" : "Show full description") { [weak self] in
-                    self?.descriptionOpen.toggle()
-                    self?.reload()
-                })
-            }
-            if !hasSummary || open {
-                d.add(markdownHolder(markdown, height: &markdownHeight, min: 24))
-                data.projectStore.resolveImages(body, projectKey: pk) { [weak self] out in self?.markdown.show(out, mode: .rendered) }
-            }
+            d.add(markdownHolder(markdown, height: &markdownHeight, min: 24))
+            data.projectStore.resolveImages(body, projectKey: pk) { [weak self] out in self?.markdown.show(out, mode: .rendered) }
         }
         if parts.block != nil { d.add(LockedBlockRow()) }
         return d
@@ -1246,77 +1216,6 @@ final class ItemPage: Page, NSTextFieldDelegate {
         h.isActive = true
         height = h
         return holder
-    }
-
-    // MARK: Summary
-
-    // The Summary card: the AI summary of a long description, a placeholder while the AI works, or the error.
-    private func summaryPanel(_ item: Item, body: String, summary: ItemSummary?, busy: Bool, linked: [String]) -> NSView {
-        let sums = data.itemSummaries
-        let k = item.key.uppercased()
-        var head: [NSView] = []
-        if AI_CFG.itemSummary, sums.hasEngine {
-            let auto = Chiplet("Auto", symbol: "sparkles", color: Palette.run)
-            auto.toolTip = "OverSire summarizes open items that changed in the last 7 days (Settings › AI)"
-            head.append(auto)
-        }
-        if let summary { head.append(NSTextField.text(relativeTime(summary.at), size: 12, color: Palette.dim)) }
-        if busy {
-            head.append(NSStackView(h: [Spinner(size: .mini), NSTextField.text("Summarizing…", size: 12, color: Palette.dim)], spacing: 5))
-        } else if sums.hasEngine {
-            let b = ActionButton(summary == nil ? "Summarize" : "Refresh", symbol: summary == nil ? "sparkles" : "arrow.clockwise",
-                                 style: summary == nil ? .plain : .link, key: "S") { [weak self] in
-                guard let self else { return }
-                self.hiddenSummaries.remove(item.key)
-                sums.summarize(item)
-                self.reload()
-            }
-            b.toolTip = "Ask the AI for a summary of the description (⌘⇧S)"
-            head.append(b)
-        }
-        if summary != nil {
-            head.append(ActionButton("Hide", style: .link) { [weak self] in
-                self?.hiddenSummaries.insert(item.key)
-                self?.reload()
-            })
-        }
-        let c = Card(title: "Summary", trailing: head, spacing: 9)
-        if let err = sums.errors[k], !busy {
-            c.add(Banner(.bad, title: "No summary.", body: err,
-                         actions: sums.hasEngine ? [ActionButton("Retry") { sums.summarize(item) }] : []))
-        } else if summary != nil, sums.isStale(k, body: body), !busy {
-            c.add(Banner(.warning, title: "The description changed after this summary.", body: "Click Refresh for a new one."))
-        }
-        if let summary {
-            c.add(markdownHolder(summaryMarkdown, height: &summaryHeight, min: 20))
-            summaryMarkdown.show(summary.markdown, mode: .rendered)
-            if !linked.isEmpty {
-                let chips = linked.map { key in Chiplet(key, symbol: "link") { [weak self] in self?.go(.item(key, .overview)) } as NSView }
-                c.add(NSStackView(h: [NSTextField.text("Linked:", size: 12, color: Palette.dim), Wrap(chips), Spacer()], spacing: 6))
-            }
-            c.add(NSTextField.text("From the description of \(body.count.formatted()) characters · \(summary.length.formatted()) characters",
-                                   size: 11.5, color: Palette.dim))
-        } else if busy {
-            c.add(NSTextField.text("The AI reads \(body.count.formatted()) characters. You can leave this page. The summary goes into the cache.",
-                                   size: 12.5, color: Palette.dim, lines: 2))
-        } else {
-            c.add(NSTextField.text("The description has \(body.count.formatted()) characters. Click Summarize for a short summary.",
-                                   size: 12.5, color: Palette.dim, lines: 2))
-        }
-        return c
-    }
-
-    // Item keys in a description, in order, without repeats. Pure, for the selftest.
-    static func linkedKeys(_ body: String, except: String) -> [String] {
-        guard let re = try? NSRegularExpression(pattern: "\\b[A-Z][A-Z0-9]{1,15}-[0-9]{1,6}\\b") else { return [] }
-        var out: [String] = []
-        for m in re.matches(in: body, range: NSRange(body.startIndex..., in: body)) {
-            guard let r = Range(m.range, in: body) else { continue }
-            let k = String(body[r])
-            if k != except, !out.contains(k) { out.append(k) }
-            if out.count == 8 { break }
-        }
-        return out
     }
 
     // MARK: Planner

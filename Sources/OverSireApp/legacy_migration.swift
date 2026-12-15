@@ -96,6 +96,15 @@ extension LegacyMigration {
     }
 }
 
+// The item summary feature is gone (OVERSIRE-944). Remove its local cache.
+extension LegacyMigration {
+    static func removeItemSummaryCache(dir: String = CONFIG_DIR) {
+        let path = (dir as NSString).appendingPathComponent("summaries.json")
+        guard FileManager.default.fileExists(atPath: path) else { return }
+        try? FileManager.default.removeItem(atPath: path)
+    }
+}
+
 // The daemon runs Orca since OVERSIRE-289. The Orca accounts go, and the old "Run sessions on" Orca environment
 // becomes the sessions machine.
 extension LegacyMigration {

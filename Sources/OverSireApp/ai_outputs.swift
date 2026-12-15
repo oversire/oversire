@@ -1,13 +1,12 @@
 import Foundation
 import OverSireCore
 
-// The AI results that the Macs of the user share: item summaries, CI explanations, the digest and the session statuses.
-// The owner app writes them. The other apps read them and do not run the same job (OVERSIRE-327).
+// The AI results that the Macs of the user share: CI explanations, the digest, the session statuses,
+// Enhance marks and Groom reviews. The owner app writes them. The other apps read them and do not run the same job (OVERSIRE-327).
 final class AIOutputBook {
     static let changed = Notification.Name("AIOutputBookChanged")
 
     enum Kind: String {
-        case itemSummary = "item-summary"
         case ciExplanation = "ci-explanation"
         case ciDigest = "ci-digest"
         case sessionStatus = "session-status"
@@ -40,7 +39,21 @@ final class AIOutputBook {
 
     deinit { observer.map(NotificationCenter.default.removeObserver) }
 
-    func reload() { byID = Dictionary(writes.load(AIOutput.self).map { ($0.id, $0) }, uniquingKeysWith: { a, b in a.at >= b.at ? a : b }) }
+    func reload() {
+        byID = Dictionary(writes.load(AIOutput.self).map { ($0.id, $0) }, uniquingKeysWith: { a, b in a.at >= b.at ? a : b })
+        removeLegacyItemSummaries()
+    }
+
+    /// Deletes the item-summary records that old apps wrote to the shared store.
+    @discardableResult
+    func removeLegacyItemSummaries() -> Int {
+        let legacy = byID.values.filter { $0.kind == "item-summary" }
+        for r in legacy {
+            byID[r.id] = nil
+            writes.delete(AIOutput.self, id: r.id)
+        }
+        return legacy.count
+    }
 
     /// The records of one kind, with their body as T. A body that does not decode drops out.
     func all<T: Decodable>(_ kind: Kind, as: T.Type) -> [(subject: String, hash: String, at: Date, value: T)] {

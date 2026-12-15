@@ -419,6 +419,13 @@ final class ContractTests: XCTestCase {
         XCTAssertTrue(PromptFiles.all["draft"]!.contains("at most \(DraftSuggestion.maxTitle) characters"))
     }
 
+    func testItemSummaryPromptAndFixtureAreGone() {
+        XCTAssertNil(PromptFiles.all["itemSummary"])
+        let fm = FileManager.default
+        XCTAssertFalse(fm.fileExists(atPath: Self.root.appendingPathComponent("prompts/itemSummary.md").path))
+        XCTAssertFalse(fm.fileExists(atPath: Self.root.appendingPathComponent("fixtures/ai-output/item-summary.json").path))
+    }
+
     /// scripts/digest.py gives the digest of each transcript in fixtures/session-digest.
     func testDigestScriptMatchesTheFixtures() throws {
         let dir = Self.root.appendingPathComponent("fixtures/session-digest")

@@ -95,7 +95,7 @@ final class AIClient {
     static func jobName(_ k: AITaskKind) -> String {
         switch k {
         case .status: return "Status"
-        case .itemSummary, .sessionSummary: return "Summary"
+        case .sessionSummary: return "Summary"
         case .failureReason: return "CI cause"
         case .digest: return "CI digest"
         case .order: return "Queue order"

@@ -37,7 +37,6 @@ final class PlanItemPanel: Box {
         if let e = f.epicName { head.append(PlanItemKit.epicChip(e)) }
         let left = NSStackView(v: [NSStackView(h: head + [Spacer()], spacing: 8),
                                    PlanItemKit.wrap(f.title, size: 15, weight: .bold, width: leftW)], spacing: 7)
-        if let s = f.summary { left.addArrangedSubview(PlanItemKit.wrap(s, size: 12.5, color: Palette.mut, width: leftW)) }
         left.addArrangedSubview(PlanItemKit.wrap(f.stateText, size: 12, color: f.stateColor, width: leftW))
         let open = ActionButton("Open item") { [weak self] in self?.onOpen(f.key) }
         open.setAccessibilityLabel("Open \(f.key)")

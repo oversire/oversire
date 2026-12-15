@@ -831,9 +831,8 @@ final class EpicPage: Page {
         let e = r.epic
         let sentence = plan.steps.whereWeAre(rollup: r, forecast: plan.forecast) { plan.graph.nodes[$0]?.title ?? $0 }
         let whereRow = PageRow("where", r, e.goal, sentence) { [unowned self] in self.whereCard(r, sentence) }
-        let gists = plan.steps.open.map { data.itemSummaries.summary($0.key)?.gist }
         let questions = plan.steps.open.map { plan.questions[$0.key]?.id.rawValue }
-        let stepsRow = PageRow("steps", plan.signature, gists, questions, stepsDone, snap.summary) { [unowned self] in
+        let stepsRow = PageRow("steps", plan.signature, questions, stepsDone, snap.summary) { [unowned self] in
             self.stepsCard(snap, plan)
         }
         return [whereRow, stepsRow]
@@ -899,7 +898,7 @@ final class EpicPage: Page {
             ProjectPage.pending[ident.uppercased()] = PlanFocus(segment: segment, key: nil, epic: id)
             self?.go(.project(ident))
         }
-        let note = NSTextField.text("done first, then by the schedule · the gist is the AI summary of the item", size: 12, color: Palette.dim)
+        let note = NSTextField.text("done first, then by the schedule", size: 12, color: Palette.dim)
         note.setContentHuggingPriority(.init(1), for: .horizontal)
         c.add(NSStackView(h: [NSTextField.text("Steps, in order", size: 13, weight: .bold), note,
                               ActionButton("Show on map ›", style: .link) { show(.map) },
@@ -983,10 +982,6 @@ final class EpicPage: Page {
         head.distribution = .fill
         var body: [NSView] = [head]
         var label = "Step \(step.number), \(title), \(displayKey), \(word)"
-        if let gist = data.itemSummaries.summary(key)?.gist {
-            body.append(NSTextField.text(gist, size: 12.5, color: Palette.mut, lines: 2))
-            label += ". \(gist)"
-        }
         if let wait = step.waitsOnStep.map({ "Waits on step \($0)." }) ?? step.waitsOnKey.map({ "Waits on \($0)." }) {
             body.append(NSTextField.text(wait, size: 12.5, color: Palette.mut))
             label += ". \(wait)"

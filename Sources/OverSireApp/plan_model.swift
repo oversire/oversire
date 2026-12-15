@@ -45,7 +45,6 @@ struct PlanModel {
     let signals: PlanSignals
     let keys: [String]
     let progress: (loaded: Int, total: Int, failed: Int)
-    let gists: [String: String]
     let fingerprint: Int
 
     var ident: String { snap.summary.identifier }
@@ -73,14 +72,12 @@ struct PlanModel {
         let away = since.map { PlanAway.build(snap, summary: summary, schedule: schedule, graph: graph, since: $0) }
         let keys = store.planKeys(storeKey)
         let vision = data.memory.vision(of: snap.summary.ref)?.text
-        var gists: [String: String] = [:]
-        for k in graph.order { if let g = data.itemSummaries.summary(k)?.gist { gists[k] = g } }
         let progress = store.relations.progress(keys)
         let day = Calendar.current.startOfDay(for: today)
         let print = PageRow.hash([snap.items, snap.epics, snap.statusOptions, snap.index?.count, keys.map { relations[$0.uppercased()] },
-                                  signals.working, signals.input, vision, since, day, gists, progress.loaded, progress.total, controls.hash])
+                                  signals.working, signals.input, vision, since, day, progress.loaded, progress.total, controls.hash])
         return PlanModel(snap: snap, graph: graph, schedule: schedule, lanes: lanes, summary: summary, away: away, since: since,
-                         vision: vision, today: today, signals: signals, keys: keys, progress: progress, gists: gists, fingerprint: print)
+                         vision: vision, today: today, signals: signals, keys: keys, progress: progress, fingerprint: print)
     }
 
     // MARK: Text
@@ -91,8 +88,8 @@ struct PlanModel {
 
     func title(_ key: String) -> String { graph.nodes[key.uppercased()]?.title ?? snap.items.first { $0.key == key }?.title ?? key }
 
-    /// The gist of the item summary, else the title.
-    func stepText(_ key: String) -> String { gists[key.uppercased()] ?? title(key) }
+    /// The title of the item.
+    func stepText(_ key: String) -> String { title(key) }
 
     func rollup(_ id: EpicID) -> EpicRollup? { epic(id).map { snap.rollup($0, now: today) } }
 

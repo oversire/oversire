@@ -100,6 +100,17 @@ final class CatchUpTests: XCTestCase {
         XCTAssertTrue(text.contains("(private)"))
     }
 
+    func testRecapClipCutsAtSentenceOrWord() {
+        let sentence = "This is a sentence that ends here. Then more words follow to make it long."
+        XCTAssertEqual(Recap.clip(sentence, 45), "This is a sentence that ends here.")
+        let words = String(repeating: "word ", count: 30)
+        let clipped = Recap.clip(words, 30)
+        XCTAssertTrue(clipped.hasSuffix("…"))
+        XCTAssertLessThanOrEqual(clipped.count, 30)
+        XCTAssertTrue(words.hasPrefix(String(clipped.dropLast())))
+        XCTAssertEqual(Recap.clip("Short.", 140), "Short.")
+    }
+
     func testRecapCacheNeedsTheSameRows() {
         let job = RecapJob(path: nil, ai: { nil })
         let rows = JourneySample.rows(now: now)

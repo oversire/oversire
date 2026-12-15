@@ -209,15 +209,6 @@ extension UIShots {
         agentIndex.hold = true
         agentIndex.seed(open[0].key, AgentSession(phase: .working, since: now.addingTimeInterval(-14 * 60), card: "uishots-steps", paneKey: "p-steps",
                                                   agent: .claude, repo: "oversire", startedAt: now.addingTimeInterval(-14 * 60)))
-        let gists = ["Add Open, Revert and Copy path to the right-click menu of a changed file.",
-                     "Block Approve until CI is green and no thread is open.",
-                     "J and K move between files; A approves; R asks for changes.",
-                     "Write the page of the review desk in the docs.",
-                     "Show the review desk of each Mac in one list."]
-        for (i, item) in open.enumerated() {
-            itemSummaries.seed(item.key, ItemSummary(gist: gists[i], hash: ItemSummary.hash((item.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines))))
-        }
-
         let account = ENV.machines?.sessions?.account ?? AccountID(provider: .daemon, id: "mba")
         let session = SessionRef(workspace: WorkspaceRef(account: account, id: "w-steps"), id: "term-steps")
         let id = QuestionID(rawValue: "daemon:mba:steps")

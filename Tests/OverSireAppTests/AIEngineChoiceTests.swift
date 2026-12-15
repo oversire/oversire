@@ -38,4 +38,13 @@ final class AIEngineChoiceTests: XCTestCase {
         XCTAssertEqual(old.fallback, .apiKey)
         XCTAssertEqual(old.cliLimitPause, 90)
     }
+
+    func testOldItemSummaryKeyIsIgnored() throws {
+        let old = try JSONDecoder().decode(AIConfig.self, from: Data(#"{"enabled":true,"model":"m","itemSummary":true}"#.utf8))
+        XCTAssertTrue(old.enabled)
+        XCTAssertEqual(old.model, "m")
+        let encoded = try JSONEncoder().encode(old)
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+        XCTAssertNil(obj["itemSummary"])
+    }
 }

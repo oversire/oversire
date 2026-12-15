@@ -133,4 +133,25 @@ final class DescriptionEditorPageTests: XCTestCase {
         f.begin()
         XCTAssertFalse(f.isEditable)
     }
+
+    private func allViews(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(allViews) }
+
+    func testLongDescriptionHasNoSummaryCardAndShowsFullText() {
+        let saved = AI_CFG
+        defer { AI_CFG = saved }
+        AI_CFG.enabled = true
+        let body = String(repeating: "A long description line. ", count: 90).trimmingCharacters(in: .whitespacesAndNewlines)
+        XCTAssertGreaterThan(body.count, 1_500)
+        let p = page(TestAppData(), body: body)
+        let views = allViews(p.view)
+        let markdown = views.compactMap { $0 as? MarkdownView }
+        XCTAssertTrue(markdown.contains { $0.text == body }, "the description shows the full text")
+        let labels = views.compactMap { $0 as? NSTextField }.map(\.stringValue)
+        XCTAssertFalse(labels.contains("Show full description"))
+        XCTAssertFalse(labels.contains("Hide full description"))
+        XCTAssertFalse(labels.contains("Summary"))
+        let titles = buttons(p.view).map(\.title)
+        XCTAssertFalse(titles.contains("Summarize"))
+        XCTAssertFalse(titles.contains("Refresh"))
+    }
 }

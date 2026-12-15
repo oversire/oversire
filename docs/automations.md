@@ -10,7 +10,7 @@ When you use OverSire on two or more Macs of one group, only one app runs the au
 - **Plane write-back**: the status, the session comment and the PR links that OverSire writes to Plane.
 - **Parent guard**: a Done parent with open sub-items goes back to its last open state, with one comment (Settings › General). The guard does this one time for each close. If you close the parent again, it stays Done.
 - **Epic auto-close**: an open epic with all its items done goes to Done (Settings › Project › Epics, on by default). It does this one time for each change to "all items done". If you reopen the epic, it stays open until an item opens. An epic with no items never closes. The first run closes each epic that is ready to close. The next poll writes `epic.closed` with the actor `epic-auto-close`.
-- **AI jobs**: item summaries, the CI failure reason, the CI digest and the session status.
+- **AI jobs**: the CI failure reason, the CI digest and the session status.
 
 An action that you start with a click runs on the Mac where you click. A click is never an automatic action.
 
@@ -49,7 +49,6 @@ The owner writes the AI results to the synced store, collection `ai-outputs` (`A
 
 | Kind | Subject | Body |
 |---|---|---|
-| `item-summary` | the item key | the summary, with the hash of the item text |
 | `ci-explanation` | the run | the failure reason |
 | `ci-digest` | `today` | the digest of the day |
 | `session-status` | the item key | the status of its session |
