@@ -12,7 +12,7 @@ let package = Package(
     // The AgentBinder product only: it has no dependencies.
     // SwiftTerm draws the live terminal of a session (OVERSIRE-285). Only OverSireApp links it.
     dependencies: [
-        .package(url: "https://github.com/oversire/agent-binder.git", from: "0.2.1"),
+        .package(url: "https://github.com/oversire/agent-binder.git", from: "0.4.0"),
         .package(url: "https://github.com/migueldeicaza/SwiftTerm.git", exact: "1.20.0"),
     ],
     targets: [

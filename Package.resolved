@@ -1,13 +1,13 @@
 {
-  "originHash" : "d3645a1f30573392358bd160764f27e3c68ebd55be2a7543caf890aab28cc89b",
+  "originHash" : "558c4244ad19c299a77b0547eb11f7df209da72f20b9b5a387a49f59b84d111e",
   "pins" : [
     {
       "identity" : "agent-binder",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/oversire/agent-binder.git",
       "state" : {
-        "revision" : "5499b8bb2c62d2a0063cd613f50df663dacc6d39",
-        "version" : "0.2.1"
+        "revision" : "b8ef2dd78a6e8d409544466b61c49f03cb14fe44",
+        "version" : "0.4.0"
       }
     },
     {
