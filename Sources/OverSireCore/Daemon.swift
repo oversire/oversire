@@ -298,7 +298,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public var home: MachineName?
     public var device: String?              // set only on a call with a credential
     public var update: DaemonUpdate?
-    public var features: [String]?          // launch-env, agent-secrets, app-calls, mirror, member-calls, mirror-ci, ci, ci-history, ci-redirect, ci-stats, verify, verify-findings, verify-findings-ai, links, cloud-alerts, approvals, keep-going, usage, agent-defs, prices, agent-time, agent-time-tie
+    public var features: [String]?          // launch-env, agent-secrets, app-calls, mirror, member-calls, mirror-ci, ci, ci-history, ci-redirect, ci-stats, verify, verify-findings, verify-findings-ai, links, cloud-alerts, approvals, keep-going, usage, agent-defs, prices, agent-time, agent-time-tie, cli-clients
     public var listen: Listen
     public var alerts: DaemonAlerts?
 
@@ -327,6 +327,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let prices = "prices"
     public static let agentTime = "agent-time"
     public static let agentTimeTie = "agent-time-tie"
+    public static let cliClients = "cli-clients"
 
     public func has(_ feature: String) -> Bool { features?.contains(feature) ?? false }
 
@@ -358,13 +359,17 @@ public struct AppCall: Codable, Hashable, Sendable {
     public var agent: String?
     /// The command words without the args, for example `item create`. The app does not use it.
     public var command: String?
+    /// The paired CLI on another machine that sent the call. Nil: the CLI of this Mac.
+    public var client: MemberCaller?
 
-    public init(id: String, action: String, args: JSONValue = .object([:]), agent: String? = nil, command: String? = nil) {
+    public init(id: String, action: String, args: JSONValue = .object([:]), agent: String? = nil, command: String? = nil,
+                client: MemberCaller? = nil) {
         self.id = id
         self.action = action
         self.args = args
         self.agent = agent
         self.command = command
+        self.client = client
     }
 }
 
@@ -564,8 +569,25 @@ public struct DaemonUpdate: Codable, Hashable, Sendable {
     }
 }
 
-/// daemon: a machine of the group. app: an app on a machine without a daemon.
-public enum DeviceKind: String, Codable, Sendable { case daemon, app }
+/// The kind of a credential holder. Open set: a roster with an unknown kind still decodes.
+public struct DeviceKind: RawRepresentable, Codable, Hashable, Sendable, ExpressibleByStringLiteral, CustomStringConvertible {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public init(from decoder: Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+    public var description: String { rawValue }
+
+    /// A machine of the group.
+    public static let daemon: DeviceKind = "daemon"
+    /// An app on a machine without a daemon.
+    public static let app: DeviceKind = "app"
+    /// An oversire CLI with no daemon on its machine.
+    public static let cli: DeviceKind = "cli"
+}
 
 /// One machine (daemon) of the group.
 public struct GroupMember: Codable, Hashable, Sendable {
@@ -618,7 +640,7 @@ public struct GroupMember: Codable, Hashable, Sendable {
     }
 }
 
-/// One credential holder: a daemon or an app.
+/// One credential holder: a daemon, an app or a CLI.
 public struct GroupDevice: Codable, Hashable, Sendable {
     public var deviceId: String
     public var name: String
@@ -626,14 +648,18 @@ public struct GroupDevice: Codable, Hashable, Sendable {
     public var machine: MachineName
     public var issuedBy: MachineName
     public var issuedAt: Date
+    /// The last call of the device to this daemon. Nil: no call yet, or an old daemon.
+    public var lastSeen: Date?
 
-    public init(deviceId: String, name: String, kind: DeviceKind, machine: MachineName, issuedBy: MachineName, issuedAt: Date) {
+    public init(deviceId: String, name: String, kind: DeviceKind, machine: MachineName, issuedBy: MachineName, issuedAt: Date,
+                lastSeen: Date? = nil) {
         self.deviceId = deviceId
         self.name = name
         self.kind = kind
         self.machine = machine
         self.issuedBy = issuedBy
         self.issuedAt = issuedAt
+        self.lastSeen = lastSeen
     }
 }
 

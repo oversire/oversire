@@ -381,6 +381,12 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
             g.members.removeAll { $0.machine.rawValue == p[3] }
             _group = g
             return (200, Data(#"{"ok":true}"#.utf8))
+        case ("DELETE", let p) where p.count == 4 && p[1] == "group" && p[2] == "devices":
+            guard var g = _group, g.devices.contains(where: { $0.deviceId == p[3] }) else { return missing }
+            g.devices.removeAll { $0.deviceId == p[3] }
+            g.revoked.append(p[3])
+            _group = g
+            return (200, Data(#"{"ok":true}"#.utf8))
         case (_, let p) where p.count == 3 && p[1] == "leases":
             return try lease(method, p[2], url: url, body: body)
         case ("GET", let p) where p.count == 4 && p[1] == "agents" && p[3] == "models": return try _models[p[2]].map(ok) ?? missing

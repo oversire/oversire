@@ -48,7 +48,8 @@ public final class DaemonClient: Sendable {
         let _: Done = try await post("/v1/sessions/\(Self.escape(id))/handover", SessionHandover(view: view))
     }
 
-    public func group() async throws -> Group { try await get("/v1/group") }
+    /// The group with all devices. An old daemon ignores the query.
+    public func group() async throws -> Group { try await get("/v1/group?devices=all") }
 
     /// Member route. The home daemon pairs with the hub as the reporter of the cloud alerts.
     /// Errors: `vendor` with code "409" (this daemon is not the home) or "502" (the hub refused the code).
@@ -148,6 +149,11 @@ public final class DaemonClient: Sendable {
     /// Removes a member from the group.
     public func remove(_ machine: String) async throws {
         let _: Done = try await call("DELETE", "/v1/group/members/\(Self.escape(machine))", Optional<[String: String]>.none)
+    }
+
+    /// Host only. Revokes the credential of a device. Errors: `ProviderError.notFound`, else the daemon text.
+    public func removeDevice(_ id: String) async throws {
+        let _: Done = try await call("DELETE", "/v1/group/devices/\(Self.escape(id))", Optional<[String: String]>.none)
     }
 
     /// Public route of a member: an app on a machine without a daemon joins with a code (kind app).

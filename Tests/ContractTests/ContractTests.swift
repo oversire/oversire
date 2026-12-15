@@ -509,6 +509,12 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(String(decoding: try JSONEncoder().encode(l), as: UTF8.self), #""sso""#)
     }
 
+    func testDeviceKindKeepsAnUnknownValue() throws {
+        let k = try JSONDecoder().decode(DeviceKind.self, from: Data(#""watch""#.utf8))
+        XCTAssertEqual(k.rawValue, "watch")
+        XCTAssertEqual(String(decoding: try JSONEncoder().encode(k), as: UTF8.self), #""watch""#)
+    }
+
     func testDaemonSessionAccount() throws {
         let dir = Self.root.appendingPathComponent("fixtures/daemon-session")
         let dec = JSONDecoder()

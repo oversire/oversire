@@ -266,6 +266,8 @@ extension Event {
         public static let priceChanged: Kind = "price.changed"
         public static let appModeChanged: Kind = "app.mode_changed"
         public static let appOpened: Kind = "app.opened"
+        public static let devicePaired: Kind = "device.paired"
+        public static let deviceRevoked: Kind = "device.revoked"
         public static let daemonMoved: Kind = "daemon.moved"
         public static let daemonUpdated: Kind = "daemon.updated"
         public static let daemonUpdateFailed: Kind = "daemon.update_failed"
