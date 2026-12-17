@@ -322,6 +322,7 @@ final class LiveSync {
                 }
                 Task { await RUNBOOKS.refresh() }
                 Task { await REVIEWS.refresh(machine: machine) }
+                Task { await ARTIFACTS.refresh(machine: machine) }
                 Task { @MainActor in LIMITS.refreshSoon() }
             }, onStore: { DispatchQueue.main.async { STORE_WRITES.syncNow() } },
             onGroup: { DispatchQueue.main.async { [weak self] in self?.group?.reread() ?? hub.refresh() } }, onFrame: { text in
@@ -363,6 +364,7 @@ final class LiveSync {
                         if self?.group?.isHome(machine: machine, local: l.local) == true { VERIFY.apply(f) }
                     }
                 case .verifyRun(let r)?: DispatchQueue.main.async { VERIFY.apply(r) }
+                case .artifact(let f)?: Task { await ARTIFACTS.changed(f, from: machine) }
                 case .verifyPlacement(let p)?:
                     DispatchQueue.main.async { [weak self] in
                         if self?.group?.isHome(machine: machine, local: l.local) == true { MachinesController.shared.placementChanged(p) }

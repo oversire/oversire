@@ -209,6 +209,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
             if tab == .overview, data.projectStore.relations.supports(item.key) { data.projectStore.relations.load([item.key]) }
             loadReview()
             if tab == .overview || tab == .activity { JOURNAL.load(item.key) }
+            if tab == .overview { ARTIFACTS.load(item.key) }
             if tab == .activity, let p = item.parentId.flatMap({ snap.key(of: $0) }) { JOURNAL.load(p) }
             if tab == .usage { usageQueries(item: item, snap: snap).forEach { USAGE.load($0) } }
             if tab == .time {
@@ -833,6 +834,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         }
         if let r = plannerRow(item) { rows.append(r) }
         if let r = attachmentRow(snap: snap, item: item) { rows.append(r) }
+        if let r = artifactsRow(item) { rows.append(r) }
         if let r = epicRow(snap: snap, item: item) { rows.append(r) }
         let parts = DescriptionParts.split(item.body ?? ""), draft = data.descriptionDrafts[DescriptionDrafts.key(item: item.key)]
         let hasDraft = draft.map { $0.text != $0.base } ?? false
@@ -1023,6 +1025,17 @@ final class ItemPage: Page, NSTextFieldDelegate {
         let book = data.attachments
         guard let ref = item.ref(in: snap.summary.ref), let files = book.files(of: ref, changedAt: item.activityAt), !files.isEmpty else { return nil }
         return PageRow("attachments", hash: PageRow.hash(AttachmentStrip.sig(files, of: ref, book: book))) { AttachmentStrip(files, of: ref, book: book) }
+    }
+
+    // No row for an item with no artifacts and no read error. The hash holds the rows and the error that the card shows.
+    private func artifactsRow(_ item: Item) -> PageRow? {
+        let rows = ARTIFACTS.rows(item.key), error = ARTIFACTS.error(item.key)
+        guard !rows.isEmpty || error != nil else { return nil }
+        let this = data.agentPlaces.this, accounts = data.agentCatalog.accounts.claudeDefined, trebi = TrebiInstall.installed
+        let models = rows.map { ArtifactRowModel($0, thisMachine: this, targets: ArtifactsPopupModel(current: $0.target, accounts: accounts, trebi: trebi)) }
+        return PageRow("artifacts", hash: PageRow.hash([AnyHashable(models), AnyHashable(error)])) { [unowned self] in
+            ArtifactsCard(key: item.key, rows: models, error: error, actions: .live(data: self.data))
+        }
     }
 
     private func descriptionCard(_ item: Item, parts: DescriptionParts, hasDraft: Bool, pk: String) -> NSView {

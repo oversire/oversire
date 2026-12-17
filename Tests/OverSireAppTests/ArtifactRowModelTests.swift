@@ -1,0 +1,169 @@
+import OverSireCore
+import XCTest
+@testable import OverSireApp
+
+/// One model for each row of the design page, and the other states (OVERSIRE-702).
+final class ArtifactRowModelTests: XCTestCase {
+    private let btd = AgentAccountDef(id: "claude:btd", label: "BTD", harness: "claude", provider: .anthropic, login: .oauth)
+    private let at = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func model(_ name: String, kind: String, machine: String = "mbp", target: String = "claude:btd", state: ArtifactCopyState = .published,
+                       version: Int = 1, url: String? = "https://claude.ai/public/artifacts/9f2c", isStatic: Bool? = nil, isPrivate: Bool? = nil,
+                       isUnchecked: Bool? = nil, reason: String? = nil, comments: Int = 0, thisMachine: String = "mba",
+                       accounts: [AgentAccountDef]? = nil) -> ArtifactRowModel {
+        let copy = ArtifactCopy(target: target, state: state, version: version, url: url, isStatic: isStatic, isPrivate: isPrivate,
+                                isUnchecked: isUnchecked, reason: reason, at: at)
+        let path = "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.\(name)/\(version)"
+        let row = ArtifactRow(key: "ACME-142", name: name, machine: machine, kind: kind, tier: "A", latest: version, target: target, copy: copy,
+                              local: "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef", path: path, comments: comments, updatedAt: at)
+        return ArtifactRowModel(row, thisMachine: thisMachine, targets: ArtifactsPopupModel(current: target, accounts: accounts ?? [btd], trebi: true))
+    }
+
+    // MARK: The design rows
+
+    func testPublishedPageOnClaude() {
+        let m = model("ui-preview", kind: "html", version: 3, comments: 2)
+        XCTAssertEqual(m.kindGlyph, "</>")
+        XCTAssertEqual(m.kindWord, "HTML")
+        XCTAssertEqual(m.chip.glyph, "C")
+        XCTAssertEqual(m.chip.word, "Claude · BTD")
+        XCTAssertEqual(m.chip.hex, 0xE69F00)
+        XCTAssertEqual(m.state.symbol, "checkmark.circle.fill")
+        XCTAssertEqual(m.state.text, "Published · v3 · shared with the org · 2 comments")
+        XCTAssertEqual(m.buttons, [.open, .copyLink])
+        XCTAssertEqual(m.accessibilityLabel, "ui-preview, HTML, Claude · BTD, Published · v3 · shared with the org · 2 comments")
+    }
+
+    func testStaticCopyOnClaude() {
+        let m = model("plan", kind: "doc", version: 2, isStatic: true)
+        XCTAssertEqual(m.kindGlyph, "¶")
+        XCTAssertEqual(m.kindWord, "Doc")
+        XCTAssertEqual(m.chip.glyph, "C")
+        XCTAssertEqual(m.chip.word, "Claude · BTD")
+        XCTAssertEqual(m.state.symbol, "doc.text")
+        XCTAssertEqual(m.state.text, "Static copy · v2 · the charts do not update on Claude")
+        XCTAssertEqual(m.buttons, [.open])
+    }
+
+    func testWaitingCopyOnClaude() {
+        let m = model("flow", kind: "canvas", state: .waiting, version: 1, url: nil, reason: "a Codex session saved it")
+        XCTAssertEqual(m.kindGlyph, "▦")
+        XCTAssertEqual(m.kindWord, "Canvas")
+        XCTAssertEqual(m.chip.glyph, "C")
+        XCTAssertEqual(m.chip.word, "Claude · BTD")
+        XCTAssertEqual(m.state.symbol, "clock")
+        XCTAssertEqual(m.state.text, "Waiting for Claude · BTD · v1 · a Codex session saved it")
+        XCTAssertEqual(m.buttons, [.openLocal])
+    }
+
+    func testPrivateCopyOnClaude() {
+        let m = model("export-dialog", kind: "html", version: 1, isPrivate: true)
+        XCTAssertEqual(m.kindGlyph, "</>")
+        XCTAssertEqual(m.state.symbol, "lock.fill")
+        XCTAssertEqual(m.state.text, "Private · share in claude.ai · v1")
+        XCTAssertEqual(m.buttons, [.share])
+    }
+
+    func testPublishedDocOnThisMac() {
+        let m = model("notes", kind: "doc", target: "mac", version: 5)
+        XCTAssertEqual(m.kindGlyph, "¶")
+        XCTAssertEqual(m.chip.glyph, "M")
+        XCTAssertEqual(m.chip.word, "This Mac")
+        XCTAssertEqual(m.chip.hex, 0x56B4E9)
+        XCTAssertEqual(m.state.text, "Published · v5", "no shared with the org on This Mac")
+        XCTAssertEqual(m.buttons, [.open])
+    }
+
+    // MARK: The other states
+
+    func testRefusedAndFailed() {
+        let refused = model("flow", kind: "react", target: "mac", state: .refused, url: nil,
+                            reason: "This Mac cannot serve a page that uses claude.use.")
+        XCTAssertEqual(refused.state.symbol, "nosign")
+        XCTAssertEqual(refused.state.text, "Not published · This Mac cannot serve a page that uses claude.use.")
+        XCTAssertEqual(refused.buttons, [.openLocal])
+        XCTAssertEqual(refused.kindGlyph, "</>")
+        XCTAssertEqual(refused.kindWord, "React")
+        let failed = model("x", kind: "html", state: .failed, url: nil, reason: "Claude did not answer.")
+        XCTAssertEqual(failed.state.symbol, "xmark.circle.fill")
+        XCTAssertEqual(failed.state.text, "Failed · Claude did not answer.")
+        XCTAssertEqual(failed.buttons, [.openLocal])
+    }
+
+    func testUncheckedCopyAndOneComment() {
+        let m = model("x", kind: "report", isUnchecked: true, comments: 1)
+        XCTAssertEqual(m.state.text, "Published · v1 · shared with the org · account not checked · 1 comment")
+        XCTAssertEqual(m.kindGlyph, "▤")
+        XCTAssertEqual(m.kindWord, "Report")
+    }
+
+    func testAPathOfAnotherMachineShowsTheMachine() {
+        let other = model("x", kind: "html", machine: "mini", thisMachine: "mba")
+        XCTAssertEqual(other.copyPath, "mini:/Users/fritz/.local/share/oversire/artifacts/store/acme-142.x/1")
+        let here = model("x", kind: "html", machine: "mba", thisMachine: "mba")
+        XCTAssertEqual(here.copyPath, "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.x/1")
+    }
+
+    func testTrebiRowShowsCopyLink() {
+        let m = model("x", kind: "html", target: "trebi")
+        XCTAssertEqual(m.chip.glyph, "T")
+        XCTAssertEqual(m.chip.word, "Trebi")
+        XCTAssertEqual(m.chip.hex, 0x009E73)
+        XCTAssertEqual(m.state.text, "Published · v1")
+        XCTAssertEqual(m.buttons, [.open, .copyLink])
+    }
+
+    func testAMissingAccountAndTheMenu() {
+        let missing = model("x", kind: "html", target: "claude:old")
+        XCTAssertEqual(missing.chip.glyph, "C")
+        XCTAssertEqual(missing.chip.word, "Claude · Old (no account)")
+        XCTAssertEqual(missing.state.text, "Published · v1 · shared with the org")
+        XCTAssertEqual(missing.menu, [.moveTo([.init(target: "mac", title: "This Mac"), .init(target: "claude:btd", title: "Claude · BTD"),
+                                               .init(target: "trebi", title: "Trebi")]), .publishAgain, .showVersions, .copyPath])
+        XCTAssertEqual(model("x", kind: "html").menu.first, .moveTo([.init(target: "mac", title: "This Mac"), .init(target: "trebi", title: "Trebi")]),
+                       "Move to lists each target but the current one")
+    }
+}
+
+/// Color is never the only signal: each state has a symbol and a text, each chip a glyph and a word (OVERSIRE-702).
+final class ArtifactRowModelNeverColorOnlyTests: XCTestCase {
+    private let btd = AgentAccountDef(id: "claude:btd", harness: "claude", provider: .anthropic, login: .oauth)
+
+    private func model(_ target: String, _ copy: ArtifactCopy) -> ArtifactRowModel {
+        let row = ArtifactRow(key: "ACME-142", name: "a", machine: "mbp", kind: "html", tier: "A", latest: 1, target: target, copy: copy,
+                              local: "http://127.0.0.1:7690/artifacts/a", path: "/tmp/a", comments: 0, updatedAt: Date())
+        return ArtifactRowModel(row, thisMachine: "mbp", targets: ArtifactsPopupModel(current: target, accounts: [btd], trebi: true))
+    }
+
+    func testEachStateHasASymbolAndAText() {
+        let at = Date()
+        let copies: [(String, ArtifactCopy)] = [
+            ("claude:btd", ArtifactCopy(target: "claude:btd", state: .published, version: 1, url: "u", at: at)),
+            ("claude:btd", ArtifactCopy(target: "claude:btd", state: .published, version: 1, url: "u", isStatic: true, at: at)),
+            ("claude:btd", ArtifactCopy(target: "claude:btd", state: .published, version: 1, url: "u", isPrivate: true, at: at)),
+            ("claude:btd", ArtifactCopy(target: "claude:btd", state: .waiting, version: 1, at: at)),
+            ("claude:btd", ArtifactCopy(target: "claude:btd", state: .refused, version: 1, at: at)),
+            ("claude:btd", ArtifactCopy(target: "claude:btd", state: .failed, version: 1, at: at)),
+            ("mac", ArtifactCopy(target: "mac", state: .published, version: 1, url: "u", isUnchecked: true, at: at)),
+            ("trebi", ArtifactCopy(target: "trebi", state: .published, version: 1, url: "u", at: at)),
+        ]
+        var symbols: Set<String> = []
+        for (t, c) in copies {
+            let m = model(t, c)
+            XCTAssertFalse(m.state.symbol.isEmpty, m.state.text)
+            XCTAssertFalse(m.state.text.isEmpty)
+            XCTAssertFalse(m.chip.glyph.isEmpty)
+            XCTAssertFalse(m.chip.word.isEmpty)
+            symbols.insert(m.state.symbol)
+        }
+        XCTAssertEqual(symbols.count, 6, "published, static, private, waiting, refused and failed each have their own symbol")
+    }
+
+    func testEachChipHasAGlyphAndAWord() {
+        for (t, glyph, word) in [("mac", "M", "This Mac"), ("claude:btd", "C", "Claude · Btd"), ("trebi", "T", "Trebi")] {
+            let m = model(t, ArtifactCopy(target: t, state: .published, version: 1, at: Date()))
+            XCTAssertEqual(m.chip.glyph, glyph)
+            XCTAssertEqual(m.chip.word, word)
+        }
+    }
+}

@@ -196,6 +196,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     static let groom = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_GROOM"]
     // OVERSIRE_UISHOTS_FILES=folded or open: FRITZ-17 has four images and one PDF.
     static let files = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_FILES"]
+    // OVERSIRE_UISHOTS_ARTIFACTS=1: the item page of FRITZ-17 has the five artifacts of the design page of OVERSIRE-702.
+    static let artifacts = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_ARTIFACTS"] == "1"
     // OVERSIRE_UISHOTS_CLIENT=waiting, live or update: the pages show a client of mbp in that state. The data stays in memory.
     static let clientSeed: ClientLink? = {
         switch ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_CLIENT"] {
@@ -804,6 +806,31 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         if mode == "open" { book.toggle(ref) }
     }
 
+    /// The five rows of the design page of OVERSIRE-702 on the item page of FRITZ-17, with no read.
+    @MainActor private func seedArtifacts() {
+        guard UIShots.artifacts else { return }
+        let at = Date().addingTimeInterval(-3600)
+        func copy(_ target: String, _ state: ArtifactCopyState, _ v: Int, url: String? = nil, isStatic: Bool? = nil,
+                  isPrivate: Bool? = nil, reason: String? = nil) -> ArtifactCopy {
+            ArtifactCopy(target: target, state: state, version: v, url: url, isStatic: isStatic, isPrivate: isPrivate, reason: reason, at: at)
+        }
+        func row(_ name: String, _ kind: String, _ target: String, _ copy: ArtifactCopy, comments: Int = 0) -> ArtifactRow {
+            ArtifactRow(key: "FRITZ-17", name: name, machine: "mbp", kind: kind, tier: "A", latest: copy.version, target: target, copy: copy,
+                        local: "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+                        path: "/Users/fritz/.local/share/oversire/artifacts/store/fritz-17.\(name)/\(copy.version)", comments: comments, updatedAt: at)
+        }
+        let rows = [
+            row("ui-preview", "html", "claude:btd", copy("claude:btd", .published, 3, url: "https://claude.ai/public/artifacts/9f2c1a7e5b3d4c6a8e0f1b2c3d4e5f6a"), comments: 2),
+            row("plan", "doc", "claude:btd", copy("claude:btd", .published, 2, url: "https://claude.ai/public/artifacts/77ab01c2d3e4f5a6b7c8d9e0f1a2b3c4", isStatic: true)),
+            row("flow", "canvas", "claude:btd", copy("claude:btd", .waiting, 1, reason: "a Codex session saved it")),
+            row("export-dialog", "html", "claude:btd", copy("claude:btd", .published, 1, url: "https://claude.ai/public/artifacts/aa11bb22cc33dd44ee55ff6677889900", isPrivate: true)),
+            row("notes", "doc", "mac", copy("mac", .published, 5, url: "http://127.0.0.1:7690/h/9f2c1a/")),
+        ]
+        ARTIFACTS.reads = false
+        ARTIFACTS.set("FRITZ-17", ["mbp": rows])
+        agentCatalog.accounts.set([AgentAccountDef(id: "claude:btd", label: "BTD", harness: "claude", provider: .anthropic, login: .oauth)])
+    }
+
     private func seedPlanner() {
         guard UIShots.planner else { return }
         AI_CFG.queueOrder = false
@@ -1106,6 +1133,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         if let f = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_FAVORITES"] { FAVORITES.seed(f.split(separator: ",").map(String.init)) }
         Self.seedReviews()
         MainActor.assumeIsolated { seedFiles() }
+        MainActor.assumeIsolated { seedArtifacts() }
         // The seeded sessions join their items.
         workstreams.rebuild(store: projectStore, agents: agentIndex, runs: grouped, prs: prGrouped)
         // The heuristics only: a shot never calls the AI.

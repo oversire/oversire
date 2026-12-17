@@ -16,6 +16,14 @@ final class ArtifactFakeHTTP: HTTPTransport, @unchecked Sendable {
     /// host → the answer of a POST /v1/artifacts/move. 0: 200 with `moveResult[host]`.
     var moveStatus: [String: Int] = [:]
     var moveResult: [String: ArtifactMoveResult] = [:]
+    /// host → the status of GET /v1/artifacts. 0: 200 with `rows[host]`.
+    var getStatus: [String: Int] = [:]
+    /// host → the answer of GET /v1/artifacts/{key}/{name}. Nil: 404.
+    var detail: [String: ArtifactDetail] = [:]
+    /// host → the answer of POST /v1/artifacts/{key}/{name}/publish. Nil: 404.
+    var published: [String: ArtifactAnswer] = [:]
+    /// host → the answer of POST /v1/artifacts/{key}/{name}/shared. Nil: 404.
+    var shared: [String: ArtifactRow] = [:]
 
     private let enc: JSONEncoder = {
         let e = JSONEncoder()
@@ -43,6 +51,9 @@ final class ArtifactFakeHTTP: HTTPTransport, @unchecked Sendable {
 
     func reads() -> [String] { calls.filter { $0.method == "GET" && $0.url.contains("/v1/artifacts?") }.map(\.url) }
 
+    /// The calls to a route of one artifact: publish, shared or the detail.
+    func artifactCalls(_ suffix: String) -> [Call] { calls.filter { $0.url.contains("/v1/artifacts/") && $0.url.hasSuffix(suffix) } }
+
     func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let host = request.url?.host ?? ""
         let method = request.httpMethod ?? "GET"
@@ -54,8 +65,15 @@ final class ArtifactFakeHTTP: HTTPTransport, @unchecked Sendable {
         var out = Data()
         switch (method, path) {
         case ("GET", "/v1/artifacts"):
-            status = 200
-            out = try enc.encode(ArtifactsPage(artifacts: rows[host] ?? []))
+            status = getStatus[host] ?? 200
+            if status == 200 { out = try enc.encode(ArtifactsPage(artifacts: rows[host] ?? [])) }
+            else { out = Data(#"{"error":"The daemon is busy"}"#.utf8) }
+        case ("GET", _) where path.hasPrefix("/v1/artifacts/"):
+            if let d = detail[host] { status = 200; out = try enc.encode(d) } else { status = 404 }
+        case ("POST", _) where path.hasSuffix("/publish"):
+            if let a = published[host] { status = 200; out = try enc.encode(a) } else { status = 404 }
+        case ("POST", _) where path.hasSuffix("/shared"):
+            if let r = shared[host] { status = 200; out = try enc.encode(r) } else { status = 404 }
         case ("PUT", "/v1/artifact-targets"):
             status = putStatus[host] ?? 200
             if status == 200 { out = body }

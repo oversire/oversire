@@ -72,6 +72,8 @@ public enum DaemonFrame: Hashable, Sendable {
     case verifyRun(VerifyRun)
     /// The Verify placement of the group changed on the home daemon.
     case verifyPlacement(VerifyPlacement)
+    /// An artifact of the daemon changed. A hint: the app gets the rows of the key again.
+    case artifact(ArtifactFrame)
 
     /// nil for a frame of another type.
     public static func parse(_ text: String) -> DaemonFrame? {
@@ -104,6 +106,7 @@ public enum DaemonFrame: Hashable, Sendable {
         case "verifyFinding": return (try? DaemonClient.decode(data) as VerifyFindingFrame).map { .verifyFinding($0.finding) }
         case "verify": return (try? DaemonClient.decode(data) as VerifyFrame).map { .verifyRun($0.run) }
         case "verifyPlacement": return (try? DaemonClient.decode(data) as VerifyPlacementFrame).map { .verifyPlacement($0.placement) }
+        case "artifact": return (try? DaemonClient.decode(data) as ArtifactFrame).map(DaemonFrame.artifact)
         default: return nil
         }
     }

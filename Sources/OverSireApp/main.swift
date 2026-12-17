@@ -671,7 +671,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         let sources: [(Notification.Name, DataDomains)] = [
             (WorkQueue.changed, .queue), (WorkStats.changed, .stats), (StatusJob.changed, .summaries), (EnhanceAgent.changed, .intake), (GroomAgent.changed, .intake),
             (SessionNotes.changed, .agents), (CIAssist.changed, .runs), (ItemAreaBook.changed, .planner), (SuggestionBook.changed, .planner),
-            (PlannerBook.changed, .planner), (AttachmentBook.changed, .projects),
+            (PlannerBook.changed, .planner), (AttachmentBook.changed, .projects), (ArtifactBook.changed, .projects),
         ]
         for (n, d) in sources {
             NotificationCenter.default.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
