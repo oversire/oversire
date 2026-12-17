@@ -198,6 +198,7 @@ public struct ArtifactNext: Codable, Hashable, Sendable {
     public var slug: String?
     public var baseVersion: String?
     public var then: String?
+    public var saveTo: String?
     public var session: String?
     public var project: String?
     public var stored: String?
@@ -207,13 +208,14 @@ public struct ArtifactNext: Codable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case next, link, reason, account, tool, files, slug, then, session, project, stored, key, name
+        case saveTo = "save_to"
         case baseVersion = "base_version"
         case isUnchecked = "unchecked"
     }
 
     public init(next: String, link: String? = nil, reason: String? = nil, account: String? = nil, tool: String? = nil,
                 files: [ArtifactFile]? = nil, slug: String? = nil, baseVersion: String? = nil, then: String? = nil,
-                session: String? = nil, project: String? = nil, stored: String? = nil, isUnchecked: Bool? = nil,
+                saveTo: String? = nil, session: String? = nil, project: String? = nil, stored: String? = nil, isUnchecked: Bool? = nil,
                 key: String? = nil, name: String? = nil) {
         self.next = next
         self.link = link
@@ -224,6 +226,7 @@ public struct ArtifactNext: Codable, Hashable, Sendable {
         self.slug = slug
         self.baseVersion = baseVersion
         self.then = then
+        self.saveTo = saveTo
         self.session = session
         self.project = project
         self.stored = stored
@@ -300,6 +303,55 @@ public struct ArtifactPending: Codable, Hashable, Sendable {
     public var items: [ArtifactNext]
 
     public init(items: [ArtifactNext]) { self.items = items }
+}
+
+/// The body of a move (artifact.json ArtifactMove): to is the new target. project moves each
+/// artifact of a project; key and name move one artifact.
+public struct ArtifactMove: Codable, Hashable, Sendable {
+    public var to: String
+    public var project: String?
+    public var key: String?
+    public var name: String?
+
+    public init(to: String, project: String? = nil, key: String? = nil, name: String? = nil) {
+        self.to = to
+        self.project = project
+        self.key = key
+        self.name = name
+    }
+}
+
+/// The answer of a move (artifact.json ArtifactMoveResult): moved is the artifacts that now live
+/// on the new target; kept is the artifacts that stay on their old target, with the reason.
+public struct ArtifactMoveResult: Codable, Hashable, Sendable {
+    public var moved: [ArtifactAnswer]
+    public var kept: [ArtifactAnswer]
+
+    public init(moved: [ArtifactAnswer], kept: [ArtifactAnswer]) {
+        self.moved = moved
+        self.kept = kept
+    }
+}
+
+/// The body of a pull (artifact.json ArtifactPull): link is the claude.ai page, key the ticket,
+/// name the artifact, dir the folder where the agent saved the files.
+public struct ArtifactPull: Codable, Hashable, Sendable {
+    public var link: String
+    public var key: String
+    public var name: String?
+    public var dir: String?
+    public var session: String?
+    public var harness: String?
+
+    public init(link: String, key: String, name: String? = nil, dir: String? = nil,
+                session: String? = nil, harness: String? = nil) {
+        self.link = link
+        self.key = key
+        self.name = name
+        self.dir = dir
+        self.session = session
+        self.harness = harness
+    }
 }
 
 /// Where the Claude account of a Claude session comes from (artifact.json SessionAccount).

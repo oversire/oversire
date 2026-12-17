@@ -282,6 +282,9 @@ final class ContractTests: XCTestCase {
         "artifact-link": roundTrip(ArtifactLink.self),
         "artifact-pending": roundTrip(ArtifactPending.self),
         "session-account": roundTrip(SessionAccount.self),
+        "artifact-move": roundTrip(ArtifactMove.self),
+        "artifact-move-result": roundTrip(ArtifactMoveResult.self),
+        "artifact-pull": roundTrip(ArtifactPull.self),
     ]
 
     // Fixture folders that hold test cases, not a wire type.
