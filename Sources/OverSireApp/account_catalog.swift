@@ -18,6 +18,9 @@ final class AccountCatalog {
 
     var accounts: [AgentAccountDef] { records.values.sorted { $0.id < $1.id } }
 
+    /// The defined accounts of Claude, sorted by id. The artifact target titles read them (OVERSIRE-699).
+    var claudeDefined: [AgentAccountDef] { accounts.filter { $0.harness == "claude" } }
+
     func account(_ id: String) -> AgentAccountDef? { records[id] }
 
     /// The shared agents that use the account.
