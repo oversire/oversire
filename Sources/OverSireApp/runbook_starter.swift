@@ -22,7 +22,8 @@ struct RunbookStarter {
     /// One agent as a start of the item resolves it. A step patch of a run uses it too.
     func spec(_ name: String, key: String, title: String) throws -> AgentLaunchSpec {
         let rt = cfg().runtime
-        let l = rt.launch(name, name: key, key: key, title: title)
+        let project = key.split(separator: "-").dropLast().joined(separator: "-")
+        let l = rt.launch(name, name: key, key: key, title: title).withArtifactAccount(cfg().artifactTarget(project)?.raw)
         let command: String
         do { command = try rt.command(for: name).resolve(name: key, key: key, title: title) } catch {
             throw SessionStartError.badCommand(String(describing: error))

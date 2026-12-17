@@ -418,11 +418,13 @@ struct ProjectsConfig: Codable {
     /// `agent` starts this one time with another agent. The default does not change.
     /// `group` is the bound group folder of the item; nil uses `.wt/<key>`.
     func launch(for item: Item, agent: String? = nil, group: String? = nil) -> (agent: AgentLaunch, prompt: String) {
-        let l = local(item.key.split(separator: "-").dropLast().joined(separator: "-"))
+        let project = item.key.split(separator: "-").dropLast().joined(separator: "-")
+        let l = local(project)
         var r = runtime
         if let p = l.prompt, !p.isEmpty { r.prompt = p }
         let a = agent ?? defaultAgent(item.key)
-        return (r.launch(a, name: item.key, key: item.key, title: item.title), SessionPrompt.withSubItemsRule(r.prompt(for: item, group: group)))
+        let start = r.launch(a, name: item.key, key: item.key, title: item.title).withArtifactAccount(artifactTarget(project)?.raw)
+        return (start, SessionPrompt.withSubItemsRule(r.prompt(for: item, group: group)))
     }
 
     /// The agent of the project of a key ("ENG-4" or "ENG"), else the default agent.
@@ -814,6 +816,15 @@ struct AgentLaunch: Equatable {
     func spec(command: String?) -> AgentLaunchSpec {
         AgentLaunchSpec(cli: cli, command: command, model: model, effort: effort, profile: profile,
                         definedAccount: definedAccount, mode: mode, env: env.isEmpty ? nil : env, envSecrets: envSecrets.isEmpty ? nil : envSecrets)
+    }
+
+    /// The same start with the Claude account of the artifact target of the project (OVERSIRE-701).
+    /// Only a Claude agent with no account of its own takes it. The env stays as it is: home adds the account env at the start.
+    func withArtifactAccount(_ target: String?) -> AgentLaunch {
+        guard cli == "claude", definedAccount == nil, case .claude(let name)? = target.flatMap(ArtifactTargetKind.init) else { return self }
+        var l = self
+        l.definedAccount = "claude:" + name
+        return l
     }
 
     /// nil: the agent can run on the machine. Else the reason, for the start menu and the error.
