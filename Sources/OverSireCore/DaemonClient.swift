@@ -486,6 +486,45 @@ public final class DaemonClient: Sendable {
         return id.addingPercentEncoding(withAllowedCharacters: allowed) ?? id
     }
 
+    // MARK: Artifacts (artifact.json)
+
+    /// The artifacts of a ticket (`item`), of a project (`project`), or of this Mac when both are nil.
+    /// Member route. Errors: `ProviderError.notFound` from an old daemon.
+    public func artifacts(item: String? = nil, project: String? = nil) async throws -> ArtifactsPage {
+        try await get("/v1/artifacts" + Self.query(["item": item, "project": project]))
+    }
+
+    /// The versions and the copies of one artifact. Member route. 404: no such artifact.
+    public func artifact(_ key: String, name: String) async throws -> ArtifactDetail {
+        try await get("/v1/artifacts/\(Self.escape(key))/\(Self.escape(name))")
+    }
+
+    /// Publishes the latest version again to its target. Member route.
+    public func publishArtifact(_ key: String, name: String) async throws -> ArtifactAnswer {
+        try await post("/v1/artifacts/\(Self.escape(key))/\(Self.escape(name))/publish", Optional<[String: String]>.none)
+    }
+
+    /// Moves each artifact of a project, or one artifact, to another target. Member route.
+    /// Errors: `ProviderError.notFound` from an old daemon; `vendor` with code "400" for a bad target.
+    public func moveArtifacts(_ m: ArtifactMove) async throws -> ArtifactMoveResult {
+        try await post("/v1/artifacts/move", m)
+    }
+
+    /// Marks the Claude page of the artifact as shared. Member route. 403 to an agent: a person
+    /// confirms the share in claude.ai. 409: the copy is not a published Claude page.
+    public func artifactShared(_ key: String, name: String) async throws -> ArtifactRow {
+        try await post("/v1/artifacts/\(Self.escape(key))/\(Self.escape(name))/shared", Optional<[String: String]>.none)
+    }
+
+    /// The project targets that this daemon has. Member route. Errors: `ProviderError.notFound` from an old daemon.
+    public func artifactTargets() async throws -> ArtifactTargets { try await get("/v1/artifact-targets") }
+
+    /// Pushes the project targets of the app to this daemon, and gives the new value. An app may
+    /// call it; a daemon or a paired CLI gets 403.
+    public func putArtifactTargets(_ t: ArtifactTargets) async throws -> ArtifactTargets {
+        try await call("PUT", "/v1/artifact-targets", t)
+    }
+
     package func request(_ path: String) -> URLRequest {
         var r = URLRequest(url: URL(string: base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path)!,
                            timeoutInterval: timeout)
