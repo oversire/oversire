@@ -171,16 +171,65 @@ public struct ArtifactPut: Codable, Hashable, Sendable {
     }
 }
 
+/// One file of the MCP publish that the agent makes on claude.ai (artifact.json ArtifactFile).
+public struct ArtifactFile: Codable, Hashable, Sendable {
+    public var publishedAs: String
+    public var path: String
+
+    enum CodingKeys: String, CodingKey {
+        case publishedAs = "as"
+        case path
+    }
+
+    public init(publishedAs: String, path: String) {
+        self.publishedAs = publishedAs
+        self.path = path
+    }
+}
+
 /// What the agent does next (artifact.json ArtifactNext).
 public struct ArtifactNext: Codable, Hashable, Sendable {
     public var next: String
     public var link: String?
     public var reason: String?
+    public var account: String?
+    public var tool: String?
+    public var files: [ArtifactFile]?
+    public var slug: String?
+    public var baseVersion: String?
+    public var then: String?
+    public var session: String?
+    public var project: String?
+    public var stored: String?
+    public var isUnchecked: Bool?
+    public var key: String?
+    public var name: String?
 
-    public init(next: String, link: String? = nil, reason: String? = nil) {
+    enum CodingKeys: String, CodingKey {
+        case next, link, reason, account, tool, files, slug, then, session, project, stored, key, name
+        case baseVersion = "base_version"
+        case isUnchecked = "unchecked"
+    }
+
+    public init(next: String, link: String? = nil, reason: String? = nil, account: String? = nil, tool: String? = nil,
+                files: [ArtifactFile]? = nil, slug: String? = nil, baseVersion: String? = nil, then: String? = nil,
+                session: String? = nil, project: String? = nil, stored: String? = nil, isUnchecked: Bool? = nil,
+                key: String? = nil, name: String? = nil) {
         self.next = next
         self.link = link
         self.reason = reason
+        self.account = account
+        self.tool = tool
+        self.files = files
+        self.slug = slug
+        self.baseVersion = baseVersion
+        self.then = then
+        self.session = session
+        self.project = project
+        self.stored = stored
+        self.isUnchecked = isUnchecked
+        self.key = key
+        self.name = name
     }
 }
 
@@ -218,5 +267,58 @@ public struct ArtifactTargets: Codable, Hashable, Sendable {
     public init(projects: [String: String], trebi: Bool) {
         self.projects = projects
         self.trebi = trebi
+    }
+}
+
+/// The body of POST /v1/artifacts/{key}/{name}/link (artifact.json ArtifactLink).
+public struct ArtifactLink: Codable, Hashable, Sendable {
+    public var claude: String
+    public var version: Int
+    public var account: String?
+    public var isBundle: Bool?
+    public var session: String?
+    public var harness: String?
+
+    enum CodingKeys: String, CodingKey {
+        case claude, version, account, session, harness
+        case isBundle = "bundle"
+    }
+
+    public init(claude: String, version: Int, account: String? = nil, isBundle: Bool? = nil,
+                session: String? = nil, harness: String? = nil) {
+        self.claude = claude
+        self.version = version
+        self.account = account
+        self.isBundle = isBundle
+        self.session = session
+        self.harness = harness
+    }
+}
+
+/// The answer of GET /v1/artifacts/pending (artifact.json ArtifactPending).
+public struct ArtifactPending: Codable, Hashable, Sendable {
+    public var items: [ArtifactNext]
+
+    public init(items: [ArtifactNext]) { self.items = items }
+}
+
+/// Where the Claude account of a Claude session comes from (artifact.json SessionAccount).
+public enum SessionAccountSource: String, Codable, Hashable, Sendable {
+    case cli
+    case defined
+}
+
+/// The Claude account of a Claude session (artifact.json SessionAccount).
+public struct SessionAccount: Codable, Hashable, Sendable {
+    public var session: String
+    public var account: String
+    public var source: SessionAccountSource
+    public var at: Date
+
+    public init(session: String, account: String, source: SessionAccountSource, at: Date) {
+        self.session = session
+        self.account = account
+        self.source = source
+        self.at = at
     }
 }
