@@ -58,6 +58,32 @@ final class ConfigSafetyTests: XCTestCase {
         XCTAssertEqual(FileManager.default.contents(atPath: CONFIG_PATH), before, "a test process must not write the user config")
     }
 
+    // OVERSIRE-962: a load with save: false blocks each later save of the process.
+    func testLoadWithoutSaveBlocksEachSave() {
+        var g = ConfigGate()
+        XCTAssertFalse(g.canSave, "a new gate cannot save")
+        g.load(save: true, usable: true)
+        XCTAssertTrue(g.canSave)
+
+        var shots = ConfigGate()
+        shots.load(save: false, usable: true)
+        XCTAssertTrue(shots.read)
+        XCTAssertFalse(shots.canSave)
+        shots.load(save: true, usable: true)
+        XCTAssertFalse(shots.canSave, "a later load does not turn saves on")
+
+        var broken = ConfigGate()
+        broken.load(save: true, usable: false)
+        XCTAssertFalse(broken.canSave)
+
+        var good = ConfigGate()
+        good.load(save: true, usable: true)
+        good.load(save: true, usable: false)
+        XCTAssertTrue(good.read, "a failed read keeps read")
+
+        XCTAssertFalse(CONFIG_GATE.canSave, "the test process does not save")
+    }
+
     private let plane = AccountConfig(account: AccountID(provider: .plane, id: "ocral"), values: ["workspace": "ocral"])
 
     // OVERSIRE-524: a file with no mode is Full. An old file keeps working.

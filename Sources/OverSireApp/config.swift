@@ -1363,19 +1363,37 @@ func isValidRepo(_ s: String) -> Bool {
     repoPattern.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
 }
 
-/// saveConfig writes only after loadConfig read the file or found no file.
-/// A process that did not read the config (a test) or could not decode it must not overwrite it.
-private(set) var CONFIG_READ = false
+/// The two conditions of a save. `read`: loadConfig read the file or found none.
+/// `saves`: no load asked for `save: false`. A process that did not read the config (a test)
+/// or could not decode it must not overwrite it.
+struct ConfigGate: Equatable {
+    private(set) var read = false
+    private(set) var saves = true
+    var canSave: Bool { read && saves }
 
-/// `save: false` (`--uishots`): the migrations change only the memory, not the file.
+    mutating func load(save: Bool, usable: Bool) {
+        saves = saves && save
+        read = read || usable
+    }
+}
+
+/// Only `loadConfig` changes it.
+private(set) var CONFIG_GATE = ConfigGate()
+var CONFIG_READ: Bool { CONFIG_GATE.read }
+
+/// `save: false` (`--uishots`): no `saveConfig` call of this process writes the file.
 func loadConfig(save: Bool = true) {
-    guard let data = FileManager.default.contents(atPath: CONFIG_PATH) else { CONFIG_READ = true; return }
+    guard let data = FileManager.default.contents(atPath: CONFIG_PATH) else {
+        CONFIG_GATE.load(save: save, usable: true)
+        return
+    }
     guard let decoded = try? JSONDecoder().decode(AppConfig.self, from: data) else {
+        CONFIG_GATE.load(save: save, usable: false)
         log.error("Cannot decode \(CONFIG_PATH, privacy: .public). OverSire does not save the config.")
         ConfigFile.shared.markBroken("Cannot decode config.json.")
         return
     }
-    CONFIG_READ = true
+    CONFIG_GATE.load(save: save, usable: true)
     ConfigFile.shared.noteRead(data)
     ConfigFile.shared.markBroken(nil)
     var c = decoded
@@ -1510,7 +1528,7 @@ nonisolated(unsafe) var onConfigSaved: () -> Void = {}
 nonisolated(unsafe) var onConfigMerged: (AppConfig) -> Void = { _ = adoptLive($0, mode: MODE) }
 
 func saveConfig() {
-    guard CONFIG_READ else { return }
+    guard CONFIG_GATE.canSave else { return }
     try? FileManager.default.createDirectory(atPath: CONFIG_DIR, withIntermediateDirectories: true)
     if MODE == .full {
         ACCOUNTS = ACCOUNTS.filter { !AppEnvironment.repoProviders.contains($0.account.provider) }
