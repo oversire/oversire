@@ -77,13 +77,15 @@ public struct VerifyRun: Codable, Hashable, Sendable, Identifiable {
     public var selection: VerifySelection?
     /// Set by the machine that gave a placed run back to its requester: prepare, toolchain, deps, tool or exit.
     public var envFault: String?
+    /// Only while the run is running: no output and no CPU time for a time.
+    public var stall: VerifyStall?
 
     public init(id: String, key: String, repo: String, dir: String? = nil, path: String? = nil, command: String? = nil, tool: String,
                 tree: String? = nil, head: String? = nil, clean: Bool? = nil, full: Bool, machine: String, requester: String,
                 session: String? = nil, item: String? = nil, state: VerifyRunState, queuedAt: Date, startedAt: Date? = nil,
                 endedAt: Date? = nil, durationMs: Int? = nil, exit: Int? = nil, failedTests: [String]? = nil,
                 waiters: Int? = nil, answers: Answers? = nil, toolchains: [VerifyToolchain]? = nil, reason: String? = nil,
-                selection: VerifySelection? = nil, envFault: String? = nil) {
+                selection: VerifySelection? = nil, envFault: String? = nil, stall: VerifyStall? = nil) {
         self.id = id
         self.key = key
         self.repo = repo
@@ -112,6 +114,25 @@ public struct VerifyRun: Codable, Hashable, Sendable, Identifiable {
         self.reason = reason
         self.selection = selection
         self.envFault = envFault
+        self.stall = stall
+    }
+
+    /// The run is running and has a stall mark. A reader ignores the mark for another state.
+    public var isStalled: Bool { state == .running && stall != nil }
+}
+
+/// A running run with no output and no CPU time for a time. The machine that runs the command sets it.
+public struct VerifyStall: Codable, Hashable, Sendable {
+    /// The last output or CPU time of the command.
+    public var since: Date
+    public var hint: String
+    /// macOS only: the screen of that machine was locked at the last check.
+    public var screenLocked: Bool?
+
+    public init(since: Date, hint: String, screenLocked: Bool? = nil) {
+        self.since = since
+        self.hint = hint
+        self.screenLocked = screenLocked
     }
 }
 

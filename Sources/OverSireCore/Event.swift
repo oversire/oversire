@@ -279,6 +279,7 @@ extension Event {
         public static let vendorInstalled: Kind = "vendor.installed"
         public static let vendorRemoved: Kind = "vendor.removed"
         public static let verifyRunEnded: Kind = "verify.run.ended"
+        public static let verifyRunStalled: Kind = "verify.run.stalled"
         public static let verifyStatusPosted: Kind = "verify.status.posted"
         public static let verifyToolchainInstalled: Kind = "verify.toolchain.installed"
         public static let verifyDepsInstalled: Kind = "verify.deps.installed"

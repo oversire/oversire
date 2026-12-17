@@ -568,4 +568,16 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(f.steps?.count, 2)
         XCTAssertEqual(VerifyFindingsAI.week(of: ISO8601DateFormatter().date(from: "2026-12-07T09:05:00Z")!), "2026-W50")
     }
+
+    func testVerifyStallOnlyWhileRunning() throws {
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let url = Self.root.appendingPathComponent("fixtures/verify-run/stalled.json")
+        var run = try dec.decode(VerifyRun.self, from: Data(contentsOf: url))
+        XCTAssertTrue(run.isStalled)
+        XCTAssertEqual(run.stall?.screenLocked, true)
+        XCTAssertEqual(run.stall?.since, ISO8601DateFormatter().date(from: "2026-12-03T10:05:01Z"))
+        run.state = .passed
+        XCTAssertFalse(run.isStalled)
+    }
 }
