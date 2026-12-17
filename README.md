@@ -107,7 +107,7 @@ To set it up:
 2. Open Settings › Machines. The card of each machine shows its runtimes. Set **Run sessions on** to the machine (default: this Mac). Work, Intake and cleanup use that machine.
 3. Set the Orca workspace of each Plane project in the project settings (Links › Orca and branches). If you leave "— ask each time —", ▶ shows a menu of the Orca workspaces and saves your choice.
 
-A workspace root often holds many repositories that depend on each other. The agent then makes a worktree group: one folder `.wt/<key>/` with a git worktree for each changed repository and a symlink for each other entry. The root `CLAUDE.md` tells the agent the rules of that root. The help line of the Orca workspace field shows whether the root `CLAUDE.md` tells the agent about worktree groups.
+A workspace root often holds many repositories that depend on each other. The agent then makes a worktree group: one folder `.wt/<key>/` with a git worktree for each changed repository and a symlink for each other entry. The root `AGENTS.md` tells the agent the rules of that root. The help line of the Orca workspace field shows whether the root `AGENTS.md` or `CLAUDE.md` tells the agent about worktree groups.
 
 ### Insights Tab
 - **Deploy log** — every run OverSire sees is appended to `~/.config/oversire/deploys.jsonl`, so your history survives restarts
