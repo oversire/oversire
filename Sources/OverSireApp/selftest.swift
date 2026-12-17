@@ -89,6 +89,7 @@ private func selfTestRunsIcon() {
     check(!MenuIconState(runs: [("o/r", [testRun("main", "in_progress")])], waitingAgents: 0, unread: 3, unreadDot: false).dot, "icon: no dot when unread dot is off")
     check(MenuIconState(runs: [("o/r", [testRun("main", "in_progress")])], waitingAgents: 0, unread: 3, unreadDot: true).active, "icon: active while a run is in progress")
     check(MenuIconState(runs: [], waitingAgents: 0, unread: 0, unreadDot: false, verifyWaits: 2).label.contains("2 tests wait > 2 min"), "icon: label tells the Verify waits")
+    check(MenuIconState(runs: [], waitingAgents: 0, unread: 0, unreadDot: false, verifyStalls: 1).label.contains("1 test stalled"), "icon: label tells the Verify stalls")
     check(statusBadgedIcon(NSImage(size: NSSize(width: 18, height: 18)), color: C_SUCCESS, badge: nil, wait: true).tiffRepresentation != statusBadgedIcon(NSImage(size: NSSize(width: 18, height: 18)), color: C_SUCCESS, badge: nil).tiffRepresentation,
           "icon: the wait mark changes the icon")
     IGNORED.set([bad], ignored: true)

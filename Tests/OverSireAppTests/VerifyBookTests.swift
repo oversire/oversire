@@ -95,6 +95,36 @@ final class VerifyBookTests: XCTestCase {
         XCTAssertEqual(posts, 2)
     }
 
+        func testAStallPostsOneNotice() throws {
+        let center = NoticeCenterTests.FakeCenter()
+        let b = VerifyBook(bus: ChangeBus(schedule: { _, _ in }))
+        b.notices = NoticeCenter(center: center)
+        var r = try verifyFixture(VerifyRun.self, "verify-run", "stalled")
+        b.apply(r)
+        var again = r
+        again.waiters = 2
+        b.apply(again)
+        XCTAssertEqual(center.delivered.map(\.identifier), ["verify-stall:" + r.id], "the same stall posts one notice")
+        XCTAssertEqual(b.stalled, 1)
+        let n = center.delivered[0].content
+        XCTAssertEqual(n.title, "⚠ Verify stalled · oversire/cli")
+        XCTAssertEqual(n.subtitle, "go test · on mbp")
+        XCTAssertEqual(n.body, r.stall?.hint)
+        XCTAssertEqual(n.userInfo["run"] as? String, r.id)
+
+        r.stall = nil
+        b.apply(r)
+        XCTAssertEqual(center.removed, [["verify-stall:" + r.id]])
+        XCTAssertEqual(b.stalled, 0)
+
+        r.stall = VerifyStall(since: Date(timeIntervalSince1970: 1_800_000_000), hint: "No output and no CPU for 5 min.")
+        b.apply(r)
+        XCTAssertEqual(center.delivered.count, 2, "a new stall posts a new notice")
+        r.state = .failed
+        b.apply(r)
+        XCTAssertEqual(center.removed.count, 2, "the end of the run withdraws it")
+    }
+
         func testOpenMovesNewToOpenOnce() async throws {
         let text = String(decoding: try verifyFixtureData("verify-finding", "new"), as: UTF8.self)
             .replacingOccurrences(of: #""state": "new""#, with: #""state": "open""#)

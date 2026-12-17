@@ -215,6 +215,7 @@ enum NoticeRoute {
         if let url = after(Notice.ciStartPrefix) ?? after(Notice.ciEndPrefix) ?? after("rerun-") {
             return run(url).map { .run(repo: $0.repo, id: $0.id) } ?? .runs(.all)
         }
+        if let run = after(Notice.verifyStallPrefix) { return .verifyRun(run) }
         if id.hasPrefix("problem-") { return .settings(.logs) }
         return nil
     }
@@ -377,6 +378,18 @@ extension Notice {
     private static func subtitle(_ agent: AgentName?, _ item: Item?) -> String {
         let name = agent.map { $0.rawValue.prefix(1).uppercased() + $0.rawValue.dropFirst() }
         return [name, item?.title].compactMap { $0 }.joined(separator: " · ")
+    }
+}
+
+// MARK: - Verify
+
+extension Notice {
+    static let verifyStallPrefix = "verify-stall:"
+
+    /// "⚠ Verify stalled · oversire/cli" with the tool, the machine and the hint.
+    static func verifyStalled(_ r: VerifyRun) -> Notice {
+        Notice(id: verifyStallPrefix + r.id, title: "⚠ Verify stalled · \(r.repo)", subtitle: "\(r.tool) · on \(r.machine)",
+               body: r.stall?.hint ?? "", thread: r.repo, category: .open, target: NoticeTarget(key: r.item, repo: r.repo, run: r.id))
     }
 }
 

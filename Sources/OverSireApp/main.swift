@@ -516,6 +516,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
         NotificationCenter.default.addObserver(forName: RunbookBook.changed, object: RUNBOOKS, queue: .main) { [weak self] _ in self?.updateIcon() }
         RUNBOOKS.start()
+        VERIFY.notices = notices
         VERIFY.client = { [weak self] in
             let group = await MainActor.run { self?.relay.group }
             return await group?.mirrorHome()
@@ -1264,7 +1265,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         let k = MenuIconState(runs: visibleGrouped(grouped), waitingAgents: agentIndex.agents.values.filter { $0.phase == .waiting }.count,
                               unread: projectStore.unreadCount(), unreadDot: PROJECTS_CFG.menuDot,
                               problems: openProblems.count, questions: questions.open.count, runbooks: NeedsYou.runbooks(RUNBOOKS.open).count,
-                              reviews: REVIEWS.yourTurn, verifyWaits: VERIFY.longWaits,
+                              reviews: REVIEWS.yourTurn, verifyWaits: VERIFY.longWaits, verifyStalls: VERIFY.stalled,
                               limitMark: MainActor.assumeIsolated { LIMITS.board.lightMark }, limitText: MainActor.assumeIsolated { LIMITS.board.lightText })
         // The shots in the open snap baskets, as a count next to the icon.
         let shots = snap.shotCount

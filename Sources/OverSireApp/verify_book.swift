@@ -29,6 +29,9 @@ extension InsightsData {
     var mayRank: Bool { false }
     func rankAgain() {}
 
+    /// The running runs with a stall mark.
+    var stalled: Int { runs.filter(\.isStalled).count }
+
     /// The runs that wait longer than `limit` at `now`.
     func waits(now: Date, limit: TimeInterval = VerifyBook.longWait) -> Int {
         runs.filter { $0.state == .queued && now.timeIntervalSince($0.queuedAt) > limit }.count
@@ -53,11 +56,17 @@ final class VerifyBook: InsightsData {
     private var cache: [String: (at: Date, ci: CIStats?, load: VerifyStats?, error: String?)] = [:]
 
     private(set) var findings: [VerifyFinding] = []
-    private(set) var runs: [VerifyRun] = []
+    private(set) var runs: [VerifyRun] = [] {
+        didSet { noticeStalls() }
+    }
     private(set) var available: Set<String> = []
     private(set) var note: VerifyNote?
     /// The weekly AI job. main sets it.
     var rank: FindingsAIJob?
+    /// Posts a notice for each stall. main sets it.
+    var notices: NoticeCenter?
+    /// The `stall.since` of each run with a notice. A new `since` is a new stall.
+    private var noticed: [String: Date] = [:]
 
     init(client: @escaping () async -> DaemonClient? = { nil }, clock: @escaping () -> Date = Date.init, bus: ChangeBus = .shared) {
         self.client = client
@@ -171,6 +180,16 @@ final class VerifyBook: InsightsData {
         self.runs = Self.trim(runs)
         self.available = available
         post()
+    }
+
+    /// One notice for each stall. The notice goes away when the mark clears or the run ends.
+    private func noticeStalls() {
+        guard let notices else { return }
+        let now = Dictionary(runs.compactMap { r in r.isStalled ? r.stall.map { (r.id, $0.since) } : nil }, uniquingKeysWith: { a, _ in a })
+        let gone = noticed.keys.filter { now[$0] == nil }.sorted()
+        if !gone.isEmpty { notices.withdraw(gone.map { Notice.verifyStallPrefix + $0 }) }
+        for r in runs where now[r.id] != nil && noticed[r.id] != now[r.id] { notices.post(.verifyStalled(r)) }
+        noticed = now
     }
 
     private func post() {

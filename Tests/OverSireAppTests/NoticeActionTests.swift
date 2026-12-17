@@ -110,6 +110,10 @@ final class NoticeRouteTests: XCTestCase {
         XCTAssertEqual(route("rerun-https://gh/run/9"), .run(repo: "o/r", id: "9"))
     }
 
+    func testVerifyStallOpensTheRun() {
+        XCTAssertEqual(route("verify-stall:vr_1"), .verifyRun("vr_1"))
+    }
+
     func testQuestionWithoutKeyIsNil() {
         XCTAssertNil(route("agent:question"))
     }
