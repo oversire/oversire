@@ -272,6 +272,13 @@ final class ContractTests: XCTestCase {
         "account-price-view": roundTrip(AccountPriceView.self),
         "agent-price-view": roundTrip(AgentPriceView.self),
         "prices-page": roundTrip(PricesPage.self),
+        "artifact-row": roundTrip(ArtifactRow.self),
+        "artifacts-page": roundTrip(ArtifactsPage.self),
+        "artifact-detail": roundTrip(ArtifactDetail.self),
+        "artifact-put": roundTrip(ArtifactPut.self),
+        "artifact-answer": roundTrip(ArtifactAnswer.self),
+        "artifact-frame": roundTrip(ArtifactFrame.self),
+        "artifact-targets": roundTrip(ArtifactTargets.self),
     ]
 
     // Fixture folders that hold test cases, not a wire type.
@@ -291,6 +298,7 @@ final class ContractTests: XCTestCase {
         "verify-run.json": 1, "test-map.json": 1, "verify-finding.json": 1, "ci-stats.json": 1, "verify-stats.json": 1,
         "verify-findings-ai.json": 1, "cli-access.json": 1, "alerts.json": 1,
         "agent-account.json": 1, "approvals.json": 1, "token-usage.json": 1, "agent-span.json": 1, "agents.json": 1, "prices.json": 1,
+        "artifact.json": 1,
     ]
 
     static func roundTrip<T: Codable>(_: T.Type) -> @Sendable (Data) throws -> Data {
