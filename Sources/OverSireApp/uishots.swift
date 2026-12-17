@@ -2169,6 +2169,25 @@ extension UIShots {
             Disclosure.expand("track-project")
             w.router.go(.settings(.general))   // a fresh page
             w.router.go(.settings(.projects))
+        case "projects-artifacts":
+            // OVERSIRE-700: the "Artifacts go to" popup with two defined accounts of Claude and Trebi.
+            let ref = { (n: Int) in ProjectRef(account: AccountID(provider: "plane", id: "big-time-data"), id: "p\(n)", key: "P\(n)") }
+            let list = [(1, "Big Timer", "BTD"), (2, "Website", "WEB")].map {
+                ProjectSummary(ref: ref($0.0), identifier: $0.2, title: $0.1, url: "", closed: false)
+            }
+            PROJECTS_CFG.allOf = []
+            PROJECTS_CFG.picked = list.map(\.ref.storeKey)
+            var btd = PROJECTS_CFG.local("BTD")
+            btd.artifacts = "claude:btd"
+            PROJECTS_CFG.setLocal("BTD", btd)
+            agentCatalog.accounts.set([AgentAccountDef(id: "claude:btd", label: "BTD", harness: "claude", provider: .anthropic, login: .oauth),
+                                       AgentAccountDef(id: "claude:personal", harness: "claude", provider: .anthropic, login: .oauth)])
+            TrebiInstall.look = { _ in "/opt/homebrew/bin/trebi" }
+            projectCatalog.mirrored = ClientCatalog(projects: list.map { CatalogProject(summary: $0, capabilities: []) }, capabilities: [:],
+                                                    trackers: ["big-time-data"],
+                                                    workspaces: [CatalogWorkspace(id: "big-time-data", projects: list, fetchedAt: Date())])
+            w.router.go(.settings(.general))   // a fresh page
+            w.router.go(.settings(.projects))
         case "event":
             let e = Event(seq: 1, seenAt: Date(), draft: EventDraft(
                 id: "app:status-1", at: Date().addingTimeInterval(-300), kind: .itemStateChanged, item: "OVERSIRE-490", project: "OVERSIRE",

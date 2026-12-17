@@ -33,6 +33,11 @@ final class AppCallsTests: XCTestCase {
         for id in ["project.links", "project.setLinks"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
     }
 
+    // OVERSIRE-700
+    func testProjectArtifactsAllowed() {
+        for id in ["project.artifacts", "project.setArtifacts"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
+    }
+
     // OVERSIRE-667
     func testHumanOnlyRefusesAgent() async {
         let posted = Posted()

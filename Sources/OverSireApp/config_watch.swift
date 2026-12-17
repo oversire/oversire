@@ -214,6 +214,8 @@ enum ConfigReload {
             if live.contains(.shared(.projects)) {
                 app.applyProjectSelection()
                 app.applyCaptureHotKey()
+                // The artifact targets of the projects live in the shared settings: the daemons get them again (OVERSIRE-700).
+                NotificationCenter.default.post(name: ArtifactTargetPush.changed, object: nil)
             }
             if live.contains(.general) { app.applyShowIn(); app.applyWindowHotKey() }
             if live.contains(.general) || live.contains(.ai) { app.applyAssistantHotKey() }

@@ -4,12 +4,16 @@ import OverSireCore
 // Settings › Projects and repos › Projects: the tracked projects, and a picker to track more. Each change saves at once.
 final class ProjectListView: NSStackView {
     private let catalog: ProjectCatalog
+    private let accounts: () -> [AgentAccountDef]
     private let open: (String) -> Void
     private var observer: Any?
+    private var accountObserver: Any?
     private var applyQueued = false
 
-    init(catalog: ProjectCatalog, open: @escaping (String) -> Void) {
+    /// `accounts` gives the defined accounts of home. A new Claude account changes the "Artifacts go to" popup.
+    init(catalog: ProjectCatalog, accounts: @escaping () -> [AgentAccountDef] = { [] }, open: @escaping (String) -> Void) {
         self.catalog = catalog
+        self.accounts = accounts
         self.open = open
         super.init(frame: .zero)
         orientation = .vertical
@@ -17,11 +21,15 @@ final class ProjectListView: NSStackView {
         spacing = 0
         translatesAutoresizingMaskIntoConstraints = false
         observer = NotificationCenter.default.addObserver(forName: ProjectCatalog.changed, object: catalog, queue: .main) { [weak self] _ in self?.render() }
+        accountObserver = NotificationCenter.default.addObserver(forName: AgentCatalog.changed, object: nil, queue: .main) { [weak self] _ in self?.render() }
         render()
         if NSApp.delegate is GHActionsBar { catalog.refreshIfStale() }
     }
     required init(coder: NSCoder) { fatalError() }
-    deinit { observer.map(NotificationCenter.default.removeObserver) }
+    deinit {
+        observer.map(NotificationCenter.default.removeObserver)
+        accountObserver.map(NotificationCenter.default.removeObserver)
+    }
 
     private func render() {
         arrangedSubviews.forEach { $0.removeFromSuperview() }
@@ -68,6 +76,19 @@ final class ProjectListView: NSStackView {
             pick.toolTip = "The runbook that a start of an item of \(key) uses."
             views += [NSTextField.text("Runbook", size: 11.5, color: Palette.dim), pick]
         }
+        let model = ArtifactsPopupModel(current: s.artifacts, accounts: accounts(), trebi: TrebiInstall.installed)
+        let pick = PopUp(model.titles, selected: model.selected, label: "Artifacts of \(p.title)") { [weak self] i in
+            guard let self, i < model.targets.count else { return }
+            let to = model.targets[i]
+            guard to != s.artifacts else { return }
+            if let hub = (NSApp.delegate as? GHActionsBar)?.machineHub {
+                ArtifactMoveConfirm.ask(project: key, title: p.title, to: to, in: self.window, hub: hub, accounts: self.accounts())
+            } else {
+                ArtifactMoveConfirm.set(project: key, to: to, accounts: self.accounts())
+            }
+        }
+        pick.toolTip = "Where the new artifacts of \(key) go. A Claude target starts Claude sessions of the project with that defined account."
+        views += [NSTextField.text("Artifacts go to", size: 11.5, color: Palette.dim), pick]
         let b = ActionButton("Settings ›") { [weak self] in self?.open(key) }
         b.setAccessibilityLabel("Settings of \(p.title)")
         views.append(b)
@@ -182,11 +203,107 @@ final class ProjectListView: NSStackView {
     }
 }
 
+// ─── Artifacts go to ─────────────────────────────────────────────────────────
+// The popup of a project row (OVERSIRE-700): This Mac, each defined account of Claude, and Trebi when it is installed.
+
+/// The options of the "Artifacts go to" popup of a project row.
+struct ArtifactsPopupModel: Equatable {
+    var titles: [String]
+    var targets: [String?]
+    var selected: Int
+    /// The defined accounts of Claude that the titles name.
+    private(set) var accounts: [AgentAccountDef]
+
+    /// `current`: the raw target of the setting, nil for This Mac. `trebi`: the Trebi CLI is installed.
+    init(current: String?, accounts: [AgentAccountDef], trebi: Bool) {
+        let claude = accounts.filter { $0.harness == "claude" }.sorted { $0.id < $1.id }
+        self.accounts = claude
+        titles = [ArtifactTargetText.defaultTitle(current == nil ? nil : "mac", accounts: claude)]
+        targets = [nil]
+        for a in claude {
+            titles.append(ArtifactTargetText.title(a.id, accounts: claude))
+            targets.append(a.id)
+        }
+        if let current, current.hasPrefix("claude:"), !claude.contains(where: { $0.id == current }) {
+            titles.append(ArtifactTargetText.title(current, accounts: claude))
+            targets.append(current)
+        }
+        if trebi {
+            titles.append(ArtifactTargetText.title("trebi", accounts: claude))
+            targets.append("trebi")
+        }
+        selected = targets.firstIndex { $0 == current } ?? 0
+    }
+
+    /// The words of a target, for the ticket panel.
+    func title(for target: String) -> String { ArtifactTargetText.title(target, accounts: accounts) }
+}
+
+/// Saves the artifact target of a project, pushes it to the daemons and writes the settings row. A change from the
+/// popup then asks to move the artifacts that have another target.
+enum ArtifactMoveConfirm {
+    /// The question of the move. Tests replace it: the answer says yes or no.
+    static var question: (_ title: String, _ info: String, _ button: String, NSWindow?, _ yes: @escaping () -> Void) -> Void = { title, info, button, window, yes in
+        AlertConfirm.ask(title, info: info, button: button, in: window, yes)
+    }
+    /// The result of the move. Tests replace it.
+    static var tell: (String, String, NSWindow?) -> Void = { title, info, window in AlertConfirm.tell(title, info: info, in: window) }
+    /// The event desk of the settings row.
+    static var desk: () -> EventDesk = { EVENTS }
+
+    /// Saves the target of `project`, pushes it to the daemons and writes `project.settings_changed` with the field artifacts.
+    /// Gives the title of the target.
+    @discardableResult
+    static func set(project: String, to: String?, accounts: [AgentAccountDef], events: EventDesk? = nil, actor: EventActor = .user) -> String {
+        var l = PROJECTS_CFG.local(project)
+        l.artifacts = to
+        PROJECTS_CFG.setLocal(project, l)
+        saveConfig()
+        ChangeBus.shared.post(.config())
+        NotificationCenter.default.post(name: ArtifactTargetPush.changed, object: nil)
+        (events ?? desk()).action(.projectSettingsChanged, item: nil, project: project, verb: "settings",
+                                  "Settings of \(project) changed: artifacts",
+                                  payload: ["project": .string(project), "fields": .array([.string("artifacts")])],
+                                  actorType: actor.type, actor: actor.name, via: actor.via)
+        return ArtifactTargetText.title(to, accounts: accounts)
+    }
+
+    /// Saves the target, then counts the artifacts of the project on each machine whose target is another one.
+    /// Above 0 it asks to move them now. Yes moves on each machine and tells the moved and the kept counts; No keeps the old copies.
+    static func ask(project: String, title: String, to: String?, in window: NSWindow?, hub: MachineHub, accounts: [AgentAccountDef]) {
+        let label = set(project: project, to: to, accounts: accounts)
+        let target = to ?? "mac"
+        Task { @MainActor in
+            let machines = await hub.artifacts(project: project).map { m in (client: m.client, machine: m.machine, rows: m.rows.filter { $0.target != target }) }
+                .filter { !$0.rows.isEmpty }
+            let count = machines.reduce(0) { $0 + $1.rows.count }
+            guard count > 0 else { return }
+            question("Move \(count) artifact\(count == 1 ? "" : "s") of \(title.lowercased()) to \(label) now?", "", "Move", window) {
+                Task { @MainActor in
+                    var moved = 0, kept = 0
+                    for m in machines {
+                        guard let r = try? await m.client.moveArtifacts(ArtifactMove(to: target, project: project)) else { continue }
+                        moved += r.moved.count
+                        kept += r.kept.count
+                    }
+                    var text = "Moved \(moved) artifact\(moved == 1 ? "" : "s") of \(title.lowercased()) to \(label)."
+                    if kept > 0 { text += " \(kept) artifact\(kept == 1 ? "" : "s") stay\(kept == 1 ? "s" : "") where \(kept == 1 ? "it is" : "they are")." }
+                    tell(text, "", window)
+                }
+            }
+        }
+    }
+}
+
 extension SettingsPage {
     static let trackerPoll = [2, 5, 10, 15, 30]
 
     func projects(_ b: NSStackView) {
-        let list = ProjectListView(catalog: data.projectCatalog) { [weak self] key in self?.go(.projectSettings(key, .appearance)) }
+        // A new defined account of Claude on home shows in the popup.
+        data.agentCatalog.refreshIfDue()
+        let list = ProjectListView(catalog: data.projectCatalog, accounts: { [weak self] in self?.data.agentCatalog.accounts.accounts ?? [] }) { [weak self] key in
+            self?.go(.projectSettings(key, .appearance))
+        }
         list.identifier = SettingsAnchor.projects.id
         b.addFull(list)
         let poll = Segmented(Self.trackerPoll.map { "\($0) min" }, selected: Self.trackerPoll.firstIndex(of: PROJECTS_CFG.pollMinutes) ?? 1,

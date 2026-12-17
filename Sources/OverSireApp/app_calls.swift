@@ -13,6 +13,7 @@ final class AppCalls: @unchecked Sendable {
         // existing
         "item.get", "item.list", "item.history", "item.markdown", "item.setEpic", "epic.list", "epic.show", "epic.plan", "epic.create", "epic.update", "epic.close", "epic.addItems", "epic.removeItems", "epic.autoClose",
         "project.northStar", "project.setNorthStar", "project.review", "project.setReview", "project.links", "project.setLinks", "review.openPR", "review.mergePR",
+        "project.artifacts", "project.setArtifacts",
         "item.setStatus", "item.setPriority", "item.update", "item.edit", "item.comment", "item.assignMe", "item.assign", "item.start", "item.reopen",
         "item.create", "item.bindWorktree", "item.relate", "item.link", "item.attach", "project.statuses", "project.labels", "project.people", "search.all",
         "ci.log", "ci.jobs", "ci.workflows", "ci.refresh", "ci.explain",

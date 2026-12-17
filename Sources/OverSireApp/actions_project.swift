@@ -6,6 +6,14 @@ import OverSireAssistant
 struct ProjectActions {
     let link: ActionLink
 
+    /// The raw artifact target of the `to` arg of project.setArtifacts: a target, nil for none, or nil when the value is none of these.
+    /// Invalid: bare `claude`, an empty name, or an uppercase name.
+    static func artifactTargetArg(_ to: String) -> (valid: Bool, target: String?) {
+        if to == "none" { return (true, nil) }
+        if to == "mac" || to == "trebi" { return (true, to) }
+        return (to.hasPrefix("claude:") && ArtifactTargetKind(to) != nil, to)
+    }
+
     var specs: [ActionSpec] {
         let link = link
         return [
@@ -182,6 +190,42 @@ struct ProjectActions {
                     let r = PROJECTS_CFG.review(of: p)
                     guard let data = ProjectActions.reviewData(r) else { done(.failed("The review setting did not encode.")); return }
                     done(.ok(summary: r.line, data: data))
+                }
+            },
+            ActionSpec(id: "project.artifacts", title: "Artifact target",
+                       help: "Gives where the new artifacts of a project go. Returns {project, target, label}: the raw target (mac, claude:<name> or trebi; null is This Mac) and its title.",
+                       kind: .read,
+                       input: ActionSpec.args(["project": EpicActions.project], required: ["project"])) { a in
+                await link.run { d, done in
+                    guard let p = d.projectStore.snapshot(a.string("project") ?? "")?.summary else {
+                        done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
+                    }
+                    let target = PROJECTS_CFG.artifactTarget(p.identifier)?.raw
+                    let label = ArtifactTargetText.title(target, accounts: d.agentCatalog.accounts.accounts)
+                    done(.ok(summary: "New artifacts of \(p.identifier) go to \(label).",
+                             data: .object(["project": .string(p.identifier), "target": target.map(JSONValue.string) ?? .null, "label": .string(label)])))
+                }
+            },
+            ActionSpec(id: "project.setArtifacts", title: "Set the artifact target",
+                       help: "Changes where the new artifacts of a project go: mac, claude:<name> (a defined account of Claude of home) or trebi; none goes back to This Mac. "
+                           + "The old artifacts stay: run oversire artifact move to move them. Returns {project, target, label}, as project.artifacts does.",
+                       kind: .change,
+                       input: ActionSpec.args(["project": EpicActions.project, "to": ("string", "mac, claude:<name>, trebi or none.")], required: ["project", "to"])) { a in
+                await link.run { d, done in
+                    guard let p = d.projectStore.snapshot(a.string("project") ?? "")?.summary else {
+                        done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
+                    }
+                    guard let to = a.string("to") else { done(.failed("to is mac, claude:<name>, trebi or none.")); return }
+                    let arg = ProjectActions.artifactTargetArg(to)
+                    guard arg.valid else { done(.failed("to is mac, claude:<name>, trebi or none.")); return }
+                    let target = arg.target
+                    let accounts = d.agentCatalog.accounts.accounts
+                    let label = ArtifactMoveConfirm.set(project: p.identifier, to: target, accounts: accounts, events: d.projectStore.events, actor: a.caller.actor)
+                    let data: JSONValue = .object(["project": .string(p.identifier), "target": target.map(JSONValue.string) ?? .null, "label": .string(label)])
+                    guard let raw = target else {
+                        done(.ok(summary: "New artifacts of \(p.identifier) go to This Mac.", data: data)); return
+                    }
+                    done(.ok(summary: "New artifacts of \(p.identifier) go to \(label). Run oversire artifact move --project \(p.identifier) --to \(raw) to move the old ones.", data: data))
                 }
             },
             ActionSpec(id: "project.links", title: "Project links",

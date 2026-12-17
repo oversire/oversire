@@ -555,6 +555,25 @@ enum ReviewModeDetect {
 }
 
 extension ProjectsConfig {
+    /// The artifact target of a project (OVERSIRE-700): mac, claude:<name> or trebi. Nil: This Mac, the default.
+    func artifactTarget(_ project: String) -> ArtifactTargetKind? { local(project).artifacts.flatMap(ArtifactTargetKind.init) }
+
+    /// The account name of the Claude target of the project of a key ("ACME-142" or "ACME"), else nil.
+    func claudeAccount(of key: String) -> String? {
+        let project = key.contains("-") ? key.split(separator: "-").dropLast().joined(separator: "-") : key
+        guard case .claude(let name)? = artifactTarget(project) else { return nil }
+        return name
+    }
+
+    /// The project targets that the app pushes to each daemon (OVERSIRE-700). Each project with a target names its raw target.
+    var artifactTargets: ArtifactTargets {
+        var projects: [String: String] = [:]
+        for (key, s) in settings {
+            if let t = s.artifacts, let kind = ArtifactTargetKind(t) { projects[key] = kind.raw }
+        }
+        return ArtifactTargets(projects: projects, trebi: TrebiInstall.installed)
+    }
+
     /// The review mode that applies to a project. An explicit choice wins. Nil: Auto cannot tell.
     func effectiveReview(_ p: ProjectSummary, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> ReviewMode? {
         switch local(p.identifier).review.mode {
@@ -585,6 +604,8 @@ struct ProjectLocalSettings: Codable, Equatable {
     var closeDoneEpics = true
     /// Where the code of the project is reviewed (OVERSIRE-615).
     var review = ProjectReviewSettings()
+    /// Where the new artifacts of the project go (OVERSIRE-700): mac, claude:<name> or trebi. Nil: This Mac.
+    var artifacts: String?
 
     static let defaultBranch = "{key}/{slug}"
 
@@ -607,6 +628,7 @@ struct ProjectLocalSettings: Codable, Equatable {
         foldSubitems = try c.decodeIfPresent(Bool.self, forKey: .foldSubitems) ?? true
         closeDoneEpics = try c.decodeIfPresent(Bool.self, forKey: .closeDoneEpics) ?? true
         review = try c.decodeIfPresent(ProjectReviewSettings.self, forKey: .review) ?? ProjectReviewSettings()
+        artifacts = try c.decodeIfPresent(String.self, forKey: .artifacts)
     }
 
     // The branch name of an item: {key} lowercase, {KEY}, {slug} from the title, {title}.
