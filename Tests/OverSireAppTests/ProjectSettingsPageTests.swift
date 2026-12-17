@@ -375,6 +375,24 @@ final class ProjectSettingsPageTests: XCTestCase {
         XCTAssertTrue(saved2, "Full mode saves on this Mac")
     }
 
+    func testAgentRulesStateReadsBothFiles() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func write(_ name: String, _ text: String) throws {
+            try text.write(to: root.appendingPathComponent(name), atomically: true, encoding: .utf8)
+        }
+        func state() -> String? { ProjectSettingsPage.agentRulesState(root.path, remote: false) }
+
+        XCTAssertEqual(state(), "missing")
+        try write("CLAUDE.md", "## Worktree groups\n")
+        XCTAssertEqual(state(), "worktree groups")
+        try write("CLAUDE.md", "@AGENTS.md\n")
+        XCTAssertEqual(state(), "no worktree groups")
+        try write("AGENTS.md", "## Worktree groups\n")
+        XCTAssertEqual(state(), "worktree groups")
+    }
+
     private func segmented(_ v: NSView) -> [NSSegmentedControl] {
         ((v as? NSSegmentedControl).map { [$0] } ?? []) + v.subviews.flatMap(segmented)
     }

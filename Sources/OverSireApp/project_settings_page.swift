@@ -408,8 +408,8 @@ final class ProjectSettingsPage: Page {
             saveConfig()
         }
         let choose = ActionButton("Choose…") { [weak self] in self?.chooseRoot() }
-        let md = Self.claudeMDState(PROJECTS_CFG.orcaRoot(p), remote: data.agentIndex.remote)
-        c2.add(field("Orca workspace", NSStackView(h: [root, choose], spacing: 6), help: "The folder that Orca opens for new sessions of this project." + (md.map { " Root CLAUDE.md: \($0)." } ?? "")))
+        let md = Self.agentRulesState(PROJECTS_CFG.orcaRoot(p), remote: data.agentIndex.remote)
+        c2.add(field("Orca workspace", NSStackView(h: [root, choose], spacing: 6), help: "The folder that Orca opens for new sessions of this project." + (md.map { " Root agent rules: \($0)." } ?? "")))
         let sample = data.projectStore.snapshot(key)?.items.first
         let branch = TextInput(l.branchTemplate ?? "", placeholder: ProjectLocalSettings.defaultBranch, label: "Branch name", mono: true) { [weak self] v in
             guard let self, v != (self.local.branchTemplate ?? "") else { return }
@@ -436,13 +436,14 @@ final class ProjectSettingsPage: Page {
         editLocal { $0.github.append(g) }
     }
 
-    // "worktree groups" when the root CLAUDE.md tells the agent about worktree groups.
-    static func claudeMDState(_ root: String?, remote: Bool) -> String? {
+    // "worktree groups" when the root AGENTS.md or CLAUDE.md tells the agent about worktree groups.
+    static func agentRulesState(_ root: String?, remote: Bool) -> String? {
         guard let root, !root.isEmpty else { return nil }
         if remote { return "on the server" }
-        let path = ((root as NSString).expandingTildeInPath as NSString).appendingPathComponent("CLAUDE.md")
-        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return "missing" }
-        return text.range(of: "worktree group", options: .caseInsensitive) != nil ? "worktree groups" : "no worktree groups"
+        let dir = (root as NSString).expandingTildeInPath as NSString
+        let texts = ["AGENTS.md", "CLAUDE.md"].compactMap { try? String(contentsOfFile: dir.appendingPathComponent($0), encoding: .utf8) }
+        guard !texts.isEmpty else { return "missing" }
+        return texts.contains { $0.range(of: "worktree group", options: .caseInsensitive) != nil } ? "worktree groups" : "no worktree groups"
     }
 
     private func chooseRoot() {
