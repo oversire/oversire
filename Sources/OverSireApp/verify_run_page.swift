@@ -210,6 +210,7 @@ enum VerifyRunFacts {
         if let d = r.dir { out.append(("Folder", d)) }
         out.append(("Queued", stamp(r.queuedAt, zone: zone)))
         if let e = r.endedAt { out.append(("Ended", stamp(e, zone: zone))) }
+        if r.isStalled, let st = r.stall { out.append(("Stalled", "since " + stamp(st.since, zone: zone))) }
         if let a = r.answers { out.append(("Answers", "ran \(a.ran) · shared \(a.shared) · cached \(a.cached)")) }
         if let why = r.reason, !why.isEmpty { out.append(("Reason", why)) }
         return out
@@ -439,6 +440,7 @@ final class VerifyRunPage: Page {
         let what = r.command ?? r.tool
         col.addFull(TrailView.run(repo: r.repo, title: what, go: go))
         col.addFull(header(r, what: what))
+        if let s = VerifyLook.stall(r) { col.addFull(Banner(.warning, title: s.title, body: s.body)) }
         col.addFull(Wrap(VerifyRunFacts.facts(r, now: Self.now()).map { label, value in
             let bad = label == "Exit" && value != "0"
             return Chiplet("\(label) \(value)", color: bad ? Palette.bad : Palette.mut, mono: label == "Head")

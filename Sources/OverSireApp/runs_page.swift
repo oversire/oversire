@@ -123,7 +123,9 @@ enum RunsFormat {
         case .verify(let r):
             switch r.state {
             case .queued: return "\(ago) · waiting"
-            case .running: return "\(ago) · \(fmtDuration(now.timeIntervalSince(e.start))) so far"
+            case .running:
+                if r.isStalled, let since = r.stall?.since { return "\(ago) · no output for \(fmtDuration(now.timeIntervalSince(since)))" }
+                return "\(ago) · \(fmtDuration(now.timeIntervalSince(e.start))) so far"
             default: return r.durationMs.map { "\(ago) · ran \(fmtDuration(Double($0) / 1000))" } ?? ago
             }
         }
@@ -184,9 +186,10 @@ final class RunsRow: TableRow {
             click = { go(.run(repo: repo, id: r.id)) }
         case .verify(let r):
             let what = r.command ?? r.tool
-            let sub = [r.item, r.full ? "full suite" : nil].compactMap { $0 }.joined(separator: " · ")
+            let hint = r.isStalled ? r.stall?.hint : nil
+            let sub = [hint == nil ? nil : "Stalled", r.item, r.full ? "full suite" : nil].compactMap { $0 }.joined(separator: " · ")
             let run = TwoLine(what, sub.isEmpty ? nil : sub)
-            run.toolTip = sub.isEmpty ? what : what + "\n" + sub
+            run.toolTip = ([what] + [sub, hint ?? ""].filter { !$0.isEmpty }).joined(separator: "\n")
             cells["state"] = VerifyLook.label(VerifyLook.run(r))
             cells["run"] = run
             if let item = e.linkedKey(data.workstreams) {
@@ -195,6 +198,7 @@ final class RunsRow: TableRow {
                 cells["item"] = NSTextField.text("—", color: Palette.dim)
             }
             label = "Verify \(VerifyLook.run(r).word): \(what), \(RunsPage.split(r.repo).name), on \(r.machine), \(RunsFormat.detail(e, now: Date()))"
+                + (hint.map { ". " + $0 } ?? "")
             click = { go(.verifyRun(r.id)) }
         }
         super.init(RunsRow.layout, cells: cells, height: 46, label: label, onClick: click)

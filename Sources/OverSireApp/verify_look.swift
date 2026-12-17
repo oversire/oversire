@@ -39,6 +39,7 @@ enum VerifyLook {
     }
 
     static func run(_ r: VerifyRun) -> Look {
+        if r.isStalled { return Look(shape: "⚠", word: "Stalled", color: Palette.warn) }
         switch r.state {
         case .running: return Look(shape: "◐", word: "Running", color: Palette.run)
         case .queued: return Look(shape: "⧗", word: "Waits", color: Palette.warn)
@@ -49,6 +50,16 @@ enum VerifyLook {
             if (r.answers?.cached ?? 0) > 0 { return Look(shape: "✓", word: "Passed, cached", color: Palette.ok) }
             return Look(shape: "✓", word: "Passed", color: Palette.ok)
         }
+    }
+
+    /// The banner of a stalled run: "No output and no CPU since 09:47 on mbp" and the hint. Nil when the run moves.
+    static func stall(_ r: VerifyRun, zone: TimeZone = .current) -> (title: String, body: String)? {
+        guard r.isStalled, let s = r.stall else { return nil }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = zone
+        f.dateFormat = "HH:mm"
+        return ("No output and no CPU since \(f.string(from: s.since)) on \(r.machine)", s.hint)
     }
 
     /// "waits 3 min", "ran 41 s", "shared with 2".

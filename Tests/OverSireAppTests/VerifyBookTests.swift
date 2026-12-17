@@ -81,7 +81,21 @@ final class VerifyBookTests: XCTestCase {
         XCTAssertEqual(b.findings.count, 1)
     }
 
-    func testOpenMovesNewToOpenOnce() async throws {
+    func testAFrameClearsTheStall() throws {
+        let b = VerifyBook(bus: ChangeBus(schedule: { _, _ in }))
+        var posts = 0
+        let token = NotificationCenter.default.addObserver(forName: VerifyBook.changed, object: b, queue: nil) { _ in posts += 1 }
+        defer { NotificationCenter.default.removeObserver(token) }
+        var r = try verifyFixture(VerifyRun.self, "verify-run", "stalled")
+        b.apply(r)
+        XCTAssertTrue(b.runs[0].isStalled)
+        r.stall = nil
+        b.apply(r)
+        XCTAssertNil(b.runs[0].stall)
+        XCTAssertEqual(posts, 2)
+    }
+
+        func testOpenMovesNewToOpenOnce() async throws {
         let text = String(decoding: try verifyFixtureData("verify-finding", "new"), as: UTF8.self)
             .replacingOccurrences(of: #""state": "new""#, with: #""state": "open""#)
         let http = ScriptedHTTP([.init(body: Data(text.utf8)), .init(body: Data(text.utf8))])

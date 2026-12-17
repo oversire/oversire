@@ -210,6 +210,18 @@ final class VerifyRunPageTests: XCTestCase {
         XCTAssertEqual(details.first { $0.label == "Answers" }?.value, "ran 1 · shared 0 · cached 0")
     }
 
+    func testAStalledRunShowsTheHint() async throws {
+        let run = try verifyFixture(VerifyRun.self, "verify-run", "stalled")
+        let p = await shown(run, steps: [.log(VerifyLog(run: run.id, data: "", next: 0, done: true))])
+        let banner = try XCTUnwrap(all(Banner.self, in: p.view).first)
+        let t = texts(banner)
+        XCTAssertTrue(t.contains { $0.hasPrefix("No output and no CPU since ") && $0.hasSuffix(" on mbp") }, "\(t)")
+        XCTAssertTrue(t.contains(run.stall?.hint ?? "-"))
+        XCTAssertTrue(texts(p.view).contains("⚠ Stalled"))
+        let details = VerifyRunFacts.details(run, zone: TimeZone(identifier: "UTC")!)
+        XCTAssertEqual(details.first { $0.label == "Stalled" }?.value, "since Dec 3, 10:05:01")
+    }
+
     // MARK: TermView
 
     func testAppendKeepsMarks() {

@@ -1,7 +1,7 @@
 import Foundation
 import OverSireCore
 
-// The Insights sample of the approved preview: 16 repositories in 4 organizations, 8 findings, 2 machines and 6 Verify runs.
+// The Insights sample of the approved preview: 16 repositories in 4 organizations, 8 findings, 2 machines and 7 Verify runs.
 extension UIShots {
     static let findingID = "f-sample"
     static let progressID = "f-progress"
@@ -133,6 +133,11 @@ final class ShotInsights: InsightsData {
                       full: false, machine: "mbp", requester: "claude", session: "work:OVERSIRE-638", item: "OVERSIRE-638", state: .failed, queuedAt: at(31), startedAt: at(30.5),
                       endedAt: at(29.9), durationMs: 38_000, exit: 1, failedTests: ["TestStatsRouteDaysAndSlots"],
                       answers: VerifyRun.Answers(ran: 1, shared: 0, cached: 0), toolchains: [VerifyToolchain(name: "go", version: "go1.26.5 darwin/arm64")]),
+            VerifyRun(id: "v7", key: "k7", repo: "oversire/cli", dir: "/Users/fritz/Projects/oversire-workspace/cli", command: "go test ./...", tool: "go test",
+                      full: true, machine: "mbp", requester: "claude", session: "work:OVERSIRE-951", item: "OVERSIRE-951", state: .running,
+                      queuedAt: at(25.2), startedAt: at(25),
+                      stall: VerifyStall(since: at(20), hint: "No output and no CPU for 5 min. The screen is locked. A macOS prompt can block this run. "
+                                             + "Unlock the Mac and look for a prompt.", screenLocked: true)),
         ]
     }
 

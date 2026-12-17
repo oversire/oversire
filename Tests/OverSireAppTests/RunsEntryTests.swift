@@ -119,4 +119,13 @@ final class RunsEntryTests: XCTestCase {
         XCTAssertEqual(b.title, "Verify")
         XCTAssertEqual(b.sub, "on mini")
     }
+
+    func testAStalledVerifyRunTellsNoOutput() throws {
+        var r = try verify("s", 0, state: .running)
+        r.stall = VerifyStall(since: at(5), hint: "No output and no CPU for 5 min.")
+        XCTAssertEqual(RunsFormat.detail(.verify(r), now: at(25)), "25m ago · no output for 20m 0s")
+        r.state = .passed
+        r.durationMs = 60_000
+        XCTAssertEqual(RunsFormat.detail(.verify(r), now: at(25)), "25m ago · ran 1m 0s")
+    }
 }
