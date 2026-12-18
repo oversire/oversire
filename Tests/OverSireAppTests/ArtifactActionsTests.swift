@@ -26,11 +26,30 @@ final class ArtifactActionsTests: XCTestCase {
     }
 
     private func row(_ target: String = "claude:btd", state: ArtifactCopyState = .published,
-                     url: String? = "https://claude.ai/public/artifacts/9f2c", machine: String = "mbp", name: String = "ui-preview") -> ArtifactRow {
+                     url: String? = "https://claude.ai/public/artifacts/9f2c", local: String = "http://127.0.0.1:7690/artifacts/0123",
+                     machine: String = "mbp", name: String = "ui-preview") -> ArtifactRow {
         ArtifactRow(id: "acme-142.\(name)", name: name, tickets: ["ACME-142"], machine: machine, kind: "html", tier: "A", latest: 3, target: target,
                     copy: ArtifactCopy(target: target, state: state, version: 3, url: url, at: at),
-                    local: "http://127.0.0.1:7690/artifacts/0123",
+                    local: local,
                     path: "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.\(name)/3", comments: 0, updatedAt: at)
+    }
+
+    func testThisMacCopyOpensAndCopiesTheStableLink() {
+        let a = actions
+        let r = row("mac", url: "http://127.0.0.1:7690/h/eyJ.x/")
+        a.open(r)
+        XCTAssertEqual(opened.map(\.absoluteString), ["http://127.0.0.1:7690/artifacts/0123"])
+        a.copyLink(r)
+        XCTAssertEqual(copied, ["http://127.0.0.1:7690/artifacts/0123"])
+    }
+
+    func testThisMacCopyWithNoLocalUsesTheCopyURL() {
+        let a = actions
+        let r = row("mac", url: "http://127.0.0.1:7690/h/eyJ.x/", local: "")
+        a.open(r)
+        XCTAssertEqual(opened.map(\.absoluteString), ["http://127.0.0.1:7690/h/eyJ.x/"])
+        a.copyLink(r)
+        XCTAssertEqual(copied, ["http://127.0.0.1:7690/h/eyJ.x/"])
     }
 
     func testViewCallsInjected() {

@@ -34,9 +34,17 @@ struct ArtifactActions {
     /// The words of a target, with the display label of a Claude account.
     func title(_ target: String) -> String { ArtifactTargetText.title(target, accounts: accounts()) }
 
+    /// The link of the copy of a row. For This Mac it is the stable link of the artifact: the daemon gives only
+    /// stable links (OVERSIRE-988), and a row of an old daemon holds a cap that dies. Else it is the link of the
+    /// target.
+    static func link(_ row: ArtifactRow) -> String? {
+        if row.copy?.target == "mac", !row.local.isEmpty { return row.local }
+        return row.copy?.url
+    }
+
     /// Opens the copy on its target in the browser.
     func open(_ row: ArtifactRow) {
-        guard let u = row.copy?.url.flatMap(URL.init(string:)) else { tell("\(row.name) has no link yet."); return }
+        guard let u = Self.link(row).flatMap(URL.init(string:)) else { tell("\(row.name) has no link yet."); return }
         open(u)
     }
 
@@ -47,7 +55,7 @@ struct ArtifactActions {
     }
 
     /// Copies the link of the copy.
-    func copyLink(_ row: ArtifactRow) { copy(row.copy?.url ?? row.local) }
+    func copyLink(_ row: ArtifactRow) { copy(Self.link(row) ?? row.local) }
 
     /// Copies the path of the bundle, with its machine when it is not on this Mac.
     func copyPath(_ row: ArtifactRow) {

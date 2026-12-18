@@ -825,7 +825,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             row("plan", "doc", "claude:btd", copy("claude:btd", .published, 2, url: "https://claude.ai/public/artifacts/77ab01c2d3e4f5a6b7c8d9e0f1a2b3c4", isStatic: true)),
             row("flow", "canvas", "claude:btd", copy("claude:btd", .waiting, 1, reason: "a Codex session saved it")),
             row("export-dialog", "html", "claude:btd", copy("claude:btd", .published, 1, url: "https://claude.ai/public/artifacts/aa11bb22cc33dd44ee55ff6677889900", isPrivate: true)),
-            row("notes", "doc", "mac", copy("mac", .published, 5, url: "http://127.0.0.1:7690/h/9f2c1a/")),
+            row("notes", "doc", "mac", copy("mac", .published, 5, url: "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef")),
         ]
         ARTIFACTS.reads = false
         ARTIFACTS.set("FRITZ-17", ["mbp": rows])
