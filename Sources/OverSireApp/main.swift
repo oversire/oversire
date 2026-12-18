@@ -794,7 +794,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             mi("Ask the Assistant", #selector(toggleAssistant), "j", target: self),
         ])
         let pages: [(String, String)] = [("Home", "home"), ("Inbox", "inbox"), ("My items", "mine"), ("Sessions", "sessions"),
-                                         ("Queue", "queue"), ("Runs", "runs"), ("Pull requests", "prs"), ("Insights", "insights")]
+                                         ("Queue", "queue"), ("Runs", "runs"), ("Pull requests", "prs"), ("Insights", "insights"), ("Artifacts", "artifacts")]
         sub("Go", [
             mi("Back", #selector(AppWindow.goBack(_:)), "["),
             mi("Forward", #selector(AppWindow.goForward(_:)), "]"),

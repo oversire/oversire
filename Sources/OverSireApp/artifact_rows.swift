@@ -7,10 +7,11 @@ import OverSireCore
 /// the text name the state: color is never the only signal.
 struct ArtifactRowModel: Hashable {
     enum Button: Hashable {
-        case open, openLocal, copyLink, share
+        case view, open, openLocal, copyLink, share
 
         var title: String {
             switch self {
+            case .view: return "Open in OverSire"
             case .open: return "Open"
             case .openLocal: return "Open local"
             case .copyLink: return "Copy link"
@@ -21,6 +22,7 @@ struct ArtifactRowModel: Hashable {
         /// The accessibility label of the button of an artifact.
         func label(_ name: String) -> String {
             switch self {
+            case .view: return "Open \(name) in OverSire"
             case .open: return "Open \(name)"
             case .openLocal: return "Open the local copy of \(name)"
             case .copyLink: return "Copy the link of \(name)"
@@ -78,18 +80,18 @@ struct ArtifactRowModel: Hashable {
     init(_ row: ArtifactRow, thisMachine: String, targets: ArtifactsPopupModel) {
         self.row = row
         name = row.name
-        (kindGlyph, kindWord) = Self.kind(row.kind)
+        (kindGlyph, kindWord) = row.kind.map(Self.kind) ?? ("", "")
         chip = Self.chip(row.target, word: targets.title(for: row.target))
         state = Self.state(row, targets: targets)
-        buttons = Self.buttons(row)
+        buttons = Self.buttons(row, thisMachine: thisMachine)
         var moves: [MoveTarget] = []
         for (t, title) in zip(targets.targets, targets.titles) {
             let target = t ?? "mac"
             if target != row.target { moves.append(MoveTarget(target: target, title: title)) }
         }
-        menu = [.moveTo(moves), .publishAgain, .showVersions, .copyPath]
-        copyPath = row.machine == thisMachine ? row.path : "\(row.machine):\(row.path)"
-        accessibilityLabel = "\(row.name), \(kindWord), \(chip.word), \(state.text)"
+        menu = [.moveTo(moves), .publishAgain, .showVersions] + (row.path == nil ? [] : [.copyPath])
+        copyPath = row.path.map { row.machine == thisMachine ? $0 : "\(row.machine):\($0)" } ?? ""
+        accessibilityLabel = [row.name, kindWord, chip.word, state.text].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     /// The glyph and the word of the kind of the bundle.
@@ -99,16 +101,16 @@ struct ArtifactRowModel: Hashable {
         case "react": return ("</>", "React")
         case "doc": return ("¶", "Doc")
         case "canvas": return ("▦", "Canvas")
+        case "design-system": return ("◐", "Design system")
         case "report": return ("▤", "Report")
         case let other: return ("•", other.prefix(1).uppercased() + other.dropFirst())
         }
     }
 
-    /// The chip of a target. This Mac is sky blue, Claude orange and Trebi bluish green (Okabe-Ito).
+    /// The chip of a target. This Mac is sky blue and Claude orange (Okabe-Ito).
     static func chip(_ target: String, word: String) -> Chip {
         switch target {
         case "mac": return Chip(glyph: "M", word: word, hex: 0x56B4E9)
-        case "trebi": return Chip(glyph: "T", word: word, hex: 0x009E73)
         case let t where t.hasPrefix("claude:"): return Chip(glyph: "C", word: word, hex: 0xE69F00)
         default: return Chip(glyph: "?", word: word, hex: 0x999999)
         }
@@ -119,10 +121,12 @@ struct ArtifactRowModel: Hashable {
                 blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
     }
 
-    /// The state line, by the first rule that matches: refused, failed, waiting, private, static, then published.
-    /// A copy the daemon could not check says so, and the comments of the artifact count at the end.
+    /// The state line, by the first rule that matches: no version yet, refused, failed, waiting, private, static,
+    /// then published. A copy the daemon could not check says so, and the comments of the artifact count at the end.
     static func state(_ row: ArtifactRow, targets: ArtifactsPopupModel) -> State {
-        let c = row.copy
+        guard let c = row.copy else {
+            return State(symbol: "circle.dashed", text: "No version yet", tone: Tone(symbol: "circle.dashed", color: Palette.mut, word: "No version yet"))
+        }
         let reason = c.reason.map { " · \($0)" } ?? ""
         let tone: Tone
         var text: String
@@ -153,16 +157,19 @@ struct ArtifactRowModel: Hashable {
         return State(symbol: tone.symbol, text: text, tone: tone)
     }
 
-    /// The buttons: Open and Copy link for a shared page on Claude or Trebi, Open for a static copy or This Mac,
-    /// Open local while the copy waits or did not go, and Share for a private page.
-    static func buttons(_ row: ArtifactRow) -> [Button] {
-        let c = row.copy
+    /// The buttons: Open in OverSire when the artifact has a link that loads here, then Open and Copy link for a
+    /// shared page on Claude, Open for a static copy or This Mac, Open local while the copy waits or did not go, and
+    /// Share for a private page.
+    static func buttons(_ row: ArtifactRow, thisMachine: String) -> [Button] {
+        var out: [Button] = []
+        if ArtifactViewerWindow.url(for: row, version: nil, thisMachine: thisMachine) != nil { out.append(.view) }
+        guard let c = row.copy else { return out }
         switch c.state {
-        case .waiting, .refused, .failed: return [.openLocal]
+        case .waiting, .refused, .failed: return out + [.openLocal]
         case .published:
-            if c.isStatic == true || row.target == "mac" { return [.open] }
-            if c.isPrivate == true { return [.share] }
-            return [.open, .copyLink]
+            if c.isStatic == true || row.target == "mac" { return out + [.open] }
+            if c.isPrivate == true { return out + [.share] }
+            return out + [.open, .copyLink]
         }
     }
 }
@@ -248,6 +255,7 @@ final class ArtifactRowView: Box {
     private static func button(_ b: ArtifactRowModel.Button, of m: ArtifactRowModel, actions: ArtifactActions) -> ActionButton {
         let a: ActionButton
         switch b {
+        case .view: a = ActionButton(b.title, style: .link) { actions.view(m.row) }
         case .open: a = ActionButton(b.title, style: .link) { actions.open(m.row) }
         case .openLocal: a = ActionButton(b.title, style: .link) { actions.openLocal(m.row) }
         case .copyLink: a = ActionButton(b.title, style: .link) { actions.copyLink(m.row) }

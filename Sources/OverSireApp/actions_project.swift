@@ -10,7 +10,7 @@ struct ProjectActions {
     /// Invalid: bare `claude`, an empty name, or an uppercase name.
     static func artifactTargetArg(_ to: String) -> (valid: Bool, target: String?) {
         if to == "none" { return (true, nil) }
-        if to == "mac" || to == "trebi" { return (true, to) }
+        if to == "mac" { return (true, to) }
         return (to.hasPrefix("claude:") && ArtifactTargetKind(to) != nil, to)
     }
 
@@ -193,7 +193,7 @@ struct ProjectActions {
                 }
             },
             ActionSpec(id: "project.artifacts", title: "Artifact target",
-                       help: "Gives where the new artifacts of a project go. Returns {project, target, label}: the raw target (mac, claude:<name> or trebi; null is This Mac) and its title.",
+                       help: "Gives where the new artifacts of a project go. Returns {project, target, label}: the raw target (mac or claude:<name>; null is This Mac) and its title.",
                        kind: .read,
                        input: ActionSpec.args(["project": EpicActions.project], required: ["project"])) { a in
                 await link.run { d, done in
@@ -207,17 +207,17 @@ struct ProjectActions {
                 }
             },
             ActionSpec(id: "project.setArtifacts", title: "Set the artifact target",
-                       help: "Changes where the new artifacts of a project go: mac, claude:<name> (a defined account of Claude of home) or trebi; none goes back to This Mac. "
+                       help: "Changes where the new artifacts of a project go: mac, claude:<name> (a defined account of Claude of home); none goes back to This Mac. "
                            + "The old artifacts stay: run oversire artifact move to move them. Returns {project, target, label}, as project.artifacts does.",
                        kind: .change,
-                       input: ActionSpec.args(["project": EpicActions.project, "to": ("string", "mac, claude:<name>, trebi or none.")], required: ["project", "to"])) { a in
+                       input: ActionSpec.args(["project": EpicActions.project, "to": ("string", "mac, claude:<name> or none.")], required: ["project", "to"])) { a in
                 await link.run { d, done in
                     guard let p = d.projectStore.snapshot(a.string("project") ?? "")?.summary else {
                         done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
                     }
-                    guard let to = a.string("to") else { done(.failed("to is mac, claude:<name>, trebi or none.")); return }
+                    guard let to = a.string("to") else { done(.failed("to is mac, claude:<name> or none.")); return }
                     let arg = ProjectActions.artifactTargetArg(to)
-                    guard arg.valid else { done(.failed("to is mac, claude:<name>, trebi or none.")); return }
+                    guard arg.valid else { done(.failed("to is mac, claude:<name> or none.")); return }
                     let target = arg.target
                     let accounts = d.agentCatalog.accounts.accounts
                     let label = ArtifactMoveConfirm.set(project: p.identifier, to: target, accounts: accounts, events: d.projectStore.events, actor: a.caller.actor)

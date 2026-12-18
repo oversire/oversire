@@ -3,21 +3,6 @@ import OverSireCore
 
 // ┊ OVERSIRE-700 The artifact targets of the projects: the push to the daemons and the rows of a project on each machine ┊
 
-/// Whether the trebi CLI is on this Mac. The daemon asks the same for its Trebi copies (artifact.Trebi.Installed).
-enum TrebiInstall {
-    /// The lookup of an executable by name. Tests replace it.
-    static var look: (String) -> String? = { name in
-        let path = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map(String.init) + VendorCalls.searchPaths
-        for dir in path where !dir.isEmpty {
-            let p = (dir as NSString).expandingTildeInPath + "/" + name
-            if FileManager.default.isExecutableFile(atPath: p) { return p }
-        }
-        return nil
-    }
-
-    static var installed: Bool { look("trebi") != nil }
-}
-
 /// Sends the project artifact targets to each daemon of the group, as BindingPush sends the worktree bindings.
 /// A daemon reads them only from this push: the targets live in the config of the app, not in the home store.
 final class ArtifactTargetPush {

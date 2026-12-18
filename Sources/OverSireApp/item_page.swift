@@ -1031,8 +1031,8 @@ final class ItemPage: Page, NSTextFieldDelegate {
     private func artifactsRow(_ item: Item) -> PageRow? {
         let rows = ARTIFACTS.rows(item.key), error = ARTIFACTS.error(item.key)
         guard !rows.isEmpty || error != nil else { return nil }
-        let this = data.agentPlaces.this, accounts = data.agentCatalog.accounts.claudeDefined, trebi = TrebiInstall.installed
-        let models = rows.map { ArtifactRowModel($0, thisMachine: this, targets: ArtifactsPopupModel(current: $0.target, accounts: accounts, trebi: trebi)) }
+        let this = data.agentPlaces.this, accounts = data.agentCatalog.accounts.claudeDefined
+        let models = rows.map { ArtifactRowModel($0, thisMachine: this, targets: ArtifactsPopupModel(current: $0.target, accounts: accounts)) }
         return PageRow("artifacts", hash: PageRow.hash([AnyHashable(models), AnyHashable(error)])) { [unowned self] in
             ArtifactsCard(key: item.key, rows: models, error: error, actions: .live(data: self.data))
         }

@@ -39,7 +39,7 @@ final class ItemPageArtifactsTests: XCTestCase {
 
     private func row(_ name: String, _ state: ArtifactCopyState = .published, target: String = "claude:btd") -> ArtifactRow {
         let at = Date(timeIntervalSince1970: 1_800_000_000)
-        return ArtifactRow(key: "ENG-1", name: name, machine: "mba", kind: "html", tier: "A", latest: 1, target: target,
+        return ArtifactRow(id: "eng-1.\(name)", name: name, tickets: ["ENG-1"], machine: "mba", kind: "html", tier: "A", latest: 1, target: target,
                            copy: ArtifactCopy(target: target, state: state, version: 1, url: "https://claude.ai/public/artifacts/9f2c", at: at),
                            local: "http://127.0.0.1:7690/artifacts/0123", path: "/tmp/\(name)", comments: 0, updatedAt: at)
     }

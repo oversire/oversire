@@ -11,7 +11,7 @@ final class ArtifactTargetPushTests: XCTestCase {
         saved = PROJECTS_CFG
         var cfg = ProjectsConfig()
         cfg.setLocal("ACME", { var l = cfg.local("ACME"); l.artifacts = "claude:btd"; return l }())
-        cfg.setLocal("WEB", { var l = cfg.local("WEB"); l.artifacts = "trebi"; return l }())
+        cfg.setLocal("WEB", { var l = cfg.local("WEB"); l.artifacts = "mac"; return l }())
         PROJECTS_CFG = cfg
     }
 
@@ -40,7 +40,7 @@ final class ArtifactTargetPushTests: XCTestCase {
         let puts = http.puts()
         XCTAssertEqual(puts.count, 2)
         for t in puts {
-            XCTAssertEqual(t.projects, ["ACME": "claude:btd", "WEB": "trebi"], "only the project targets, no account list")
+            XCTAssertEqual(t.projects, ["ACME": "claude:btd", "WEB": "mac"], "only the project targets, no account list")
             let raw = String(decoding: http.calls.first { $0.method == "PUT" && $0.url.contains("mba") }?.body ?? Data(), as: UTF8.self)
             XCTAssertFalse(raw.contains("accounts"), raw)
         }

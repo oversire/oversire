@@ -12,7 +12,6 @@ final class ArtifactTargetTextTests: XCTestCase {
     func testTitleOfTheBuiltinTargets() {
         XCTAssertEqual(ArtifactTargetText.title(nil, accounts: [btd]), "This Mac")
         XCTAssertEqual(ArtifactTargetText.title("mac", accounts: [btd]), "This Mac")
-        XCTAssertEqual(ArtifactTargetText.title("trebi", accounts: [btd]), "Trebi")
         XCTAssertEqual(ArtifactTargetText.title("other", accounts: [btd]), "other")
     }
 
@@ -34,7 +33,6 @@ final class ArtifactTargetTextTests: XCTestCase {
     func testDefaultTitle() {
         XCTAssertEqual(ArtifactTargetText.defaultTitle(nil, accounts: [btd]), "This Mac (default)")
         XCTAssertEqual(ArtifactTargetText.defaultTitle("mac", accounts: [btd]), "This Mac")
-        XCTAssertEqual(ArtifactTargetText.defaultTitle("trebi", accounts: [btd]), "Trebi")
         XCTAssertEqual(ArtifactTargetText.defaultTitle("claude:btd", accounts: [btd]), "Claude · BTD")
     }
 }

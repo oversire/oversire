@@ -18,6 +18,8 @@ struct ArtifactActions {
     var accounts: () -> [AgentAccountDef] = { [] }
     /// The name of this Mac in the group. The path of a row of another machine shows its machine.
     var thisMachine = ""
+    /// Opens the viewer window of a row. The app sets the viewer; tests inject it.
+    var view: (ArtifactRow) -> Void = { _ in }
 
     init(client: @escaping (String) -> DaemonClient?, open: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) },
          copy: @escaping (String) -> Void = RowActions.copy, confirm: @escaping (String, String) async -> Bool,
@@ -34,7 +36,7 @@ struct ArtifactActions {
 
     /// Opens the copy on its target in the browser.
     func open(_ row: ArtifactRow) {
-        guard let u = row.copy.url.flatMap(URL.init(string:)) else { tell("\(row.name) has no link yet."); return }
+        guard let u = row.copy?.url.flatMap(URL.init(string:)) else { tell("\(row.name) has no link yet."); return }
         open(u)
     }
 
@@ -45,11 +47,12 @@ struct ArtifactActions {
     }
 
     /// Copies the link of the copy.
-    func copyLink(_ row: ArtifactRow) { copy(row.copy.url ?? row.local) }
+    func copyLink(_ row: ArtifactRow) { copy(row.copy?.url ?? row.local) }
 
     /// Copies the path of the bundle, with its machine when it is not on this Mac.
     func copyPath(_ row: ArtifactRow) {
-        copy(row.machine == thisMachine ? row.path : "\(row.machine):\(row.path)")
+        guard let path = row.path else { return }
+        copy(row.machine == thisMachine ? path : "\(row.machine):\(path)")
     }
 
     /// Opens the Claude page, then asks whether the person shared it with the org. Yes marks the copy as shared.
@@ -59,7 +62,7 @@ struct ArtifactActions {
         guard await confirm("Did you share \(row.name) with the org in claude.ai?",
                             "Yes marks the copy as shared. The row then shows Open in place of Share.") else { return }
         guard let c = client(row.machine) else { tell("\(row.machine) is not in the group."); return }
-        do { _ = try await c.artifactShared(row.key, name: row.name) }
+        do { _ = try await c.artifactShared(row.id) }
         catch { tell(Self.text(error)) }
     }
 
@@ -70,7 +73,7 @@ struct ArtifactActions {
                             "The copy on \(title(row.target)) goes away when the move works. The files stay on \(row.machine).") else { return }
         guard let c = client(row.machine) else { tell("\(row.machine) is not in the group."); return }
         do {
-            let r = try await c.moveArtifacts(ArtifactMove(to: target, key: row.key, name: row.name))
+            let r = try await c.moveArtifacts(ArtifactMove(to: target, id: row.id))
             if let kept = r.kept.first { tell("Kept on \(title(row.target)): \(kept.next.reason ?? kept.next.next)") }
         } catch { tell(Self.text(error)) }
     }
@@ -80,7 +83,7 @@ struct ArtifactActions {
     func publishAgain(_ row: ArtifactRow) async {
         guard let c = client(row.machine) else { tell("\(row.machine) is not in the group."); return }
         do {
-            let a = try await c.publishArtifact(row.key, name: row.name)
+            let a = try await c.publishArtifact(row.id)
             switch a.next.next {
             case "waiting": tell("Waiting for \(title(a.artifact.target)) · v\(a.version)" + (a.next.reason.map { " · \($0)" } ?? ""))
             case "refused": tell("Not published · \(a.next.reason ?? "The target refused it.")")
@@ -103,7 +106,7 @@ struct ArtifactActions {
     func showVersions(_ row: ArtifactRow, from view: NSView, now: Date = Date()) async -> [VersionLine] {
         guard let c = client(row.machine) else { tell("\(row.machine) is not in the group."); return [] }
         do {
-            let d = try await c.artifact(row.key, name: row.name)
+            let d = try await c.artifact(row.id)
             let lines = d.versions.map { v in
                 VersionLine(text: "v\(v.n) · \(MachinesModel.ago(v.at, now: now)) · \(v.by) · \(v.files) file\(v.files == 1 ? "" : "s")") {
                     if let u = v.local.flatMap(URL.init(string:)) { self.open(u) }
@@ -155,6 +158,7 @@ extension ArtifactActions {
         })
         a.accounts = { data.agentCatalog.accounts.claudeDefined }
         a.thisMachine = data.agentPlaces.this
+        a.view = { row in ArtifactViewerWindow.show(row, client: a.client(row.machine)) }
         return a
     }
 }

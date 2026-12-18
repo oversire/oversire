@@ -38,16 +38,16 @@ final class DaemonClientArtifactTests: XCTestCase {
 
     func testArtifactSendsThePath() async throws {
         let http = RecordedHTTP()
-        http.on("GET", base + "/v1/artifacts/ACME-142/ui-preview", 200, try body("artifact-detail", "three-versions"))
-        let det = try await client(http).artifact("ACME-142", name: "ui-preview")
+        http.on("GET", base + "/v1/artifacts/ui-preview-7k2q", 200, try body("artifact-detail", "three-versions"))
+        let det = try await client(http).artifact("ui-preview-7k2q")
         XCTAssertEqual(det.artifact.name, "ui-preview")
         XCTAssertEqual(det.versions.count, 3)
     }
 
     func testPublishPostsToTheArtifact() async throws {
         let http = RecordedHTTP()
-        http.on("POST", base + "/v1/artifacts/ACME-142/ui-preview/publish", 200, try body("artifact-answer", "done"))
-        let ans = try await client(http).publishArtifact("ACME-142", name: "ui-preview")
+        http.on("POST", base + "/v1/artifacts/ui-preview-7k2q/publish", 200, try body("artifact-answer", "done"))
+        let ans = try await client(http).publishArtifact("ui-preview-7k2q")
         XCTAssertEqual(ans.next.next, "done")
         XCTAssertEqual(http.requests.last?.httpMethod, "POST")
     }
@@ -63,10 +63,26 @@ final class DaemonClientArtifactTests: XCTestCase {
 
     func testSharedPostsToTheArtifact() async throws {
         let http = RecordedHTTP()
-        http.on("POST", base + "/v1/artifacts/ACME-142/plan/shared", 200, try body("artifact-row", "claude-static"))
-        let row = try await client(http).artifactShared("ACME-142", name: "plan")
+        http.on("POST", base + "/v1/artifacts/flow-9x3m/shared", 200, try body("artifact-row", "claude-static"))
+        let row = try await client(http).artifactShared("flow-9x3m")
         XCTAssertEqual(row.name, "plan")
         XCTAssertEqual(http.requests.last?.httpMethod, "POST")
+    }
+
+    func testTicketsRoute() async throws {
+        let http = RecordedHTTP()
+        http.on("POST", base + "/v1/artifacts/ui-preview-7k2q/tickets", 200, try body("artifact-row", "mac-published"))
+        let row = try await client(http).setArtifactTickets("ui-preview-7k2q", ArtifactTickets(add: ["A-1"]))
+        XCTAssertEqual(row.id, "ui-preview-7k2q")
+        XCTAssertEqual(http.requests.last?.httpMethod, "POST")
+        XCTAssertEqual(try sent(http), ["add": ["A-1"]] as NSDictionary)
+    }
+
+    func testArtifactsSendsTheLimit() async throws {
+        let http = RecordedHTTP()
+        http.on("GET", base + "/v1/artifacts?limit=100", 200, try body("artifacts-page", "two"))
+        _ = try await client(http).artifacts(limit: 100)
+        XCTAssertEqual(http.requests.last?.url?.query, "limit=100")
     }
 
     func testTargetsGetAndPut() async throws {
@@ -74,7 +90,6 @@ final class DaemonClientArtifactTests: XCTestCase {
         http.on("GET", base + "/v1/artifact-targets", 200, try body("artifact-targets", "projects"))
         let t = try await client(http).artifactTargets()
         XCTAssertEqual(t.projects["ACME"], "claude:btd")
-        XCTAssertEqual(t.trebi, false)
         http.on("PUT", base + "/v1/artifact-targets", 200, try body("artifact-targets", "projects"))
         let back = try await client(http).putArtifactTargets(t)
         XCTAssertEqual(back, t)

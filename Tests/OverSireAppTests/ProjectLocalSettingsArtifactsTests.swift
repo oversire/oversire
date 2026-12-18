@@ -38,17 +38,18 @@ final class ProjectLocalSettingsArtifactsTests: XCTestCase {
     func testArtifactTargetsMapsEachProjectWithATarget() {
         var cfg = ProjectsConfig()
         cfg.setLocal("ACME", { var l = cfg.local("ACME"); l.artifacts = "claude:btd"; return l }())
-        cfg.setLocal("WEB", { var l = cfg.local("WEB"); l.artifacts = "trebi"; return l }())
+        cfg.setLocal("WEB", { var l = cfg.local("WEB"); l.artifacts = "mac"; return l }())
         cfg.setLocal("OLD", { var l = cfg.local("OLD"); l.artifacts = ""; return l }())
         cfg.setLocal("BAD", { var l = cfg.local("BAD"); l.artifacts = "cloud"; return l }())
         cfg.setLocal("NONE", cfg.local("NONE"))
-        let saved = TrebiInstall.look
-        TrebiInstall.look = { _ in nil }
-        defer { TrebiInstall.look = saved }
         let t = cfg.artifactTargets
-        XCTAssertEqual(t.projects, ["ACME": "claude:btd", "WEB": "trebi"])
-        XCTAssertFalse(t.trebi)
-        TrebiInstall.look = { _ in "/opt/homebrew/bin/trebi" }
-        XCTAssertTrue(cfg.artifactTargets.trebi)
+        XCTAssertEqual(t.projects, ["ACME": "claude:btd", "WEB": "mac"])
+    }
+
+    func testStoredTrebiReadsAsThisMac() {
+        var cfg = ProjectsConfig()
+        cfg.setLocal("WEB", { var l = cfg.local("WEB"); l.artifacts = "trebi"; return l }())
+        XCTAssertNil(cfg.artifactTarget("WEB"))
+        XCTAssertNil(cfg.artifactTargets.projects["WEB"])
     }
 }

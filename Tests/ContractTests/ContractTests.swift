@@ -285,6 +285,11 @@ final class ContractTests: XCTestCase {
         "artifact-move": roundTrip(ArtifactMove.self),
         "artifact-move-result": roundTrip(ArtifactMoveResult.self),
         "artifact-pull": roundTrip(ArtifactPull.self),
+        "artifact-tickets": roundTrip(ArtifactTickets.self),
+        "artifact-new": roundTrip(ArtifactNew.self),
+        "artifact-created": roundTrip(ArtifactCreated.self),
+        "artifact-install": roundTrip(ArtifactInstall.self),
+        "artifact-settings": roundTrip(ArtifactSettings.self),
     ]
 
     // Fixture folders that hold test cases, not a wire type.
@@ -293,7 +298,8 @@ final class ContractTests: XCTestCase {
     // Schema file → x-oversire-schema. store.json is 2: QueueLane lost lastStarted and error.
     // jobs.json and suggestion.json are 2: the job kind and the proposal type sequence became plan.
     // daemon.json is 2: the worker types went away (OVERSIRE-322). actions.json is 2: the relation kind duplicate (OVERSIRE-336).
-    // app-call.json is 2: landMerges became shipMerges (OVERSIRE-789).
+    // app-call.json is 2: landMerges became shipMerges (OVERSIRE-789). artifact.json is 2: the Trebi target went away (OVERSIRE-964).
+    // artifact.json is 3: an artifact has its own id and a list of tickets in place of one key (OVERSIRE-968).
     static let versions: [String: Int] = [
         "refs.json": 1, "provider-event.json": 1, "actions.json": 2, "ai-task.json": 1, "account.json": 1,
         "store.json": storeSchemaVersion, "jobs.json": jobsSchemaVersion, "suggestion.json": suggestionSchemaVersion, "work-order.json": workOrderSchemaVersion, "memory.json": 1,
@@ -304,7 +310,7 @@ final class ContractTests: XCTestCase {
         "verify-run.json": 1, "test-map.json": 1, "verify-finding.json": 1, "ci-stats.json": 1, "verify-stats.json": 1,
         "verify-findings-ai.json": 1, "cli-access.json": 1, "alerts.json": 1,
         "agent-account.json": 1, "approvals.json": 1, "token-usage.json": 1, "agent-span.json": 1, "agents.json": 1, "prices.json": 1,
-        "artifact.json": 1,
+        "artifact.json": 3,
     ]
 
     static func roundTrip<T: Codable>(_: T.Type) -> @Sendable (Data) throws -> Data {
@@ -466,7 +472,7 @@ final class ContractTests: XCTestCase {
         let catalog = try EventCatalog.load(contract: Self.root)
         let dir = Self.root.appendingPathComponent("fixtures/event")
         let names = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".json") }
-        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json", "wait.started-turn-end.json", "agent.changed-cli.json", "account.changed-imported.json", "secret.resolved-account.json", "session.started-defined-account.json", "price.changed-account.json", "price.changed-removed.json", "account.changed-vendor.json", "account.removed-vendor.json", "account.changed-cloud.json", "settings.changed-cloud.json"]
+        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json", "wait.started-turn-end.json", "agent.changed-cli.json", "account.changed-imported.json", "secret.resolved-account.json", "session.started-defined-account.json", "price.changed-account.json", "price.changed-removed.json", "account.changed-vendor.json", "account.removed-vendor.json", "account.changed-cloud.json", "settings.changed-cloud.json", "artifact.saved-draft.json"]
         XCTAssertEqual(Set(names).subtracting(special), Set(catalog.kinds.keys.map { "\($0).json" }), "one fixture for each kind")
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601

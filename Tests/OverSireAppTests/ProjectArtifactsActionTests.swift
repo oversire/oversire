@@ -24,7 +24,7 @@ final class ProjectArtifactsActionTests: XCTestCase {
         let rig = try await EpicRig()
         for bad in ["claude", "claude:", "claude:BTD", "cloud", "", "login"] {
             let r = await call(rig, "project.setArtifacts", ["project": .string("FAKE"), "to": .string(bad)])
-            XCTAssertEqual(r, .failed("to is mac, claude:<name>, trebi or none."), bad)
+            XCTAssertEqual(r, .failed("to is mac, claude:<name> or none."), bad)
         }
         XCTAssertNil(PROJECTS_CFG.local("FAKE").artifacts)
         let none = await call(rig, "project.setArtifacts", ["project": .string("FAKE"), "to": .string("none")])
@@ -55,14 +55,13 @@ final class ProjectArtifactsActionTests: XCTestCase {
         let claude = await call(rig, "project.setArtifacts", ["project": .string("FAKE"), "to": .string("claude:btd")])
         XCTAssertEqual(claude, .ok(summary: "New artifacts of FAKE go to Claude · BTD. Run oversire artifact move --project FAKE --to claude:btd to move the old ones.",
                                    data: .object(["project": .string("FAKE"), "target": .string("claude:btd"), "label": .string("Claude · BTD")])))
-        let again = await call(rig, "project.setArtifacts", ["project": .string("FAKE"), "to": .string("trebi")])
-        guard case .ok(_, let data2, _) = again else { return XCTFail("\(again)") }
-        XCTAssertEqual(data2?["label"], .string("Trebi"))
-        XCTAssertEqual(PROJECTS_CFG.local("FAKE").artifacts, "trebi")
+        let trebi = await call(rig, "project.setArtifacts", ["project": .string("FAKE"), "to": .string("trebi")])
+        XCTAssertEqual(trebi, .failed("to is mac, claude:<name> or none."))
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").artifacts, "claude:btd")
 
         let read = await call(rig, "project.artifacts", ["project": .string("FAKE")])
-        XCTAssertEqual(read, .ok(summary: "New artifacts of FAKE go to Trebi.",
-                                 data: .object(["project": .string("FAKE"), "target": .string("trebi"), "label": .string("Trebi")])))
+        XCTAssertEqual(read, .ok(summary: "New artifacts of FAKE go to Claude · BTD.",
+                                 data: .object(["project": .string("FAKE"), "target": .string("claude:btd"), "label": .string("Claude · BTD")])))
     }
 
     func testNoneClearsTheTarget() async throws {

@@ -17,7 +17,7 @@ final class ArtifactBookTests: XCTestCase {
     }
 
     private func row(_ name: String, _ machine: String) -> ArtifactRow {
-        ArtifactRow(key: "ACME-142", name: name, machine: machine, kind: "html", tier: "A", latest: 1, target: "mac",
+        ArtifactRow(id: "acme-142.\(name)", name: name, tickets: ["ACME-142"], machine: machine, kind: "html", tier: "A", latest: 1, target: "mac",
                     copy: ArtifactCopy(target: "mac", state: .published, version: 1, at: clock),
                     local: "http://127.0.0.1:7690/artifacts/\(name)", path: "/tmp/\(name)", comments: 0, updatedAt: clock)
     }
@@ -40,10 +40,10 @@ final class ArtifactBookTests: XCTestCase {
         XCTAssertTrue(http.reads().allSatisfy { $0.contains("item=ACME-142") })
     }
 
-    func testAFrameReadsTheKeyOnItsMachineOnly() async {
+    func testFrameReadsItsTickets() async {
         http.rows["mba"] = [row("a", "mba")]
         let b = book()
-        await b.changed(ArtifactFrame(key: "ACME-142", name: "a"), from: "mba")
+        await b.changed(ArtifactFrame(id: "acme-142.a", tickets: ["ACME-142"]), from: "mba")
         XCTAssertEqual(http.reads().count, 1)
         XCTAssertTrue(http.reads()[0].contains("mba"))
         XCTAssertTrue(http.reads()[0].contains("item=ACME-142"))

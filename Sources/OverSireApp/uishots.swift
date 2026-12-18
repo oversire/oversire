@@ -107,7 +107,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
 
     private let paths: [String]
     private var window: AppWindow?
-    private var glance: NSWindow?
+    var glance: NSWindow?
     private var snapPanel: ShotEditorPanel?
     private var basketPanel: BasketPanel?
     var sessionWindow: NSWindow?
@@ -815,7 +815,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             ArtifactCopy(target: target, state: state, version: v, url: url, isStatic: isStatic, isPrivate: isPrivate, reason: reason, at: at)
         }
         func row(_ name: String, _ kind: String, _ target: String, _ copy: ArtifactCopy, comments: Int = 0) -> ArtifactRow {
-            ArtifactRow(key: "FRITZ-17", name: name, machine: "mbp", kind: kind, tier: "A", latest: copy.version, target: target, copy: copy,
+            ArtifactRow(id: "fritz-17.\(name)", name: name, tickets: ["FRITZ-17"], machine: "mbp", kind: kind, tier: "A",
+                        latest: copy.version, target: target, copy: copy,
                         local: "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
                         path: "/Users/fritz/.local/share/oversire/artifacts/store/fritz-17.\(name)/\(copy.version)", comments: comments, updatedAt: at)
         }
@@ -828,6 +829,29 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         ]
         ARTIFACTS.reads = false
         ARTIFACTS.set("FRITZ-17", ["mbp": rows])
+        // The Recent rows of the Artifacts page (OVERSIRE-977): three machines, a draft, a row with no ticket, a refused
+        // row, and one read error.
+        let draftAt = Date().addingTimeInterval(-90)
+        func recent(_ machine: String, _ name: String, _ kind: String, _ copy: ArtifactCopy?, draft: Date? = nil) -> ArtifactRow {
+            ArtifactRow(id: "\(name)-7k2q", name: name, tickets: name == "login-flow" ? [] : ["FRITZ-17"], machine: machine, kind: kind, tier: "A",
+                        latest: copy?.version ?? 0, target: copy?.target ?? "mac", copy: copy,
+                        local: "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+                        path: "/Users/fritz/.local/share/oversire/artifacts/store/\(name)/\(copy?.version ?? 1)", comments: 0,
+                        updatedAt: draftAt.addingTimeInterval(600),
+                        draft: draft.map { ArtifactDraft(files: 3, bytes: 2048, at: $0) },
+                        live: draft == nil ? nil : "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef/live")
+        }
+        let recentRows: [String: [ArtifactRow]] = [
+            "mbp": [recent("mbp", "ui-preview", "html", copy("claude:btd", .published, 3)),
+                    recent("mbp", "plan", "doc", copy("claude:btd", .published, 2, isStatic: true)),
+                    recent("mbp", "board", "canvas", nil, draft: draftAt)],
+            "mba": [recent("mba", "notes", "doc", copy("mac", .published, 5)),
+                    recent("mba", "export-dialog", "html", copy("claude:btd", .published, 1, isPrivate: true))],
+            "mini": [recent("mini", "login-flow", "html", nil),
+                     recent("mini", "report", "report", copy("claude:btd", .refused, 2, reason: "the target refused it")),
+                     recent("mini", "onboarding", "doc", copy("mac", .published, 1))],
+        ]
+        ARTIFACTS.setRecent(recentRows, errors: ["mini": "The daemon is busy"])
         agentCatalog.accounts.set([AgentAccountDef(id: "claude:btd", label: "BTD", harness: "claude", provider: .anthropic, login: .oauth)])
     }
 
@@ -1163,6 +1187,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
                 if p.hasPrefix("assistant:") { steps += Array(repeating: {}, count: 4) }
                 if p == "runbooks:assistant" { steps += Array(repeating: {}, count: 8) }
                 if UIShots.description == "spec", p.hasPrefix("item/") { steps += Array(repeating: {}, count: 6) }
+                if p == "artifact-viewer" { steps += Array(repeating: {}, count: 4) }
                 if UIShots.stream != nil, p.hasPrefix("chat:") || p.hasPrefix("stream:") { steps += Array(repeating: {}, count: 6) }
                 steps.append { self.capture(w, name: "\(theme.rawValue)-" + p.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "-")) }
                 steps.append { self.shootReset(p, in: w) }
@@ -1413,6 +1438,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.clientScene(p, in: w)
         } else if MachinesSnapshot.scenes.contains(p) {
             UIShots.machines(p, in: w)
+        } else if p == "artifact-viewer" {
+            self.artifactViewerScene()
         } else if let r = Route(path: p) {
             w.router.go(r)
         } else {
@@ -1434,6 +1461,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         if p.hasPrefix("close-guard:") || p == "machines-mode-confirm", let s = w.window?.attachedSheet { w.window?.endSheet(s) }
         if p.hasPrefix("insights/findings/\(UIShots.progressID)") { RUNBOOKS.set([]) }
         if p == "press:Ignore…", let page = w.page { page.presentedViewControllers?.forEach { page.dismiss($0) } }
+        if p == "artifact-viewer" { self.glance?.close(); self.glance = nil }
         if p.hasPrefix("machines-") {
             MODE = .full
             ClientMode.supported = false
@@ -2198,7 +2226,7 @@ extension UIShots {
             w.router.go(.settings(.general))   // a fresh page
             w.router.go(.settings(.projects))
         case "projects-artifacts":
-            // OVERSIRE-700: the "Artifacts go to" popup with two defined accounts of Claude and Trebi.
+            // OVERSIRE-700: the "Artifacts go to" popup with two defined accounts of Claude.
             let ref = { (n: Int) in ProjectRef(account: AccountID(provider: "plane", id: "big-time-data"), id: "p\(n)", key: "P\(n)") }
             let list = [(1, "Big Timer", "BTD"), (2, "Website", "WEB")].map {
                 ProjectSummary(ref: ref($0.0), identifier: $0.2, title: $0.1, url: "", closed: false)
@@ -2210,7 +2238,6 @@ extension UIShots {
             PROJECTS_CFG.setLocal("BTD", btd)
             agentCatalog.accounts.set([AgentAccountDef(id: "claude:btd", label: "BTD", harness: "claude", provider: .anthropic, login: .oauth),
                                        AgentAccountDef(id: "claude:personal", harness: "claude", provider: .anthropic, login: .oauth)])
-            TrebiInstall.look = { _ in "/opt/homebrew/bin/trebi" }
             projectCatalog.mirrored = ClientCatalog(projects: list.map { CatalogProject(summary: $0, capabilities: []) }, capabilities: [:],
                                                     trackers: ["big-time-data"],
                                                     workspaces: [CatalogWorkspace(id: "big-time-data", projects: list, fetchedAt: Date())])

@@ -27,10 +27,26 @@ final class ArtifactActionsTests: XCTestCase {
 
     private func row(_ target: String = "claude:btd", state: ArtifactCopyState = .published,
                      url: String? = "https://claude.ai/public/artifacts/9f2c", machine: String = "mbp", name: String = "ui-preview") -> ArtifactRow {
-        ArtifactRow(key: "ACME-142", name: name, machine: machine, kind: "html", tier: "A", latest: 3, target: target,
+        ArtifactRow(id: "acme-142.\(name)", name: name, tickets: ["ACME-142"], machine: machine, kind: "html", tier: "A", latest: 3, target: target,
                     copy: ArtifactCopy(target: target, state: state, version: 3, url: url, at: at),
                     local: "http://127.0.0.1:7690/artifacts/0123",
                     path: "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.\(name)/3", comments: 0, updatedAt: at)
+    }
+
+    func testViewCallsInjected() {
+        var seen: [String] = []
+        var a = actions
+        a.thisMachine = "mbp"
+        a.view = { seen.append($0.name) }
+        let r = row("mac")
+        let m = ArtifactRowModel(r, thisMachine: "mbp", targets: ArtifactsPopupModel(current: "mac", accounts: [btd]))
+        XCTAssertEqual(m.buttons.first, ArtifactRowModel.Button.view)
+        let view = ArtifactRowView(m, actions: a)
+        guard let button = view.descendant({ ($0 as? NSButton)?.title == "Open in OverSire" }) as? ActionButton else {
+            return XCTFail("no Open in OverSire button")
+        }
+        button.onClick?()
+        XCTAssertEqual(seen, ["ui-preview"])
     }
 
     func testOpenOpenLocalAndCopyLink() {
@@ -56,7 +72,7 @@ final class ArtifactActionsTests: XCTestCase {
         let calls = http.artifactCalls("/shared")
         XCTAssertEqual(calls.count, 1)
         XCTAssertEqual(calls.first?.method, "POST")
-        XCTAssertEqual(calls.first?.url, "http://mbp:7690/v1/artifacts/ACME-142/ui-preview/shared")
+        XCTAssertEqual(calls.first?.url, "http://mbp:7690/v1/artifacts/acme-142.ui-preview/shared")
         XCTAssertTrue(notes.isEmpty)
     }
 
@@ -72,19 +88,19 @@ final class ArtifactActionsTests: XCTestCase {
         XCTAssertEqual(questions.map(\.title), ["Move ui-preview to This Mac?"])
         XCTAssertTrue(questions[0].info.contains("Claude · BTD"), questions[0].info)
         let moves = http.moves()
-        XCTAssertEqual(moves, [ArtifactMove(to: "mac", key: "ACME-142", name: "ui-preview")])
+        XCTAssertEqual(moves, [ArtifactMove(to: "mac", id: "acme-142.ui-preview")])
         XCTAssertEqual(http.calls.first { $0.url.contains("/move") }?.url, "http://mbp:7690/v1/artifacts/move")
     }
 
     func testMoveWithNoCallsNothingAndAKeptArtifactTellsItsReason() async {
         answer = false
-        await actions.move(row(), to: "trebi")
+        await actions.move(row(), to: "mac")
         XCTAssertTrue(http.moves().isEmpty)
         answer = true
         http.moveResult["mbp"] = ArtifactMoveResult(moved: [], kept: [ArtifactAnswer(artifact: row(), version: 3,
-                                                                                     next: ArtifactNext(next: "refused", reason: "Trebi is not installed."))])
-        await actions.move(row(), to: "trebi")
-        XCTAssertEqual(notes, ["Kept on Claude · BTD: Trebi is not installed."])
+                                                                                     next: ArtifactNext(next: "refused", reason: "This Mac cannot serve a page that uses claude.use."))])
+        await actions.move(row(), to: "mac")
+        XCTAssertEqual(notes, ["Kept on Claude · BTD: This Mac cannot serve a page that uses claude.use."])
     }
 
     func testPublishAgainTellsTheNextStep() async {
@@ -92,7 +108,7 @@ final class ArtifactActionsTests: XCTestCase {
         http.published["mbp"] = ArtifactAnswer(artifact: row(), version: 3, next: ArtifactNext(next: "waiting", reason: "No Claude session runs this put."))
         await a.publishAgain(row())
         XCTAssertEqual(notes, ["Waiting for Claude · BTD · v3 · No Claude session runs this put."])
-        XCTAssertEqual(http.artifactCalls("/publish").map(\.url), ["http://mbp:7690/v1/artifacts/ACME-142/ui-preview/publish"])
+        XCTAssertEqual(http.artifactCalls("/publish").map(\.url), ["http://mbp:7690/v1/artifacts/acme-142.ui-preview/publish"])
         http.published["mbp"] = ArtifactAnswer(artifact: row(), version: 3, next: ArtifactNext(next: "refused", reason: "BTD is not logged in."))
         await a.publishAgain(row())
         XCTAssertEqual(notes.last, "Not published · BTD is not logged in.")
@@ -111,7 +127,7 @@ final class ArtifactActionsTests: XCTestCase {
         XCTAssertTrue(opened.isEmpty)
         lines[1].open()
         XCTAssertEqual(opened.map(\.absoluteString), ["http://127.0.0.1:7690/artifacts/v2"])
-        XCTAssertEqual(http.artifactCalls("/ACME-142/ui-preview").count, 1)
+        XCTAssertEqual(http.artifactCalls("/acme-142.ui-preview").count, 1)
     }
 
     func testAnErrorTellsItsText() async {
@@ -123,7 +139,7 @@ final class ArtifactActionsTests: XCTestCase {
 
     func testCopyPathIsThePathOfTheModel() {
         let other = row(machine: "mini")
-        let m = ArtifactRowModel(other, thisMachine: "mba", targets: ArtifactsPopupModel(current: other.target, accounts: [btd], trebi: true))
+        let m = ArtifactRowModel(other, thisMachine: "mba", targets: ArtifactsPopupModel(current: other.target, accounts: [btd]))
         actions.copyPath(other)
         XCTAssertEqual(copied, [m.copyPath])
         XCTAssertEqual(copied, ["mini:/Users/fritz/.local/share/oversire/artifacts/store/acme-142.ui-preview/3"])

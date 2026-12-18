@@ -557,7 +557,7 @@ enum ReviewModeDetect {
 }
 
 extension ProjectsConfig {
-    /// The artifact target of a project (OVERSIRE-700): mac, claude:<name> or trebi. Nil: This Mac, the default.
+    /// The artifact target of a project (OVERSIRE-700): mac or claude:<name>. Nil: This Mac, the default.
     func artifactTarget(_ project: String) -> ArtifactTargetKind? { local(project).artifacts.flatMap(ArtifactTargetKind.init) }
 
     /// The account name of the Claude target of the project of a key ("ACME-142" or "ACME"), else nil.
@@ -573,7 +573,7 @@ extension ProjectsConfig {
         for (key, s) in settings {
             if let t = s.artifacts, let kind = ArtifactTargetKind(t) { projects[key] = kind.raw }
         }
-        return ArtifactTargets(projects: projects, trebi: TrebiInstall.installed)
+        return ArtifactTargets(projects: projects)
     }
 
     /// The review mode that applies to a project. An explicit choice wins. Nil: Auto cannot tell.
@@ -606,7 +606,7 @@ struct ProjectLocalSettings: Codable, Equatable {
     var closeDoneEpics = true
     /// Where the code of the project is reviewed (OVERSIRE-615).
     var review = ProjectReviewSettings()
-    /// Where the new artifacts of the project go (OVERSIRE-700): mac, claude:<name> or trebi. Nil: This Mac.
+    /// Where the new artifacts of the project go (OVERSIRE-700): mac or claude:<name>. Nil: This Mac.
     var artifacts: String?
 
     static let defaultBranch = "{key}/{slug}"

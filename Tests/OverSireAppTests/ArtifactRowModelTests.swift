@@ -14,9 +14,9 @@ final class ArtifactRowModelTests: XCTestCase {
         let copy = ArtifactCopy(target: target, state: state, version: version, url: url, isStatic: isStatic, isPrivate: isPrivate,
                                 isUnchecked: isUnchecked, reason: reason, at: at)
         let path = "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.\(name)/\(version)"
-        let row = ArtifactRow(key: "ACME-142", name: name, machine: machine, kind: kind, tier: "A", latest: version, target: target, copy: copy,
+        let row = ArtifactRow(id: "acme-142.\(name)", name: name, tickets: ["ACME-142"], machine: machine, kind: kind, tier: "A", latest: version, target: target, copy: copy,
                               local: "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef", path: path, comments: comments, updatedAt: at)
-        return ArtifactRowModel(row, thisMachine: thisMachine, targets: ArtifactsPopupModel(current: target, accounts: accounts ?? [btd], trebi: true))
+        return ArtifactRowModel(row, thisMachine: thisMachine, targets: ArtifactsPopupModel(current: target, accounts: accounts ?? [btd]))
     }
 
     // MARK: The design rows
@@ -104,24 +104,47 @@ final class ArtifactRowModelTests: XCTestCase {
         XCTAssertEqual(here.copyPath, "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.x/1")
     }
 
-    func testTrebiRowShowsCopyLink() {
-        let m = model("x", kind: "html", target: "trebi")
-        XCTAssertEqual(m.chip.glyph, "T")
-        XCTAssertEqual(m.chip.word, "Trebi")
-        XCTAssertEqual(m.chip.hex, 0x009E73)
-        XCTAssertEqual(m.state.text, "Published · v1")
-        XCTAssertEqual(m.buttons, [.open, .copyLink])
-    }
-
     func testAMissingAccountAndTheMenu() {
         let missing = model("x", kind: "html", target: "claude:old")
         XCTAssertEqual(missing.chip.glyph, "C")
         XCTAssertEqual(missing.chip.word, "Claude · Old (no account)")
         XCTAssertEqual(missing.state.text, "Published · v1 · shared with the org")
-        XCTAssertEqual(missing.menu, [.moveTo([.init(target: "mac", title: "This Mac"), .init(target: "claude:btd", title: "Claude · BTD"),
-                                               .init(target: "trebi", title: "Trebi")]), .publishAgain, .showVersions, .copyPath])
-        XCTAssertEqual(model("x", kind: "html").menu.first, .moveTo([.init(target: "mac", title: "This Mac"), .init(target: "trebi", title: "Trebi")]),
+        XCTAssertEqual(missing.menu, [.moveTo([.init(target: "mac", title: "This Mac"), .init(target: "claude:btd", title: "Claude · BTD")]),
+                                      .publishAgain, .showVersions, .copyPath])
+        XCTAssertEqual(model("x", kind: "html").menu.first, .moveTo([.init(target: "mac", title: "This Mac")]),
                        "Move to lists each target but the current one")
+    }
+
+    func testDesignSystemKind() {
+        let (glyph, word) = ArtifactRowModel.kind("design-system")
+        XCTAssertEqual(glyph, "◐")
+        XCTAssertEqual(word, "Design system")
+    }
+
+    func testViewButton() {
+        let withLink = model("x", kind: "html", machine: "mbp", target: "mac", thisMachine: "mbp")
+        XCTAssertEqual(withLink.buttons.first, .view)
+        XCTAssertEqual(ArtifactRowModel.Button.view.title, "Open in OverSire")
+        XCTAssertEqual(ArtifactRowModel.Button.view.label("x"), "Open x in OverSire")
+        // A loopback link of another machine cannot load here, so the row has no view.
+        let other = model("x", kind: "html", machine: "mini", target: "mac", thisMachine: "mba")
+        XCTAssertFalse(other.buttons.contains(.view))
+        // A row with no link has no view.
+        let noLink = ArtifactRow(id: "x-7k2q", name: "x", tickets: [], machine: "mbp", latest: 0, target: "mac",
+                                 local: "", comments: 0, updatedAt: at)
+        XCTAssertFalse(ArtifactRowModel(noLink, thisMachine: "mbp", targets: ArtifactsPopupModel(current: "mac", accounts: [btd])).buttons.contains(.view))
+    }
+
+    func testNoVersionYet() {
+        let row = ArtifactRow(id: "login-flow-7k2q", name: "login-flow", tickets: [], machine: "mbp", latest: 0, target: "mac",
+                              local: "http://127.0.0.1:7690/artifacts/t", comments: 0, updatedAt: at)
+        let m = ArtifactRowModel(row, thisMachine: "mbp", targets: ArtifactsPopupModel(current: "mac", accounts: [btd]))
+        XCTAssertEqual(m.state.text, "No version yet")
+        XCTAssertEqual(m.state.symbol, "circle.dashed")
+        XCTAssertEqual(m.buttons, [.view], "a loopback link of this machine opens in the viewer")
+        XCTAssertEqual(m.menu, [.moveTo([.init(target: "claude:btd", title: "Claude · BTD")]), .publishAgain, .showVersions])
+        XCTAssertEqual(m.kindGlyph, "")
+        XCTAssertEqual(m.copyPath, "")
     }
 }
 
@@ -130,9 +153,9 @@ final class ArtifactRowModelNeverColorOnlyTests: XCTestCase {
     private let btd = AgentAccountDef(id: "claude:btd", harness: "claude", provider: .anthropic, login: .oauth)
 
     private func model(_ target: String, _ copy: ArtifactCopy) -> ArtifactRowModel {
-        let row = ArtifactRow(key: "ACME-142", name: "a", machine: "mbp", kind: "html", tier: "A", latest: 1, target: target, copy: copy,
+        let row = ArtifactRow(id: "acme-142.a", name: "a", tickets: ["ACME-142"], machine: "mbp", kind: "html", tier: "A", latest: 1, target: target, copy: copy,
                               local: "http://127.0.0.1:7690/artifacts/a", path: "/tmp/a", comments: 0, updatedAt: Date())
-        return ArtifactRowModel(row, thisMachine: "mbp", targets: ArtifactsPopupModel(current: target, accounts: [btd], trebi: true))
+        return ArtifactRowModel(row, thisMachine: "mbp", targets: ArtifactsPopupModel(current: target, accounts: [btd]))
     }
 
     func testEachStateHasASymbolAndAText() {
@@ -145,7 +168,6 @@ final class ArtifactRowModelNeverColorOnlyTests: XCTestCase {
             ("claude:btd", ArtifactCopy(target: "claude:btd", state: .refused, version: 1, at: at)),
             ("claude:btd", ArtifactCopy(target: "claude:btd", state: .failed, version: 1, at: at)),
             ("mac", ArtifactCopy(target: "mac", state: .published, version: 1, url: "u", isUnchecked: true, at: at)),
-            ("trebi", ArtifactCopy(target: "trebi", state: .published, version: 1, url: "u", at: at)),
         ]
         var symbols: Set<String> = []
         for (t, c) in copies {
@@ -160,7 +182,7 @@ final class ArtifactRowModelNeverColorOnlyTests: XCTestCase {
     }
 
     func testEachChipHasAGlyphAndAWord() {
-        for (t, glyph, word) in [("mac", "M", "This Mac"), ("claude:btd", "C", "Claude · Btd"), ("trebi", "T", "Trebi")] {
+        for (t, glyph, word) in [("mac", "M", "This Mac"), ("claude:btd", "C", "Claude · Btd")] {
             let m = model(t, ArtifactCopy(target: t, state: .published, version: 1, at: Date()))
             XCTAssertEqual(m.chip.glyph, glyph)
             XCTAssertEqual(m.chip.word, word)

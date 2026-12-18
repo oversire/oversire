@@ -1035,6 +1035,7 @@ struct SidebarModel {
             e(.work(.items), "Work", "person.crop.circle", badge: mine, alert: waiting, tone: Palette.warn, what: "need input"),
             e(.runs(.all), "Runs", "play.circle", badge: running, alert: failing, tone: Palette.bad, what: "failing"),
             e(.prs, "Pull requests", "arrow.triangle.pull", badge: prs),
+            e(.artifacts(nil), "Artifacts", "square.on.square"),
             e(.insights(.overview), "Insights", "chart.bar", alert: data.insights.newCount, tone: Palette.warn, what: "new findings"),
         ]
         // Intake needs a tracker with intake.
@@ -1081,6 +1082,7 @@ enum PageFactory {
         case .verifyRun: return VerifyRunPage(r, data: data, router: router)
         case .settings: return SettingsPage(r, data: data, router: router)
         case .prs: return PRsPage(r, data: data, router: router)
+        case .artifacts(let f): return ArtifactsListPage(f, data: data, router: router)
         case .insights: return InsightsPage(r, data: data, router: router)
         }
     }

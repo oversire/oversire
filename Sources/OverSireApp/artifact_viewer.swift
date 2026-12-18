@@ -1,0 +1,217 @@
+import AppKit
+import OverSireCore
+import WebKit
+
+// ┊ OVERSIRE-977 One artifact in its own window: the live draft or a saved version, in a web view ┊
+
+/// A viewer window of one artifact (OVERSIRE-977). It shows the live draft by default, or a saved version from the
+/// popup, in a web view. The host page of the daemon runs its own change stream, so the app does no live work. One
+/// window for each machine and id: a second call brings it to the front. A plain window: the canvas uses Escape to end
+/// Play, so Escape does not close it.
+final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNavigationDelegate {
+    private static var windows: [String: ArtifactViewerWindow] = [:]   // machine/id → window
+    private let row: ArtifactRow
+    private let client: DaemonClient?
+    private let web: WKWebView
+    private let popup = NSPopUpButton()
+    private let openButton = ActionButton("Open in Browser", symbol: "arrow.up.forward.app") {}
+    private let errorText = NSTextField.text("", size: 12, color: Palette.bad, lines: 3)
+    private let retry = ActionButton("Try again", symbol: "arrow.clockwise") {}
+    private var versions: [ArtifactVersion] = []
+    private var picked: ArtifactVersion?
+    /// The URL of the web view. Nil when the artifact has no link here.
+    private(set) var current: URL?
+    private var started = false
+    /// The name of this Mac in the group. A loopback link of another machine cannot load here.
+    var thisMachine = (NSApp?.delegate as? AppData)?.agentPlaces.this ?? ""
+
+    /// Opens a URL in the browser. Tests inject it.
+    var open: (URL) -> Void = { NSWorkspace.shared.open($0) }
+    /// Loads a URL into the web view. The default calls `load(_:)`; `--uishots` injects a loader that calls
+    /// `loadHTMLString(_:baseURL:)`, because a fake URL cannot load.
+    var load: (WKWebView, URL) -> Void = { $0.load(URLRequest(url: $1)) }
+
+    /// The window of the artifact, or a new one. A second call brings the window to the front.
+    static func show(_ row: ArtifactRow, client: DaemonClient?) {
+        let key = row.machine + "/" + row.id
+        if let w = windows[key] {
+            w.showWindow(nil)
+            w.window?.makeKeyAndOrderFront(nil)
+            return
+        }
+        let w = ArtifactViewerWindow(row: row, client: client)
+        windows[key] = w
+        w.showWindow(nil)
+    }
+
+    init(row: ArtifactRow, client: DaemonClient?) {
+        self.row = row
+        self.client = client
+        let cfg = WKWebViewConfiguration()
+        cfg.websiteDataStore = .nonPersistent()
+        web = WKWebView(frame: .zero, configuration: cfg)
+        web.allowsMagnification = false
+        super.init(window: NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1080, height: 720),
+                                    styleMask: [.titled, .closable, .resizable, .miniaturizable], backing: .buffered, defer: false))
+        web.navigationDelegate = self
+        window?.title = row.name
+        window?.isReleasedWhenClosed = false
+        window?.backgroundColor = Palette.bg
+        window?.delegate = self
+        build()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func showWindow(_ sender: Any?) {
+        if !started {
+            started = true
+            start()
+        }
+        super.showWindow(sender)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    // MARK: The URL
+
+    /// The link of the artifact to load. With no version picked, the live draft, else the stable link of This Mac.
+    /// With a picked version, its local link from `ArtifactDetail.versions`: the app does not build `/v/<n>` itself,
+    /// because an old daemon gives 404 on it.
+    static func link(for row: ArtifactRow, version: ArtifactVersion?) -> String? {
+        if let v = version { return v.local }
+        if let live = row.live, !live.isEmpty { return live }
+        return row.local.isEmpty ? nil : row.local
+    }
+
+    /// The URL to load, or nil when the artifact has no link, or when the link is loopback on another machine: a
+    /// loopback link of another machine cannot load here.
+    static func url(for row: ArtifactRow, version: ArtifactVersion?, thisMachine: String) -> URL? {
+        guard let link = link(for: row, version: version), let u = URL(string: link), u.host != nil else { return nil }
+        if isLoopback(u), row.machine != thisMachine { return nil }
+        return u
+    }
+
+    private static func isLoopback(_ u: URL) -> Bool {
+        guard let host = u.host?.lowercased() else { return false }
+        return host == "127.0.0.1" || host == "::1" || host == "[::1]" || host == "localhost"
+    }
+
+    // MARK: The window
+
+    private func build() {
+        popup.addItems(withTitles: ["Live draft"])
+        popup.target = self
+        popup.action = #selector(pickVersion)
+        popup.setAccessibilityLabel("Version of \(row.name)")
+        openButton.onClick = { [weak self] in self?.openInBrowserNow() }
+        retry.onClick = { [weak self] in self?.retryNow() }
+        let copy = ActionButton("Copy link", symbol: "doc.on.doc") { [weak self] in self?.copyLinkNow() }
+        let reload = ActionButton("Reload", symbol: "arrow.clockwise") { [weak self] in self?.reloadNow() }
+        errorText.isHidden = true
+        errorText.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        retry.isHidden = true
+        let bar = NSStackView(h: [popup, openButton, copy, reload, errorText, retry, Spacer()], spacing: 8)
+        let root = NSStackView(v: [bar, web], spacing: 8)
+        root.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
+        root.translatesAutoresizingMaskIntoConstraints = false
+        bar.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -28).isActive = true
+        web.widthAnchor.constraint(equalTo: root.widthAnchor, constant: -28).isActive = true
+        web.setContentHuggingPriority(.defaultLow, for: .vertical)
+        window?.contentView = root
+        window?.center()
+    }
+
+    private func start() {
+        let raw = Self.link(for: row, version: nil)
+        current = Self.url(for: row, version: nil, thisMachine: thisMachine)
+        openButton.isEnabled = current != nil
+        if let current {
+            load(web, current)
+        } else if let raw, let u = URL(string: raw), Self.isLoopback(u) {
+            fail("Tailscale is off on \(row.machine).")
+        } else {
+            fail("\(row.name) has no link yet.")
+        }
+        loadVersions()
+    }
+
+    private func loadVersions() {
+        guard let client else { return }
+        Task { [weak self] in
+            guard let d = try? await client.artifact(row.id) else { return }
+            await MainActor.run { self?.setVersions(d.versions) }
+        }
+    }
+
+    private func setVersions(_ list: [ArtifactVersion]) {
+        versions = list.sorted { $0.n > $1.n }
+        popup.removeAllItems()
+        popup.addItems(withTitles: ["Live draft"] + versions.map { "v\($0.n)" })
+        popup.selectItem(at: 0)
+    }
+
+    @objc private func pickVersion() {
+        let i = popup.indexOfSelectedItem
+        picked = i > 0 && i - 1 < versions.count ? versions[i - 1] : nil
+        current = Self.url(for: row, version: picked, thisMachine: thisMachine)
+        openButton.isEnabled = current != nil
+        if let current {
+            clearError()
+            load(web, current)
+        } else {
+            fail(picked == nil ? "The live draft has no link." : "Version v\(picked?.n ?? 0) has no local copy.")
+        }
+    }
+
+    /// Opens the URL of the web view in the browser.
+    func openInBrowserNow() {
+        guard let current else { return }
+        open(current)
+    }
+
+    private func copyLinkNow() {
+        guard let current else { return }
+        RowActions.copy(current.absoluteString)
+    }
+
+    private func reloadNow() {
+        guard let current else { return }
+        clearError()
+        load(web, current)
+    }
+
+    private func retryNow() {
+        if let current {
+            clearError()
+            load(web, current)
+        } else {
+            start()
+        }
+    }
+
+    private func fail(_ text: String) {
+        errorText.stringValue = text
+        errorText.isHidden = false
+        retry.isHidden = false
+    }
+
+    private func clearError() {
+        errorText.isHidden = true
+        retry.isHidden = true
+    }
+
+    // MARK: WKNavigationDelegate
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        fail(error.localizedDescription)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        fail(error.localizedDescription)
+    }
+
+    // MARK: NSWindowDelegate
+
+    func windowWillClose(_ notification: Notification) {
+        Self.windows = Self.windows.filter { $0.value !== self }
+    }
+}

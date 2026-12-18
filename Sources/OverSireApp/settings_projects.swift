@@ -76,7 +76,7 @@ final class ProjectListView: NSStackView {
             pick.toolTip = "The runbook that a start of an item of \(key) uses."
             views += [NSTextField.text("Runbook", size: 11.5, color: Palette.dim), pick]
         }
-        let model = ArtifactsPopupModel(current: s.artifacts, accounts: accounts(), trebi: TrebiInstall.installed)
+        let model = ArtifactsPopupModel(current: s.artifacts, accounts: accounts())
         let pick = PopUp(model.titles, selected: model.selected, label: "Artifacts of \(p.title)") { [weak self] i in
             guard let self, i < model.targets.count else { return }
             let to = model.targets[i]
@@ -204,7 +204,7 @@ final class ProjectListView: NSStackView {
 }
 
 // ─── Artifacts go to ─────────────────────────────────────────────────────────
-// The popup of a project row (OVERSIRE-700): This Mac, each defined account of Claude, and Trebi when it is installed.
+// The popup of a project row (OVERSIRE-700): This Mac and each defined account of Claude.
 
 /// The options of the "Artifacts go to" popup of a project row.
 struct ArtifactsPopupModel: Equatable {
@@ -214,8 +214,8 @@ struct ArtifactsPopupModel: Equatable {
     /// The defined accounts of Claude that the titles name.
     private(set) var accounts: [AgentAccountDef]
 
-    /// `current`: the raw target of the setting, nil for This Mac. `trebi`: the Trebi CLI is installed.
-    init(current: String?, accounts: [AgentAccountDef], trebi: Bool) {
+    /// `current`: the raw target of the setting, nil for This Mac.
+    init(current: String?, accounts: [AgentAccountDef]) {
         let claude = accounts.filter { $0.harness == "claude" }.sorted { $0.id < $1.id }
         self.accounts = claude
         titles = [ArtifactTargetText.defaultTitle(current == nil ? nil : "mac", accounts: claude)]
@@ -227,10 +227,6 @@ struct ArtifactsPopupModel: Equatable {
         if let current, current.hasPrefix("claude:"), !claude.contains(where: { $0.id == current }) {
             titles.append(ArtifactTargetText.title(current, accounts: claude))
             targets.append(current)
-        }
-        if trebi {
-            titles.append(ArtifactTargetText.title("trebi", accounts: claude))
-            targets.append("trebi")
         }
         selected = targets.firstIndex { $0 == current } ?? 0
     }

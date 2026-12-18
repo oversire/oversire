@@ -90,7 +90,7 @@ final class ArtifactFakeHTTP: HTTPTransport, @unchecked Sendable {
 
 /// One artifact row of a machine, as the daemon lists it.
 func artifactRow(_ key: String, machine: String, target: String) -> ArtifactRow {
-    ArtifactRow(key: key, name: "preview", machine: machine, kind: "page", tier: "A", latest: 1, target: target,
+    ArtifactRow(id: key.lowercased() + ".preview", name: "preview", tickets: [key], machine: machine, kind: "page", tier: "A", latest: 1, target: target,
                 copy: ArtifactCopy(target: target, state: .published, version: 1, at: Date(timeIntervalSince1970: 1_800_000_000)),
                 local: "/tmp/\(key)", path: "/tmp/\(key)/index.html", comments: 0, updatedAt: Date(timeIntervalSince1970: 1_800_000_000))
 }

@@ -109,24 +109,26 @@ final class ArtifactMoveConfirmTests: XCTestCase {
 
     func testNoKeepsTheOldCopies() async {
         http.rows[local] = [artifactRow("ACME-1-ui", machine: "mba", target: "mac")]
+        let accounts = [AgentAccountDef(id: "claude:btd", label: "BTD", harness: "claude", provider: .anthropic, login: .oauth)]
         ArtifactMoveConfirm.question = { [self] title, _, _, _, _ in asked.append((title, "")) }
-        ArtifactMoveConfirm.ask(project: "ACME", title: "Acme", to: "trebi", in: nil, hub: hub, accounts: [])
+        ArtifactMoveConfirm.ask(project: "ACME", title: "Acme", to: "claude:btd", in: nil, hub: hub, accounts: accounts)
         await until(!asked.isEmpty)
-        XCTAssertEqual(asked.first?.0, "Move 1 artifact of acme to Trebi now?")
+        XCTAssertEqual(asked.first?.0, "Move 1 artifact of acme to Claude · BTD now?")
         try? await Task.sleep(nanoseconds: 100_000_000)
         XCTAssertTrue(http.moves().isEmpty, "No keeps the old copies")
         XCTAssertTrue(told.isEmpty)
-        XCTAssertEqual(PROJECTS_CFG.local("ACME").artifacts, "trebi", "the setting changed anyway")
+        XCTAssertEqual(PROJECTS_CFG.local("ACME").artifacts, "claude:btd", "the setting changed anyway")
     }
 
     func testKeptCountsAreTold() async {
         http.rows[local] = [artifactRow("ACME-1-ui", machine: "mba", target: "mac"), artifactRow("ACME-2-doc", machine: "mba", target: "mac")]
-        let row = artifactRow("ACME-1-ui", machine: "mba", target: "trebi")
+        let row = artifactRow("ACME-1-ui", machine: "mba", target: "claude:btd")
         let answer = ArtifactAnswer(artifact: row, version: 1, next: ArtifactNext(next: "done"))
         http.moveResult[local] = ArtifactMoveResult(moved: [answer], kept: [answer])
         ArtifactMoveConfirm.question = { [self] title, _, _, _, yes in asked.append((title, "")); yes() }
-        ArtifactMoveConfirm.ask(project: "ACME", title: "Acme", to: "trebi", in: nil, hub: hub, accounts: [])
+        let accounts = [AgentAccountDef(id: "claude:btd", label: "BTD", harness: "claude", provider: .anthropic, login: .oauth)]
+        ArtifactMoveConfirm.ask(project: "ACME", title: "Acme", to: "claude:btd", in: nil, hub: hub, accounts: accounts)
         await until(told.count == 1)
-        XCTAssertEqual(told, ["Moved 1 artifact of acme to Trebi. 1 artifact stays where it is."])
+        XCTAssertEqual(told, ["Moved 1 artifact of acme to Claude · BTD. 1 artifact stays where it is."])
     }
 }

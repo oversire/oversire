@@ -1,15 +1,18 @@
 import XCTest
 @testable import OverSireCore
 
-/// The target of a copy (OVERSIRE-686): mac, trebi, or claude:<name>.
+/// The target of a copy (OVERSIRE-686): mac or claude:<name>.
 final class ArtifactTargetKindTests: XCTestCase {
     func testParses() {
         XCTAssertEqual(ArtifactTargetKind("mac"), .mac)
-        XCTAssertEqual(ArtifactTargetKind("trebi"), .trebi)
         XCTAssertEqual(ArtifactTargetKind("claude:btd"), .claude("btd"))
         XCTAssertEqual(ArtifactTargetKind("claude:a"), .claude("a"))
         XCTAssertEqual(ArtifactTargetKind("claude:btd-2"), .claude("btd-2"))
         XCTAssertEqual(ArtifactTargetKind("claude:" + String(repeating: "a", count: 48)), .claude(String(repeating: "a", count: 48)))
+    }
+
+    func testTrebiIsNotATarget() {
+        XCTAssertNil(ArtifactTargetKind("trebi"))
     }
 
     func testRefuses() {
@@ -21,9 +24,8 @@ final class ArtifactTargetKindTests: XCTestCase {
 
     func testRaw() {
         XCTAssertEqual(ArtifactTargetKind.mac.raw, "mac")
-        XCTAssertEqual(ArtifactTargetKind.trebi.raw, "trebi")
         XCTAssertEqual(ArtifactTargetKind.claude("btd").raw, "claude:btd")
-        for raw in ["mac", "trebi", "claude:btd"] {
+        for raw in ["mac", "claude:btd"] {
             XCTAssertEqual(ArtifactTargetKind(raw)?.raw, raw)
         }
     }

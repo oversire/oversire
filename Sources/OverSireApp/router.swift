@@ -1,6 +1,48 @@
 import Foundation
 import OverSireCore
 
+// ┊ OVERSIRE-977 The filters of the Artifacts page ┊
+
+/// The filters of the Artifacts page (OVERSIRE-977). Only the project is in the path: the ticket and the state stay
+/// on the page. `orNil` makes `.artifacts(nil)` and `.artifacts(ArtifactsFilter())` give the same path.
+struct ArtifactsFilter: Hashable {
+    var project: String?
+    var ticket: String?
+    var state: ArtifactsStateFilter?
+
+    /// Nil when the three fields are nil, so an empty filter is the plain page.
+    var orNil: ArtifactsFilter? { project == nil && ticket == nil && state == nil ? nil : self }
+}
+
+/// The state filter of the popup of the Artifacts page. The State cell uses `ArtifactRowModel.state`, so the words of
+/// the ticket panel and of the page are the same.
+enum ArtifactsStateFilter: String, CaseIterable {
+    case draftChanged, noVersion, waiting, published, notPublished
+
+    var title: String {
+        switch self {
+        case .draftChanged: return "Draft changed"
+        case .noVersion: return "No version yet"
+        case .waiting: return "Waiting"
+        case .published: return "Published"
+        case .notPublished: return "Not published"
+        }
+    }
+
+    func matches(_ row: ArtifactRow) -> Bool {
+        switch self {
+        case .draftChanged: return (row.draft?.at ?? .distantPast) > row.updatedAt
+        case .noVersion: return row.copy == nil
+        case .waiting: return row.copy?.state == .waiting
+        // A static copy and a private copy are published.
+        case .published: return row.copy?.state == .published
+        case .notPublished:
+            guard let state = row.copy?.state else { return false }
+            return state == .refused || state == .failed
+        }
+    }
+}
+
 // One place in the window. The path is the deep link: oversire://<path>.
 enum Route: Equatable {
     enum RunFilter: String, CaseIterable { case all, running, failed, linked, unlinked }
@@ -94,6 +136,7 @@ enum Route: Equatable {
     case projectSettings(String, ProjectSettingsSection)
     case item(String, ItemTab)      // item key, for example FRITZ-17
     case epic(String, String, EpicTab) // project identifier, epic id
+    case artifacts(ArtifactsFilter?) // the filters of the Artifacts page; only the project is in the path
 
     var path: String {
         switch self {
@@ -114,6 +157,7 @@ enum Route: Equatable {
         case .projectSettings(let k, let s): return "project/\(k)/settings/\(s.rawValue)"
         case .item(let k, let t): return t == .overview ? "item/\(k)" : "item/\(k)/\(t.rawValue)"
         case .epic(let p, let id, let t): return "epic/\(p)/\(id)/\(t.rawValue)"
+        case .artifacts(let f): return f?.project.map { "artifacts/\($0)" } ?? "artifacts"
         }
     }
 
@@ -187,6 +231,9 @@ enum Route: Equatable {
         case "epic":
             guard rest.count > 1, !rest[0].isEmpty, !rest[1].isEmpty else { return nil }
             self = .epic(rest[0].uppercased(), rest[1], rest.count > 2 ? EpicTab(rawValue: rest[2].lowercased()) ?? .overview : .overview)
+        case "artifacts":
+            if let p = rest.first, !p.isEmpty { self = .artifacts(ArtifactsFilter(project: p.uppercased())) }
+            else { self = .artifacts(nil) }
         default: return nil
         }
     }
@@ -216,6 +263,7 @@ enum Route: Equatable {
         case .item(let k, _): return "project/" + (k.split(separator: "-").first.map(String.init) ?? k)
         case .projectSettings(let k, _): return "project/" + k
         case .epic: return "work"
+        case .artifacts: return "artifacts"
         case .insights: return "insights"
         default: return path
         }
@@ -224,7 +272,7 @@ enum Route: Equatable {
     // Same page, other tab or filter: the window updates the page in place.
     func samePage(_ other: Route) -> Bool {
         switch (self, other) {
-        case (.intake, .intake), (.runs, .runs), (.settings, .settings), (.insights, .insights): return true
+        case (.intake, .intake), (.runs, .runs), (.settings, .settings), (.insights, .insights), (.artifacts, .artifacts): return true
         case (.item(let a, _), .item(let b, _)): return a == b
         case (.intakeItem(let a, _), .intakeItem(let b, _)): return a == b
         case (.run(let a, let x), .run(let b, let y)): return a == b && x == y
@@ -252,6 +300,7 @@ enum Route: Equatable {
         case .projectSettings: return "Project settings"
         case .item(let k, _): return k
         case .epic: return "Epic"
+        case .artifacts: return "Artifacts"
         }
     }
 
@@ -275,7 +324,7 @@ enum Route: Equatable {
     // Every route kind once, for the selftest and the palette.
     static let samples: [Route] = [
         .home, .intake(nil), .intake("SLING"), .intakeItem("FRITZ", "i1"), .activity, .work(.items), .work(.epics), .work(.review), .work(.worktrees), .work(.lanes), .runs(.all), .runs(.unlinked),
-        .run(repo: "oversire/oversire", id: "123"), .verifyRun("v6"), .verifyRun("v7"), .prs, .insights(.overview), .insights(.ci), .insights(.ci, focus: "oversire/cli"),
+        .run(repo: "oversire/oversire", id: "123"), .verifyRun("v6"), .verifyRun("v7"), .prs, .artifacts(nil), .insights(.overview), .insights(.ci), .insights(.ci, focus: "oversire/cli"),
         .insights(.load), .insights(.findings), .insights(.usage), .insights(.findings, focus: UIShots.findingID), .settings(.ai), .settings(.general), .settings(.accounts), .settings(.agents),
         .settings(.projects, tab: .repos), .settings(.agents, tab: .queue),
         .project("FRITZ"), .projectSettings("FRITZ", .appearance), .projectSettings("OVERSIRE", .tests), .item("FRITZ-17", .overview), .item("FRITZ-17", .session),

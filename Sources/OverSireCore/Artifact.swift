@@ -8,11 +8,10 @@ public enum ArtifactCopyState: String, Codable, Hashable, Sendable {
     case failed
 }
 
-/// The target of a copy (artifact.json ArtifactTarget): mac, trebi, or claude:<name>.
+/// The target of a copy (artifact.json ArtifactTarget): mac or claude:<name>.
 public enum ArtifactTargetKind: Hashable, Sendable {
     case mac
     case claude(String)
-    case trebi
 
     /// The same rule as wire.CheckAccountName: 1 to 48 lower-case letters, digits or hyphens, and not "login".
     public static func validAccountName(_ name: String) -> Bool {
@@ -25,7 +24,6 @@ public enum ArtifactTargetKind: Hashable, Sendable {
 
     public init?(_ raw: String) {
         if raw == "mac" { self = .mac; return }
-        if raw == "trebi" { self = .trebi; return }
         guard raw.hasPrefix("claude:") else { return nil }
         let name = String(raw.dropFirst("claude:".count))
         guard Self.validAccountName(name) else { return nil }
@@ -35,7 +33,6 @@ public enum ArtifactTargetKind: Hashable, Sendable {
     public var raw: String {
         switch self {
         case .mac: return "mac"
-        case .trebi: return "trebi"
         case .claude(let name): return "claude:" + name
         }
     }
@@ -74,26 +71,55 @@ public struct ArtifactCopy: Codable, Hashable, Sendable {
     }
 }
 
-/// One artifact of one machine (artifact.json ArtifactRow).
+/// The draft of an artifact (artifact.json ArtifactDraft): the files that the agent wrote so far.
+public struct ArtifactDraft: Codable, Hashable, Sendable {
+    public var files: Int
+    public var bytes: Int
+    public var at: Date
+
+    public init(files: Int, bytes: Int, at: Date) {
+        self.files = files
+        self.bytes = bytes
+        self.at = at
+    }
+}
+
+/// One artifact of one machine (artifact.json ArtifactRow). It has its own id; the tickets are links.
 public struct ArtifactRow: Codable, Hashable, Sendable {
-    public var key: String
+    public var id: String
     public var name: String
+    public var title: String?
+    public var tickets: [String]
+    public var project: String?
     public var machine: String
-    public var kind: String
-    public var tier: String
+    public var kind: String?
+    public var tier: String?
     public var uses: [String]?
     public var latest: Int
     public var target: String
-    public var copy: ArtifactCopy
+    public var copy: ArtifactCopy?
     public var local: String
-    public var path: String
+    public var path: String?
     public var comments: Int
     public var updatedAt: Date
+    public var draft: ArtifactDraft?
+    public var live: String?
+    public var systems: [String]?
 
-    public init(key: String, name: String, machine: String, kind: String, tier: String, uses: [String]? = nil,
-                latest: Int, target: String, copy: ArtifactCopy, local: String, path: String, comments: Int, updatedAt: Date) {
-        self.key = key
+    enum CodingKeys: String, CodingKey {
+        case id, name, title, tickets, project, machine, kind, tier, uses, latest, target, copy, local, path, comments, updatedAt, draft, live, systems
+        case key
+    }
+
+    public init(id: String, name: String, title: String? = nil, tickets: [String], project: String? = nil, machine: String,
+                kind: String? = nil, tier: String? = nil, uses: [String]? = nil, latest: Int, target: String,
+                copy: ArtifactCopy? = nil, local: String, path: String? = nil, comments: Int, updatedAt: Date,
+                draft: ArtifactDraft? = nil, live: String? = nil, systems: [String]? = nil) {
+        self.id = id
         self.name = name
+        self.title = title
+        self.tickets = tickets
+        self.project = project
         self.machine = machine
         self.kind = kind
         self.tier = tier
@@ -105,6 +131,120 @@ public struct ArtifactRow: Codable, Hashable, Sendable {
         self.path = path
         self.comments = comments
         self.updatedAt = updatedAt
+        self.draft = draft
+        self.live = live
+        self.systems = systems
+    }
+
+    /// Reads a row of the new daemon, or a row of an old daemon (schema 1 or 2) that still has a key.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        if let i = try c.decodeIfPresent(String.self, forKey: .id) {
+            id = i
+            tickets = try c.decodeIfPresent([String].self, forKey: .tickets) ?? []
+        } else {
+            let key = try c.decode(String.self, forKey: .key)
+            id = key.lowercased() + "." + name
+            tickets = [key]
+        }
+        title = try c.decodeIfPresent(String.self, forKey: .title)
+        project = try c.decodeIfPresent(String.self, forKey: .project)
+        machine = try c.decode(String.self, forKey: .machine)
+        kind = try c.decodeIfPresent(String.self, forKey: .kind)
+        tier = try c.decodeIfPresent(String.self, forKey: .tier)
+        uses = try c.decodeIfPresent([String].self, forKey: .uses)
+        latest = try c.decode(Int.self, forKey: .latest)
+        target = try c.decode(String.self, forKey: .target)
+        copy = try c.decodeIfPresent(ArtifactCopy.self, forKey: .copy)
+        local = try c.decode(String.self, forKey: .local)
+        path = try c.decodeIfPresent(String.self, forKey: .path)
+        comments = try c.decode(Int.self, forKey: .comments)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        draft = try c.decodeIfPresent(ArtifactDraft.self, forKey: .draft)
+        live = try c.decodeIfPresent(String.self, forKey: .live)
+        systems = try c.decodeIfPresent([String].self, forKey: .systems)
+    }
+
+    /// Writes the row of the new contract: no key.
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encodeIfPresent(title, forKey: .title)
+        try c.encode(tickets, forKey: .tickets)
+        try c.encodeIfPresent(project, forKey: .project)
+        try c.encode(machine, forKey: .machine)
+        try c.encodeIfPresent(kind, forKey: .kind)
+        try c.encodeIfPresent(tier, forKey: .tier)
+        try c.encodeIfPresent(uses, forKey: .uses)
+        try c.encode(latest, forKey: .latest)
+        try c.encode(target, forKey: .target)
+        try c.encodeIfPresent(copy, forKey: .copy)
+        try c.encode(local, forKey: .local)
+        try c.encodeIfPresent(path, forKey: .path)
+        try c.encode(comments, forKey: .comments)
+        try c.encode(updatedAt, forKey: .updatedAt)
+        try c.encodeIfPresent(draft, forKey: .draft)
+        try c.encodeIfPresent(live, forKey: .live)
+        try c.encodeIfPresent(systems, forKey: .systems)
+    }
+}
+
+/// The body of POST /v1/artifacts (artifact.json ArtifactNew). The daemon makes the record, the
+/// draft folder and the link token.
+public struct ArtifactNew: Codable, Hashable, Sendable {
+    public var name: String?
+    public var title: String?
+    public var tickets: [String]?
+    public var project: String?
+    /// The starter draft that the daemon writes: page, canvas, doc or design-system.
+    public var kind: String?
+    /// True makes a page or canvas with no default design system.
+    public var noSystem: Bool?
+    public var session: String?
+    public var harness: String?
+    public var agent: String?
+
+    public init(name: String? = nil, title: String? = nil, tickets: [String]? = nil, project: String? = nil,
+                kind: String? = nil, noSystem: Bool? = nil, session: String? = nil, harness: String? = nil, agent: String? = nil) {
+        self.name = name
+        self.title = title
+        self.tickets = tickets
+        self.project = project
+        self.kind = kind
+        self.noSystem = noSystem
+        self.session = session
+        self.harness = harness
+        self.agent = agent
+    }
+}
+
+/// The body of POST /v1/artifacts/{id}/systems (artifact.json ArtifactInstall). The system is the id of a design
+/// system on the same daemon; a client resolves a name to an id first.
+public struct ArtifactInstall: Codable, Hashable, Sendable {
+    public var system: String
+
+    public init(system: String) { self.system = system }
+}
+
+/// The default design system of the daemon (artifact.json ArtifactSettings). No designSystem field means no default.
+public struct ArtifactSettings: Codable, Hashable, Sendable {
+    public var designSystem: String?
+
+    public init(designSystem: String? = nil) { self.designSystem = designSystem }
+}
+
+/// The answer of POST /v1/artifacts (artifact.json ArtifactCreated).
+public struct ArtifactCreated: Codable, Hashable, Sendable {
+    public var artifact: ArtifactRow
+    public var draft: String
+    public var live: String
+
+    public init(artifact: ArtifactRow, draft: String, live: String) {
+        self.artifact = artifact
+        self.draft = draft
+        self.live = live
     }
 }
 
@@ -151,19 +291,25 @@ public struct ArtifactDetail: Codable, Hashable, Sendable {
 
 /// The body of POST /v1/artifacts/put (artifact.json ArtifactPut).
 public struct ArtifactPut: Codable, Hashable, Sendable {
-    public var key: String
-    public var dir: String
+    public var id: String?
+    public var dir: String?
     public var name: String?
+    public var title: String?
+    public var tickets: [String]?
+    public var project: String?
     public var to: String?
     public var session: String?
     public var harness: String?
     public var agent: String?
 
-    public init(key: String, dir: String, name: String? = nil, to: String? = nil, session: String? = nil,
-                harness: String? = nil, agent: String? = nil) {
-        self.key = key
+    public init(id: String? = nil, dir: String? = nil, name: String? = nil, title: String? = nil, tickets: [String]? = nil,
+                project: String? = nil, to: String? = nil, session: String? = nil, harness: String? = nil, agent: String? = nil) {
+        self.id = id
         self.dir = dir
         self.name = name
+        self.title = title
+        self.tickets = tickets
+        self.project = project
         self.to = to
         self.session = session
         self.harness = harness
@@ -203,11 +349,10 @@ public struct ArtifactNext: Codable, Hashable, Sendable {
     public var project: String?
     public var stored: String?
     public var isUnchecked: Bool?
-    public var key: String?
-    public var name: String?
+    public var id: String?
 
     enum CodingKeys: String, CodingKey {
-        case next, link, reason, account, tool, files, slug, then, session, project, stored, key, name
+        case next, link, reason, account, tool, files, slug, then, session, project, stored, id
         case saveTo = "save_to"
         case baseVersion = "base_version"
         case isUnchecked = "unchecked"
@@ -216,7 +361,7 @@ public struct ArtifactNext: Codable, Hashable, Sendable {
     public init(next: String, link: String? = nil, reason: String? = nil, account: String? = nil, tool: String? = nil,
                 files: [ArtifactFile]? = nil, slug: String? = nil, baseVersion: String? = nil, then: String? = nil,
                 saveTo: String? = nil, session: String? = nil, project: String? = nil, stored: String? = nil, isUnchecked: Bool? = nil,
-                key: String? = nil, name: String? = nil) {
+                id: String? = nil) {
         self.next = next
         self.link = link
         self.reason = reason
@@ -231,8 +376,7 @@ public struct ArtifactNext: Codable, Hashable, Sendable {
         self.project = project
         self.stored = stored
         self.isUnchecked = isUnchecked
-        self.key = key
-        self.name = name
+        self.id = id
     }
 }
 
@@ -252,24 +396,24 @@ public struct ArtifactAnswer: Codable, Hashable, Sendable {
 /// The frame of the daemon after each change of an artifact (artifact.json ArtifactFrame).
 public struct ArtifactFrame: Codable, Hashable, Sendable {
     public var type: String
-    public var key: String
-    public var name: String
+    public var id: String
+    public var tickets: [String]
+    public var draft: Bool?
 
-    public init(key: String, name: String) {
+    public init(id: String, tickets: [String], draft: Bool? = nil) {
         self.type = "artifact"
-        self.key = key
-        self.name = name
+        self.id = id
+        self.tickets = tickets
+        self.draft = draft
     }
 }
 
 /// The project targets that the app pushes to each daemon (artifact.json ArtifactTargets).
 public struct ArtifactTargets: Codable, Hashable, Sendable {
     public var projects: [String: String]
-    public var trebi: Bool
 
-    public init(projects: [String: String], trebi: Bool) {
+    public init(projects: [String: String]) {
         self.projects = projects
-        self.trebi = trebi
     }
 }
 
@@ -310,14 +454,12 @@ public struct ArtifactPending: Codable, Hashable, Sendable {
 public struct ArtifactMove: Codable, Hashable, Sendable {
     public var to: String
     public var project: String?
-    public var key: String?
-    public var name: String?
+    public var id: String?
 
-    public init(to: String, project: String? = nil, key: String? = nil, name: String? = nil) {
+    public init(to: String, project: String? = nil, id: String? = nil) {
         self.to = to
         self.project = project
-        self.key = key
-        self.name = name
+        self.id = id
     }
 }
 
@@ -337,20 +479,33 @@ public struct ArtifactMoveResult: Codable, Hashable, Sendable {
 /// name the artifact, dir the folder where the agent saved the files.
 public struct ArtifactPull: Codable, Hashable, Sendable {
     public var link: String
-    public var key: String
+    public var id: String?
+    public var tickets: [String]?
     public var name: String?
     public var dir: String?
     public var session: String?
     public var harness: String?
 
-    public init(link: String, key: String, name: String? = nil, dir: String? = nil,
+    public init(link: String, id: String? = nil, tickets: [String]? = nil, name: String? = nil, dir: String? = nil,
                 session: String? = nil, harness: String? = nil) {
         self.link = link
-        self.key = key
+        self.id = id
+        self.tickets = tickets
         self.name = name
         self.dir = dir
         self.session = session
         self.harness = harness
+    }
+}
+
+/// The body of POST /v1/artifacts/{id}/tickets (artifact.json ArtifactTickets).
+public struct ArtifactTickets: Codable, Hashable, Sendable {
+    public var add: [String]?
+    public var remove: [String]?
+
+    public init(add: [String]? = nil, remove: [String]? = nil) {
+        self.add = add
+        self.remove = remove
     }
 }
 

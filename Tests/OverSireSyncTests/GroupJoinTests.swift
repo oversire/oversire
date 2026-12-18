@@ -42,7 +42,7 @@ final class GroupJoinTests: XCTestCase {
     func testParsesArtifactFrame() throws {
         let frame = String(decoding: try contractFixture("artifact-frame", "changed"), as: UTF8.self)
         guard case .artifact(let f)? = DaemonFrame.parse(frame) else { return XCTFail("no artifact frame") }
-        XCTAssertEqual(f, ArtifactFrame(key: "ACME-142", name: "ui-preview"))
+        XCTAssertEqual(f, ArtifactFrame(id: "ui-preview-7k2q", tickets: ["ACME-142"]))
         XCTAssertNil(DaemonFrame.parse(#"{"type":"artifact"}"#), "a frame with no key is bad")
         XCTAssertNil(DaemonFrame.parse(#"{"type":"artifact","key":"ACME-142"}"#), "a frame with no name is bad")
     }

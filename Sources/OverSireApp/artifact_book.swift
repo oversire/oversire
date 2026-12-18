@@ -23,6 +23,13 @@ final class ArtifactBook {
     private(set) var pages: [String: [String: [ArtifactRow]]] = [:]       // key → machine → rows
     private(set) var errors: [String: [(machine: String, text: String)]] = [:]   // key → each failed read, the last last
     private var readAt: [String: Date] = [:]                               // key → the last read that started
+    /// The Recent rows of the Artifacts page (OVERSIRE-977), on each machine: machine → rows, and machine → the text
+    /// of the last failed read. An old daemon (`notFound`) gives no rows and no error.
+    private(set) var recent: [String: [ArtifactRow]] = [:]
+    private(set) var recentErrors: [String: String] = [:]
+    private var recentAt: Date?
+    /// True when a read of the Recent rows ran, so the page can tell a first read from an empty daemon.
+    var recentRead: Bool { recentAt != nil }
 
     init(clients: @escaping () -> [Source] = ArtifactBook.groupClients, now: @escaping () -> Date = Date.init) {
         self.clients = clients
@@ -67,21 +74,85 @@ final class ArtifactBook {
         }
     }
 
-    /// An artifact frame: the key of the frame reads again on that machine only.
+    /// An artifact frame: each ticket of the frame reads again on that machine only. A frame with no ticket reads no
+    /// key here, but a page that loaded the Recent rows (OVERSIRE-977) reads them again on that machine.
     func changed(_ f: ArtifactFrame, from machine: String) async {
-        guard reads, let s = await MainActor.run(body: { clients().first { $0.machine == machine } }) else { return }
-        let r = await read(f.key, s)
-        await MainActor.run { apply(f.key, [r]) }
+        guard reads else { return }
+        guard let s = await MainActor.run(body: { clients().first { $0.machine == machine } }) else { return }
+        if await MainActor.run(body: { recentAt != nil }) {
+            let r = await readRecent(s)
+            await MainActor.run { applyRecent([r]) }
+        }
+        for key in f.tickets {
+            let r = await read(key, s)
+            await MainActor.run { apply(key, [r]) }
+        }
     }
 
-    /// A log gap of a machine: each loaded key reads again on that machine.
+    /// A log gap of a machine: each loaded key reads again on that machine, and the Recent rows when a page loaded them.
     func refresh(machine: String) async {
         guard reads, let s = await MainActor.run(body: { clients().first { $0.machine == machine } }) else { return }
+        if await MainActor.run(body: { recentAt != nil }) {
+            let r = await readRecent(s)
+            await MainActor.run { applyRecent([r]) }
+        }
         let keys = await MainActor.run { readAt.keys.sorted() }
         for k in keys {
             let r = await read(k, s)
             await MainActor.run { apply(k, [r]) }
         }
+    }
+
+    /// The Recent rows of the Artifacts page (OVERSIRE-977), on each machine, at most once in `gate` unless `force`.
+    /// A failed read keeps the rows of that machine and sets its error.
+    func loadRecent(force: Bool = false) {
+        guard reads, force || now().timeIntervalSince(recentAt ?? .distantPast) >= Self.gate else { return }
+        recentAt = now()
+        let list = clients()
+        guard !list.isEmpty else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            let got = await withTaskGroup(of: Read.self) { g in
+                for s in list { g.addTask { await self.readRecent(s) } }
+                var out: [Read] = []
+                for await r in g { out.append(r) }
+                return out
+            }
+            await MainActor.run { self.applyRecent(got) }
+        }
+    }
+
+    /// The Recent rows of all machines, newest first by `max(draft.at, updatedAt)`, then by id, with the filters of the page.
+    func recentRows(_ f: ArtifactsFilter?) -> [ArtifactRow] {
+        var rows = recent.values.flatMap { $0 }
+        if let f {
+            if let p = f.project { rows = rows.filter { $0.project == p || $0.tickets.contains { keyProject($0) == p } } }
+            if let t = f.ticket { rows = rows.filter { $0.tickets.contains(t) } }
+            if let state = f.state { rows = rows.filter { state.matches($0) } }
+        }
+        return rows.sorted { a, b in
+            let x = max(a.draft?.at ?? a.updatedAt, a.updatedAt), y = max(b.draft?.at ?? b.updatedAt, b.updatedAt)
+            return x == y ? a.id < b.id : x > y
+        }
+    }
+
+    private func keyProject(_ key: String) -> String { key.split(separator: "-").first.map(String.init) ?? key }
+
+    private func readRecent(_ s: Source) async -> Read {
+        do { return (s.machine, .success(try await s.client.artifacts(limit: 100).artifacts)) }
+        catch { return (s.machine, .failure((error as? ProviderError) ?? .transport(String(describing: error)))) }
+    }
+
+    /// Keeps the rows of a machine that failed, and drops its error when the read worked.
+    private func applyRecent(_ got: [Read]) {
+        for (m, r) in got {
+            switch r {
+            case .success(let rows): recent[m] = rows; recentErrors[m] = nil
+            case .failure(let e):
+                if e == .notFound { recent[m] = nil } else { recentErrors[m] = e.message }
+            }
+        }
+        NotificationCenter.default.post(name: Self.changed, object: self)
     }
 
     private func read(_ key: String, _ s: Source) async -> Read {
@@ -116,11 +187,23 @@ final class ArtifactBook {
         NotificationCenter.default.post(name: Self.changed, object: self)
     }
 
+    /// The Recent rows of each machine, with their errors, with no read, for tests and `--uishots`. It counts as a read,
+    /// so the page shows the rows or the empty note, not the loading note.
+    func setRecent(_ rows: [String: [ArtifactRow]], errors: [String: String] = [:]) {
+        recent = rows
+        recentErrors = errors
+        recentAt = now()
+        NotificationCenter.default.post(name: Self.changed, object: self)
+    }
+
     /// For tests: drops each row and each error.
     func clear() {
         pages = [:]
         errors = [:]
         readAt = [:]
+        recent = [:]
+        recentErrors = [:]
+        recentAt = nil
         NotificationCenter.default.post(name: Self.changed, object: self)
     }
 }

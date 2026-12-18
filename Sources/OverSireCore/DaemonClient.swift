@@ -489,19 +489,25 @@ public final class DaemonClient: Sendable {
     // MARK: Artifacts (artifact.json)
 
     /// The artifacts of a ticket (`item`), of a project (`project`), or of this Mac when both are nil.
-    /// Member route. Errors: `ProviderError.notFound` from an old daemon.
-    public func artifacts(item: String? = nil, project: String? = nil) async throws -> ArtifactsPage {
-        try await get("/v1/artifacts" + Self.query(["item": item, "project": project]))
+    /// `limit` takes the newest rows first. Member route. Errors: `ProviderError.notFound` from an old daemon.
+    public func artifacts(item: String? = nil, project: String? = nil, limit: Int? = nil) async throws -> ArtifactsPage {
+        try await get("/v1/artifacts" + Self.query(["item": item, "project": project, "limit": limit.map(String.init)]))
     }
 
-    /// The versions and the copies of one artifact. Member route. 404: no such artifact.
-    public func artifact(_ key: String, name: String) async throws -> ArtifactDetail {
-        try await get("/v1/artifacts/\(Self.escape(key))/\(Self.escape(name))")
+    /// The versions and the copies of one artifact. `id` is the id of the artifact. Member route. 404: no such artifact.
+    public func artifact(_ id: String) async throws -> ArtifactDetail {
+        try await get("/v1/artifacts/\(Self.escape(id))")
     }
 
     /// Publishes the latest version again to its target. Member route.
-    public func publishArtifact(_ key: String, name: String) async throws -> ArtifactAnswer {
-        try await post("/v1/artifacts/\(Self.escape(key))/\(Self.escape(name))/publish", Optional<[String: String]>.none)
+    public func publishArtifact(_ id: String) async throws -> ArtifactAnswer {
+        try await post("/v1/artifacts/\(Self.escape(id))/publish", Optional<[String: String]>.none)
+    }
+
+    /// Adds and removes ticket links of an artifact. Member route. Errors: `ProviderError.notFound` for an old
+    /// daemon or an unknown id.
+    public func setArtifactTickets(_ id: String, _ t: ArtifactTickets) async throws -> ArtifactRow {
+        try await post("/v1/artifacts/\(Self.escape(id))/tickets", t)
     }
 
     /// Moves each artifact of a project, or one artifact, to another target. Member route.
@@ -512,8 +518,8 @@ public final class DaemonClient: Sendable {
 
     /// Marks the Claude page of the artifact as shared. Member route. 403 to an agent: a person
     /// confirms the share in claude.ai. 409: the copy is not a published Claude page.
-    public func artifactShared(_ key: String, name: String) async throws -> ArtifactRow {
-        try await post("/v1/artifacts/\(Self.escape(key))/\(Self.escape(name))/shared", Optional<[String: String]>.none)
+    public func artifactShared(_ id: String) async throws -> ArtifactRow {
+        try await post("/v1/artifacts/\(Self.escape(id))/shared", Optional<[String: String]>.none)
     }
 
     /// The project targets that this daemon has. Member route. Errors: `ProviderError.notFound` from an old daemon.
