@@ -2177,8 +2177,13 @@ extension ProjectStore {
             fields.append(ProjectField(id: ProjectSnapshot.priorityFieldId, name: "Priority",
                                        options: StatusOption.priorities.filter { $0.id != "none" }))
         }
+        let index = try? await (t as? any ItemIndexing)?.index(ref)
+        // With no index, the list holds only the newest items and no epic members. It must not replace a full list.
+        if t is any ItemIndexing, previous?.index != nil, index == nil {
+            throw ProviderError.transport("The item index did not load. OverSire keeps the last list.")
+        }
         return ProjectSnapshot(summary: summary, statusOptions: states, items: items, fetchedAt: Date(),
-                               fields: fields, me: me.name, meId: me.id, index: try? await (t as? any ItemIndexing)?.index(ref),
+                               fields: fields, me: me.name, meId: me.id, index: index,
                                intake: intake, epics: epics)
     }
 }

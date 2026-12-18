@@ -18,6 +18,7 @@ public final class PlaneTracker: Tracker, IntakeCreating, AttachmentUploading, A
     private var memberCache: (people: [PersonDetail], names: [String: String], at: Date)?
     private var identifiers: [String: String] = [:]                    // project id → "ENG"
     var indexCache: [String: (stubs: [ItemStub], at: Date)] = [:]
+    var lastIndex: [String: [ItemStub]] = [:]                           // project id → the last good stubs; a write does not clear it
     private var indexWrites: [String: Int] = [:]                        // project id → item writes so far
     var itemCache: [String: [String: Item]] = [:]                       // project id → the last items
     var membership: [String: [String: [EpicID]]] = [:]                  // project id → item id → its modules, first is the epic
@@ -274,7 +275,14 @@ public final class PlaneTracker: Tracker, IntakeCreating, AttachmentUploading, A
         if let c = lock.withLock({ indexCache[p.id] }), -c.at.timeIntervalSinceNow < maxAge { return c.stubs }
         let writes = lock.withLock { indexWrites[p.id] ?? 0 }
         let q = [URLQueryItem(name: "fields", value: "id,parent,state,last_activity_at,sequence_id")]
-        let rows = try await api.list("\(ws)/projects/\(p.id)/issues/", query: q, max: 5000)
+        let rows: [[String: Any]]
+        do {
+            rows = try await api.list("\(ws)/projects/\(p.id)/issues/", query: q, max: 5000)
+        } catch where !(error is CancellationError) {
+            // A slow or failed read keeps the last good index. Else the item list falls back to the newest items only.
+            guard let last = lock.withLock({ lastIndex[p.id] }) else { throw error }
+            return last
+        }
         // A failed read keeps the last known membership. Else one bad call would drop all epic members.
         let members = await moduleMembers(p) ?? lock.withLock { membership[p.id] } ?? [:]
         let identifier = try? await identifier(of: p)
@@ -287,6 +295,7 @@ public final class PlaneTracker: Tracker, IntakeCreating, AttachmentUploading, A
         lock.withLock {
             guard (indexWrites[p.id] ?? 0) == writes else { return }
             indexCache[p.id] = (stubs, Date())
+            lastIndex[p.id] = stubs
             membership[p.id] = members
         }
         return stubs

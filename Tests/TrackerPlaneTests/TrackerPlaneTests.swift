@@ -479,6 +479,25 @@ final class TrackerPlaneTests: XCTestCase {
         XCTAssertNil(plane.indexCache["P1"])
     }
 
+    func testFailedIndexReadUsesTheLastIndex() async throws {
+        closedStates()
+        let v2 = "/api/v2/workspaces/acme/projects/P1/work-items/"
+        http.on("GET", list, #"{"results":[\#(row(1, "s3", "2026-10-16T12:00:00Z")),\#(row(2, "s2", "2026-10-01T10:00:00Z"))],"next_page_results":false}"#)
+        http.on("GET", v2, #"{"data":[{"id":"i2","module_ids":["m1"]}],"next":null,"previous":null,"total_count":1,"pagination":{"style":"offset"}}"#)
+        _ = try await plane.items(project, since: nil, limit: 1)
+        plane.indexMaxAge = 0
+        http.on("GET", list, status: 504, #"{"detail":"timeout"}"#)
+        let items = try await plane.items(project, since: nil, limit: 1)
+        let open = items.first { $0.key == "ENG-2" }
+        XCTAssertNotNil(open, "the old open item stays")
+        XCTAssertEqual(open?.epicId?.rawValue, "m1")
+    }
+
+    func testFailedIndexReadWithNoLastIndexThrows() async throws {
+        http.on("GET", list, status: 504, #"{"detail":"timeout"}"#)
+        do { _ = try await plane.index(project); XCTFail("no error") } catch {}
+    }
+
     func testIntake() async throws {
         http.on("GET", "/api/v2/workspaces/acme/projects/P1/intake-issues/", #"{"data":[{"id":"n1","work_item_id":"w1","name":"Ask","priority":"none","created_by_id":"u2","created_at":"2026-10-16T09:00:00Z"}]}"#)
         let list = try await plane.intake(project)
