@@ -713,7 +713,7 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
         switch method {
         case "POST":
             let r = try Self.decoder.decode(LeaseRequest.self, from: body ?? Data())
-            if let cur, cur.holder != r.holder, cur.until > t, !r.take { return (409, try Self.encoder.encode(cur)) }
+            if let cur, cur.holder != r.holder, cur.until > t, r.take != true { return (409, try Self.encoder.encode(cur)) }
             let epoch = (cur?.epoch ?? 0) + (cur?.holder == r.holder ? 0 : 1)
             let l = Lease(name: name, holder: r.holder, holderName: r.holderName, epoch: epoch, until: t.addingTimeInterval(TimeInterval(r.ttlSeconds)))
             _leases[name] = l

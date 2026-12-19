@@ -885,14 +885,14 @@ public struct DaemonOrderState: Codable, Hashable, Sendable {
     }
 }
 
-/// The body of POST /v1/leases/{name} on the home daemon.
+/// The body of POST /v1/leases/{name} on the home daemon. Only the app on the home machine gets the lease.
 public struct LeaseRequest: Codable, Hashable, Sendable {
     public var holder: String          // the store device id of the app
     public var holderName: String
     public var ttlSeconds: Int         // 30 to 600
-    public var take: Bool              // take the lease also when another holder has it
+    public var take: Bool?             // the daemon ignores it; nil is not encoded. Apps before OVERSIRE-1019 send it
 
-    public init(holder: String, holderName: String, ttlSeconds: Int, take: Bool = false) {
+    public init(holder: String, holderName: String, ttlSeconds: Int, take: Bool? = nil) {
         self.holder = holder
         self.holderName = holderName
         self.ttlSeconds = ttlSeconds
