@@ -102,6 +102,34 @@ final class ArtifactActionsTests: XCTestCase {
         XCTAssertTrue(http.artifactCalls("/shared").isEmpty)
     }
 
+    func testCopyTailnetLinkCopiesURL() async {
+        let a = actions
+        http.shares["mbp"] = ArtifactShare(id: "s-1", artifact: "acme-142.ui-preview", scope: .tailnet,
+                                           url: "http://mbp.tail8ed2.ts.net:7690/share/s-1", version: 3,
+                                           by: "codex", createdAt: at)
+        await a.copyTailnetLink(row())
+        XCTAssertEqual(copied, ["http://mbp.tail8ed2.ts.net:7690/share/s-1"])
+        XCTAssertEqual(notes, ["Copied a tailnet link of ui-preview. It opens on each device of your Tailscale network."])
+        let call = http.calls.first { $0.method == "POST" && $0.url.hasSuffix("/shares") }
+        XCTAssertEqual(call?.url, "http://mbp:7690/v1/artifacts/acme-142.ui-preview/shares")
+        XCTAssertEqual(try? JSONDecoder().decode(ArtifactShareNew.self, from: call?.body ?? Data()),
+                       ArtifactShareNew(scope: .tailnet, reuse: true))
+    }
+
+    func testCopyTailnetLinkShowsReason() async {
+        http.shareStatus["mbp"] = 503
+        http.shareError["mbp"] = "Tailscale is off on this Mac"
+        await actions.copyTailnetLink(row())
+        XCTAssertEqual(notes, ["Tailscale is off on this Mac"])
+        XCTAssertTrue(copied.isEmpty)
+    }
+
+    func testCopyTailnetLinkNotFound() async {
+        await actions.copyTailnetLink(row())
+        XCTAssertEqual(notes, ["Could not make a link on mbp. Update the daemon if it is older than this app."])
+        XCTAssertTrue(copied.isEmpty)
+    }
+
     func testMoveAsksThenMovesTheArtifactOnTheRowMachine() async {
         await actions.move(row(), to: "mac")
         XCTAssertEqual(questions.map(\.title), ["Move ui-preview to This Mac?"])

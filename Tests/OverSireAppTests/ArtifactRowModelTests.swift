@@ -110,9 +110,17 @@ final class ArtifactRowModelTests: XCTestCase {
         XCTAssertEqual(missing.chip.word, "Claude · Old (no account)")
         XCTAssertEqual(missing.state.text, "Published · v1 · shared with the org")
         XCTAssertEqual(missing.menu, [.moveTo([.init(target: "mac", title: "This Mac"), .init(target: "claude:btd", title: "Claude · BTD")]),
-                                      .publishAgain, .showVersions, .copyPath])
+                                      .publishAgain, .showVersions, .copyTailnetLink, .copyPath])
         XCTAssertEqual(model("x", kind: "html").menu.first, .moveTo([.init(target: "mac", title: "This Mac")]),
                        "Move to lists each target but the current one")
+    }
+
+    func testMenuHasTailnetLink() {
+        XCTAssertTrue(model("x", kind: "html").menu.contains(.copyTailnetLink))
+        let row = ArtifactRow(id: "login-flow-7k2q", name: "login-flow", tickets: [], machine: "mbp", latest: 0, target: "mac",
+                              local: "http://127.0.0.1:7690/artifacts/t", comments: 0, updatedAt: at)
+        XCTAssertFalse(ArtifactRowModel(row, thisMachine: "mbp", targets: ArtifactsPopupModel(current: "mac", accounts: [btd]))
+            .menu.contains(.copyTailnetLink), "a row with no version has nothing to share")
     }
 
     func testDesignSystemKind() {

@@ -24,6 +24,11 @@ final class ArtifactFakeHTTP: HTTPTransport, @unchecked Sendable {
     var published: [String: ArtifactAnswer] = [:]
     /// host → the answer of POST /v1/artifacts/{key}/{name}/shared. Nil: 404.
     var shared: [String: ArtifactRow] = [:]
+    /// host → the answer of POST /v1/artifacts/{key}/{name}/shares. Nil: 404.
+    var shares: [String: ArtifactShare] = [:]
+    /// host → the status of POST /v1/artifacts/{key}/{name}/shares with its error text. 0: 200 with `shares[host]`.
+    var shareStatus: [String: Int] = [:]
+    var shareError: [String: String] = [:]
 
     private let enc: JSONEncoder = {
         let e = JSONEncoder()
@@ -72,6 +77,16 @@ final class ArtifactFakeHTTP: HTTPTransport, @unchecked Sendable {
             if let d = detail[host] { status = 200; out = try enc.encode(d) } else { status = 404 }
         case ("POST", _) where path.hasSuffix("/publish"):
             if let a = published[host] { status = 200; out = try enc.encode(a) } else { status = 404 }
+        case ("POST", _) where path.hasSuffix("/shares"):
+            if let code = shareStatus[host] {
+                status = code
+                out = try JSONSerialization.data(withJSONObject: ["error": shareError[host] ?? ""])
+            } else if let s = shares[host] {
+                status = 200
+                out = try enc.encode(s)
+            } else {
+                status = 404
+            }
         case ("POST", _) where path.hasSuffix("/shared"):
             if let r = shared[host] { status = 200; out = try enc.encode(r) } else { status = 404 }
         case ("PUT", "/v1/artifact-targets"):

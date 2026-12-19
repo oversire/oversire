@@ -78,6 +78,23 @@ final class DaemonClientArtifactTests: XCTestCase {
         XCTAssertEqual(try sent(http), ["add": ["A-1"]] as NSDictionary)
     }
 
+    func testSharesRoutes() async throws {
+        let http = RecordedHTTP()
+        http.on("GET", base + "/v1/artifacts/ui-preview-7k2q/shares", 200, try body("artifact-shares-page", "two"))
+        let page = try await client(http).artifactShares("ui-preview-7k2q")
+        XCTAssertEqual(page.shares.count, 2)
+        XCTAssertEqual(http.requests.last?.httpMethod, "GET")
+
+        http.on("POST", base + "/v1/artifacts/ui-preview-7k2q/shares", 201, try body("artifact-share", "latest"))
+        let share = try await client(http).makeArtifactShare("ui-preview-7k2q", ArtifactShareNew(scope: .tailnet, reuse: true))
+        XCTAssertEqual(share.url, "http://mbp.tail8ed2.ts.net:7690/share/s-1a2b3c4d")
+        XCTAssertEqual(try sent(http), ["scope": "tailnet", "reuse": true] as NSDictionary)
+
+        http.on("POST", base + "/v1/artifacts/ui-preview-7k2q/shares/s-1a2b3c4d/revoke", 200, try body("artifact-share", "version-revoked"))
+        let revoked = try await client(http).revokeArtifactShare("ui-preview-7k2q", share: "s-1a2b3c4d")
+        XCTAssertNotNil(revoked.revokedAt)
+    }
+
     func testArtifactsSendsTheLimit() async throws {
         let http = RecordedHTTP()
         http.on("GET", base + "/v1/artifacts?limit=100", 200, try body("artifacts-page", "two"))

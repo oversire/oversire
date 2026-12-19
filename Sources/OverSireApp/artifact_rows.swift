@@ -36,7 +36,7 @@ struct ArtifactRowModel: Hashable {
         let target: String
         let title: String
     }
-    enum MenuItem: Hashable { case moveTo([MoveTarget]), publishAgain, showVersions, copyPath }
+    enum MenuItem: Hashable { case moveTo([MoveTarget]), publishAgain, showVersions, copyTailnetLink, copyPath }
 
     /// The target chip: the letter of the target, its word and its Okabe-Ito color.
     struct Chip: Hashable {
@@ -89,7 +89,8 @@ struct ArtifactRowModel: Hashable {
             let target = t ?? "mac"
             if target != row.target { moves.append(MoveTarget(target: target, title: title)) }
         }
-        menu = [.moveTo(moves), .publishAgain, .showVersions] + (row.path == nil ? [] : [.copyPath])
+        menu = [.moveTo(moves), .publishAgain, .showVersions] + (row.copy == nil ? [] : [.copyTailnetLink])
+            + (row.path == nil ? [] : [.copyPath])
         copyPath = row.path.map { row.machine == thisMachine ? $0 : "\(row.machine):\($0)" } ?? ""
         accessibilityLabel = [row.name, kindWord, chip.word, state.text].filter { !$0.isEmpty }.joined(separator: ", ")
     }
@@ -221,7 +222,7 @@ final class ArtifactRowView: Box {
         let chip = NSStackView(h: [TargetDot(m.chip), Self.label(m.chip.word, size: 12, weight: .medium, color: m.chip.color)], spacing: 5)
         chip.setAccessibilityElement(false)
         more.setAccessibilityLabel("More for \(m.name)")
-        more.toolTip = "Move to… · Publish again · Show versions · Copy the bundle path"
+        more.toolTip = "Move to… · Publish again · Show versions · Copy tailnet link · Copy the bundle path"
         more.onClick = { [weak more] in
             guard let more else { return }
             Self.showMenu(m, from: more, actions: actions)
@@ -280,6 +281,7 @@ final class ArtifactRowView: Box {
                 menu.addItem(move)
             case .publishAgain: menu.addItem(ClosureItem("Publish again") { Task { await actions.publishAgain(m.row) } })
             case .showVersions: menu.addItem(ClosureItem("Show versions") { Task { await actions.showVersions(m.row, from: view) } })
+            case .copyTailnetLink: menu.addItem(ClosureItem("Copy tailnet link") { Task { await actions.copyTailnetLink(m.row) } })
             case .copyPath: menu.addItem(ClosureItem("Copy the bundle path") { actions.copyPath(m.row) })
             }
         }

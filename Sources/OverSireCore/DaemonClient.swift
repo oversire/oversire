@@ -510,6 +510,25 @@ public final class DaemonClient: Sendable {
         try await post("/v1/artifacts/\(Self.escape(id))/tickets", t)
     }
 
+    /// The share links of an artifact, with the info of each scope. Member route. Errors: `ProviderError.notFound`
+    /// from an old daemon or for an unknown artifact.
+    public func artifactShares(_ id: String) async throws -> ArtifactSharesPage {
+        try await get("/v1/artifacts/\(Self.escape(id))/shares")
+    }
+
+    /// Makes a share link of an artifact, or gives the active one when `reuse` is set. Member route. Errors:
+    /// `ProviderError.notFound` from an old daemon or for an unknown artifact; `vendor` with the message of a refusal
+    /// ("Tailscale is off on this Mac", "Save a version first").
+    public func makeArtifactShare(_ id: String, _ s: ArtifactShareNew) async throws -> ArtifactShare {
+        try await post("/v1/artifacts/\(Self.escape(id))/shares", s)
+    }
+
+    /// Ends a share link: the link stops at the next load. Member route. Errors: `ProviderError.notFound` from an
+    /// old daemon or for an unknown share.
+    public func revokeArtifactShare(_ id: String, share: String) async throws -> ArtifactShare {
+        try await post("/v1/artifacts/\(Self.escape(id))/shares/\(Self.escape(share))/revoke", Optional<[String: String]>.none)
+    }
+
     /// Moves each artifact of a project, or one artifact, to another target. Member route.
     /// Errors: `ProviderError.notFound` from an old daemon; `vendor` with code "400" for a bad target.
     public func moveArtifacts(_ m: ArtifactMove) async throws -> ArtifactMoveResult {

@@ -19,6 +19,8 @@ final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNaviga
     private let retry = ActionButton("Try again", symbol: "arrow.clockwise") {}
     private let savedText = NSTextField.text("", size: 12, color: .secondaryLabelColor, lines: 1)
     private let revealButton = ActionButton("Reveal", symbol: "folder") {}
+    /// Copies a tailnet link of the latest version (OVERSIRE-1006).
+    private let tailnetButton = ActionButton("Copy tailnet link", symbol: "link") {}
     /// The file of the last saved download, for Reveal.
     private var savedFile: URL?
     /// The downloads of the web view. Lazy: the closures capture the window.
@@ -47,6 +49,9 @@ final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNaviga
     var destination: (String) async -> URL? = { _ in nil }
     /// Shows a saved file in Finder. Tests inject it.
     var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
+
+    /// Tells the result of the Copy tailnet link button. The default is the alert of the app; tests inject it.
+    var tell: (String) -> Void = { AlertConfirm.tell($0, in: nil) }
 
     /// The window of the artifact, or a new one. A second call brings the window to the front.
     static func show(_ row: ArtifactRow, client: DaemonClient?) {
@@ -123,6 +128,8 @@ final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNaviga
         openButton.onClick = { [weak self] in self?.openInBrowserNow() }
         retry.onClick = { [weak self] in self?.retryNow() }
         let copy = ActionButton("Copy link", symbol: "doc.on.doc") { [weak self] in self?.copyLinkNow() }
+        tailnetButton.onClick = { [weak self] in self?.copyTailnetNow() }
+        updateTailnetButton()
         let reload = ActionButton("Reload", symbol: "arrow.clockwise") { [weak self] in self?.reloadNow() }
         errorText.isHidden = true
         errorText.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -130,7 +137,7 @@ final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNaviga
         savedText.isHidden = true
         revealButton.isHidden = true
         revealButton.onClick = { [weak self] in self?.revealNow() }
-        let bar = NSStackView(h: [popup, openButton, copy, reload, savedText, revealButton, errorText, retry, Spacer()], spacing: 8)
+        let bar = NSStackView(h: [popup, openButton, copy, tailnetButton, reload, savedText, revealButton, errorText, retry, Spacer()], spacing: 8)
         let root = NSStackView(v: [bar, web], spacing: 8)
         root.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
         root.translatesAutoresizingMaskIntoConstraints = false
@@ -168,11 +175,13 @@ final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNaviga
         popup.removeAllItems()
         popup.addItems(withTitles: ["Live draft"] + versions.map { "v\($0.n)" })
         popup.selectItem(at: 0)
+        updateTailnetButton()
     }
 
     @objc private func pickVersion() {
         let i = popup.indexOfSelectedItem
         picked = i > 0 && i - 1 < versions.count ? versions[i - 1] : nil
+        updateTailnetButton()
         current = Self.url(for: row, version: picked, thisMachine: thisMachine)
         openButton.isEnabled = current != nil
         if let current {
@@ -192,6 +201,32 @@ final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNaviga
     private func copyLinkNow() {
         guard let current else { return }
         RowActions.copy(current.absoluteString)
+    }
+
+    /// The Copy tailnet link button is off while the window shows the live draft of an artifact with no version: the
+    /// daemon makes a link of a version, so there is nothing to share yet.
+    private func updateTailnetButton() {
+        tailnetButton.gate = picked == nil && row.copy == nil ? "Save a version first" : nil
+    }
+
+    /// Copies a tailnet link of the latest version: the active share, or a new one. An old daemon answers 404, which
+    /// the app cannot tell from an unknown artifact: it says to update the daemon.
+    private func copyTailnetNow() {
+        guard let client else { tell("\(row.machine) is not in the group."); return }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let share = try await client.makeArtifactShare(row.id, ArtifactShareNew(scope: .tailnet, reuse: true))
+                let text = "Copied a tailnet link of \(row.name). It opens on each device of your Tailscale network."
+                await MainActor.run {
+                    RowActions.copy(share.url)
+                    self.tell(text)
+                }
+            } catch {
+                let text = ArtifactActions.tailnetLinkError(error, machine: row.machine)
+                await MainActor.run { self.tell(text) }
+            }
+        }
     }
 
     private func reloadNow() {
@@ -246,6 +281,10 @@ final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNaviga
     var revealVisible: Bool { !revealButton.isHidden }
     /// The text of the error of the bar.
     var errorShown: String { errorText.stringValue }
+    /// True when the Copy tailnet link button can run.
+    var tailnetEnabled: Bool { tailnetButton.isEnabled }
+    /// The reason the Copy tailnet link button is off, else nil.
+    var tailnetGate: String? { tailnetButton.gate }
 
     // MARK: WKNavigationDelegate
 

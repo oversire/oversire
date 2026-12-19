@@ -74,6 +74,29 @@ struct ArtifactActions {
         catch { tell(Self.text(error)) }
     }
 
+    /// Copies a tailnet link of the latest version: the active share of that version, or a new one. The daemon writes
+    /// the event. An old daemon answers 404, which the app cannot tell from an unknown artifact: it says to update.
+    @MainActor
+    func copyTailnetLink(_ row: ArtifactRow) async {
+        guard let c = client(row.machine) else { tell("\(row.machine) is not in the group."); return }
+        do {
+            let share = try await c.makeArtifactShare(row.id, ArtifactShareNew(scope: .tailnet, reuse: true))
+            copy(share.url)
+            tell("Copied a tailnet link of \(row.name). It opens on each device of your Tailscale network.")
+        } catch {
+            tell(Self.tailnetLinkError(error, machine: row.machine))
+        }
+    }
+
+    /// The text of a failed share link: an old daemon or an unknown artifact asks to update the daemon, else the text
+    /// of the error.
+    static func tailnetLinkError(_ error: Error, machine: String) -> String {
+        if case ProviderError.notFound = error {
+            return "Could not make a link on \(machine). Update the daemon if it is older than this app."
+        }
+        return text(error)
+    }
+
     /// Asks, then moves the artifact to the target on the machine of the row. A kept artifact tells its reason.
     @MainActor
     func move(_ row: ArtifactRow, to target: String) async {

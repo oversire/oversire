@@ -50,6 +50,26 @@ final class ArtifactViewerTests: XCTestCase {
         XCTAssertEqual(opened.map(\.absoluteString), ["http://127.0.0.1:7690/artifacts/t/live"])
     }
 
+    // MARK: Tailnet link (OVERSIRE-1006)
+
+    func testViewerTailnetButtonOffWithNoVersion() {
+        let w = ArtifactViewerWindow(row: row(), client: nil)
+        w.load = { _, _ in }
+        w.showWindow(nil)
+        XCTAssertFalse(w.tailnetEnabled, "the live draft of an artifact with no version has nothing to share")
+        XCTAssertEqual(w.tailnetGate, "Save a version first")
+    }
+
+    func testViewerTailnetButtonOnWithAVersion() {
+        var r = row()
+        r.copy = ArtifactCopy(target: "mac", state: .published, version: 3, at: at)
+        let w = ArtifactViewerWindow(row: r, client: nil)
+        w.load = { _, _ in }
+        w.showWindow(nil)
+        XCTAssertTrue(w.tailnetEnabled)
+        XCTAssertNil(w.tailnetGate)
+    }
+
     // MARK: Downloads (OVERSIRE-1001)
 
     func testDownloadPolicyAction() {
