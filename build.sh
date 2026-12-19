@@ -80,8 +80,8 @@ else
 fi
 codesign --verify --deep --strict OverSire.app
 echo "Done. $(ls -lh OverSire.app/Contents/MacOS/oversire | awk '{print $5}') binary"
-# CI and release builds only package the app. NO_RESTART=1 does the same locally.
-if [ -n "$CI" ] || [ "$RELEASE" = 1 ] || [ "$NO_RESTART" = 1 ]; then exit 0; fi
+# CI, release and Verify builds only package the app. NO_RESTART=1 does the same locally.
+if [ -n "$CI" ] || [ "$RELEASE" = 1 ] || [ "$NO_RESTART" = 1 ] || [ -n "$OVERSIRE_VERIFY_RUN" ]; then exit 0; fi
 # The daemon binary is also named oversire. Stop only the app.
 pkill -f '\.app/Contents/MacOS/oversire( |$)' 2>/dev/null && sleep 0.5 || true
 DEST="$PWD/OverSire.app"

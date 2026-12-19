@@ -1976,6 +1976,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--uishots"), i + 1 < CommandLin
     app.run()
 }
 
+if SlotGuard.inVerifySlot(Bundle.main.bundleURL) { log.warning("This copy is in a slot of Verify. The app does not start."); exit(0) }
 app.setActivationPolicy(.accessory)
 let delegate = GHActionsBar()
 app.delegate = delegate
