@@ -532,11 +532,14 @@ public struct ArtifactAnswer: Codable, Hashable, Sendable {
     public var artifact: ArtifactRow
     public var version: Int
     public var next: ArtifactNext
+    /// The notes of the check of the bundle. They do not refuse the put.
+    public var warnings: [String]?
 
-    public init(artifact: ArtifactRow, version: Int, next: ArtifactNext) {
+    public init(artifact: ArtifactRow, version: Int, next: ArtifactNext, warnings: [String]? = nil) {
         self.artifact = artifact
         self.version = version
         self.next = next
+        self.warnings = warnings
     }
 }
 
