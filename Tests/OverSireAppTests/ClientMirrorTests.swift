@@ -11,12 +11,14 @@ final class ClientMirrorTests: XCTestCase {
         private var _epoch = "e1"
         private var _fail: Error?
         private var _source: String? = "app-1"
+        private var _sourceName: String? = "mbp"
         private var _online = true
         private var _ready = true
 
         var epoch: String { get { lock.withLock { _epoch } } set { lock.withLock { _epoch = newValue } } }
         var fail: Error? { get { lock.withLock { _fail } } set { lock.withLock { _fail = newValue } } }
         var source: String? { get { lock.withLock { _source } } set { lock.withLock { _source = newValue } } }
+        var sourceName: String? { get { lock.withLock { _sourceName } } set { lock.withLock { _sourceName = newValue } } }
         var online: Bool { get { lock.withLock { _online } } set { lock.withLock { _online = newValue } } }
         var ready: Bool { get { lock.withLock { _ready } } set { lock.withLock { _ready = newValue } } }
 
@@ -27,7 +29,7 @@ final class ClientMirrorTests: XCTestCase {
         func head() async throws -> MirrorHead {
             if let e = fail { throw e }
             return lock.withLock {
-                MirrorHead(epoch: _epoch, head: 1, floor: 0, ready: _ready, source: _source, sourceName: "mbp", appVersion: "1.42", sourceOnline: _online)
+                MirrorHead(epoch: _epoch, head: 1, floor: 0, ready: _ready, source: _source, sourceName: _sourceName, appVersion: "1.42", sourceOnline: _online)
             }
         }
 
@@ -110,7 +112,34 @@ final class ClientMirrorTests: XCTestCase {
         let box = m.box
         await m.run()
         let name = await Task.detached { box.name }.value
-        XCTAssertEqual(name, "mbp")
+        XCTAssertEqual(name, "box", "the box names the home")
+    }
+
+    // OVERSIRE-1023: a client names the home, not the app that sends the data. The head can name a stale source.
+    func testClientNamesTheHomeNotTheSource() async {
+        let feed = Feed()
+        feed.sourceName = "mini"
+        let (m, _, _) = rig(feed)
+        await m.run()
+        XCTAssertEqual(m.sourceName, "mini", "the head names its source")
+        XCTAssertEqual(m.name, "mbp")
+        XCTAssertEqual(m.box.name, "mbp")
+        XCTAssertEqual(m.status.title(m.name), "From mbp")
+    }
+
+    // The app on the home is closed: the client names the home and tells where to open OverSire.
+    func testNoSourceNamesTheHome() async {
+        let feed = Feed()
+        feed.source = nil
+        feed.sourceName = "mini"
+        let (m, _, _) = rig(feed)
+        await m.run()
+        XCTAssertEqual(m.status, .noSource(home: "mbp"))
+        XCTAssertEqual(m.name, "mbp")
+        XCTAssertEqual(m.box.name, "mbp")
+        XCTAssertEqual(m.status.title(m.name), "OverSire is not open on mbp, the home")
+        XCTAssertEqual(m.status.footer(m.name), "OverSire is not open on mbp, the home")
+        XCTAssertEqual(m.status.refusal(m.name), "OverSire is not open on mbp, the home.")
     }
 
     func testAppClosed() async {

@@ -18,7 +18,7 @@ enum ClientLink: Equatable {
     case homeOffline(home: String, since: Date, data: Date?)
     /// The home daemon answers, but the app that sends the data is not open.
     case appClosed(home: String, data: Date?)
-    /// No Mac holds the automations, so no app sends data.
+    /// The app on the home Mac is closed, so no app sends data (OVERSIRE-1023).
     case noSource(home: String)
     /// The home moved. The client reads from the new home and keeps the old data until the new feed is ready.
     case moving(to: String)
@@ -64,7 +64,7 @@ enum ClientLink: Equatable {
         case .live, .needsUpdate: return "From \(name)"
         case .homeOffline(let h, _, _): return "\(h) is offline"
         case .appClosed(let h, _): return "OverSire is not open on \(h)"
-        case .noSource: return "No Mac runs the automations"
+        case .noSource(let h): return "OverSire is not open on \(h), the home"
         case .moving(let h): return "Moving to \(h)…"
         }
     }
@@ -86,7 +86,7 @@ enum ClientLink: Equatable {
         case .needsUpdate: return "From \(name) · update OverSire"
         case .homeOffline(let h, _, let d): return "\(h) offline" + (d.map { " · data from \(Self.clock($0))" } ?? "")
         case .appClosed(let h, let d): return "OverSire closed on \(h)" + (d.map { " · data from \(Self.clock($0))" } ?? "")
-        case .noSource: return "No Mac runs the automations"
+        case .noSource(let h): return "OverSire is not open on \(h), the home"
         case .moving(let h): return "Moving to \(h)…"
         }
     }
@@ -115,7 +115,7 @@ enum ClientLink: Equatable {
         case .waiting: return "Waiting for \(name) to send its data."
         case .homeOffline(let h, _, _): return "\(h) is offline. Try again when it is back."
         case .appClosed(let h, _): return "The OverSire app on \(h) is not open."
-        case .noSource: return "No Mac runs the automations."
+        case .noSource(let h): return "OverSire is not open on \(h), the home."
         case .moving(let h): return "Moving to \(h). Try again in a moment."
         }
     }
@@ -144,8 +144,8 @@ enum ClientLink: Equatable {
         case .appClosed(let h, let d):
             return Banner(.warning, title: "OverSire is not open on \(h)", body: Self.shown(d) + " Open OverSire on \(h) to see new data and make changes.",
                           actions: [Spacer(), Self.tryAgain()])
-        case .noSource:
-            return Banner(.warning, title: "No Mac runs the automations", body: "Open OverSire on a Mac in Full mode, then use \"Run them here\" on it.",
+        case .noSource(let h):
+            return Banner(.warning, title: "OverSire is not open on \(h)", body: "Open OverSire on \(h) in Full mode.",
                           actions: [Spacer(), Self.tryAgain()])
         case .waiting, .live, .moving: return nil
         }
@@ -270,8 +270,9 @@ final class ClientMirror {
         self.apply = apply
     }
 
-    /// The name of the app that sends the data, else the name of the home machine.
-    var name: String { sourceName ?? homeName() ?? "home" }
+    /// The name of the home machine, else the name of the app that sends the data. The mirror head can name a stale
+    /// source, so the home comes first.
+    var name: String { homeName() ?? sourceName ?? "home" }
 
     func start() {
         guard !running else { return }

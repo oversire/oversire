@@ -56,7 +56,10 @@ struct MachinesModel: Equatable {
         var name: String
         var host: String
         var isThis: Bool
+        /// The home of the group (HOME).
         var home: Bool
+        /// A member that is not the home (WORKER).
+        var worker: Bool
         var runner: Bool
         var online: Bool
         /// "Online", or "Offline · 2 h ago".
@@ -72,7 +75,7 @@ struct MachinesModel: Equatable {
         var behind: Bool
         /// The features of its daemon. nil: not read.
         var features: [String]? = nil
-        /// The machine reads the data of the home in Client mode (seen in the last 10 min).
+        /// The app on the machine is in Client mode: the home saw it read its mirror in the last 10 min.
         var client = false
         /// Why its last update failed. nil: no failure, or it is not behind.
         var updateError: String? = nil
@@ -111,6 +114,8 @@ struct MachinesModel: Equatable {
         /// "Last seen 3 min ago", or "Never seen".
         var seenText: String
         var isThisMac: Bool
+        /// The machine of the device has no member daemon (CLIENT). The device gets its data from the home.
+        var client = false
 
         init(_ d: GroupDevice, thisMac: String?, now: Date) {
             id = d.deviceId
@@ -133,7 +138,7 @@ struct MachinesModel: Equatable {
         var kindText: String { kind == .cli ? "CLI" : kind == .app ? "App" : kind.rawValue }
         var symbol: String { kind == .cli ? "terminal" : "macwindow" }
         var detail: String { "\(machine)\(isThisMac ? " (this Mac)" : "") · \(pairedText) · \(seenText)" }
-        var label: String { "\(name), \(kindText), on \(machine), \(pairedText), \(seenText)" }
+        var label: String { "\(name), \(kindText), on \(machine), \(pairedText), \(seenText)\(client ? ", client" : "")" }
         var confirmTitle: String { "Revoke \(name)?" }
         var confirmInfo: String {
             "\(name) on \(machine) loses access to the daemons of the group. Its next call fails. To use it again, pair it again."
@@ -227,11 +232,11 @@ struct MachinesModel: Equatable {
         var canUnpair: Bool { paired && state == .live }
     }
 
-    /// The Automations row: which Mac runs the automatic actions (OVERSIRE-328).
+    /// The Automations row: which Mac runs the automatic actions (OVERSIRE-328). Only the app on the home Mac runs them.
     struct Automations: Equatable {
-        enum State: Equatable { case here, other(String), paused(home: String), client(holder: String?) }
+        enum State: Equatable { case here, away(home: String, holder: String?), paused(home: String) }
         var state: State
-        /// The home of the group. A client names it when no Mac holds the lease.
+        /// The home of the group. A pause before the first read names it.
         var home = ""
 
         static let note = "Auto start, Enhance, cleanup, tracker write-back and AI digests run on one Mac only. The other Macs show the results."
@@ -241,36 +246,32 @@ struct MachinesModel: Equatable {
             self.home = home
             switch r {
             case .solo, .owner: state = .here
-            case .other(let l): state = .other(l.holderName.isEmpty ? l.holder : l.holderName)
+            case .away(let m, let h): state = .away(home: m.isEmpty ? home : m, holder: h.flatMap { $0.isEmpty ? nil : $0 })
             case .paused(let m): state = .paused(home: m.isEmpty ? home : m)
-            case .client(let h): state = .client(holder: h.flatMap { $0.isEmpty ? nil : $0 })
             }
         }
 
         var detail: String {
             switch state {
             case .paused(let h): return "Paused, so that two Macs do not do the same work. They start again when \(h), the home, is online."
-            case .client(let h): return "This Mac is a client. Auto start, Enhance, cleanup, tracker write-back and AI digests run on \(h ?? home)."
-            case .here, .other: return Self.note
+            case .away(let h, nil): return "Open OverSire on \(h). To move the automations, make another Mac the home."
+            case .here, .away: return Self.note
             }
         }
 
         var status: String {
             switch state {
             case .here: return "Run on this Mac"
-            case .other(let m): return "Run on \(m)"
+            case .away(_, .some(let m)): return "Run on \(m), the home"
+            case .away(let h, nil): return "Paused · OverSire is closed on \(h)"
             case .paused: return "Paused · home offline"
-            case .client(let h): return h.map { "Run on \($0)" } ?? "No Mac runs them"
             }
         }
 
-        /// "Run them here" or "Retry". nil: no button.
+        /// "Retry" when the home is offline. nil: no button.
         var action: String? {
-            switch state {
-            case .here, .client: return nil
-            case .other: return "Run them here"
-            case .paused: return "Retry"
-            }
+            if case .paused = state { return "Retry" }
+            return nil
         }
     }
 
@@ -283,8 +284,7 @@ struct MachinesModel: Equatable {
         var enabled: Bool
         /// Why the control is off. nil: it is on.
         var reason: String?
-        var holderIsSelf: Bool
-        /// The Mac that holds the automations lease. nil: none.
+        /// The Mac that holds the automations lease. nil: none, or this Mac is the home.
         var holder: String?
         var keptAccounts: Int
         /// The link of a client to its home. nil in Full mode.
@@ -329,14 +329,13 @@ struct MachinesModel: Equatable {
             to == .client ? "Use this Mac as a client of \(home ?? "home")?" : "Use this Mac in Full mode?"
         }
 
+        /// The text of the confirm for a switch to `to`.
         func confirmInfo(to: AppMode) -> String {
             guard to == .client else { return "OverSire restarts. This Mac uses its own accounts again and polls Plane, GitHub and CI." }
-            var s = "OverSire restarts. This Mac stops polling and shows the data of \(home ?? "home"). Your accounts and tokens on this Mac stay, but OverSire does not use them. Clicks run on \(home ?? "home")."
-            if holderIsSelf {
-                s += " This Mac runs the automations now. They stop until another Mac takes them."
-            } else if holder == nil {
-                s += " No Mac runs the automations now. A client shows data only when a Mac in Full mode runs them."
-            }
+            let h = home ?? "home"
+            var s = "OverSire restarts. This Mac stops polling and shows the data of \(h). Your accounts and tokens on this Mac stay, but OverSire does not use them. Clicks run on \(h)."
+            // The home Mac cannot be a client, so the automations never run on this Mac here.
+            if let holder { s += " The automations run on \(holder), the home." } else { s += " OverSire is closed on \(h). A client shows new data when it is open there." }
             return s
         }
 
@@ -433,8 +432,10 @@ struct MachinesModel: Equatable {
             let runs = config.sessions.map { $0 == name } ?? isThis
             let addr = m.addrs.first ?? m.host
             let version = isThis ? s.info?.version ?? m.version : m.version
+            // The role of the machine: HOME, or WORKER when it is another member.
+            let home = s.group?.home == m.machine || (s.group == nil && isThis)
             return Machine(name: name, host: m.port == 7690 || addr.contains(":") ? addr : "\(addr):\(m.port)", isThis: isThis,
-                           home: s.group?.home == m.machine || (s.group == nil && isThis), runner: m.roles.contains("runner"), online: online,
+                           home: home, worker: !home, runner: m.roles.contains("runner"), online: online,
                            status: online ? "Online" : Self.offline(m.lastSeen, now: now), sessions: active.count,
                            waiting: active.filter { $0.state == .waiting }.count, runsSessions: runs, muted: config.muted.contains(name),
                            version: version, behind: false, features: isThis ? s.info.map { $0.features ?? [] } : s.features[name],
@@ -456,11 +457,16 @@ struct MachinesModel: Equatable {
         } else {
             mismatch = nil
         }
-        devices = (s.group?.devices ?? []).filter { $0.kind != .daemon }
-            .sorted { ($0.machine.rawValue, $0.name) < ($1.machine.rawValue, $1.name) }
-            .map { Device($0, thisMac: me, now: now) }
-        revokeTip = s.info == nil ? "Revoke it on \(s.group?.home.rawValue ?? "the home")." : nil
         let known = Set(members.map(\.machine))
+        let paired = (s.group?.devices ?? []).filter { $0.kind != .daemon }.sorted { ($0.machine.rawValue, $0.name) < ($1.machine.rawValue, $1.name) }
+        // The role CLIENT: a machine with an app or a CLI and no member. A machine with a member is never a client.
+        let clients = Set(paired.filter { [DeviceKind.app, .cli].contains($0.kind) }.map(\.machine)).subtracting(known)
+        devices = paired.map { d in
+            var row = Device(d, thisMac: me, now: now)
+            row.client = clients.contains(d.machine)
+            return row
+        }
+        revokeTip = s.info == nil ? "Revoke it on \(s.group?.home.rawValue ?? "the home")." : nil
         found = state == .solo
             ? s.peers.filter { $0.machine.rawValue != me && !known.contains($0.machine) }.map(Found.init)
             : []
@@ -476,10 +482,14 @@ struct MachinesModel: Equatable {
         let inGroup = s.group != nil && (members.count > 1 || apps > 1)
         automations = inGroup ? s.automations.map { Automations($0, home: s.group?.home.rawValue ?? "") } : nil
         let home = s.group?.home.rawValue
+        let here = machines.contains { $0.isThis && $0.home }
         var reason: String?
         if current == .full {
             if !inGroup || home == nil {
                 reason = "Join a group to use client mode."
+            } else if here {
+                // Only the app on the home Mac asks for the lease, so the home cannot be a client.
+                reason = Self.homeReason
             } else if let h = home {
                 let m = machines.first { $0.name == h }
                 if m?.online != true || m?.features == nil {
@@ -492,15 +502,20 @@ struct MachinesModel: Equatable {
             }
         }
         var holder: String?
-        var isSelf = false
-        switch s.automations {
-        case .solo?, .owner?: isSelf = true
-        case .other(let l)?: holder = l.holderName.isEmpty ? l.holder : l.holderName
-        case .client(let h)?: holder = h
-        case .paused?, nil: break
-        }
-        mode = Mode(mode: current, home: home, enabled: reason == nil, reason: reason, holderIsSelf: isSelf, holder: holder, keptAccounts: keptAccounts, link: link,
+        if case .away(_, let h)? = s.automations { holder = h.flatMap { $0.isEmpty ? nil : $0 } }
+        mode = Mode(mode: current, home: home, enabled: reason == nil, reason: reason, holder: holder, keptAccounts: keptAccounts, link: link,
                     items: counts.items, repos: counts.repos, now: now)
+    }
+
+    static let homeReason = "This Mac is the home. The home runs in Full mode."
+
+    /// This Mac is the home of the group: its row has the HOME chip. Only the app on the home Mac asks for the automations
+    /// and can make another machine the home.
+    var here: Bool { machines.contains { $0.isThis && $0.home } }
+
+    /// The confirm of "Make home" for a machine.
+    static func homeConfirm(_ machine: String) -> (title: String, info: String) {
+        ("Make \(machine) the home?", "The store and the automations move to \(machine). The command is `oversire group home \(machine)`.")
     }
 
     /// A reader that the home saw in this time shows as CLIENT.
@@ -631,7 +646,7 @@ final class MachinesController {
     private(set) var updating: Set<String> = []
     /// The runtimes with a retry, pair or unpair call now: Runtime.key → the verb.
     private(set) var runtimeCalls: [String: String] = [:]
-    /// The verb of the Automations call now: "Run them here" or "Retry".
+    /// The verb of the Automations call now: "Retry".
     private(set) var automationCall: String?
     /// The daemon of a machine: loopback for this Mac, else the link of the hub. nil: no link.
     lazy var daemon: (String) -> DaemonClient? = { [unowned self] name in
@@ -904,9 +919,6 @@ final class MachinesController {
             self.changed()
         }
     }
-
-    /// Run them here: this app takes the lease from the other app.
-    func takeAutomations() { automationCall("Run them here") { await $0.take() } }
 
     /// Asks the local daemon to check for an update after the app updates itself. The note stays as it is.
     func hintLocalUpdate() {
@@ -1224,8 +1236,15 @@ extension SettingsPage {
             var badges: [NSView] = [NSTextField.text(x.name, size: 13, weight: .medium)]
             if x.isThis { badges.append(NSTextField.text("this Mac", size: 11.5, color: Palette.dim)) }
             if x.home { badges.append(Chiplet("HOME")) }
+            if x.worker { badges.append(Chiplet("WORKER")) }
             if x.runner { badges.append(Chiplet("RUNNER")) }
-            if x.client { badges.append(Chiplet("CLIENT", symbol: "eye")) }
+            if x.client {
+                // Another idea than the role CLIENT: the app on this machine is in Client mode.
+                let mode = Chiplet("CLIENT", symbol: "eye")
+                mode.setAccessibilityLabel("Client mode")
+                mode.toolTip = "The app on \(x.name) is in Client mode. It reads the data of the home."
+                badges.append(mode)
+            }
             if x.muted { badges.append(Chiplet("MUTED", symbol: "speaker.slash")) }
             if x.runsSessions { badges.append(Chiplet("SESSIONS", symbol: "terminal")) }
             var host: [NSView] = [NSTextField.text(x.hostText, size: 11.5, color: Palette.dim, mono: true)]
@@ -1239,12 +1258,16 @@ extension SettingsPage {
             let status = Pill(Tone(symbol: x.online ? "circle.fill" : "circle", color: x.online ? Palette.ok : Palette.dim, word: x.status))
             let sessions = Pill(x.waiting > 0 ? Tone(symbol: "exclamationmark.circle.fill", color: Palette.warn, word: x.sessionsText)
                                               : Tone(symbol: "terminal", color: Palette.dim, word: x.sessionsText))
-            let more = IconButton("ellipsis.circle", label: "More for \(x.name)", tip: "Make home · Mute sessions · Remove…")
+            // Only the app on the home Mac makes another machine the home.
+            let tips = m.here ? ["Make home", "Mute sessions", "Remove…"] : ["Mute sessions", "Remove…"]
+            let more = IconButton("ellipsis.circle", label: "More for \(x.name)", tip: tips.joined(separator: " · "))
             let menu = NSMenu()
-            let home = ClosureItem("Make home") { c.setHome(x.name) }
-            home.isEnabled = canEdit && !x.home
+            if m.here {
+                let make = ClosureItem("Make home") { [weak self] in self?.confirmHome(x.name) }
+                make.isEnabled = canEdit && !x.home
+                menu.addItem(make)
+            }
             menu.autoenablesItems = false
-            menu.addItem(home)
             let mute = ClosureItem("Mute sessions") { c.setMuted(x.name, !x.muted) }
             mute.state = x.muted ? .on : .off
             menu.addItem(mute)
@@ -1275,7 +1298,7 @@ extension SettingsPage {
                 cells.append(up)
             }
             card.add(Row(cells + [more], height: 54,
-                         label: "\(x.name), \(x.status), \(x.sessionsText), oversire \(x.version ?? "before 0.2.2")\(x.behind ? ", older version" : "")\(x.home ? ", home" : "")\(x.runsSessions ? ", runs the sessions" : "")\(x.updateError.map { ", update failed: \($0)" } ?? "")"))
+                         label: "\(x.name), \(x.status), \(x.sessionsText), oversire \(x.version ?? "before 0.2.2")\(x.behind ? ", older version" : "")\(x.home ? ", home" : "")\(x.worker ? ", worker" : "")\(x.client ? ", client mode" : "")\(x.runsSessions ? ", runs the sessions" : "")\(x.updateError.map { ", update failed: \($0)" } ?? "")"))
         }
         if !m.sessionChoices.isEmpty {
             let titles = m.sessionChoices.map { n in m.machines.first { $0.name == n }?.isThis == true ? "\(n) (this Mac)" : n }
@@ -1288,15 +1311,23 @@ extension SettingsPage {
         }
         if let a = m.automations { card.add(automationsRow(a)) }
         v.addFull(card)
-        v.addFull(NSTextField.text("Home keeps the shared OverSire state. Use the row menu to make another machine home.",
-                                   size: 11.5, color: Palette.dim, lines: 2))
+        v.addFull(NSTextField.text(m.here ? "Home keeps the shared OverSire state and runs the automations. Use the row menu to make another machine home."
+                                         : "Home keeps the shared OverSire state and runs the automations. Only the app on the home Mac can make another machine home.",
+                                    size: 11.5, color: Palette.dim, lines: 2))
         v.identifier = SettingsAnchor.machines.id
         b.addFull(v)
     }
 
     private func machineDevices(_ b: NSStackView, _ m: MachinesModel) {
         let rows: [NSView] = m.devices.map { d in
-            let title = NSStackView(h: [NSTextField.text(d.name, size: 13, weight: .medium), Chiplet(d.kindText.uppercased(), symbol: d.symbol)], spacing: 6)
+            var chips: [NSView] = [Chiplet(d.kindText.uppercased(), symbol: d.symbol)]
+            // The role CLIENT: the machine of the device has no member daemon.
+            if d.client {
+                let role = Chiplet("CLIENT")
+                role.toolTip = "\(d.machine) has no daemon. Its app and CLI get their data from the home."
+                chips.append(role)
+            }
+            let title = NSStackView(h: [NSTextField.text(d.name, size: 13, weight: .medium)] + chips, spacing: 6)
             let name = NSStackView(v: [title, NSTextField.text(d.detail, size: 11.5, color: Palette.dim, mono: true)], spacing: 3)
             name.setContentHuggingPriority(.init(1), for: .horizontal)
             let revoke = ActionButton("Revoke…") { [weak self] in self?.confirmRevoke(d) }
@@ -1324,20 +1355,18 @@ extension SettingsPage {
         let tone: Tone
         switch a.state {
         case .here: tone = Tone(symbol: "checkmark.circle", color: Palette.ok, word: a.status)
-        case .other: tone = Tone(symbol: "laptopcomputer", color: Palette.acc, word: a.status)
-        case .client(_?): tone = Tone(symbol: "laptopcomputer", color: Palette.acc, word: a.status)
-        case .client: tone = Tone(symbol: "exclamationmark.triangle", color: Palette.warn, word: a.status)
-        case .paused: tone = Tone(symbol: "exclamationmark.triangle", color: Palette.warn, word: a.status)
+        case .away(_, .some): tone = Tone(symbol: "laptopcomputer", color: Palette.acc, word: a.status)
+        // The app on the home is closed, or the home is offline: the automations pause.
+        case .away, .paused: tone = Tone(symbol: "exclamationmark.triangle", color: Palette.warn, word: a.status)
         }
         let note = NSTextField.text(a.detail, size: 11.5, color: Palette.dim, lines: 2)
         var cells: [NSView] = [TwoLine("Automations", subView: note), Spacer(), Pill(tone)]
+        // "Retry" asks the home daemon again after a pause.
         if let verb = a.action {
             let busy = c.automationCall == verb
-            let b = ActionButton(busy ? (verb == "Retry" ? "Retrying…" : "Taking…") : verb) {
-                if case .paused = a.state { c.retryAutomations() } else { c.takeAutomations() }
-            }
+            let b = ActionButton(busy ? "Retrying…" : verb) { if case .paused = a.state { c.retryAutomations() } }
             b.isEnabled = c.automationCall == nil
-            b.setAccessibilityLabel(verb == "Retry" ? "Retry the automations" : "Run the automations on this Mac")
+            b.setAccessibilityLabel("Retry the automations")
             cells.append(b)
         }
         return Row(cells, height: 66, label: "Automations, \(a.status)")
@@ -1562,6 +1591,12 @@ extension SettingsPage {
         AlertConfirm.ask("Remove \(machine) from \(group)?",
                          info: "\(machine) gets no more state from the group, and its credential stops. To add it again, use Add machine.",
                          button: "Remove", in: view.window) { MachinesController.shared.remove(machine) }
+    }
+
+    // The store and the automations move to the machine. The daemon names an error on the page.
+    private func confirmHome(_ machine: String) {
+        let text = MachinesModel.homeConfirm(machine)
+        AlertConfirm.ask(text.title, info: text.info, button: "Make home", in: view.window) { MachinesController.shared.setHome(machine) }
     }
 }
 

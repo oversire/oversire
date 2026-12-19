@@ -1,6 +1,6 @@
 # Automations
 
-When you use OverSire on two or more Macs of one group, only one app runs the automatic actions. The other apps show the results. Thus two Macs do not start the same agent, write the same Plane comment or pay for the same AI job (OVERSIRE-319).
+When you use OverSire on two or more Macs of one group, only one app runs the automatic actions: the app on the home Mac. The other apps show the results. Thus two Macs do not start the same agent, write the same Plane comment or pay for the same AI job (OVERSIRE-319, OVERSIRE-1023).
 
 ## What is an automatic action
 
@@ -18,16 +18,28 @@ An action that you start with a click runs on the Mac where you click. A click i
 
 The home daemon of the group (Settings › Machines, the HOME chip) keeps the lease `automations`. The home daemon keeps it also when the group has a cloud.
 
-1. Each app asks the home daemon for the lease at the start and each 30 s. The time limit of the lease is 90 s.
-2. The first app gets the lease. It is the owner. The other apps get the name of the owner.
-3. Each automatic action asks the owner first. An app that is not the owner does nothing. The owner stops 10 s before the end of its lease, so that a late renew does not overlap a new owner.
-4. A Mac that sleeps or quits gives the lease back. The next app that asks gets it.
-5. When the owner does not renew, the lease ends after 90 s. Then another app gets it.
-6. An owner with no agent runtime (no Run sessions on machine, or the runtime is off) gives the lease back one time after 60 s. An app that asks in the next 30 s gets it. If no app asks, the owner gets the lease again and keeps it. A runtime that comes back and goes off again gives one more yield (OVERSIRE-412).
+1. Only the app on the home machine asks for the lease.
+2. The other apps only read the holder.
+3. When the home app quits or sleeps, it gives the lease back, and the automations pause.
+4. To move them, make another machine the home.
 
-An action that started before a change of the owner runs to its end.
+The app on the home asks at the start and each 30 s, through its local link. The time limit of the lease is 90 s. The daemon refuses the lease to an app of another machine (403). That app then reads the holder.
+
+Each automatic action asks the owner first. An app that is not the owner does nothing. The owner stops 10 s before the end of its lease, so that a late renew does not overlap a new owner. When the owner does not renew, the lease ends after 90 s. Then the automations pause. An action that started before the owner quit runs to its end.
 
 The daemon routes are in the README of the CLI (section "Leases").
+
+## The roles of a machine
+
+Each machine of the group has one role. Settings › Machines shows it as a chip with its name.
+
+| Chip | Machine | Shown on |
+|---|---|---|
+| HOME | The home of the group (`group.home`). Its daemon keeps the store and the lease. Only its app runs the automations. | The machine row |
+| WORKER | Another member of the group. Its app shows the results of the automations, in Full mode or in Client mode. | The machine row |
+| CLIENT | A machine with an `app` or `cli` device and no member daemon. Its devices get their data from the home. | The device row (APP or CLI) |
+
+A machine that has a member is never a CLIENT, also when it has devices. A member can also show CLIENT with an eye: the home saw that its app read the data of the home in the last 10 min. That chip tells the Client mode of its app, not the role of the machine.
 
 ## Settings › Machines › Automations
 
@@ -35,11 +47,16 @@ The last row of the My machines card tells which Mac runs the automations. The r
 
 | Pill | Button | Meaning |
 |---|---|---|
-| Run on this Mac | | This app is the owner. |
-| Run on mbp | Run them here | The app on mbp is the owner. **Run them here** takes the lease to this Mac. |
+| Run on this Mac | | This app is on the home Mac and holds the lease. |
+| Run on mbp, the home | | The app on mbp, the home Mac, runs the automations. This Mac shows the results. |
+| Paused · OverSire is closed on mbp | | The app on the home Mac (mbp) is closed. No Mac runs the automations. Open OverSire on mbp. To move the automations, make another Mac the home. |
 | Paused · home offline | Retry | The app cannot reach the home daemon. No app runs the automations, so that two Macs do not do the same work. They start again when the home is online. **Retry** asks the home daemon now. |
 
-When **Auto start** is on and another Mac runs the automations, the Queue page tells it: **Auto start runs on mbp, not on this Mac.** with **Run them here**. When the home daemon is offline, it tells **Auto start waits for devbox.** with **Retry**. An app of an old version can keep the lease. Use **Run them here** then.
+The app on the home Mac cannot be a client. Its Mode row is off and says why.
+
+Only the app on the home Mac shows **Make home** in the row menu of a machine. A confirm tells that the store and the automations move. It also gives the command `oversire group home <machine>` for a terminal on any Mac.
+
+When **Auto start** is on and the app on the home runs the automations, the Queue page tells it: **Auto start runs on mbp, the home.** When the app on the home is closed, it tells **Auto start waits for OverSire on mbp.** When the home daemon is offline, it tells **Auto start waits for devbox.** with **Retry**.
 
 Before the first read of the group, the automations also wait. A Mac with no group (one machine) is always the owner.
 

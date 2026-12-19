@@ -2,16 +2,20 @@ import Foundation
 
 // ─── Automation owner ────────────────────────────────────────────────────────
 // One app of the group runs the automatic actions: auto start, Enhance, cleanup, Plane write-back and the AI jobs.
-// The home daemon gives the automations lease (OVERSIRE-319). With no group, the app owns them.
+// The home daemon gives the automations lease (OVERSIRE-319). Only the app on the home Mac asks for it (OVERSIRE-1023).
+// Each other app reads who has the lease. With no group, the app owns them.
 
 public enum LeaseResult: Hashable, Sendable {
     case held(Lease)       // the caller holds the lease
     case other(Lease)      // another holder has it
 }
 
+/// The home daemon refuses the lease to an app that is not on the home Mac. `home`: the home that its answer names.
+public struct LeaseRefused: Error { public let home: String? }
+
 /// The lease calls of the home daemon. DaemonClient implements it.
 public protocol LeaseClient: Sendable {
-    /// Throws StoreNotHome when the daemon is not home.
+    /// Throws StoreNotHome when the daemon is not home, and LeaseRefused when the app is not on the home Mac.
     func acquire(_ name: String, _ r: LeaseRequest) async throws -> LeaseResult
     func release(_ name: String, holder: String) async throws
     /// The lease now, or nil when nobody holds it. Throws StoreNotHome when the daemon is not home.
@@ -34,21 +38,23 @@ extension DaemonClient: LeaseClient {
 /// Where the lease is. The app gives it from the group and the machine links.
 public enum LeaseHome: Sendable {
     case none                                   // no group: this app owns
-    case member(String, any LeaseClient)        // the home machine and its client
+    /// The home machine and its client. `here` is true when the link to the home is the local (loopback) link.
+    case member(String, any LeaseClient, here: Bool)
     case unreachable(String)                    // the home machine has no live link
 }
 
 public enum AutomationRole: Hashable, Sendable {
     case solo                  // no group: this app owns
     case owner(Lease)
-    case other(Lease)          // another app owns; the UI shows its name
+    /// This app is not on the home Mac, or it is a client. It never takes the lease.
+    /// `holder` is nil when nobody holds the lease: the app on the home is closed, and the automations pause.
+    case away(home: String, holder: String?)
     case paused(String)        // the home daemon cannot be reached; the machine name, "" before the first read of the group
-    case client(holder: String?)   // this Mac is a client: it never takes the lease; the name of the holder, nil when nobody holds it
 
     public var lease: Lease? {
         switch self {
-        case .owner(let l), .other(let l): return l
-        case .solo, .paused, .client: return nil
+        case .owner(let l): return l
+        case .solo, .paused, .away: return nil
         }
     }
 }
@@ -58,8 +64,6 @@ public final class AutomationOwner: @unchecked Sendable {
     public static let leaseName = "automations"
     /// mayAct is false this long before the end of the lease, so a late renew does not overlap a new owner.
     public static let margin: TimeInterval = 10
-    /// An owner that cannot start agent sessions this long gives the lease up once (OVERSIRE-412).
-    public static let yieldAfter: TimeInterval = 60
 
     private let home: @Sendable (_ hint: String?) -> LeaseHome
     public let device: String
@@ -72,16 +76,13 @@ public final class AutomationOwner: @unchecked Sendable {
     private let client: Bool
     private var tail: Task<Void, Never>?
     private var loop: Task<Void, Never>?
-    private var runs = true
-    private var noRunSince: Date?
-    private var yielded = false
 
     /// home: the home of the lease. hint: the home that a 409 named, else nil. name: the machine name that the other apps show.
     /// client: a client only reads the lease. It never acquires or releases it.
     public init(home: @escaping @Sendable (_ hint: String?) -> LeaseHome, device: String, name: @escaping @Sendable () -> String,
                 ttl: TimeInterval = 90, clock: @escaping @Sendable () -> Date = Date.init, client: Bool = false) {
         self.client = client
-        self.current = client ? .client(holder: nil) : .paused("")
+        self.current = client ? .away(home: "", holder: nil) : .paused("")
         self.home = home
         self.device = device
         self.name = name
@@ -96,7 +97,7 @@ public final class AutomationOwner: @unchecked Sendable {
         switch role {
         case .solo: return true
         case .owner(let l): return l.until.timeIntervalSince(clock()) > Self.margin
-        case .other, .paused, .client: return false
+        case .away, .paused: return false
         }
     }
 
@@ -104,43 +105,42 @@ public final class AutomationOwner: @unchecked Sendable {
     public var leads: Bool {
         switch role {
         case .solo, .owner: return true
-        case .other, .paused, .client: return false
+        case .away, .paused: return false
         }
     }
 
-    /// False when this app cannot start agent sessions (no runtime). The app sets it at each change.
-    public var canRun: Bool {
-        get { lock.withLock { runs } }
-        set {
-            lock.withLock {
-                runs = newValue
-                if newValue { noRunSince = nil; yielded = false } else if noRunSince == nil { noRunSince = clock() }
-            }
-        }
-    }
-
-    /// Gets or renews the lease. An owner with no runtime gives it up once, so that a Mac with a runtime takes it.
+    /// Gets or renews the lease. Only the app on the home Mac asks for it. A client and an app on another Mac read who has it.
+    /// When an answer names another home, the same refresh follows it once.
     public func refresh() async {
         await serial {
-            if self.client { await self.observe(); return }
-            if await self.yieldWithoutRuntime() { return }
-            await self.acquire(take: false)
+            var target = self.home(nil)
+            for _ in 0..<2 {
+                switch target {
+                case .none:
+                    // A client never owns the automations.
+                    if !self.client { self.set(.solo) }
+                    return
+                case .unreachable(let m):
+                    self.unknown(m)
+                    return
+                case .member(_, _, let here):
+                    // The app on the home Mac asks for the lease. Each other app reads the holder.
+                    let next = self.client || !here ? await self.observe(target) : await self.acquire(target)
+                    guard let next else { return }
+                    target = next
+                }
+            }
+            if case .member(let m, _, _) = target { self.unknown(m) }
         }
     }
 
-    /// Run them here: takes the lease also when another app has it.
-    public func take() async {
-        if client { return }
-        await serial { await self.acquire(take: true) }
-    }
-
-    /// Gives the lease back, on sleep and on quit. The next refresh asks again.
+    /// Gives the lease back, on sleep and on quit. The automations pause until the app on the home asks again.
     public func release() async {
         if client { return }
         await serial {
-            guard case .owner(let l) = self.role, case .member(_, let c) = self.home(nil) else { return }
+            guard case .owner = self.role, case .member(let m, let c, _) = self.home(nil) else { return }
             try? await c.release(Self.leaseName, holder: self.device)
-            self.set(.other(Lease(name: l.name, holder: l.holder, holderName: l.holderName, epoch: l.epoch, until: self.clock())))
+            self.set(.away(home: m, holder: nil))
         }
     }
 
@@ -172,66 +172,47 @@ public final class AutomationOwner: @unchecked Sendable {
         await t.value
     }
 
-    private func acquire(take: Bool) async {
-        var target = home(nil)
-        for _ in 0..<2 {
-            switch target {
-            case .none:
-                set(.solo)
-                return
-            case .unreachable(let m):
-                failed(m)
-                return
-            case .member(let m, let c):
-                let r = LeaseRequest(holder: device, holderName: name(), ttlSeconds: Int(ttl), take: take)
-                do {
-                    switch try await c.acquire(Self.leaseName, r) {
-                    case .held(let l): set(l.holder == device ? .owner(l) : .other(l))
-                    case .other(let l): set(.other(l))
-                    }
-                    return
-                } catch let e as StoreNotHome {
-                    guard let h = e.home, h != m else { failed(m); return }
-                    target = home(h)
-                } catch {
-                    failed(m)
-                    return
-                }
+    // The app on the home Mac asks for the lease in `target`. A refusal, or the lease of another holder, makes it read
+    // the holder. Gives the home to follow when the daemon names another one, else nil.
+    private func acquire(_ target: LeaseHome) async -> LeaseHome? {
+        guard case .member(let m, let c, _) = target else { return nil }
+        let r = LeaseRequest(holder: device, holderName: name(), ttlSeconds: Int(ttl))
+        do {
+            switch try await c.acquire(Self.leaseName, r) {
+            case .held(let l) where l.holder == device: set(.owner(l))
+            case .held, .other: return await observe(target)
             }
+        } catch is LeaseRefused {
+            return await observe(target)
+        } catch let e as StoreNotHome {
+            // The home moved. The next step asks there, or reads the holder when this app is away from it.
+            guard let h = e.home, h != m else { failed(m); return nil }
+            return home(h)
+        } catch {
+            failed(m)
         }
-        if case .member(let m, _) = target { failed(m) }
+        return nil
     }
 
-    // A client reads the holder. A failed read keeps the last role.
-    private func observe() async {
-        var target = home(nil)
-        for _ in 0..<2 {
-            guard case .member(let m, let c) = target else { return }
-            do {
-                let l = try await c.current(Self.leaseName)
-                set(.client(holder: l.flatMap { $0.until > self.clock() ? $0.holderName : nil }))
-                return
-            } catch let e as StoreNotHome {
-                guard let h = e.home, h != m else { return }
-                target = home(h)
-            } catch {
-                return
-            }
+    // A client, or an app on another Mac, reads the holder in `target`. Gives the home to follow when the daemon names
+    // another one, else nil.
+    private func observe(_ target: LeaseHome) async -> LeaseHome? {
+        guard case .member(let m, let c, _) = target else { return nil }
+        do {
+            let l = try await c.current(Self.leaseName)
+            set(.away(home: m, holder: l.flatMap { $0.until > self.clock() ? $0.holderName : nil }))
+        } catch let e as StoreNotHome {
+            guard let h = e.home, h != m else { unknown(m); return nil }
+            return home(h)
+        } catch {
+            unknown(m)
         }
+        return nil
     }
 
-    // The next refresh of this app takes the lease again when no other app took it. Then it keeps the lease.
-    private func yieldWithoutRuntime() async -> Bool {
-        let now = clock()
-        let due: Bool = lock.withLock {
-            guard !yielded, let since = noRunSince, now.timeIntervalSince(since) >= Self.yieldAfter else { return false }
-            return true
-        }
-        guard due, case .owner(let l) = role, case .member(_, let c) = home(nil) else { return false }
-        lock.withLock { yielded = true }
-        do { try await c.release(Self.leaseName, holder: device) } catch { return false }
-        set(.other(Lease(name: l.name, holder: l.holder, holderName: l.holderName, epoch: l.epoch, until: now)))
-        return true
+    // The holder is unknown. A client keeps its role. An app in Full mode pauses.
+    private func unknown(_ machine: String) {
+        if !client { failed(machine) }
     }
 
     // A failed call keeps a lease that has not ended. Past its end, the automations pause.
@@ -252,7 +233,7 @@ public final class AutomationOwner: @unchecked Sendable {
     // A renew changes only the end of the lease. It does not post.
     static func same(_ a: AutomationRole, _ b: AutomationRole) -> Bool {
         switch (a, b) {
-        case (.owner(let x), .owner(let y)), (.other(let x), .other(let y)): return x.holder == y.holder && x.epoch == y.epoch && x.holderName == y.holderName
+        case (.owner(let x), .owner(let y)): return x.holder == y.holder && x.epoch == y.epoch && x.holderName == y.holderName
         default: return a == b
         }
     }

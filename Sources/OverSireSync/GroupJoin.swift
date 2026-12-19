@@ -119,9 +119,12 @@ extension DaemonClient {
     /// The open join requests on this daemon.
     public func joinRequests() async throws -> [JoinRequestFrame] { try await get("/v1/group/requests") }
 
+    /// The home daemon waits while the new home copies the stores, so the call has more time than the default.
     @discardableResult
     public func setHome(_ machine: String) async throws -> HomeMove {
-        try await post("/v1/group/home", ["machine": machine])
+        var r = try json("POST", "/v1/group/home", ["machine": machine])
+        r.timeoutInterval = 150
+        return try Self.decode(try await send(r))
     }
 
     /// The text of an error of a group route: the "error" field of the body, without the "group: " prefix.

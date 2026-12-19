@@ -682,6 +682,36 @@ final class ActionCatalogTests: XCTestCase {
         XCTAssertFalse(d.actions.forwards("item.setStatus"))
     }
 
+    // OVERSIRE-1023: the home Mac cannot be a client, so the command refuses it with the reason of the Mode row.
+    func testMachineModeRefusesTheHome() async {
+        var sw = ModeSwitch()
+        sw.write = { _ in XCTFail("the home does not change its mode") }
+        sw.relaunch = { XCTFail("the home does not restart") }
+        sw.state = { MachinesModel.Mode(mode: .full, home: "mbp", enabled: false, reason: MachinesModel.homeReason, holder: nil, keptAccounts: 0) }
+        let r = await sw.run(ActionArgs(.object(["mode": .string("client")])))
+        XCTAssertEqual(r, .notAllowed("This Mac is the home. The home runs in Full mode."))
+    }
+
+    // OVERSIRE-1023: each row of machine.list names the role of its machine.
+    @MainActor
+    func testMachineListGivesTheRole() async throws {
+        let c = MachinesController.shared
+        let saved = c.snapshot
+        defer { c.use(saved) }
+        var s = MachinesSnapshot()
+        s.group = Group(id: "g", name: "My machines", home: "mbp", version: 1,
+                        members: [GroupMember(machine: "mbp", host: "mbp", addrs: [], port: 7690, roles: ["serve"], joinedAt: Date()),
+                                  GroupMember(machine: "mini", host: "mini", addrs: [], port: 7690, roles: ["serve", "runner"], joinedAt: Date())],
+                        devices: [])
+        c.use(s)
+        let r = await TestAppData().actions.run("machine.list", ActionArgs(.object([:])))
+        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        let rows = data.array ?? []
+        XCTAssertEqual(rows.compactMap { $0.object?["machine"]?.string }, ["mbp", "mini"])
+        XCTAssertEqual(rows.compactMap { $0.object?["role"]?.string }, ["home", "worker"])
+        XCTAssertEqual(rows.compactMap { $0.object?["home"]?.bool }, [true, false], "the old field stays")
+    }
+
     // OVERSIRE-524
     func testMachineModeIsASettingsAction() {
         let spec = TestAppData().actions.all.first { $0.id == "machine.mode" }
@@ -701,7 +731,7 @@ final class ActionCatalogTests: XCTestCase {
         let outlet = Outlet(), calls = Calls()
         let desk = EventDesk(outlet: outlet)
         desk.machine = { "mba" }
-        let mode = MachinesModel.Mode(mode: .full, home: "mbp", enabled: true, reason: nil, holderIsSelf: false, holder: "mbp", keptAccounts: 2)
+        let mode = MachinesModel.Mode(mode: .full, home: "mbp", enabled: true, reason: nil, holder: "mbp", keptAccounts: 2)
         var sw = ModeSwitch(state: { mode }, write: { calls.written.append($0) }, desk: { desk }, relaunch: { calls.relaunches += 1 }, settle: {})
         let client = ActionArgs(.object(["mode": .string("client")]))
 
@@ -722,13 +752,13 @@ final class ActionCatalogTests: XCTestCase {
         XCTAssertEqual(rows.first?.payload?["mode"], .string("client"))
         XCTAssertEqual(rows.first?.payload?["home"], .string("mbp"))
 
-        let off = MachinesModel.Mode(mode: .full, home: nil, enabled: false, reason: "Join a group to use client mode.", holderIsSelf: false, holder: nil, keptAccounts: 0)
+        let off = MachinesModel.Mode(mode: .full, home: nil, enabled: false, reason: "Join a group to use client mode.", holder: nil, keptAccounts: 0)
         sw.state = { off }
         let blocked = await sw.run(client)
         XCTAssertEqual(blocked, .notAllowed("Join a group to use client mode."))
         XCTAssertEqual(calls.written, [.client], "a disabled switch writes nothing")
 
-        let back = MachinesModel.Mode(mode: .client, home: "mbp", enabled: false, reason: "x", holderIsSelf: false, holder: nil, keptAccounts: 2)
+        let back = MachinesModel.Mode(mode: .client, home: "mbp", enabled: false, reason: "x", holder: nil, keptAccounts: 2)
         sw.state = { back }
         let full = await sw.run(ActionArgs(.object(["mode": .string("full")])))
         guard case .ok = full else { return XCTFail("\(full)") }

@@ -25,14 +25,16 @@ struct MachineActions {
 
     var specs: [ActionSpec] {
         [
-            ActionSpec(id: "machine.list", title: "Machines", help: "Lists the machines of the group: name, home, last seen, version and live sessions.", kind: .read) { _ in
+            ActionSpec(id: "machine.list", title: "Machines", help: "Lists the machines of the group: name, role (home or worker), last seen, version and live sessions.", kind: .read) { _ in
                 await MainActor.run {
                     let s = MachinesController.shared.snapshot
                     guard let g = s.group else {
                         return .ok(summary: s.info.map { "Only this Mac (\($0.machine)) runs a daemon. It is in no group." } ?? "No daemon answers on this Mac.")
                     }
+                    // The role of a member: home, or worker when it is another member.
                     let rows: [JSONValue] = g.members.map { m in
                         var o: [String: JSONValue] = ["machine": .string(m.machine.rawValue), "home": .bool(m.machine == g.home),
+                                                      "role": .string(m.machine == g.home ? "home" : "worker"),
                                                       "sessions": .int(s.sessions[m.machine.rawValue]?.count ?? 0)]
                         if let v = m.version { o["version"] = .string(v) }
                         if let t = m.lastSeen { o["lastSeen"] = .string(isoFmt.string(from: t)) }

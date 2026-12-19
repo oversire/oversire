@@ -33,6 +33,7 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     private var _joined: JoinResult?
     private var _update: DaemonUpdate?
     private var _leases: [String: Lease] = [:]
+    private var _leaseCallers: ((String) -> Bool)?
     private var _models: [String: AgentModels] = [:]
     private var _rows: [Event] = []
     private var _links: [String: String] = [:]
@@ -124,6 +125,9 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     public var update: DaemonUpdate? { get { with { _update } } set { with { _update = newValue } } }
     /// The leases of /v1/leases/{name}, as on a home daemon. The lease routes answer 409 when this daemon is not home.
     public var leases: [String: Lease] { get { with { _leases } } set { with { _leases = newValue } } }
+    /// The devices that may ask for a lease (OVERSIRE-1022). The rule gets the `holder` of the POST body.
+    /// nil: each device may ask, as on an old daemon. A POST of another device answers 403 with `home`.
+    public var leaseCallers: ((String) -> Bool)? { get { with { _leaseCallers } } set { with { _leaseCallers = newValue } } }
     /// GET /v1/agents/{agent}/models, by agent. A missing agent gives 404.
     public var models: [String: AgentModels] { get { with { _models } } set { with { _models = newValue } } }
     /// GET /v1/agent-accounts. nil gives 404, like an old home.
@@ -713,6 +717,10 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
         switch method {
         case "POST":
             let r = try Self.decoder.decode(LeaseRequest.self, from: body ?? Data())
+            // The daemon refuses the lease to an app that is not on the home machine.
+            if let allowed = _leaseCallers, !allowed(r.holder) {
+                return (403, try JSONSerialization.data(withJSONObject: ["error": "Only an app on \(g.home.rawValue) asks for the lease.", "home": g.home.rawValue]))
+            }
             if let cur, cur.holder != r.holder, cur.until > t, r.take != true { return (409, try Self.encoder.encode(cur)) }
             let epoch = (cur?.epoch ?? 0) + (cur?.holder == r.holder ? 0 : 1)
             let l = Lease(name: name, holder: r.holder, holderName: r.holderName, epoch: epoch, until: t.addingTimeInterval(TimeInterval(r.ttlSeconds)))

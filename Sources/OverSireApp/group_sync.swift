@@ -63,8 +63,8 @@ final class GroupSync {
     /// The daemon that keeps the agent secrets: the home of the group, else the daemon of this Mac (OVERSIRE-399).
     func secretsHome() -> Result<(machine: String, client: DaemonClient), AgentSecrets.Failure> {
         switch leases.home(nil) {
-        case .member(let m, let c as DaemonClient): return .success((m, c))
-        case .member(let m, _), .unreachable(let m): return .failure(.homeOffline(m.isEmpty ? "home" : m))
+        case .member(let m, let c as DaemonClient, _): return .success((m, c))
+        case .member(let m, _, _), .unreachable(let m): return .failure(.homeOffline(m.isEmpty ? "home" : m))
         case .none:
             guard let l = hub.links.first(where: \.local) else { return .failure(.noHome) }
             return .success((l.machine, l.client(http: http)))
@@ -215,18 +215,19 @@ final class LeaseDirectory: @unchecked Sendable {
 
     /// The client of the home daemon: loopback on the home Mac, else its link with the app credential.
     func homeClient() -> DaemonClient? {
-        if case .member(_, let c as DaemonClient) = home(nil) { return c }
+        if case .member(_, let c as DaemonClient, _) = home(nil) { return c }
         return nil
     }
 
     /// Before the first read of the group, the automations wait. hint: the home that a 409 named.
+    /// `here` is true when the link to the home is the local link: only that app asks for the lease.
     func home(_ hint: String?) -> LeaseHome {
         lock.withLock {
             guard read else { return .unreachable("") }
             guard let group else { return .none }
             let m = hint ?? group.home.rawValue
             guard let l = links.first(where: { $0.machine == m }) else { return .unreachable(m) }
-            return .member(m, l.client(http: http))
+            return .member(m, l.client(http: http), here: l.local)
         }
     }
 }

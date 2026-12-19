@@ -288,7 +288,7 @@ struct SettingsIndex {
         Entry("Remove a machine", .machines, "group member delete"),
         Entry("Revoke a device", .devices, "paired app cli credential access"),
         Entry("Mode", .mode, "client full mirror home accounts"),
-        Entry("Automations", .machines, "owner lease auto start enhance cleanup write-back digest run them here paused"),
+        Entry("Automations", .machines, "owner lease home worker auto start enhance cleanup write-back digest paused"),
         Entry("Orca live terminal", .runtimes, "runtime stream text only pairing retry"),
         Entry("Install hooks", .hooks, "claude codex opencode live status"),
         Entry("Remove hooks", .hooks, "claude codex opencode"),

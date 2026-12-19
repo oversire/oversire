@@ -224,12 +224,13 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     static let clientScenes = ["client-waiting", "client-live", "client-needs-update", "client-glance-waiting", "client-glance-live", "machines-client", "machines-client-waiting",
                                "client-offline", "client-app-closed", "client-no-source", "client-moving", "client-glance-offline", "machines-client-offline"]
 
-    // OVERSIRE_UISHOTS_AUTO=other, paused or client: the Queue page tells that auto start runs on mba, or waits for the home.
+    // OVERSIRE_UISHOTS_AUTO=away, away-closed or paused: the Queue page tells that auto start runs on mbp, the home,
+    // waits for OverSire on mbp, or waits for the home daemon.
     static let autoRole: AutomationRole? = {
         switch ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_AUTO"] {
-        case "other": return .other(Lease(name: AutomationOwner.leaseName, holder: "app-mba", holderName: "mba", epoch: 3, until: Date().addingTimeInterval(60)))
+        case "away": return .away(home: "mbp", holder: "mbp")
+        case "away-closed": return .away(home: "mbp", holder: nil)
         case "paused": return .paused("devbox")
-        case "client": return .client(holder: "mba")
         default: return nil
         }
     }()
@@ -1994,7 +1995,7 @@ extension UIShots {
 
 extension MachinesSnapshot {
     static let scenes: Set<String> = ["machines-loading", "machines-empty", "machines-found", "machines-group", "join-waiting", "approve-dialog", "add-machine",
-                                         "machines-auto-owner", "machines-auto-other", "machines-auto-paused", "machines-app-only",
+                                         "machines-auto-owner", "machines-auto-other", "machines-auto-home-closed", "machines-auto-paused", "machines-app-only",
                                          "machines-mode-full", "machines-mode-disabled", "machines-mode-confirm", "machines-mode-client",
                                          "machines-auto-client", "machines-auto-client-none", "machines-client-offline", "machines-two-clients",
                                          "machines-verify", "machines-verify-full", "machines-verify-hooks", "machines-stale-copy", "machines-update-failed",
@@ -2002,6 +2003,9 @@ extension MachinesSnapshot {
 
     /// The scenes where this Mac is a client of mbp, as mba.
     static let clientScenes: Set<String> = ["machines-mode-client", "machines-auto-client", "machines-auto-client-none", "machines-client-offline"]
+
+    /// The scenes where this Mac is mba in Full mode, a worker of the home mbp. Only the app on mbp runs the automations (OVERSIRE-1023).
+    static let workerScenes: Set<String> = ["machines-auto-other", "machines-auto-home-closed"]
 
     /// mbp is this Mac. mba and devbox are members, or found on the tailnet when this Mac is alone.
     static func sample(_ scene: String, now: Date = Date()) -> MachinesSnapshot {
@@ -2078,9 +2082,8 @@ extension MachinesSnapshot {
             DaemonRuntime(id: "oversire", name: "OverSire", installed: true, reachable: true, capabilities: caps, stream: RuntimeStream(state: .live)),
         ]
         s.runtimes["mba"] = [DaemonRuntime(id: "orca", name: "Orca", installed: true, reachable: false, error: "Orca is not running.")]
-        let lease = Lease(name: AutomationOwner.leaseName, holder: "app-mba", holderName: "mba", epoch: 3, until: now.addingTimeInterval(60))
-        if scene.hasPrefix("machines-mode-") || Self.clientScenes.contains(scene) {
-            // This Mac is mba. mbp is home and holds the lease.
+        if scene.hasPrefix("machines-mode-") || Self.clientScenes.contains(scene) || Self.workerScenes.contains(scene) {
+            // This Mac is mba, a worker of the home mbp. The app on mbp runs the automations, or it is closed.
             let old = [DaemonInfo.launchEnv, DaemonInfo.agentSecrets]
             let ready = scene != "machines-mode-disabled" ? old + [DaemonInfo.appCalls, DaemonInfo.mirror, DaemonInfo.memberCalls] : old
             s.info = info("mba", "100.71.4.12", roles: ["serve"])
@@ -2092,19 +2095,18 @@ extension MachinesSnapshot {
                                       member("mba", "100.71.4.12", roles: ["serve"], seen: 0), member("devbox", "100.88.20.3", roles: ["serve", "runner"], seen: 7300)], devices: [])
             s.health = ["mbp": scene == "machines-client-offline" ? .failed("no answer") : .live, "devbox": .failed("no answer")]
             s.sessions["mba"] = []
-            let mbp = Lease(name: AutomationOwner.leaseName, holder: "app-mbp", holderName: "mbp", epoch: 3, until: now.addingTimeInterval(60))
             switch scene {
-            case "machines-mode-confirm": s.automations = .owner(lease)
-            case "machines-auto-client-none": s.automations = .client(holder: nil)
-            case _ where Self.clientScenes.contains(scene): s.automations = .client(holder: "mbp")
-            default: s.automations = .other(mbp)
+            // The app on the home is closed: the automations pause.
+            case "machines-auto-client-none", "machines-auto-home-closed": s.automations = .away(home: "mbp", holder: nil)
+            default: s.automations = .away(home: "mbp", holder: "mbp")
             }
             return s
         }
         if scene.hasPrefix("machines-verify") { s.addVerify(full: scene == "machines-verify-full", hooks: scene == "machines-verify-hooks", now: now) }
         switch scene {
-        case "machines-auto-owner": s.automations = .owner(lease)
-        case "machines-auto-other": s.automations = .other(lease)
+        case "machines-auto-owner":
+            // This Mac is mbp, the home. Its app holds the lease.
+            s.automations = .owner(Lease(name: AutomationOwner.leaseName, holder: "app-mbp", holderName: "mbp", epoch: 3, until: now.addingTimeInterval(60)))
         case "machines-auto-paused":
             s.group?.home = "devbox"
             s.automations = .paused("devbox")

@@ -630,17 +630,33 @@ final class MachinesModelTests: XCTestCase {
 
     func testAutomationsRow() {
         var s = snapshot()
-        let lease = Lease(name: "automations", holder: "app-mba", holderName: "mba", epoch: 2, until: now)
+        let lease = Lease(name: "automations", holder: "app-mbp", holderName: "mbp", epoch: 2, until: now)
         func row(_ r: AutomationRole?) -> MachinesModel.Automations? {
             s.automations = r
             return MachinesModel(s, config: MachinesConfig(), now: now).automations
         }
         XCTAssertNil(row(nil), "no owner: no row")
-        XCTAssertEqual(row(.owner(lease))?.status, "Run on this Mac")
+        let owner = row(.owner(lease))
+        XCTAssertEqual(owner?.state, .here)
+        XCTAssertEqual(owner?.status, "Run on this Mac")
+        XCTAssertNil(owner?.action)
+        XCTAssertEqual(row(.solo)?.status, "Run on this Mac")
         XCTAssertNil(row(.solo)?.action)
-        XCTAssertEqual(row(.other(lease))?.status, "Run on mba")
-        XCTAssertEqual(row(.other(lease))?.action, "Run them here")
-        XCTAssertEqual(row(.other(lease))?.detail, MachinesModel.Automations.note)
+
+        // The app on the home runs the automations. This Mac shows the results.
+        let away = row(.away(home: "mbp", holder: "mbp"))
+        XCTAssertEqual(away?.state, .away(home: "mbp", holder: "mbp"))
+        XCTAssertEqual(away?.status, "Run on mbp, the home")
+        XCTAssertEqual(away?.detail, MachinesModel.Automations.note)
+        XCTAssertNil(away?.action, "the only action is Retry")
+        // The app on the home is closed: the automations pause.
+        let closed = row(.away(home: "mbp", holder: nil))
+        XCTAssertEqual(closed?.state, .away(home: "mbp", holder: nil))
+        XCTAssertEqual(closed?.status, "Paused · OverSire is closed on mbp")
+        XCTAssertEqual(closed?.detail, "Open OverSire on mbp. To move the automations, make another Mac the home.")
+        XCTAssertNil(closed?.action)
+        XCTAssertEqual(row(.away(home: "", holder: nil))?.status, "Paused · OverSire is closed on mbp", "before the first read: the home of the group")
+
         let paused = row(.paused(""))
         XCTAssertEqual(paused?.state, .paused(home: "mbp"), "before the first read: the home of the group")
         XCTAssertEqual(paused?.status, "Paused · home offline")
@@ -654,7 +670,7 @@ final class MachinesModelTests: XCTestCase {
         s.info = nil
         s.group?.devices = [GroupDevice(deviceId: "A1", name: "OverSire on mbp", kind: .app, machine: "mbp", issuedBy: "mbp", issuedAt: now),
                             GroupDevice(deviceId: "A2", name: "OverSire on mba", kind: .app, machine: "mba", issuedBy: "mbp", issuedAt: now)]
-        XCTAssertEqual(row(.other(Lease(name: "automations", holder: "A1", holderName: "mbp", epoch: 1, until: now)))?.status, "Run on mbp",
+        XCTAssertEqual(row(.away(home: "mbp", holder: "mbp"))?.status, "Run on mbp, the home",
                        "two apps on one member: the row shows")
     }
 
@@ -678,9 +694,21 @@ final class MachinesModelTests: XCTestCase {
         XCTAssertEqual(k.note, "Join a group to use client mode.")
     }
 
+    // OVERSIRE-1023: the home Mac cannot be a client. Only its app asks for the lease.
+    func testModeOffOnTheHome() {
+        let home = modeModel(snapshot())
+        XCTAssertFalse(home.enabled)
+        XCTAssertEqual(home.reason, "This Mac is the home. The home runs in Full mode.")
+        XCTAssertEqual(home.note, "This Mac is the home. The home runs in Full mode.")
+        XCTAssertTrue(MachinesModel(snapshot(), config: MachinesConfig(), now: now).here)
+        // A worker of the home can be a client.
+        XCTAssertTrue(modeModel(readySnapshot()).enabled)
+        XCTAssertFalse(MachinesModel(readySnapshot(), config: MachinesConfig(), now: now).here)
+    }
+
     func testModeDisabledWhenHomeLacksMirror() {
         var s = readySnapshot()
-        s.automations = .other(Lease(name: "automations", holder: "app-mbp", holderName: "mbp", epoch: 1, until: now))
+        s.automations = .away(home: "mbp", holder: "mbp")
         s.features["mbp"] = [DaemonInfo.memberCalls]
         let old = modeModel(s)
         XCTAssertFalse(old.enabled)
@@ -712,24 +740,27 @@ final class MachinesModelTests: XCTestCase {
         XCTAssertEqual(k.confirmTitle(to: .full), "Use this Mac in Full mode?")
     }
 
+    // OVERSIRE-1023: a Mac that can be a client names the holder of the lease, or tells that the app on the home is closed.
     func testConfirmNamesTheLeaseHolder() {
         var s = readySnapshot()
-        s.automations = .owner(Lease(name: "automations", holder: "app-mba", holderName: "mba", epoch: 1, until: now))
-        XCTAssertTrue(modeModel(s).confirmInfo(to: .client).contains("This Mac runs the automations now."))
-        s.automations = .paused("")
-        XCTAssertTrue(modeModel(s).confirmInfo(to: .client).contains("No Mac runs the automations now."))
+        let start = "OverSire restarts. This Mac stops polling and shows the data of mbp. Your accounts and tokens on this Mac stay, "
+            + "but OverSire does not use them. Clicks run on mbp."
+        s.automations = .away(home: "mbp", holder: "mbp")
+        XCTAssertEqual(modeModel(s).confirmInfo(to: .client), start + " The automations run on mbp, the home.")
+        s.automations = .away(home: "mbp", holder: nil)
+        XCTAssertEqual(modeModel(s).confirmInfo(to: .client), start + " OverSire is closed on mbp. A client shows new data when it is open there.")
     }
 
     func testAutomationsOnClientHasNoButton() {
         var s = snapshot()
-        s.automations = .client(holder: "mbp")
+        s.automations = .away(home: "mbp", holder: "mbp")
         var a = MachinesModel(s, config: MachinesConfig(), now: now, mode: .client).automations
-        XCTAssertEqual(a?.state, .client(holder: "mbp"))
-        XCTAssertEqual(a?.status, "Run on mbp")
+        XCTAssertEqual(a?.state, .away(home: "mbp", holder: "mbp"))
+        XCTAssertEqual(a?.status, "Run on mbp, the home")
         XCTAssertNil(a?.action)
-        s.automations = .client(holder: nil)
+        s.automations = .away(home: "mbp", holder: nil)
         a = MachinesModel(s, config: MachinesConfig(), now: now, mode: .client).automations
-        XCTAssertEqual(a?.status, "No Mac runs them")
+        XCTAssertEqual(a?.status, "Paused · OverSire is closed on mbp")
         XCTAssertNil(a?.action)
     }
 
@@ -784,7 +815,7 @@ final class MachinesModelTests: XCTestCase {
 
     func testModeStaysOnWhenOffline() {
         var s = MachinesSnapshot.sample("machines-client-offline", now: now)
-        s.automations = .client(holder: "mbp")
+        s.automations = .away(home: "mbp", holder: "mbp")
         let link = ClientLink.homeOffline(home: "mbp", since: now.addingTimeInterval(-720), data: Date(timeIntervalSince1970: 1_000_000))
         let k = MachinesModel(s, config: MachinesConfig(), now: now, mode: .client, link: link, counts: (2140, 38)).mode
         XCTAssertTrue(k.enabled, "a client can always go back to Full")
@@ -857,6 +888,64 @@ final class MachinesModelTests: XCTestCase {
         let m = MachinesModel(s, config: MachinesConfig(), now: now)
         XCTAssertEqual(m.devices.count, 4)
         XCTAssertEqual(m.revokeTip, "Revoke it on mbp.")
+    }
+
+    // OVERSIRE-1023: the role of each machine. HOME, WORKER for another member, CLIENT for a machine with no member.
+    func testWorkerAndClientChips() {
+        var s = snapshot()
+        XCTAssertEqual(MachinesModel(s, config: MachinesConfig(), now: now).machines.map(\.worker), [false, true, true], "mbp is HOME, mba and devbox are WORKER")
+        s.group?.members = [member("mbp", "100.97.81.23", roles: ["serve", "runner"]), member("mini", "100.64.9.7", roles: ["serve", "runner"])]
+        s.group?.devices = [device("d-mbp", "mbp", .daemon, "mbp", seen: 0),
+                            device("d-mba-app", "OverSire on mba", .app, "mba", seen: 180),
+                            device("d-mba-cli", "oversire CLI on mba", .cli, "mba", seen: 20),
+                            device("d-watch", "watch", "watch", "mba", seen: nil),
+                            device("d-mini-cli", "oversire CLI on mini", .cli, "mini", seen: 20)]
+        let m = MachinesModel(s, config: MachinesConfig(), now: now)
+        XCTAssertEqual(m.machines.map(\.name), ["mbp", "mini"])
+        XCTAssertEqual(m.machines.map(\.home), [true, false])
+        XCTAssertEqual(m.machines.map(\.worker), [false, true], "mini is WORKER, also when it runs orders")
+        XCTAssertTrue(m.here, "the app is on the home Mac")
+        XCTAssertEqual(m.devices.map(\.id), ["d-mba-app", "d-mba-cli", "d-watch", "d-mini-cli"])
+        XCTAssertEqual(m.devices.map(\.client), [true, true, true, false], "a machine with no member is a CLIENT. A machine with a member is never a CLIENT")
+        XCTAssertTrue(m.devices[0].label.hasSuffix(", client"), m.devices[0].label)
+        XCTAssertFalse(m.devices[3].label.hasSuffix(", client"), m.devices[3].label)
+
+        // The app on mba is away from the home. A member with devices is not a CLIENT.
+        s.info = info("mba", "100.71.4.12")
+        s.group?.members = [member("mbp", "100.97.81.23"), member("mba", "100.71.4.12")]
+        s.group?.devices = [device("d-mbp-cli", "oversire CLI on mbp", .cli, "mbp", seen: 20), device("d-mba-cli", "oversire CLI on mba", .cli, "mba", seen: 20)]
+        let worker = MachinesModel(s, config: MachinesConfig(), now: now)
+        XCTAssertFalse(worker.here)
+        XCTAssertEqual(worker.machines.map(\.worker), [false, true], "this Mac shows its WORKER role")
+        XCTAssertEqual(worker.devices.map(\.client), [false, false])
+    }
+
+    // Only the app on the home Mac makes another machine the home. The confirm names the machine and the command.
+    func testMakeHomeConfirm() {
+        let t = MachinesModel.homeConfirm("mini")
+        XCTAssertEqual(t.title, "Make mini the home?")
+        XCTAssertEqual(t.info, "The store and the automations move to mini. The command is `oversire group home mini`.")
+    }
+
+    // The scenes of `--uishots` that show the Automations row build it.
+    func testAutomationsScenes() {
+        func row(_ scene: String) -> MachinesModel.Automations? {
+            MachinesModel(MachinesSnapshot.sample(scene, now: now), config: MachinesConfig(), now: now).automations
+        }
+        XCTAssertEqual(row("machines-auto-owner")?.status, "Run on this Mac")
+        XCTAssertEqual(row("machines-auto-other")?.status, "Run on mbp, the home")
+        XCTAssertEqual(row("machines-auto-home-closed")?.status, "Paused · OverSire is closed on mbp")
+        XCTAssertEqual(row("machines-auto-client-none")?.status, "Paused · OverSire is closed on mbp")
+        XCTAssertEqual(row("machines-auto-paused")?.status, "Paused · home offline")
+        for scene in ["machines-auto-owner", "machines-auto-other", "machines-auto-home-closed", "machines-auto-paused", "machines-auto-client",
+                      "machines-auto-client-none", "machines-mode-full", "machines-mode-confirm", "machines-mode-client", "machines-client-offline"] {
+            XCTAssertNotNil(row(scene), scene)
+            XCTAssertTrue(MachinesSnapshot.scenes.contains(scene), scene)
+        }
+        // A worker of the home shows the app on mbp as the holder. This Mac shows its WORKER role.
+        let worker = MachinesModel(MachinesSnapshot.sample("machines-auto-other", now: now), config: MachinesConfig(), now: now)
+        XCTAssertFalse(worker.here)
+        XCTAssertEqual(worker.machines.map(\.worker), [false, true, true])
     }
 
     func testApproveSheetNamesTheCLI() {
@@ -948,28 +1037,35 @@ final class MachineUpdateTests: XCTestCase {
         XCTAssertEqual(mbp.calls.count, 1)
     }
 
-    func testRunThemHereTakesTheLease() async {
-        let home = FakeDaemon(machine: "mbp", group: group([member("mbp", "100.97.81.23"), member("mba", "100.71.4.12")]))
-        func owner(_ device: String, _ name: String) -> AutomationOwner {
-            AutomationOwner(home: { _ in .member("mbp", client(home)) }, device: device, name: { name })
+    // OVERSIRE-1023: Make home shows the text of a daemon that refuses the move.
+    func testMakeHomeShowsTheErrorOfTheDaemon() async {
+        struct Refusing: HTTPTransport {
+            func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+                (Data(#"{"error":"mini does not answer. The home does not change."}"#.utf8),
+                 HTTPURLResponse(url: request.url!, statusCode: 502, httpVersion: "HTTP/1.1", headerFields: nil)!)
+            }
         }
-        let first = owner("app-mbp", "mbp"), me = owner("app-mba", "mba")
-        await first.refresh()
-        await me.refresh()
+        let c = controller(nil)
+        c.local = DaemonClient(base: DaemonClient.loopback, token: nil, http: Refusing())
+        c.setHome("mini")
+        _ = await Wait.until(timeout: .seconds(1)) { c.notice != nil }
+        XCTAssertEqual(c.notice, "Make home: Mini does not answer. The home does not change.")
+    }
+
+    // OVERSIRE-1023: the only call of the Automations row is Retry. An app away from the home reads the holder.
+    func testRetryReadsTheHolder() async {
+        let home = FakeDaemon(machine: "mbp", group: group([member("mbp", "100.97.81.23"), member("mba", "100.71.4.12")]))
+        let me = AutomationOwner(home: { _ in .member("mbp", client(home), here: false) }, device: "app-mba", name: { "mba" })
         let c = controller(nil)
         var s = c.snapshot
         s.group = home.group
         c.use(s)
         c.owner = { me }
-        XCTAssertEqual(c.model.automations?.state, .other("mbp"))
-
-        c.takeAutomations()
-        XCTAssertEqual(c.automationCall, "Run them here")
+        c.retryAutomations()
+        XCTAssertEqual(c.automationCall, "Retry")
         _ = await Wait.until(timeout: .seconds(1)) { c.automationCall == nil }
-        XCTAssertEqual(c.model.automations?.state, .here)
-        XCTAssertTrue(me.mayAct)
-        await first.refresh()
-        XCTAssertFalse(first.mayAct, "the other app sees the new owner")
+        XCTAssertEqual(c.model.automations?.state, .away(home: "mbp", holder: nil))
+        XCTAssertEqual(home.calls, ["GET /v1/leases/\(AutomationOwner.leaseName)"], "no POST: only the app on the home asks")
     }
 
     func testRuntimeRetry() async {
@@ -1186,14 +1282,20 @@ final class MachinesLoadingTests: XCTestCase {
 // OVERSIRE-412: the Queue page tells why auto start does not run on this Mac.
 final class AutoStartNoteTests: XCTestCase {
     func testNote() {
-        let l = Lease(name: AutomationOwner.leaseName, holder: "app-mba", holderName: "mba", epoch: 3, until: Date())
-        XCTAssertEqual(QueuePage.autoStartNote(.other(l), device: "app-mbp")?.title, "Auto start runs on mba, not on this Mac.")
-        XCTAssertEqual(QueuePage.autoStartNote(.other(l), device: "app-mbp")?.action, "Run them here")
-        XCTAssertNil(QueuePage.autoStartNote(.other(l), device: "app-mba"), "a lease that this app gave up is no note")
+        let held = QueuePage.autoStartNote(.away(home: "mbp", holder: "mbp"), device: "app-mba")
+        XCTAssertEqual(held?.title, "Auto start runs on mbp, the home.")
+        XCTAssertNil(held?.action)
+        let closed = QueuePage.autoStartNote(.away(home: "mbp", holder: nil), device: "app-mba")
+        XCTAssertEqual(closed?.title, "Auto start waits for OverSire on mbp.")
+        XCTAssertNil(closed?.action)
+        XCTAssertEqual(QueuePage.autoStartNote(.away(home: "", holder: nil), device: "app-mba")?.title, "Auto start waits for OverSire on the home Mac.",
+                       "before the first read of the holder")
         XCTAssertEqual(QueuePage.autoStartNote(.paused("devbox"), device: "app-mbp")?.action, "Retry")
-        XCTAssertNil(QueuePage.autoStartNote(.owner(l), device: "app-mba"))
-        XCTAssertNil(QueuePage.autoStartNote(.solo, device: "app-mbp"))
-        XCTAssertNil(QueuePage.autoStartNote(nil, device: "app-mbp"))
+        XCTAssertEqual(QueuePage.autoStartNote(.paused(""), device: "app-mbp")?.title, "Auto start waits for the home Mac.")
+        let lease = Lease(name: AutomationOwner.leaseName, holder: "app-mba", holderName: "mba", epoch: 3, until: Date())
+        XCTAssertNil(QueuePage.autoStartNote(.owner(lease), device: "app-mba"))
+        XCTAssertNil(QueuePage.autoStartNote(.solo, device: "app-mba"))
+        XCTAssertNil(QueuePage.autoStartNote(nil, device: "app-mba"))
     }
 }
 

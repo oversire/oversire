@@ -250,6 +250,7 @@ public final class DaemonClient: Sendable {
     // MARK: Leases (member routes on the home daemon)
 
     /// 409 with a Lease: another holder has it. 409 with error and home: throws StoreNotHome.
+    /// 403 with a home: the app is not on the home Mac. Throws LeaseRefused with that home.
     public func acquire(_ name: String, _ r: LeaseRequest) async throws -> LeaseResult {
         let (data, resp) = try await exchange(try json("POST", "/v1/leases/\(Self.escape(name))", r))
         if resp.statusCode == 409 {
@@ -257,6 +258,10 @@ public final class DaemonClient: Sendable {
             struct Body: Decodable { let error: String?; let home: String? }
             let b = try? JSONDecoder().decode(Body.self, from: data)
             throw StoreNotHome(home: b?.home, message: b?.error ?? "This machine is not home")
+        }
+        if resp.statusCode == 403 {
+            struct Body: Decodable { let home: String? }
+            if let home = (try? JSONDecoder().decode(Body.self, from: data))?.home { throw LeaseRefused(home: home) }
         }
         return .held(try Self.decode(try Self.check(data, resp)))
     }

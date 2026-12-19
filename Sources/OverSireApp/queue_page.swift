@@ -38,19 +38,19 @@ final class QueuePage: Page {
 
     override var watches: DataDomains { [.queue, .agents, .projects, .relations, .planner, .summaries, .questions, .config, .runbooks, .connection] }
 
-    /// Why auto start does not run on this Mac (OVERSIRE-412). nil: it runs here. device: the id of this app.
+    /// Why auto start does not run on this Mac (OVERSIRE-412). nil: it runs here.
+    /// device: the id of this app. Only the app on the home Mac holds the lease (OVERSIRE-1023), so the note does not read it.
     static func autoStartNote(_ r: AutomationRole?, device: String) -> (title: String, body: String, action: String?)? {
         switch r {
-        case .other(let l)? where l.holder != device:
-            let m = l.holderName.isEmpty ? l.holder : l.holderName
-            return ("Auto start runs on \(m), not on this Mac.",
-                    "One Mac runs the automations. If \(m) has no runtime, run them here.", "Run them here")
+        case .away(let h, .some)?:
+            return ("Auto start runs on \(h), the home.", "The app on the home runs the automations. This Mac shows the results.", nil)
+        case .away(let h, nil)?:
+            // Before the first read, the home has no name.
+            return ("Auto start waits for OverSire on \(h.isEmpty ? "the home Mac" : h).",
+                    "OverSire is closed on \(h.isEmpty ? "the home Mac" : h), the home. The automations run again when it is open there.", nil)
         case .paused(let h)?:
             return ("Auto start waits for \(h.isEmpty ? "the home Mac" : h).",
                     "The home Mac gives the automations to one Mac. It is offline now.", "Retry")
-        case .client(let h)?:
-            return (h.map { "Auto start runs on \($0), not on this Mac." } ?? "Auto start runs on no Mac now.",
-                    "This Mac is a client. A client does not run the automations.", nil)
         default:
             return nil
         }
@@ -99,8 +99,9 @@ final class QueuePage: Page {
             rows.append(PageRow("auto", note.title, note.action) {
                 guard let verb = note.action else { return Banner(.info, title: note.title, body: note.body, actions: []) }
                 let c = MachinesController.shared
-                let b = ActionButton(verb) { if verb == "Retry" { c.retryAutomations() } else { c.takeAutomations() } }
-                b.setAccessibilityLabel(verb == "Retry" ? "Retry the automations" : "Run the automations on this Mac")
+                // The only action is "Retry": it asks the home daemon again.
+                let b = ActionButton(verb) { if verb == "Retry" { c.retryAutomations() } }
+                b.setAccessibilityLabel("Retry the automations")
                 return Banner(.info, title: note.title, body: note.body, actions: [b])
             })
         }
