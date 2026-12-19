@@ -660,7 +660,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             if let o = self?.automations { Task { await o.refresh() } }
             self?.whenOnline { self?.projectStore.wake(first: self?.viewedProjectKey()) }
         }
-        // A Mac that sleeps gives the automations to the other Macs.
+        // A Mac that sleeps gives the lease back. The automations pause until it wakes and asks again.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
             if let o = self?.automations { Task { await o.release() } }
         }
