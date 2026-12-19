@@ -245,6 +245,8 @@ extension Event {
         public static let artifactWaiting: Kind = "artifact.waiting"
         public static let artifactShared: Kind = "artifact.shared"
         public static let artifactExported: Kind = "artifact.exported"
+        public static let artifactShareCreated: Kind = "artifact.share_created"
+        public static let artifactShareRevoked: Kind = "artifact.share_revoked"
         public static let sessionAccountSet: Kind = "session.account_set"
         public static let intakeCreated: Kind = "intake.created"
         public static let intakeAccepted: Kind = "intake.accepted"

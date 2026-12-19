@@ -310,6 +310,91 @@ public struct ArtifactExportFormat: RawRepresentable, Codable, Hashable, Sendabl
     public static let docx: ArtifactExportFormat = "docx"
 }
 
+/// The scope of a share link (artifact.json ArtifactShareScope). Open set.
+public struct ArtifactShareScope: RawRepresentable, Codable, Hashable, Sendable, ExpressibleByStringLiteral, CustomStringConvertible {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public init(from decoder: Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+    public var description: String { rawValue }
+
+    public static let tailnet: ArtifactShareScope = "tailnet"
+    public static let `public`: ArtifactShareScope = "public"
+}
+
+/// One scope of a share in the answer of the daemon (artifact.json ArtifactShareScopeInfo).
+public struct ArtifactShareScopeInfo: Codable, Equatable, Sendable {
+    public var scope: ArtifactShareScope
+    public var label: String
+    public var detail: String?
+    public var available: Bool
+    public var reason: String?
+
+    public init(scope: ArtifactShareScope, label: String, detail: String? = nil, available: Bool, reason: String? = nil) {
+        self.scope = scope
+        self.label = label
+        self.detail = detail
+        self.available = available
+        self.reason = reason
+    }
+}
+
+/// A share link of an artifact (artifact.json ArtifactShare).
+public struct ArtifactShare: Codable, Equatable, Sendable {
+    public var id: String
+    public var artifact: String
+    public var scope: ArtifactShareScope
+    public var url: String
+    public var version: Int?
+    public var label: String?
+    public var by: String
+    public var createdAt: Date
+    public var revokedAt: Date?
+
+    public init(id: String, artifact: String, scope: ArtifactShareScope, url: String, version: Int? = nil, label: String? = nil,
+                by: String, createdAt: Date, revokedAt: Date? = nil) {
+        self.id = id
+        self.artifact = artifact
+        self.scope = scope
+        self.url = url
+        self.version = version
+        self.label = label
+        self.by = by
+        self.createdAt = createdAt
+        self.revokedAt = revokedAt
+    }
+}
+
+/// The body of POST /v1/artifacts/{token}/shares (artifact.json ArtifactShareNew).
+public struct ArtifactShareNew: Codable, Equatable, Sendable {
+    public var scope: ArtifactShareScope?
+    public var version: Int?
+    public var label: String?
+    public var reuse: Bool?
+
+    public init(scope: ArtifactShareScope? = nil, version: Int? = nil, label: String? = nil, reuse: Bool? = nil) {
+        self.scope = scope
+        self.version = version
+        self.label = label
+        self.reuse = reuse
+    }
+}
+
+/// The answer of GET /v1/artifacts/{token}/shares (artifact.json ArtifactSharesPage).
+public struct ArtifactSharesPage: Codable, Equatable, Sendable {
+    public var shares: [ArtifactShare]
+    public var scopes: [ArtifactShareScopeInfo]
+
+    public init(shares: [ArtifactShare], scopes: [ArtifactShareScopeInfo]) {
+        self.shares = shares
+        self.scopes = scopes
+    }
+}
+
 /// The body of an export of an artifact (artifact.json ArtifactExport).
 public struct ArtifactExport: Codable, Equatable, Sendable {
     public var format: ArtifactExportFormat
