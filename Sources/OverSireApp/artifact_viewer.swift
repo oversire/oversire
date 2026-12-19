@@ -17,6 +17,18 @@ final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNaviga
     private let openButton = ActionButton("Open in Browser", symbol: "arrow.up.forward.app") {}
     private let errorText = NSTextField.text("", size: 12, color: Palette.bad, lines: 3)
     private let retry = ActionButton("Try again", symbol: "arrow.clockwise") {}
+    private let savedText = NSTextField.text("", size: 12, color: .secondaryLabelColor, lines: 1)
+    private let revealButton = ActionButton("Reveal", symbol: "folder") {}
+    /// The file of the last saved download, for Reveal.
+    private var savedFile: URL?
+    /// The downloads of the web view. Lazy: the closures capture the window.
+    private lazy var downloads = ArtifactDownloads(
+        destination: { [weak self] name in
+            guard let self else { return nil }
+            return await self.destination(name)
+        },
+        saved: { [weak self] url in self?.showSaved(url) },
+        failed: { [weak self] text in self?.downloadFailed(text) })
     private var versions: [ArtifactVersion] = []
     private var picked: ArtifactVersion?
     /// The URL of the web view. Nil when the artifact has no link here.
@@ -30,6 +42,11 @@ final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNaviga
     /// Loads a URL into the web view. The default calls `load(_:)`; `--uishots` injects a loader that calls
     /// `loadHTMLString(_:baseURL:)`, because a fake URL cannot load.
     var load: (WKWebView, URL) -> Void = { $0.load(URLRequest(url: $1)) }
+
+    /// Where a download goes, with the name that the page gives. The default is a save panel; tests inject a folder.
+    var destination: (String) async -> URL? = { _ in nil }
+    /// Shows a saved file in Finder. Tests inject it.
+    var reveal: (URL) -> Void = { NSWorkspace.shared.activateFileViewerSelecting([$0]) }
 
     /// The window of the artifact, or a new one. A second call brings the window to the front.
     static func show(_ row: ArtifactRow, client: DaemonClient?) {
@@ -58,6 +75,7 @@ final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNaviga
         window?.isReleasedWhenClosed = false
         window?.backgroundColor = Palette.bg
         window?.delegate = self
+        destination = savePanelDestination(for: window)
         build()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -109,7 +127,10 @@ final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNaviga
         errorText.isHidden = true
         errorText.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         retry.isHidden = true
-        let bar = NSStackView(h: [popup, openButton, copy, reload, errorText, retry, Spacer()], spacing: 8)
+        savedText.isHidden = true
+        revealButton.isHidden = true
+        revealButton.onClick = { [weak self] in self?.revealNow() }
+        let bar = NSStackView(h: [popup, openButton, copy, reload, savedText, revealButton, errorText, retry, Spacer()], spacing: 8)
         let root = NSStackView(v: [bar, web], spacing: 8)
         root.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 10, right: 14)
         root.translatesAutoresizingMaskIntoConstraints = false
@@ -199,7 +220,55 @@ final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNaviga
         retry.isHidden = true
     }
 
+    /// A download was saved: the bar says so, with the name of the file, and offers Reveal.
+    func showSaved(_ url: URL) {
+        savedFile = url
+        savedText.stringValue = "Saved \(url.lastPathComponent)"
+        savedText.isHidden = false
+        revealButton.isHidden = false
+        clearError()
+    }
+
+    /// A download failed: its text shows in the bar, with Try again.
+    func downloadFailed(_ text: String) {
+        fail(text)
+    }
+
+    /// Shows the saved file in Finder.
+    func revealNow() {
+        guard let savedFile else { return }
+        reveal(savedFile)
+    }
+
+    /// The text of the bar about the last saved download (the tests and `--uishots` read it).
+    var savedName: String { savedText.stringValue }
+    /// True when Reveal shows.
+    var revealVisible: Bool { !revealButton.isHidden }
+    /// The text of the error of the bar.
+    var errorShown: String { errorText.stringValue }
+
     // MARK: WKNavigationDelegate
+
+    /// A download of the page becomes a `WKDownload`: the bar asks where to save it (OVERSIRE-1001).
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        decisionHandler(DownloadPolicy.action(shouldDownload: navigationAction.shouldPerformDownload))
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        let attachment = (navigationResponse.response as? HTTPURLResponse)?
+            .value(forHTTPHeaderField: "Content-Disposition")?.lowercased().contains("attachment") == true
+        decisionHandler(DownloadPolicy.response(canShow: navigationResponse.canShowMIMEType, attachment: attachment))
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = downloads
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        download.delegate = downloads
+    }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         fail(error.localizedDescription)

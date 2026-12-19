@@ -1187,7 +1187,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
                 if p.hasPrefix("assistant:") { steps += Array(repeating: {}, count: 4) }
                 if p == "runbooks:assistant" { steps += Array(repeating: {}, count: 8) }
                 if UIShots.description == "spec", p.hasPrefix("item/") { steps += Array(repeating: {}, count: 6) }
-                if p == "artifact-viewer" { steps += Array(repeating: {}, count: 4) }
+                if p.hasPrefix("artifact-viewer") { steps += Array(repeating: {}, count: 4) }
                 if UIShots.stream != nil, p.hasPrefix("chat:") || p.hasPrefix("stream:") { steps += Array(repeating: {}, count: 6) }
                 steps.append { self.capture(w, name: "\(theme.rawValue)-" + p.replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: ":", with: "-")) }
                 steps.append { self.shootReset(p, in: w) }
@@ -1438,8 +1438,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.clientScene(p, in: w)
         } else if MachinesSnapshot.scenes.contains(p) {
             UIShots.machines(p, in: w)
-        } else if p == "artifact-viewer" {
-            self.artifactViewerScene()
+        } else if p.hasPrefix("artifact-viewer") {
+            self.artifactViewerScene(saved: p.hasSuffix("-saved"))
         } else if let r = Route(path: p) {
             w.router.go(r)
         } else {
@@ -1461,7 +1461,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         if p.hasPrefix("close-guard:") || p == "machines-mode-confirm", let s = w.window?.attachedSheet { w.window?.endSheet(s) }
         if p.hasPrefix("insights/findings/\(UIShots.progressID)") { RUNBOOKS.set([]) }
         if p == "press:Ignore…", let page = w.page { page.presentedViewControllers?.forEach { page.dismiss($0) } }
-        if p == "artifact-viewer" { self.glance?.close(); self.glance = nil }
+        if p.hasPrefix("artifact-viewer") { self.glance?.close(); self.glance = nil }
         if p.hasPrefix("machines-") {
             MODE = .full
             ClientMode.supported = false

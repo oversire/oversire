@@ -49,4 +49,61 @@ final class ArtifactViewerTests: XCTestCase {
         w.openInBrowserNow()
         XCTAssertEqual(opened.map(\.absoluteString), ["http://127.0.0.1:7690/artifacts/t/live"])
     }
+
+    // MARK: Downloads (OVERSIRE-1001)
+
+    func testDownloadPolicyAction() {
+        XCTAssertEqual(DownloadPolicy.action(shouldDownload: true), .download)
+        XCTAssertEqual(DownloadPolicy.action(shouldDownload: false), .allow)
+    }
+
+    func testDownloadPolicyResponse() {
+        XCTAssertEqual(DownloadPolicy.response(canShow: true, attachment: true), .download)
+        XCTAssertEqual(DownloadPolicy.response(canShow: false, attachment: false), .download)
+        XCTAssertEqual(DownloadPolicy.response(canShow: true, attachment: false), .allow)
+    }
+
+    func testDownloadsDestinationAndSaved() async throws {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("oversire-dl-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var saved: [URL] = []
+        let d = ArtifactDownloads(destination: { name in dir.appendingPathComponent(name) },
+                                  saved: { saved.append($0) }, failed: { _ in })
+        // An existing file is replaced.
+        let file = dir.appendingPathComponent("ui-preview-v2.pdf")
+        try Data("old".utf8).write(to: file)
+        let url = await d.file(named: "ui-preview-v2.pdf")
+        XCTAssertEqual(url, file)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+        d.finish(at: file)
+        XCTAssertEqual(saved, [file])
+    }
+
+    func testDownloadsCancel() async {
+        var saved: [URL] = []
+        let d = ArtifactDownloads(destination: { _ in nil }, saved: { saved.append($0) }, failed: { _ in })
+        let url = await d.file(named: "ui-preview-v2.pdf")
+        XCTAssertNil(url)
+        XCTAssertTrue(saved.isEmpty)
+    }
+
+    func testSavedBarShowsNameAndReveal() {
+        var revealed: [URL] = []
+        let w = ArtifactViewerWindow(row: row(), client: nil)
+        w.load = { _, _ in }
+        w.reveal = { revealed.append($0) }
+        let file = URL(fileURLWithPath: "/Users/fritz/Downloads/ui-preview-v2.pdf")
+        w.showSaved(file)
+        XCTAssertEqual(w.savedName, "Saved ui-preview-v2.pdf")
+        XCTAssertTrue(w.revealVisible)
+        w.revealNow()
+        XCTAssertEqual(revealed, [file])
+    }
+
+    func testFailedDownloadShowsError() {
+        let w = ArtifactViewerWindow(row: row(), client: nil)
+        w.load = { _, _ in }
+        w.downloadFailed("The file could not be saved.")
+        XCTAssertEqual(w.errorShown, "The file could not be saved.")
+    }
 }

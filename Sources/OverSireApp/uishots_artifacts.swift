@@ -4,8 +4,9 @@ import OverSireCore
 // ┊ OVERSIRE-977 The artifact-viewer scene of `--uishots` ┊
 
 extension UIShots {
-    /// The scene artifact-viewer: the viewer window with a static page, so the shot needs no daemon.
-    func artifactViewerScene() {
+    /// The scene artifact-viewer: the viewer window with a static page, so the shot needs no daemon. With `saved`, the
+    /// bar says that a download was saved and shows Reveal (OVERSIRE-1001).
+    func artifactViewerScene(saved: Bool = false) {
         let at = Date()
         let row = ArtifactRow(id: "ui-preview-7k2q", name: "ui-preview", tickets: ["FRITZ-17"], machine: "mbp", kind: "html", tier: "A",
                               latest: 3, target: "mac", copy: ArtifactCopy(target: "mac", state: .published, version: 3, at: at),
@@ -16,6 +17,9 @@ extension UIShots {
         let w = ArtifactViewerWindow(row: row, client: nil)
         w.load = { web, _ in web.loadHTMLString(Self.viewerPage, baseURL: nil) }
         w.showWindow(nil)
+        if saved {
+            w.showSaved(URL(fileURLWithPath: "/Users/fritz/Downloads/ui-preview-v2.pdf"))
+        }
         glance = w.window
     }
 
