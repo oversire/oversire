@@ -1240,7 +1240,7 @@ extension SettingsPage {
             if x.runner { badges.append(Chiplet("RUNNER")) }
             if x.client {
                 // Another idea than the role CLIENT: the app on this machine is in Client mode.
-                let mode = Chiplet("CLIENT", symbol: "eye")
+                let mode = Chiplet("CLIENT MODE", symbol: "eye")
                 mode.setAccessibilityLabel("Client mode")
                 mode.toolTip = "The app on \(x.name) is in Client mode. It reads the data of the home."
                 badges.append(mode)

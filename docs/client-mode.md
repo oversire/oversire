@@ -11,7 +11,7 @@ Client mode lets a Mac show the data of another Mac. The other Mac is the home. 
 
 ## How it works
 
-- One Mac in Full mode holds the lease `automations`. This Mac is the source. It sends its data to the mirror feed on the home daemon.
+- The app on the home Mac holds the lease `automations`. It is the source. Only that app can hold the lease. It sends its data to the mirror feed on the home daemon.
 - A client reads the feed. It pulls at the start, on each `mirror` frame, and each minute.
 - A click that changes data goes to the source app as a member call. The source runs it. The client then pulls the new data.
 - The client keeps the last data in a cache. It shows this data in each state.
@@ -34,7 +34,7 @@ Not shared: the accounts and the tokens of each Mac, the window state and the lo
 | Update needed | The feed has a newer version than this app reads. | On |
 | Home offline | The WebSocket is down and the pull fails for 30 s. | Off |
 | App closed | The home answers, but the OverSire app of the source is not open. | Off |
-| No source | No Mac holds the lease `automations`. | Off |
+| No source | The app on the home Mac is closed. Nobody holds the lease `automations`. | Off |
 | Moving | The home moved. The client reads from the new home. | Off |
 
 A short drop of the network does not change the state. The state "Home offline" starts only after 30 s.
@@ -49,7 +49,7 @@ When the home moves to another machine, the new home starts with an empty feed a
 
 ## Clients on the Machines page
 
-The home knows its readers. The page Settings > Machines shows the chiplet CLIENT on each Mac that read the feed in the last 10 min. The page reads the head with `?peek=1`, so that the view of the page does not count as a reader.
+The home knows its readers. The page Settings > Machines shows the chiplet CLIENT MODE on each Mac that read the feed in the last 10 min. The chiplet CLIENT is the role of a machine that has an app or a CLI and no daemon. The page reads the head with `?peek=1`, so that the view of the page does not count as a reader.
 
 ## CLI in client mode
 
