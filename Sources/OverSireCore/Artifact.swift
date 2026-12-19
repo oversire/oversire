@@ -281,11 +281,49 @@ public struct ArtifactDetail: Codable, Hashable, Sendable {
     public var artifact: ArtifactRow
     public var versions: [ArtifactVersion]
     public var copies: [ArtifactCopy]
+    public var exportFormats: [ArtifactExportFormat]?
 
-    public init(artifact: ArtifactRow, versions: [ArtifactVersion], copies: [ArtifactCopy]) {
+    public init(artifact: ArtifactRow, versions: [ArtifactVersion], copies: [ArtifactCopy], exportFormats: [ArtifactExportFormat]? = nil) {
         self.artifact = artifact
         self.versions = versions
         self.copies = copies
+        self.exportFormats = exportFormats
+    }
+}
+
+/// A format of an export of an artifact (artifact.json ArtifactExportFormat). Open set.
+public struct ArtifactExportFormat: RawRepresentable, Codable, Hashable, Sendable, ExpressibleByStringLiteral, CustomStringConvertible {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public init(from decoder: Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+    public var description: String { rawValue }
+
+    public static let pdf: ArtifactExportFormat = "pdf"
+    public static let png: ArtifactExportFormat = "png"
+    public static let html: ArtifactExportFormat = "html"
+    public static let md: ArtifactExportFormat = "md"
+    public static let docx: ArtifactExportFormat = "docx"
+}
+
+/// The body of an export of an artifact (artifact.json ArtifactExport).
+public struct ArtifactExport: Codable, Equatable, Sendable {
+    public var format: ArtifactExportFormat
+    public var version: Int?
+    public var draft: Bool?
+    public var board: String?
+    public var paper: String?
+
+    public init(format: ArtifactExportFormat, version: Int? = nil, draft: Bool? = nil, board: String? = nil, paper: String? = nil) {
+        self.format = format
+        self.version = version
+        self.draft = draft
+        self.board = board
+        self.paper = paper
     }
 }
 

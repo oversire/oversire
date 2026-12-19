@@ -275,6 +275,7 @@ final class ContractTests: XCTestCase {
         "artifact-row": roundTrip(ArtifactRow.self),
         "artifacts-page": roundTrip(ArtifactsPage.self),
         "artifact-detail": roundTrip(ArtifactDetail.self),
+        "artifact-export": roundTrip(ArtifactExport.self),
         "artifact-put": roundTrip(ArtifactPut.self),
         "artifact-answer": roundTrip(ArtifactAnswer.self),
         "artifact-frame": roundTrip(ArtifactFrame.self),
