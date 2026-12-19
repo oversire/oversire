@@ -456,6 +456,28 @@ public struct ArtifactFile: Codable, Hashable, Sendable {
     }
 }
 
+/// One step of a read that takes more than one MCP call, such as a Claude Design canvas (artifact.json ArtifactReadStep).
+public struct ArtifactReadStep: Codable, Hashable, Sendable {
+    public var tool: String
+    public var forEach: String?
+    public var saveAs: String?
+    public var note: String?
+
+    enum CodingKeys: String, CodingKey {
+        case tool
+        case forEach = "for"
+        case saveAs = "save_as"
+        case note
+    }
+
+    public init(tool: String, forEach: String? = nil, saveAs: String? = nil, note: String? = nil) {
+        self.tool = tool
+        self.forEach = forEach
+        self.saveAs = saveAs
+        self.note = note
+    }
+}
+
 /// What the agent does next (artifact.json ArtifactNext).
 public struct ArtifactNext: Codable, Hashable, Sendable {
     public var next: String
@@ -464,6 +486,7 @@ public struct ArtifactNext: Codable, Hashable, Sendable {
     public var account: String?
     public var tool: String?
     public var files: [ArtifactFile]?
+    public var steps: [ArtifactReadStep]?
     public var slug: String?
     public var baseVersion: String?
     public var then: String?
@@ -475,14 +498,14 @@ public struct ArtifactNext: Codable, Hashable, Sendable {
     public var id: String?
 
     enum CodingKeys: String, CodingKey {
-        case next, link, reason, account, tool, files, slug, then, session, project, stored, id
+        case next, link, reason, account, tool, files, steps, slug, then, session, project, stored, id
         case saveTo = "save_to"
         case baseVersion = "base_version"
         case isUnchecked = "unchecked"
     }
 
     public init(next: String, link: String? = nil, reason: String? = nil, account: String? = nil, tool: String? = nil,
-                files: [ArtifactFile]? = nil, slug: String? = nil, baseVersion: String? = nil, then: String? = nil,
+                files: [ArtifactFile]? = nil, steps: [ArtifactReadStep]? = nil, slug: String? = nil, baseVersion: String? = nil, then: String? = nil,
                 saveTo: String? = nil, session: String? = nil, project: String? = nil, stored: String? = nil, isUnchecked: Bool? = nil,
                 id: String? = nil) {
         self.next = next
@@ -491,6 +514,7 @@ public struct ArtifactNext: Codable, Hashable, Sendable {
         self.account = account
         self.tool = tool
         self.files = files
+        self.steps = steps
         self.slug = slug
         self.baseVersion = baseVersion
         self.then = then
