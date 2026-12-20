@@ -2037,7 +2037,8 @@ extension MachinesSnapshot {
         s.info = info("mbp", "100.97.81.23", roles: ["serve", "runner"])
         s.hookSettings = HookSettings(ciRedirect: true)
         s.hooks = [HarnessHooks(name: "claude", hooks: .installed), HarnessHooks(name: "codex", hooks: .untrusted),
-                   HarnessHooks(name: "opencode", hooks: .missing)]
+                   HarnessHooks(name: "opencode", hooks: .installed),
+                   HarnessHooks(name: "omp", hooks: .missing, problem: .removed)]
         func session(_ n: Int, _ state: DaemonSession.State, on m: MachineName) -> DaemonSession {
             DaemonSession(id: "s-\(m)-\(n)", machine: m, runtime: "orca", harness: "claude", cwd: "/src", state: state,
                           stateSince: now, updatedAt: now, sources: ["hook"])

@@ -241,6 +241,8 @@ public struct HarnessHooks: Codable, Hashable, Sendable {
         public static let exeMissing: Problem = "exe-missing"
         /// Sessions of the harness ran, but no hook call came for 15 min.
         public static let stale: Problem = "stale"
+        /// The user removed the hooks. The daemon does not install them again.
+        public static let removed: Problem = "removed"
     }
 
     public var name: String

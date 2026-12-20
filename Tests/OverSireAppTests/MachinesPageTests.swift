@@ -332,6 +332,25 @@ final class MachinesModelTests: XCTestCase {
         XCTAssertEqual(MachinesModel(s, config: MachinesConfig(), now: now).missingHooks, ["claude"])
     }
 
+    func testHookNotesNamePluginFiles() {
+        let opencode = MachinesModel.hook(HarnessHooks(name: "opencode", hooks: .installed))
+        XCTAssertEqual(opencode.title, "OpenCode")
+        XCTAssertEqual(opencode.note, "~/.config/opencode/plugins/oversire-hook.js")
+        let omp = MachinesModel.hook(HarnessHooks(name: "omp", hooks: .installed))
+        XCTAssertEqual(omp.title, "omp")
+        XCTAssertEqual(omp.note, "~/.omp/agent/extensions/oversire-hook.ts")
+    }
+
+    func testRemovedHookRow() {
+        let h = HarnessHooks(name: "omp", hooks: .missing, problem: .removed)
+        let row = MachinesModel.hook(h)
+        XCTAssertEqual(row.note, "You removed these hooks. OverSire does not add them again.")
+        XCTAssertEqual(row.action, .install)
+        var s = snapshot()
+        s.hooks = [h, HarnessHooks(name: "opencode", hooks: .missing)]
+        XCTAssertEqual(MachinesModel(s, config: MachinesConfig(), now: now).missingHooks, ["opencode"])
+    }
+
     func testVerifyCardWarnsWhenHooksAreNotLive() {
         var s = verifySnapshot()
         XCTAssertEqual(verify(s).hookWarnings, [], "no hook state")

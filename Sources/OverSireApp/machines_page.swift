@@ -411,7 +411,7 @@ struct MachinesModel: Equatable {
     }
 
     /// Hooks that the consent installs.
-    var missingHooks: [String] { hooks.filter { $0.state == .missing || $0.state == .outdated }.map(\.name) }
+    var missingHooks: [String] { hooks.filter { ($0.state == .missing || $0.state == .outdated) && $0.problem != .removed }.map(\.name) }
 
     init(_ s: MachinesSnapshot, config: MachinesConfig, now: Date = Date(), mode current: AppMode = MODE,
          keptAccounts: Int = KEPT_ACCOUNTS.count, clientReader: Bool = ClientMode.supported, link: ClientLink? = nil,
@@ -582,8 +582,9 @@ struct MachinesModel: Equatable {
 
     static func hook(_ h: HarnessHooks) -> Hook {
         let titles = ["claude": "Claude Code", "codex": "Codex", "opencode": "OpenCode", "pi": "pi", "copilot": "Copilot",
-                      "cursor": "Cursor", "gemini": "Gemini"]
-        let files = ["claude": "~/.claude/settings.json", "codex": "~/.codex/hooks.json"]
+                      "cursor": "Cursor", "gemini": "Gemini", "omp": "omp"]
+        let files = ["claude": "~/.claude/settings.json", "codex": "~/.codex/hooks.json",
+                     "opencode": "~/.config/opencode/plugins/oversire-hook.js", "omp": "~/.omp/agent/extensions/oversire-hook.ts"]
         let title = titles[h.name] ?? h.name.prefix(1).uppercased() + h.name.dropFirst()
         if h.problem == .exeMissing {
             return Hook(name: h.name, title: title, note: "The hooks call \(h.exe ?? "a binary"), which is missing. The Verify gate does not run. Install again.",
@@ -592,6 +593,10 @@ struct MachinesModel: Equatable {
         if h.problem == .stale {
             return Hook(name: h.name, title: title, note: "No hook call for 15 min while \(title) sessions ran. The Verify gate does not run.",
                         state: h.hooks, action: .remove, problem: .stale)
+        }
+        if h.problem == .removed {
+            return Hook(name: h.name, title: title, note: "You removed these hooks. OverSire does not add them again.",
+                        state: h.hooks, action: .install, problem: .removed)
         }
         switch h.hooks {
         case .installed: return Hook(name: h.name, title: title, note: files[h.name] ?? "Hooks installed", state: .installed, action: .remove)
