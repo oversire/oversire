@@ -65,6 +65,8 @@ public struct Capability: RawRepresentable, Hashable, Sendable, Codable, Express
     public static let projectSettings: Capability = "projectSettings"
     public static let projectSettingsEdit: Capability = "projectSettingsEdit"
     public static let itemSearch: Capability = "itemSearch"
+    /// The adapter finds one item of the workspace by its key (`ItemKeyResolving`).
+    public static let itemKeys: Capability = "itemKeys"
     public static let changeSearch: Capability = "changeSearch"
     public static let collaborators: Capability = "collaborators"
     public static let commitChecks: Capability = "commitChecks"

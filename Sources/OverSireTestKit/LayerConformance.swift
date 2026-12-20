@@ -43,6 +43,15 @@ public enum TrackerConformance {
         if let d = await r.step("detail", { try await t.detail(ref) }) {
             r.expect(d.item.title == title && d.item.key == ref.key, "detail gave \(d.item.key) \(d.item.title)")
         }
+        if let k = t as? any ItemKeyResolving, t.capabilities.contains(.itemKeys) {
+            if let found = await r.step("ref for key", { try await k.ref(forKey: ref.key) }) {
+                r.expect(found?.id == ref.id && found?.project.id == p.id, "ref for key gave \(String(describing: found))")
+            }
+            let prefix = String(ref.key[..<(ref.key.lastIndex(of: "-") ?? ref.key.endIndex)])
+            if let none = await r.step("ref for unknown key", { try await k.ref(forKey: "\(prefix)-999999") }) {
+                r.expect(none == nil, "ref for an unknown key gave \(String(describing: none))")
+            }
+        }
         _ = await r.step("update", { try await t.update(ref, ItemPatch(title: title + " 2")) })
         if let d = await r.step("detail after update", { try await t.detail(ref) }) {
             r.expect(d.item.title == title + " 2", "update did not change the title")

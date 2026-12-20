@@ -365,8 +365,9 @@ struct ItemActions {
                     }
                 }
             },
-            ActionSpec(id: "item.relate", title: "Relate items", help: "Adds or removes a relation: blockedBy, blocks, relatesTo or duplicate.", kind: .change,
-                       input: ActionSpec.args(["key": Self.key, "kind": ("string", "blockedBy, blocks, relatesTo or duplicate."), "other": ("string", "The key of the other item."),
+            ActionSpec(id: "item.relate", title: "Relate items", help: "Adds or removes a relation: blockedBy, blocks, relatesTo or duplicate. Both items must be in one tracker workspace.", kind: .change,
+                       input: ActionSpec.args(["key": Self.key, "kind": ("string", "blockedBy, blocks, relatesTo or duplicate."),
+                                               "other": ("string", "The key of the other item. It can be in a project that OverSire does not watch, in the same tracker workspace."),
                                                "remove": ("boolean", "True removes the relation.")], required: ["key", "kind", "other"]),
                        capability: .relations) { a in
                 await link.item(a) { d, f, done in
@@ -376,12 +377,34 @@ struct ItemActions {
                         return
                     }
                     guard d.projectStore.has(.relations, in: f.snap) else { done(ActionLink.unsupported(f.snap, "relations")); return }
-                    guard let o = a.string("other"), let other = d.projectStore.item(key: o), let ref = other.item.ref(in: other.snap.summary.ref) else {
+                    guard let o = a.string("other"), !o.isEmpty else {
                         done(.notAllowed("OverSire has no loaded item \(a.string("other") ?? "").")); return
                     }
-                    let rel = ItemRelation(kind: kind, item: ref)
-                    let patch = a.bool("remove") == true ? RelationPatch(remove: [rel]) : RelationPatch(add: [rel])
-                    d.projectStore.relate(itemId: f.item.id, patch, by: a.caller.actor) { done(ActionLink.stored(d, $0, "\(f.item.key) \(rel.kind) \(other.item.key).")) }
+                    guard let own = f.item.ref(in: f.snap.summary.ref) else {
+                        done(.failed("The item has no tracker ref.")); return
+                    }
+                    let remove = a.bool("remove") == true
+                    func finish(_ ref: ItemRef) {
+                        let rel = ItemRelation(kind: kind, item: ref)
+                        let patch = remove ? RelationPatch(remove: [rel]) : RelationPatch(add: [rel])
+                        if let text = patch.refusal(for: own) { done(.notAllowed(text)); return }
+                        d.projectStore.relate(itemId: f.item.id, patch, by: a.caller.actor) {
+                            done(ActionLink.stored(d, $0, "\(f.item.key) \(rel.kind) \(ref.key)."))
+                        }
+                    }
+                    if let other = d.projectStore.item(key: o), let ref = other.item.ref(in: other.snap.summary.ref) {
+                        finish(ref)
+                    } else if d.projectStore.has(.itemKeys, in: f.snap) {
+                        d.projectStore.ref(forKey: o, near: own) { r in
+                            switch r {
+                            case .failure(let e): done(.failed(e.message))
+                            case .success(nil): done(.notAllowed("\(ENV.trackerName(f.snap.summary.ref.account)) has no item \(o)."))
+                            case .success(let ref?): finish(ref)
+                            }
+                        }
+                    } else {
+                        done(.notAllowed("OverSire has no loaded item \(a.string("other") ?? "")."))
+                    }
                 }
             },
             ActionSpec(id: "item.link", title: "Add link", help: "Adds a web link to an item.", kind: .change,

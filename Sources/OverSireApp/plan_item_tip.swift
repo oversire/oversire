@@ -50,7 +50,8 @@ struct PlanItemFacts {
             let other = m.graph.nodes[x]?.epic
             let ep = other != nil && other != n.epic ? m.name(other!) + " · " : (other == nil ? "other project · " : "")
             let title = m.graph.nodes[x]?.title
-            return Link(key: x, label: m.short(x) + (title.map { " " + $0 } ?? ""), sub: ep + (other == nil ? "open" : m.state(x).text))
+            let tail = other == nil ? (n.unknown.contains(x) ? "state unknown" : "open") : m.state(x).text
+            return Link(key: x, label: m.short(x) + (title.map { " " + $0 } ?? ""), sub: ep + tail)
         }
         waits = (n.blockers + n.external).map(link)
         blocks = deps.map(link)

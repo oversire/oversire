@@ -12,6 +12,19 @@ final class RelationCacheTests: XCTestCase {
         wait(for: [e], timeout: 5)
     }
 
+    func testApplyRefusesAnotherAccount() {
+        let fake = FakeTracker()
+        let a = ItemRef(project: ProjectRef(account: AccountID(provider: "plane", id: "ocral"), id: "p1", key: "OVERSIRE"),
+                        id: "a", key: "TREBI-12", url: URL(string: "https://x/a")!)
+        let b = ItemRef(project: ProjectRef(account: AccountID(provider: "bigtimer", id: "w2"), id: "p2", key: "BT"),
+                        id: "b", key: "BT-4", url: URL(string: "https://x/b")!)
+        let cache = RelationCache(tracker: { _ in fake }, ref: { $0 == a.key ? a : b })
+        var err: String?? = .none
+        cache.apply(RelationPatch(add: [ItemRelation(kind: .blockedBy, item: b)]), to: a.key) { err = .some($0) }
+        XCTAssertEqual(err, .some("Relations work only inside one tracker workspace. TREBI-12 is in plane:ocral, BT-4 is in bigtimer:w2."))
+        XCTAssertEqual(fake.relationReads, 0, "the tracker gets no call")
+    }
+
     func testAddAndRemoveGoThroughTheTracker() throws {
         let fake = FakeTracker()
         var made: [ItemRef] = []

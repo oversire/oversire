@@ -50,6 +50,38 @@ final class PlaneLiveTests: XCTestCase {
         XCTAssertTrue(rels.contains { $0.kind == .blockedBy && $0.item.key == "OVERSIRE-80" }, "\(rels)")
     }
 
+    /// Read-only: the fixed relation OVERSIRE-1039 blocked by SLING-924 in another project.
+    func testReadCrossProjectRelation() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["OVERSIRE_LIVE"] == "1", let token = env["PLANE_TOKEN_ocral"] else {
+            throw XCTSkip("set OVERSIRE_LIVE=1 and PLANE_TOKEN_ocral")
+        }
+        let plane = PlaneTracker(workspace: PlaneWorkspace(slug: "ocral"), token: token, http: LiveHTTP())
+        let projects = try await plane.projects()
+        let project = try XCTUnwrap(projects.first { $0.identifier == "OVERSIRE" })
+        let sling = try XCTUnwrap(projects.first { $0.identifier == "SLING" })
+        let index = try await plane.index(project.ref)
+        let stub = try XCTUnwrap(index.first { $0.key == "OVERSIRE-1039" })
+        let item = ItemRef(project: project.ref, id: stub.id, key: "OVERSIRE-1039",
+                           url: URL(string: "https://app.plane.so/ocral/browse/OVERSIRE-1039/")!)
+        let rels = try await plane.relations(of: item)
+        XCTAssertTrue(rels.contains { $0.kind == .blockedBy && $0.item.key == "SLING-924" && $0.item.project.id == sling.ref.id },
+                      "\(rels)")
+    }
+
+    /// Read-only: SLING-924 is in the SLING project, which the live test does not load first.
+    func testRefForKeyInOtherProject() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard env["OVERSIRE_LIVE"] == "1", let token = env["PLANE_TOKEN_ocral"] else {
+            throw XCTSkip("set OVERSIRE_LIVE=1 and PLANE_TOKEN_ocral")
+        }
+        let plane = PlaneTracker(workspace: PlaneWorkspace(slug: "ocral"), token: token, http: LiveHTTP())
+        let ref = try await plane.ref(forKey: "SLING-924")
+        XCTAssertEqual(ref?.id, "c8a0c7f9-83ef-4d78-bf2b-7ba13911695c")
+        XCTAssertEqual(ref?.key, "SLING-924")
+        XCTAssertEqual(ref?.project.id, "cc2b9146-9b9c-4323-91ca-7829436687dc")
+    }
+
     /// Writes: makes an intake item with 2 PNGs, reads the files back, then deletes the intake item.
     func testIntakeWithAttachments() async throws {
         let env = ProcessInfo.processInfo.environment

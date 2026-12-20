@@ -2,7 +2,7 @@ import Foundation
 import OverSireCore
 
 /// An in-memory tracker with one project "FAKE" and four statuses.
-public final class FakeTracker: Tracker, ProjectSettingsEditing, RelationManaging, IntakeCreating, AttachmentUploading, AttachmentReading, EpicTracking, EpicUpdating, LinkManaging, LabelManaging, TimelineReading, @unchecked Sendable {
+public final class FakeTracker: Tracker, ProjectSettingsEditing, RelationManaging, IntakeCreating, AttachmentUploading, AttachmentReading, EpicTracking, EpicUpdating, LinkManaging, LabelManaging, TimelineReading, ItemKeyResolving, @unchecked Sendable {
     public let base: FakeProvider
     public var id: ProviderID { base.id }
     public var account: AccountID { base.account }
@@ -44,7 +44,7 @@ public final class FakeTracker: Tracker, ProjectSettingsEditing, RelationManagin
     private var editable: Set<ProjectSettingsField> = [.name, .description, .logo, .lead, .defaultAssignee, .visibility, .features, .labels]
 
     public init(account: String = "fake",
-                capabilities: Set<Capability> = [.projectSettings, .projectSettingsEdit, .relations, .intake, .intakeCreate, .attachments, .attachmentsRead, .epics, .epicHealth, .priority, .links, .labels, .subItems, .timeline, .dates, .estimate]) {
+                capabilities: Set<Capability> = [.projectSettings, .projectSettingsEdit, .relations, .intake, .intakeCreate, .attachments, .attachmentsRead, .epics, .epicHealth, .priority, .links, .labels, .subItems, .timeline, .dates, .estimate, .itemKeys]) {
         base = FakeProvider(id: "fake-tracker", account: account, capabilities: capabilities)
         let ref = ProjectRef(account: base.account, id: "p1", key: "FAKE")
         projectList = [ProjectSummary(ref: ref, identifier: "FAKE", title: "Fake project", url: "https://tracker.fake/FAKE", closed: false)]
@@ -63,6 +63,29 @@ public final class FakeTracker: Tracker, ProjectSettingsEditing, RelationManagin
     }
 
     public var project: ProjectRef { projectList[0].ref }
+
+    /// Adds another project of the same account, with the four Fakes statuses. The store does not watch it until a track.
+    public func addProject(identifier: String, title: String) -> ProjectRef {
+        base.lockedValue {
+            let id = "p\(projectList.count + 1)"
+            let ref = ProjectRef(account: base.account, id: id, key: identifier)
+            projectList.append(ProjectSummary(ref: ref, identifier: identifier, title: title, url: "https://tracker.fake/\(identifier)", closed: false))
+            statusList[id] = statusList["p1"]
+            return ref
+        }
+    }
+
+    public func ref(forKey key: String) async throws -> ItemRef? {
+        let upper = key.uppercased()
+        return try base.locked {
+            for p in projectList {
+                if let item = itemList[p.ref.id]?.first(where: { $0.key.uppercased() == upper }) {
+                    return ItemRef(project: p.ref, id: item.id, key: item.key, url: URL(string: item.url)!)
+                }
+            }
+            return nil
+        }
+    }
 
     public func probe() async throws -> Identity { try await base.probe() }
     public func poll(since: Cursor?) async throws -> EventPage { try await base.poll(since: since) }

@@ -446,6 +446,36 @@ final class BigTimerTrackerTests: XCTestCase {
 
     // MARK: Search
 
+    func testRefForKeyAcrossProjects() async throws {
+        let other = fake.addProject(prefix: "LIB")
+        let id = fake.addIssue(project: other, title: "Library")
+        let own = fake.addIssue(project: acme, title: "Own")
+        let t = tracker()
+        let foundLib = try await t.ref(forKey: "LIB-1")
+        let lib = try XCTUnwrap(foundLib)
+        XCTAssertEqual(lib.id, id)
+        XCTAssertEqual(lib.key, "LIB-1")
+        XCTAssertEqual(lib.project.id, other)
+        XCTAssertEqual(lib.project.key, "LIB")
+        let foundMine = try await t.ref(forKey: "ACME-1")
+        let mine = try XCTUnwrap(foundMine)
+        XCTAssertEqual(mine.id, own)
+        XCTAssertEqual(mine.project.id, acme)
+    }
+
+    func testRefForUnknownKeyIsNil() async throws {
+        let t = tracker()
+        let ref = try await t.ref(forKey: "ACME-99")
+        XCTAssertNil(ref)
+    }
+
+    func testRefForEpicKeyIsNil() async throws {
+        fake.addEpic(project: acme, title: "Epic")
+        let t = tracker()
+        let ref = try await t.ref(forKey: "ACME-1")
+        XCTAssertNil(ref)
+    }
+
     func testSearchByKeyThenText() async throws {
         let id = fake.addIssue(project: acme, title: "Login bug")
         let t = tracker()

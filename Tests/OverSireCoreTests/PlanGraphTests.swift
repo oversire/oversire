@@ -56,7 +56,47 @@ final class PlanGraphTests: XCTestCase {
         f.block(1, by: 99, 2)
         XCTAssertEqual(f.node(1)?.blockers, [])
         XCTAssertEqual(f.node(1)?.external, [F.key(99), F.key(2)])
+        XCTAssertEqual(f.node(1)?.unknown, [F.key(99)])
         XCTAssertEqual(f.node(1)?.state, .waits)
+    }
+
+    func testOutsideDoneBlockerIsNotOpen() {
+        var f = F()
+        f.epic("e")
+        f.item(1, "e")
+        f.block(1, by: 99)
+        f.outside = { $0 == F.key(99) ? true : nil }
+        let g = f.graph
+        XCTAssertEqual(g.nodes[F.key(1)]?.external, [])
+        XCTAssertEqual(g.nodes[F.key(1)]?.unknown, [])
+        XCTAssertEqual(g.nodes[F.key(1)]?.state, .ready)
+    }
+
+    func testOutsideOpenBlockerWaits() {
+        var f = F()
+        f.epic("e")
+        f.item(1, "e")
+        f.block(1, by: 99)
+        f.outside = { $0 == F.key(99) ? false : nil }
+        let g = f.graph
+        XCTAssertEqual(g.nodes[F.key(1)]?.external, [F.key(99)])
+        XCTAssertEqual(g.nodes[F.key(1)]?.unknown, [])
+        XCTAssertEqual(g.nodes[F.key(1)]?.state, .waits)
+    }
+
+    func testOutsideIsNotAskedForKnownKeys() {
+        var f = F()
+        f.epic("e")
+        f.item(1, "e")
+        f.item(2, "e")
+        f.item(3, "e", F.done)
+        f.item(4, nil)
+        f.index = [ItemStub(id: "i98", parentId: nil, stateId: F.todo.id, activityAt: nil, key: "OVERSIRE-98")]
+        f.block(1, by: 2, 3, 4, 98, 99)
+        var asked: [String] = []
+        f.outside = { key in asked.append(key); return false }
+        _ = f.node(1)
+        XCTAssertEqual(asked, [F.key(99)])
     }
 
     func testBlocksRelationOfTheOtherItem() {

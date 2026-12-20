@@ -1490,7 +1490,8 @@ struct EpicPlan {
         self.epic = epic
         self.agents = agents
         self.questions = questions
-        graph = PlanGraph.build(snap, epics: snap.epics ?? [], relations: data.projectStore.relations.byKey, signals: signals, today: today)
+        graph = PlanGraph.build(snap, epics: snap.epics ?? [], relations: data.projectStore.relations.byKey, signals: signals, today: today,
+                                outside: { data.projectStore.doneState(key: $0) })
         schedule = PlanSchedule.build(graph)
         steps = PlanSteps.build(epic: epic.id, graph: graph, schedule: schedule)
         forecast = schedule.forecast(epic, in: graph, today: today)

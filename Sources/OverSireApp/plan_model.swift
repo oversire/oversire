@@ -64,7 +64,8 @@ struct PlanModel {
             }
         }
         let relations = store.relations.byKey
-        let graph = PlanGraph.build(snap, epics: snap.epics ?? [], relations: relations, signals: signals, today: today)
+        let graph = PlanGraph.build(snap, epics: snap.epics ?? [], relations: relations, signals: signals, today: today,
+                                    outside: { store.doneState(key: $0) })
         let schedule = PlanSchedule.build(graph)
         let lanes = PlanLanes.build(snap, graph: graph, schedule: schedule, today: today)
         let summary = PlanSummary.build(snap, graph: graph, schedule: schedule, lanes: lanes, today: today)
@@ -75,6 +76,7 @@ struct PlanModel {
         let progress = store.relations.progress(keys)
         let day = Calendar.current.startOfDay(for: today)
         let print = PageRow.hash([snap.items, snap.epics, snap.statusOptions, snap.index?.count, keys.map { relations[$0.uppercased()] },
+                                  keys.map { graph.nodes[$0.uppercased()].map { [$0.external, $0.unknown] } },
                                   signals.working, signals.input, vision, since, day, progress.loaded, progress.total, controls.hash])
         return PlanModel(snap: snap, graph: graph, schedule: schedule, lanes: lanes, summary: summary, away: away, since: since,
                          vision: vision, today: today, signals: signals, keys: keys, progress: progress, fingerprint: print)

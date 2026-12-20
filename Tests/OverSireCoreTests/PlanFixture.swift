@@ -19,6 +19,8 @@ struct PlanFixture {
     var epics: [Epic] = []
     var relations: [String: [ItemRelation]] = [:]
     var signals = PlanSignals()
+    var outside: (String) -> Bool? = { _ in nil }
+    var index: [ItemStub]? = nil
 
     static func key(_ n: Int) -> String { "OVERSIRE-\(n)" }
 
@@ -62,11 +64,12 @@ struct PlanFixture {
     var snap: ProjectSnapshot {
         ProjectSnapshot(summary: ProjectSummary(ref: Self.project, identifier: "OVERSIRE", title: "OverSire", url: "", closed: false),
                         statusOptions: [Self.todo, Self.backlog, Self.doing, Self.done], items: items, fetchedAt: Self.today,
-                        epics: epics)
+                        index: index, epics: epics)
     }
 
     var graph: PlanGraph {
-        PlanGraph.build(snap, epics: epics, relations: relations, signals: signals, today: Self.today, calendar: Self.calendar)
+        PlanGraph.build(snap, epics: epics, relations: relations, signals: signals, today: Self.today, calendar: Self.calendar,
+                        outside: outside)
     }
 
     var schedule: PlanSchedule { PlanSchedule.build(graph) }

@@ -80,7 +80,7 @@ struct WorkContext {
         if let rels = store.relations.relations(k) {
             f.relations = rels.map { r in
                 let other = store.item(key: r.item.key)
-                return WorkFacts.Relation(kind: r.kind.rawValue, key: r.item.key, title: other?.item.title, done: other.map { _ in store.isDone(key: r.item.key) })
+                return WorkFacts.Relation(kind: r.kind.rawValue, key: r.item.key, title: other?.item.title, done: store.doneState(key: r.item.key))
             }
         } else if store.relations.supports(k) {
             f.notes.append(store.relations.errors[k].map { "The relations did not load: \($0)" } ?? "The relations are not loaded yet.")

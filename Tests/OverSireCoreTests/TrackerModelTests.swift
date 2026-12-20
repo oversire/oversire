@@ -320,6 +320,19 @@ final class TrackerModelTests: XCTestCase {
         XCTAssertNil(ActivityEntry.key(inURL: "bigtimer://issues?project=ACME"))
     }
 
+    func testRelationPatchRefusalForAnotherAccount() {
+        let plane = AccountID(provider: "plane", id: "ocral")
+        let bt = AccountID(provider: "bigtimer", id: "w2")
+        let a = ItemRef(project: ProjectRef(account: plane, id: "p1"), id: "a", key: "TREBI-12", url: URL(string: "https://x/a")!)
+        let b = ItemRef(project: ProjectRef(account: bt, id: "p2"), id: "b", key: "BT-4", url: URL(string: "https://x/b")!)
+        let patch = RelationPatch(add: [ItemRelation(kind: .blockedBy, item: b)])
+        XCTAssertEqual(patch.refusal(for: a),
+                       "Relations work only inside one tracker workspace. TREBI-12 is in plane:ocral, BT-4 is in bigtimer:w2.")
+        let same = ItemRef(project: ProjectRef(account: plane, id: "p2"), id: "c", key: "OTHER-1", url: URL(string: "https://x/c")!)
+        XCTAssertNil(RelationPatch(add: [ItemRelation(kind: .blockedBy, item: same)]).refusal(for: a))
+        XCTAssertNil(RelationPatch(remove: [ItemRelation(kind: .blockedBy, item: b)]).refusal(for: a))
+    }
+
     func testHasPriority() {
         let summary = ProjectSummary(ref: ProjectRef(account: AccountID(provider: "t", id: "a"), id: "p", key: "K"), identifier: "K", title: "K", url: "", closed: false)
         func snap(_ fields: [ProjectField]) -> ProjectSnapshot {

@@ -3,11 +3,11 @@ import OverSireCore
 
 /// The Plane adapter. One instance for each workspace, because a token works only in its own workspace.
 public final class PlaneTracker: Tracker, IntakeCreating, AttachmentUploading, AttachmentReading, TimelineReading, LabelManaging, LinkManaging, ItemIndexing,
-    RelationManaging, AssetResolving, WebhookManaging, ItemSearching, @unchecked Sendable {
+    RelationManaging, AssetResolving, WebhookManaging, ItemSearching, ItemKeyResolving, @unchecked Sendable {
     public let id: ProviderID = .plane
     public let account: AccountID
     public let keyFormat = KeyFormat.projectDash
-    public var capabilities: Set<Capability> { [.intake, .intakeCreate, .attachments, .attachmentsRead, .timeline, .labels, .links, .relations, .subItems, .assets, .webhooks, .projectSettings, .projectSettingsEdit, .itemSearch, .epics, .priority, .dates] }
+    public var capabilities: Set<Capability> { [.intake, .intakeCreate, .attachments, .attachmentsRead, .timeline, .labels, .links, .relations, .subItems, .assets, .webhooks, .projectSettings, .projectSettingsEdit, .itemSearch, .itemKeys, .epics, .priority, .dates] }
     // Plane allows 60 requests a minute.
     public var pollPolicy: PollPolicy { PollPolicy(minInterval: .seconds(60), requestsPerHour: 3600) }
     public var workspace: PlaneWorkspace { api.workspace }
@@ -26,10 +26,14 @@ public final class PlaneTracker: Tracker, IntakeCreating, AttachmentUploading, A
     var modulesOn: [String: (on: Bool, at: Date)] = [:]                 // project id → the Modules feature
     private var fullAt: [String: Date] = [:]                            // project id → the last full list
     private var refCache: [String: ItemRef] = [:]                       // item id → ref, for relations
+    var refMisses: [String: Date] = [:]                                 // item id → time of the last failed lookup
+    private var projectsListed = false
     private var statusCache: [String: (options: [StatusOption], at: Date)] = [:]
     private var pendingIntake: [String: Set<String>] = [:]              // project id → work item ids that are pending in the intake
     static let fullEvery: TimeInterval = 600
     static let statusMaxAge: TimeInterval = 600
+    static let refProbeLimit = 8
+    static let refMissMaxAge: TimeInterval = 3600
     var indexMaxAge: TimeInterval = 10
     var epicsMaxAge: TimeInterval = 60
 
@@ -93,7 +97,10 @@ public final class PlaneTracker: Tracker, IntakeCreating, AttachmentUploading, A
                                   identifier: identifier, title: name, url: workspace.projectURL(id),
                                   closed: !(r["archived_at"] is NSNull || r["archived_at"] == nil), logo: Self.logo(r["logo_props"]))
         }
-        lock.withLock { for p in out { identifiers[p.ref.id] = p.identifier } }
+        lock.withLock {
+            for p in out { identifiers[p.ref.id] = p.identifier }
+            projectsListed = true
+        }
         return out.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
@@ -634,9 +641,10 @@ public final class PlaneTracker: Tracker, IntakeCreating, AttachmentUploading, A
     public func relations(of item: ItemRef) async throws -> [ItemRelation] {
         let o = try await api.send("GET", "\(ws)/projects/\(item.project.id)/work-items/\(item.id)/relations/") as? [String: Any] ?? [:]
         var out: [ItemRelation] = []
+        var probes = Self.refProbeLimit
         for (type, kind) in Self.relationKinds.sorted(by: { $0.key < $1.key }) {
             for id in (o[type] as? [Any] ?? []).compactMap(PlaneAPI.id) {
-                if let ref = try await ref(id, near: item.project) { out.append(ItemRelation(kind: kind, item: ref)) }
+                if let ref = try await ref(id, near: item.project, probes: &probes) { out.append(ItemRelation(kind: kind, item: ref)) }
             }
         }
         return out
@@ -656,27 +664,125 @@ public final class PlaneTracker: Tracker, IntakeCreating, AttachmentUploading, A
         }
     }
 
-    // The list gives ids only. A key comes from the last items, or from one GET. An item of another project is nil.
-    private func ref(_ id: String, near p: ProjectRef) async throws -> ItemRef? {
-        let known: ItemRef? = lock.withLock {
-            if let r = refCache[id] { return r }
+    /// The project ids of the workspace, with the projects that have no index first.
+    private func workspaceProjects() async -> [String] {
+        let listed = lock.withLock { projectsListed }
+        if !listed, (try? await projects()) != nil {
+            lock.withLock { projectsListed = true }
+        }
+        let (ids, indexes) = lock.withLock { (identifiers, lastIndex) }
+        let missing = ids.keys.filter { indexes[$0] == nil }.sorted { (ids[$0] ?? "") < (ids[$1] ?? "") }
+        let others = ids.keys.filter { indexes[$0] != nil }.sorted { (ids[$0] ?? "") < (ids[$1] ?? "") }
+        return missing + others
+    }
+
+    /// A key comes from the caches, from one GET in the project of the item, or from a GET in the other projects
+    /// (at most `refProbeLimit` for each read).
+    private func ref(_ id: String, near p: ProjectRef, probes: inout Int) async throws -> ItemRef? {
+        let now = Date()
+        let known: (ref: ItemRef?, missed: Bool) = lock.withLock {
+            if let r = refCache[id] { return (r, false) }
             for (pid, items) in itemCache {
                 guard let i = items[id] else { continue }
                 let project = pid == p.id ? p : ProjectRef(account: account, id: pid, key: identifiers[pid])
+                return (ItemRef(project: project, id: i.id, key: i.key, url: URL(string: workspace.itemURL(i.key))!), false)
+            }
+            for (pid, stubs) in lastIndex {
+                guard let s = stubs.first(where: { $0.id == id }), let key = s.key else { continue }
+                let project = pid == p.id ? p : ProjectRef(account: account, id: pid, key: identifiers[pid])
+                let r = ItemRef(project: project, id: id, key: key, url: URL(string: workspace.itemURL(key))!)
+                refCache[id] = r
+                return (r, false)
+            }
+            if let missed = refMisses[id], now.timeIntervalSince(missed) < Self.refMissMaxAge { return (nil, true) }
+            return (nil, false)
+        }
+        if let known = known.ref { return known }
+        if known.missed { return nil }
+
+        do {
+            let o = try await api.send("GET", "\(ws)/projects/\(p.id)/work-items/\(id)/",
+                                       query: [URLQueryItem(name: "fields", value: "id,sequence_id")]) as? [String: Any]
+            guard let seq = PlaneAPI.int(o?["sequence_id"]) else { return nil }
+            let key = "\(try await identifier(of: p))-\(seq)"
+            let ref = ItemRef(project: p, id: id, key: key, url: URL(string: workspace.itemURL(key))!)
+            lock.withLock { refCache[id] = ref }
+            return ref
+        } catch ProviderError.notFound {
+        } catch let e as ProviderError where e.isPendingIntake {
+        }
+
+        var remaining = await workspaceProjects().filter { $0 != p.id }
+        while probes > 0, !remaining.isEmpty {
+            let q = remaining.removeFirst()
+            probes -= 1
+            let o: [String: Any]?
+            do {
+                o = try await api.send("GET", "\(ws)/projects/\(q)/work-items/\(id)/",
+                                       query: [URLQueryItem(name: "fields", value: "id,sequence_id")]) as? [String: Any]
+            } catch ProviderError.notFound {
+                continue
+            } catch let e as ProviderError where e.isPendingIntake {
+                continue
+            }
+            guard let seq = PlaneAPI.int(o?["sequence_id"]) else { continue }
+            let identifier = lock.withLock { identifiers[q] }
+            let key = "\(identifier ?? "")-\(seq)"
+            let project = ProjectRef(account: account, id: q, key: identifier)
+            let ref = ItemRef(project: project, id: id, key: key, url: URL(string: workspace.itemURL(key))!)
+            lock.withLock { refCache[id] = ref }
+            return ref
+        }
+        if remaining.isEmpty { lock.withLock { refMisses[id] = Date() } }
+        return nil
+    }
+
+    /// Finds the item of the workspace with this key, in any project.
+    public func ref(forKey key: String) async throws -> ItemRef? {
+        let upper = key.uppercased()
+        guard keyFormat.keys(in: key) == [upper] else { return nil }
+        if let cached = lock.withLock({ () -> ItemRef? in
+            if let r = refCache.values.first(where: { $0.key.uppercased() == upper }) { return r }
+            for (pid, items) in itemCache {
+                guard let i = items.values.first(where: { $0.key.uppercased() == upper }) else { continue }
+                let project = ProjectRef(account: account, id: pid, key: identifiers[pid])
                 return ItemRef(project: project, id: i.id, key: i.key, url: URL(string: workspace.itemURL(i.key))!)
             }
+            for (pid, stubs) in lastIndex {
+                guard let s = stubs.first(where: { $0.key?.uppercased() == upper }), let k = s.key else { continue }
+                let project = ProjectRef(account: account, id: pid, key: identifiers[pid])
+                return ItemRef(project: project, id: s.id, key: k, url: URL(string: workspace.itemURL(k))!)
+            }
             return nil
-        }
-        if let known { return known }
+        }) { return cached }
+
         let o: [String: Any]?
         do {
-            o = try await api.send("GET", "\(ws)/projects/\(p.id)/work-items/\(id)/",
-                                   query: [URLQueryItem(name: "fields", value: "id,sequence_id")]) as? [String: Any]
-        } catch ProviderError.notFound { return nil } catch let e as ProviderError where e.isPendingIntake { return nil }
-        guard let seq = PlaneAPI.int(o?["sequence_id"]) else { return nil }
-        let key = "\(try await identifier(of: p))-\(seq)"
-        let ref = ItemRef(project: p, id: id, key: key, url: URL(string: workspace.itemURL(key))!)
-        lock.withLock { refCache[id] = ref }
+            o = try await api.send("GET", "\(api.v2)/work-items/\(upper)/") as? [String: Any]
+        } catch ProviderError.notFound {
+            return nil
+        } catch let e as ProviderError where e.isPendingIntake {
+            return nil
+        }
+        guard let o, let id = PlaneAPI.id(o["id"]), let seq = PlaneAPI.int(o["sequence_id"]) else {
+            throw ProviderError.decoding("no work item in the answer")
+        }
+        let prefix = String(upper[..<(upper.lastIndex(of: "-") ?? upper.endIndex)])
+        var pid = PlaneAPI.id(o["project_id"]) ?? PlaneAPI.id(o["project"]) ?? PlaneAPI.id((o["project"] as? [String: Any])?["id"])
+        if pid == nil {
+            let listed = lock.withLock { projectsListed }
+            if !listed { _ = try await projects() }
+            pid = lock.withLock { identifiers.first { $0.value.uppercased() == prefix }?.key }
+        }
+        guard let pid else { return nil }
+        let identifier = lock.withLock { identifiers[pid] } ?? prefix
+        let project = ProjectRef(account: account, id: pid, key: identifier)
+        let key = "\(identifier)-\(seq)"
+        let ref = ItemRef(project: project, id: id, key: key, url: URL(string: workspace.itemURL(key))!)
+        lock.withLock {
+            refCache[id] = ref
+            refMisses.removeValue(forKey: id)
+        }
         return ref
     }
 

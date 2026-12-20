@@ -74,6 +74,7 @@ public enum ProviderConformance {
         (.projectSettings, "ProjectSettingsReading", { $0 is any ProjectSettingsReading }),
         (.projectSettingsEdit, "ProjectSettingsEditing", { $0 is any ProjectSettingsEditing }),
         (.itemSearch, "ItemSearching", { $0 is any ItemSearching }),
+        (.itemKeys, "ItemKeyResolving", { $0 is any ItemKeyResolving }),
         (.changeSearch, "ChangeSearching", { $0 is any ChangeSearching }),
         (.collaborators, "CollaboratorListing", { $0 is any CollaboratorListing }),
         (.commitChecks, "CommitChecking", { $0 is any CommitChecking }),

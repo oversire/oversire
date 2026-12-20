@@ -847,6 +847,16 @@ public struct RelationPatch: Hashable, Sendable, Codable {
     public var isEmpty: Bool { add.isEmpty && remove.isEmpty }
 }
 
+extension RelationPatch {
+    /// Nil when every added item is in the account of `item`. Else a refusal for the user.
+    public func refusal(for item: ItemRef) -> String? {
+        let a = item.project.account
+        guard let other = add.first(where: { $0.item.project.account != a }) else { return nil }
+        let b = other.item.project.account
+        return "Relations work only inside one tracker workspace. \(item.key) is in \(a.provider.rawValue):\(a.id), \(other.item.key) is in \(b.provider.rawValue):\(b.id)."
+    }
+}
+
 public struct ItemDraft: Hashable, Sendable {
     public var title: String
     public var bodyMarkdown: String?
@@ -1025,6 +1035,11 @@ public protocol ItemIndexing: Tracker {
 public protocol ItemSearching: Tracker {
     /// Best match first, up to limit. Nil projects searches all projects of the account. An empty query gives no items.
     func search(_ query: String, in projects: [ProjectRef]?, limit: Int) async throws -> [Item]
+}
+
+/// Finds one item of the workspace by its key, in any project.
+public protocol ItemKeyResolving: Tracker {
+    func ref(forKey key: String) async throws -> ItemRef?
 }
 
 public protocol AssetResolving: Tracker {

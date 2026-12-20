@@ -84,9 +84,11 @@ protocol AssetLinking: AssetResolving { func assetIds(in markdown: String) -> Se
 final class ProjectStore {
     static let changed = Notification.Name("ProjectStoreChanged")
 
-    private(set) var snapshots: [String: ProjectSnapshot] = [:] { didSet { keyIndex = nil } }
+    private(set) var snapshots: [String: ProjectSnapshot] = [:] { didSet { keyIndex = nil; stubIndex = nil } }
     /// Upper-case item key → the project and the position in its items. Built on the first lookup after a write.
     private var keyIndex: [String: (project: String, at: Int)]?
+    /// Upper-case item key → the project and the position in its index stubs. Built on the first lookup.
+    private var stubIndex: [String: (project: String, at: Int)]?
     /// The keys that a refresh holds. A refresh lets each key go when its read ends.
     var refreshing: Set<String> { Set(owner.keys) }
     /// Key → the refresh that holds it, and the lane of that refresh.
@@ -112,7 +114,7 @@ final class ProjectStore {
     private var expiryAt: Date?
     /// The last fetch error of each project, by store key. A good fetch clears it.
     private(set) var errors: [String: String] = [:]
-    private(set) var tracked: [ProjectSummary] = [] { didSet { keyIndex = nil } }
+    private(set) var tracked: [ProjectSummary] = [] { didSet { keyIndex = nil; stubIndex = nil } }
     /// True on a client: the mirror gives the data, and the store reads no tracker.
     var client = MODE == .client
     /// The catalog of the home. A client reads the capabilities of a project from it.
@@ -1859,9 +1861,38 @@ final class ProjectStore {
     }
 
     /// Finished: closed, and all sub-items closed. A Done blocker with open sub-items still blocks.
-    func isDone(key: String) -> Bool {
-        guard let (_, snap, item) = item(key: key) else { return false }
-        return snap.isFinished(item)
+    /// Nil when no loaded item or index stub of a watched project has the key.
+    func doneState(key: String) -> Bool? {
+        if let (_, snap, item) = item(key: key) { return snap.isFinished(item) }
+        let upper = key.uppercased()
+        if stubIndex == nil {
+            var index: [String: (project: String, at: Int)] = [:]
+            let tracked = Set(self.tracked.map(\.ref.storeKey))
+            let order = snapshots.keys.sorted { (tracked.contains($0) ? 0 : 1, $0) < (tracked.contains($1) ? 0 : 1, $1) }
+            for pk in order {
+                for (i, stub) in (snapshots[pk]?.index ?? []).enumerated() {
+                    guard let k = stub.key?.uppercased(), index[k] == nil else { continue }
+                    index[k] = (pk, i)
+                }
+            }
+            stubIndex = index
+        }
+        guard let hit = stubIndex?[upper], let snap = snapshots[hit.project],
+              let stub = snap.index?[hit.at] else { return nil }
+        return snap.isClosed(stub.stateId) && snap.openSubItems(of: stub.id) == 0
+    }
+
+    func isDone(key: String) -> Bool { doneState(key: key) ?? false }
+
+    /// Finds one item of the workspace by its key at the tracker of `item`.
+    func ref(forKey key: String, near item: ItemRef, done: @escaping (Result<ItemRef?, ProviderError>) -> Void) {
+        if client { done(.success(nil)); return }
+        guard let t = trackers.tracker(item.project.workspace), t.capabilities.contains(.itemKeys),
+              let k = t as? any ItemKeyResolving else { done(.success(nil)); return }
+        CallPriority.task(.user) {
+            let r = await Result(awaiting: { try await k.ref(forKey: key) })
+            DispatchQueue.main.async { done(r) }
+        }
     }
 
     /// The keys whose relations the plan needs: open members of open epics of the project, in epic order.

@@ -88,13 +88,132 @@ final class PlaneRelationsTests: XCTestCase {
         XCTAssertEqual(http.requests.filter { $0.url?.path(percentEncoded: false).hasSuffix("-5df1836b50d5/") == true }.count, 1, "a resolved key is kept")
     }
 
-    func testUnknownItemOfAnotherProjectIsDropped() async throws {
+    func testUnknownItemIsDroppedAndRemembered() async throws {
+        let http = RecordedPlane()
+        let plane = PlaneTracker(workspace: PlaneWorkspace(slug: "ocral"), token: "tok", http: http)
+        let dir = fixtureDir("plane")
+        let projects = try String(contentsOf: dir.appendingPathComponent("projects.json"), encoding: .utf8)
+        let item = ref(plane, "a", "OVERSIRE-1")
+        http.on("GET", "\(ws)/projects/\(pid)/work-items/a/relations/", #"{"blocked_by":["x"],"duplicate":["d"],"start_after":["s"]}"#)
+        http.on("GET", "\(ws)/projects/", projects)
+        let rels = try await plane.relations(of: item)
+        XCTAssertTrue(rels.isEmpty, "x and d have no answer (404), start_after drops")
+        XCTAssertNotNil(plane.refMisses["x"])
+        func itemGETs() -> Int {
+            http.requests.filter {
+                let p = $0.url?.path(percentEncoded: false) ?? ""
+                return p.contains("/work-items/x/") && !p.hasSuffix("/relations/")
+            }.count
+        }
+        let first = itemGETs()
+        XCTAssertEqual(first, 3, "one GET in the project, then one in each other project")
+        _ = try await plane.relations(of: item)
+        XCTAssertEqual(itemGETs(), first, "a miss is remembered for an hour")
+        plane.refMisses["x"] = Date().addingTimeInterval(-PlaneTracker.refMissMaxAge - 1)
+        _ = try await plane.relations(of: item)
+        XCTAssertEqual(itemGETs(), first * 2, "an aged miss probes again")
+    }
+
+    func testCrossProjectBlockerResolvesInItsProject() async throws {
+        let http = RecordedPlane()
+        let plane = PlaneTracker(workspace: PlaneWorkspace(slug: "ocral"), token: "tok", http: http)
+        let dir = fixtureDir("plane")
+        func fixture(_ name: String) throws -> String { try String(contentsOf: dir.appendingPathComponent(name + ".json"), encoding: .utf8) }
+        let holderId = "219ebd08-7d4d-4f0a-880b-49c4a7e6028f"
+        let slingId = "cc2b9146-9b9c-4323-91ca-7829436687dc"
+        let blockerId = "c8a0c7f9-83ef-4d78-bf2b-7ba13911695c"
+        let item = ref(plane, holderId, "OVERSIRE-1039")
+        http.on("GET", "\(ws)/projects/\(pid)/work-items/\(holderId)/relations/", try fixture("relations-cross"))
+        http.on("GET", "\(ws)/projects/\(pid)/work-items/a041a479-0dfb-4ea7-8b88-01f5f728df05/", #"{"id":"a041a479-0dfb-4ea7-8b88-01f5f728df05","sequence_id":1037}"#)
+        http.on("GET", "\(ws)/projects/", try fixture("projects"))
+        http.on("GET", "\(ws)/projects/\(slingId)/work-items/\(blockerId)/", try fixture("item-cross"))
+        let rels = try await plane.relations(of: item)
+        let sling = rels.filter { $0.kind == .blockedBy && $0.item.key == "SLING-924" }
+        XCTAssertEqual(sling.count, 1)
+        XCTAssertEqual(sling.first?.item.project.id, slingId)
+        XCTAssertEqual(sling.first?.item.project.key, "SLING")
+        XCTAssertTrue(rels.contains { $0.kind == .blockedBy && $0.item.key == "OVERSIRE-1037" })
+        func itemGETs() -> Int {
+            http.requests.filter {
+                let p = $0.url?.path(percentEncoded: false) ?? ""
+                return p.contains("/work-items/") && !p.hasSuffix("/relations/")
+            }.count
+        }
+        let first = itemGETs()
+        _ = try await plane.relations(of: item)
+        XCTAssertEqual(itemGETs(), first, "a second read sends no item GET")
+    }
+
+    func testCrossProjectBlockerFromIndexNeedsNoCall() async throws {
         let http = RecordedPlane()
         let plane = PlaneTracker(workspace: PlaneWorkspace(slug: "ocral"), token: "tok", http: http)
         let item = ref(plane, "a", "OVERSIRE-1")
-        http.on("GET", "\(ws)/projects/\(pid)/work-items/a/relations/", #"{"blocked_by":["x"],"duplicate":["d"],"start_after":["s"]}"#)
+        let slingId = "cc2b9146-9b9c-4323-91ca-7829436687dc"
+        let blockerId = "c8a0c7f9-83ef-4d78-bf2b-7ba13911695c"
+        http.on("GET", "\(ws)/projects/\(pid)/work-items/a/relations/", #"{"blocked_by":["c8a0c7f9-83ef-4d78-bf2b-7ba13911695c"]}"#)
+        plane.lastIndex[slingId] = [ItemStub(id: blockerId, parentId: nil, stateId: nil, activityAt: nil, key: "SLING-924")]
         let rels = try await plane.relations(of: item)
-        XCTAssertTrue(rels.isEmpty, "x and d have no answer (404), start_after drops")
+        XCTAssertEqual(rels.map(\.item.key), ["SLING-924"])
+        XCTAssertEqual(rels.first?.item.project.id, slingId)
+        XCTAssertEqual(http.requests.count, 1, "the index stub needs no call")
+    }
+
+    func testProbeLimit() async throws {
+        let http = RecordedPlane()
+        let plane = PlaneTracker(workspace: PlaneWorkspace(slug: "ocral"), token: "tok", http: http)
+        let item = ref(plane, "a", "OVERSIRE-1")
+        let rows = (1...12).map { #"{"id":"P\#($0)","name":"P\#($0)","identifier":"P\#($0)","archived_at":null}"# }.joined(separator: ",")
+        http.on("GET", "\(ws)/projects/", #"{"results":[\#(rows)]}"#)
+        http.on("GET", "\(ws)/projects/\(pid)/work-items/a/relations/", #"{"blocked_by":["x"]}"#)
+        let rels = try await plane.relations(of: item)
+        XCTAssertTrue(rels.isEmpty)
+        XCTAssertNil(plane.refMisses["x"], "the probe limit reached first records no miss")
+        let probes = http.requests.filter {
+            let p = $0.url?.path(percentEncoded: false) ?? ""
+            return p.contains("/work-items/x/") && !p.contains("/projects/\(pid)/")
+        }
+        XCTAssertLessThanOrEqual(probes.count, PlaneTracker.refProbeLimit)
+        XCTAssertEqual(probes.count, PlaneTracker.refProbeLimit)
+    }
+
+    func testProjectsListOnce() async throws {
+        let http = RecordedPlane()
+        let plane = PlaneTracker(workspace: PlaneWorkspace(slug: "ocral"), token: "tok", http: http)
+        let dir = fixtureDir("plane")
+        let projects = try String(contentsOf: dir.appendingPathComponent("projects.json"), encoding: .utf8)
+        http.on("GET", "\(ws)/projects/", projects)
+        let a = ref(plane, "a", "OVERSIRE-1"), b = ref(plane, "b", "OVERSIRE-2")
+        http.on("GET", "\(ws)/projects/\(pid)/work-items/a/relations/", #"{"blocked_by":["x"]}"#)
+        http.on("GET", "\(ws)/projects/\(pid)/work-items/b/relations/", #"{"blocked_by":["y"]}"#)
+        _ = try await plane.relations(of: a)
+        _ = try await plane.relations(of: b)
+        let projectGETs = http.requests.filter { ($0.url?.path(percentEncoded: false) ?? "") == "\(ws)/projects/" }.count
+        XCTAssertEqual(projectGETs, 1, "the project list is read once")
+
+        let failing = RecordedPlane()
+        let other = PlaneTracker(workspace: PlaneWorkspace(slug: "ocral"), token: "tok", http: failing)
+        failing.on("GET", "\(ws)/projects/\(pid)/work-items/a/relations/", #"{"blocked_by":["z"]}"#)
+        failing.on("GET", "\(ws)/projects/", status: 500, #"{"detail":"boom"}"#)
+        let none = try await other.relations(of: a)
+        XCTAssertTrue(none.isEmpty, "a failed projects GET does not fail the read")
+    }
+
+    func testRateLimitDuringProbeFailsTheRead() async throws {
+        let http = RecordedPlane()
+        let plane = PlaneTracker(workspace: PlaneWorkspace(slug: "ocral"), token: "tok", http: http)
+        let dir = fixtureDir("plane")
+        let projects = try String(contentsOf: dir.appendingPathComponent("projects.json"), encoding: .utf8)
+        let item = ref(plane, "a", "OVERSIRE-1")
+        let slingId = "cc2b9146-9b9c-4323-91ca-7829436687dc"
+        http.on("GET", "\(ws)/projects/\(pid)/work-items/a/relations/", #"{"blocked_by":["x"]}"#)
+        http.on("GET", "\(ws)/projects/", projects)
+        http.on("GET", "\(ws)/projects/\(slingId)/work-items/x/", status: 429, "{}")
+        do {
+            _ = try await plane.relations(of: item)
+            XCTFail("no error for the rate limit")
+        } catch let e as ProviderError {
+            guard case .rateLimited = e else { return XCTFail("wrong error \(e)") }
+        }
     }
 
     func testApplyBodies() async throws {

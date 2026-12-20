@@ -258,6 +258,7 @@ final class RelationCache {
     /// Writes the patch, then loads the item and the other items again.
     func apply(_ patch: RelationPatch, to key: String, done: @escaping (String?) -> Void) {
         guard let r = ref(key), let t = tracker(r) else { done("OverSire does not know \(key)."); return }
+        if let text = patch.refusal(for: r) { done(text); return }
         CallPriority.task(.user) { [weak self] in
             let result = await Result(awaiting: { try await t.apply(patch, to: r) })
             DispatchQueue.main.async {

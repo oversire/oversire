@@ -211,6 +211,7 @@ A capability is an optional feature. Some capabilities need a second protocol:
 | `.projectSettings` | `ProjectSettingsReading` |
 | `.projectSettingsEdit` | `ProjectSettingsEditing` |
 | `.itemSearch` | `ItemSearching` |
+| `.itemKeys` | `ItemKeyResolving` |
 | `.changeSearch` | `ChangeSearching` |
 | `.openChange` | `ChangeOpening` |
 | `.collaborators` | `CollaboratorListing` |

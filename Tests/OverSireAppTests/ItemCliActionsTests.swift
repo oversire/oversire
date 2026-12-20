@@ -319,6 +319,60 @@ final class ItemCliActionsTests: XCTestCase {
         assertNotAllowed(r, "has no relations.")
     }
 
+    func testRelateRefusesAnotherAccount() async throws {
+        let rig = try await EpicRig()
+        let btRef = ProjectRef(account: AccountID(provider: "bigtimer", id: "w2"), id: "pbt", key: "BT")
+        let btItem = Item(id: "i-bt", key: "BT-1", title: "Big item", url: "https://bt/BT-1", statusOptionId: "s-todo", fields: [:],
+                          assignees: [], labels: [], author: nil, updatedBy: nil, updatedAt: Date(), activityAt: Date(),
+                          commentCount: 0, lastComment: nil, mentionsMe: false)
+        let snap = ProjectSnapshot(summary: ProjectSummary(ref: btRef, identifier: "BT", title: "BT", url: "", closed: false),
+                                   statusOptions: [StatusOption(id: "s-todo", name: "Todo", color: "", group: "unstarted")],
+                                   items: [btItem], fetchedAt: Date())
+        await MainActor.run { rig.d.projectStore.seed(snap) }
+        let r = await run(rig, "item.relate", ["key": .string(rig.items[0].key), "kind": .string("blockedBy"), "other": .string("BT-1")])
+        assertNotAllowed(r, "Relations work only inside one tracker workspace.")
+        let rels = try await rig.fake.relations(of: rig.items[0])
+        XCTAssertTrue(rels.isEmpty, "the tracker gets no call")
+    }
+
+    func testRelateAcrossProjectsOfOneAccount() async throws {
+        let rig = try await EpicRig()
+        let p2 = rig.fake.addProject(identifier: "FAKE2", title: "Second")
+        let other = try await rig.fake.create(ItemDraft(title: "Other"), in: p2)
+        let items = try await rig.fake.items(p2, since: nil, limit: 50)
+        let snap = ProjectSnapshot(summary: ProjectSummary(ref: p2, identifier: "FAKE2", title: "Second", url: "", closed: false),
+                                   statusOptions: try await rig.fake.statuses(p2), items: items, fetchedAt: Date())
+        await MainActor.run { rig.d.projectStore.seed(snap) }
+        let r = await run(rig, "item.relate", ["key": .string(rig.items[0].key), "kind": .string("blockedBy"), "other": .string(other.key)])
+        XCTAssertEqual(r.summary, "\(rig.items[0].key) blockedBy \(other.key).")
+        let rels = try await rig.fake.relations(of: rig.items[0])
+        XCTAssertTrue(rels.contains { $0.kind == .blockedBy && $0.item.key == other.key })
+    }
+
+    func testRelateToItemOfUnwatchedProject() async throws {
+        let rig = try await EpicRig()
+        let lib = rig.fake.addProject(identifier: "LIB", title: "Library")
+        let other = try await rig.fake.create(ItemDraft(title: "Lib item"), in: lib)
+        let r = await run(rig, "item.relate", ["key": .string(rig.items[0].key), "kind": .string("blockedBy"), "other": .string(other.key)])
+        XCTAssertEqual(r.summary, "\(rig.items[0].key) blockedBy \(other.key).")
+        let rels = try await rig.fake.relations(of: rig.items[0])
+        XCTAssertTrue(rels.contains { $0.kind == .blockedBy && $0.item.project.id == lib.id })
+    }
+
+    func testRelateToUnknownKeyRefuses() async throws {
+        let rig = try await EpicRig()
+        _ = rig.fake.addProject(identifier: "LIB", title: "Library")
+        let r = await run(rig, "item.relate", ["key": .string(rig.items[0].key), "kind": .string("blockedBy"), "other": .string("LIB-99")])
+        assertNotAllowed(r, "has no item LIB-99.")
+    }
+
+    func testRelateWithoutKeyLookupKeepsOldText() async throws {
+        let rig = try await EpicRig(epics: [], capabilities: [.relations])
+        _ = rig.fake.addProject(identifier: "LIB", title: "Library")
+        let r = await run(rig, "item.relate", ["key": .string(rig.items[0].key), "kind": .string("blockedBy"), "other": .string("LIB-1")])
+        assertNotAllowed(r, "OverSire has no loaded item LIB-1.")
+    }
+
     // MARK: Reads
 
     func testItemListGroupListAndCliLimit() async throws {

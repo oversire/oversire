@@ -57,9 +57,11 @@ public struct PlanNode: Equatable, Sendable {
     public let blockers: [String]
     /// Open blockers that are not nodes: other projects, or epics that are not open.
     public let external: [String]
+    /// The keys of `external` with no known state: a project that OverSire does not watch.
+    public let unknown: [String]
 
     public init(key: String, epic: EpicID?, title: String, state: PlanState, started: Bool, startDay: PlanDay?, dueDay: PlanDay?,
-                days: Int, blockers: [String], external: [String]) {
+                days: Int, blockers: [String], external: [String], unknown: [String] = []) {
         self.key = key
         self.epic = epic
         self.title = title
@@ -70,6 +72,7 @@ public struct PlanNode: Equatable, Sendable {
         self.days = days
         self.blockers = blockers
         self.external = external
+        self.unknown = unknown
     }
 
     public var isOpen: Bool { state != .done }
@@ -102,7 +105,8 @@ public struct PlanGraph: Equatable, Sendable {
     private let dependentsMap: [String: [String]]
 
     public static func build(_ snap: ProjectSnapshot, epics: [Epic], relations: [String: [ItemRelation]], signals: PlanSignals,
-                             today: Date, calendar: Calendar = .current, defaultDays: Int = PlanGraph.defaultDays) -> PlanGraph {
+                             today: Date, calendar: Calendar = .current, defaultDays: Int = PlanGraph.defaultDays,
+                             outside: (String) -> Bool? = { _ in nil }) -> PlanGraph {
         let open = epics.filter { !$0.state.isClosed }
         let ids = Set(open.map(\.id))
         var items: [String: Item] = [:]
@@ -127,6 +131,7 @@ public struct PlanGraph: Equatable, Sendable {
 
         var blockers: [String: [String]] = [:]
         var external: [String: [String]] = [:]
+        var unknown: [String: [String]] = [:]
         var dropped: [PlanEdge] = []
         func reaches(_ a: String, _ b: String) -> Bool {
             var seen: Set<String> = []
@@ -148,8 +153,16 @@ public struct PlanGraph: Equatable, Sendable {
                     } else {
                         blockers[k, default: []].append(b)
                     }
-                } else if !(finished[b] ?? false) {
-                    external[k, default: []].append(b)
+                } else if let done = finished[b] {
+                    if !done { external[k, default: []].append(b) }
+                } else {
+                    switch outside(b) {
+                    case true?: break
+                    case false?: external[k, default: []].append(b)
+                    case nil:
+                        external[k, default: []].append(b)
+                        unknown[k, default: []].append(b)
+                    }
                 }
             }
         }
@@ -171,7 +184,8 @@ public struct PlanGraph: Equatable, Sendable {
                 && (state == .working || state == .input || [.progress, .review].contains(snap.option(i.statusOptionId)?.category))
             nodes[k] = PlanNode(key: k, epic: i.epicId, title: i.title, state: state, started: started,
                                 startDay: started ? dayOf(i.fields["Start"]) : nil, dueDay: dayOf(i.fields["Due"]),
-                                days: duration(i, calendar: calendar, defaultDays: defaultDays), blockers: b, external: x)
+                                days: duration(i, calendar: calendar, defaultDays: defaultDays), blockers: b, external: x,
+                                unknown: unknown[k] ?? [])
         }
         return PlanGraph(nodes: nodes, epics: open, dropped: dropped)
     }

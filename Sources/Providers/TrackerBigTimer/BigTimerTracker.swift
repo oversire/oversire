@@ -2,10 +2,10 @@ import Foundation
 import OverSireCore
 
 /// The Big Timer adapter. One instance for each server and token.
-public final class BigTimerTracker: Tracker, ItemSearching, LiveFeeding, EpicUpdating, TimelineReading, RelationManaging, @unchecked Sendable {
+public final class BigTimerTracker: Tracker, ItemSearching, ItemKeyResolving, LiveFeeding, EpicUpdating, TimelineReading, RelationManaging, @unchecked Sendable {
     public let id: ProviderID = .bigtimer
     public let account: AccountID
-    public let capabilities: Set<Capability> = [.itemSearch, .subItems, .liveFeed, .epics, .epicHealth, .timeline, .dates, .estimate, .relations]
+    public let capabilities: Set<Capability> = [.itemSearch, .itemKeys, .subItems, .liveFeed, .epics, .epicHealth, .timeline, .dates, .estimate, .relations]
     // The server has no general rate limit. The real load is the ProjectStore refresh.
     public let pollPolicy = PollPolicy(minInterval: .seconds(60), requestsPerHour: 600)
     public let keyFormat = KeyFormat.projectDash
@@ -392,6 +392,18 @@ public final class BigTimerTracker: Tracker, ItemSearching, LiveFeeding, EpicUpd
     }
 
     // MARK: Search
+
+    /// The ref of the item with this key, in any project of the workspace.
+    public func ref(forKey key: String) async throws -> ItemRef? {
+        let upper = key.uppercased()
+        guard keyFormat.keys(in: key) == [upper] else { return nil }
+        let row: BTIssue
+        do { row = try await api.get("/v1/issues/\(upper)") } catch ProviderError.notFound { return nil }
+        remember(row)
+        guard row.kind != "epic" else { return nil }
+        let prefix = lock.withLock { prefixes[row.project_uuid] }
+        return ref(project: row.project_uuid, prefix: prefix, issue: row.uuid, key: row.key)
+    }
 
     public func search(_ query: String, in projects: [ProjectRef]?, limit: Int) async throws -> [Item] {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines)

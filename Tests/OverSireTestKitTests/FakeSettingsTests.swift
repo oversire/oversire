@@ -43,6 +43,7 @@ final class FakeSettingsTests: XCTestCase {
                                          "LabelManaging needs the capability labels",
                                          "EpicTracking needs the capability epics",
                                          "EpicUpdating needs the capability epicHealth",
+                                         "ItemKeyResolving needs the capability itemKeys",
                                          "TimelineReading needs the capability timeline"])
     }
 }
