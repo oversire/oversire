@@ -5,6 +5,8 @@ import OverSireCore
 /// A comment that is not pending throws `.vendor(code: "409")`; an unknown key or comment throws `.notFound`.
 public final class FakeReviewSource: ReviewSource, @unchecked Sendable {
     private let lock = NSLock()
+    // calls and launches have their own lock: call(_:) also runs inside `with`, and a test reads them from another thread.
+    private let logLock = NSLock()
     private var details: [String: ReviewDetail] = [:]   // "kind/key" → detail
     private var order: [String] = []
     private var diffs: [String: FileDiff] = [:]         // "key/repo/path" → diff
@@ -14,10 +16,12 @@ public final class FakeReviewSource: ReviewSource, @unchecked Sendable {
 
     public let machine: String
     public var now: @Sendable () -> Date = { Date(timeIntervalSince1970: 1_793_000_000) }
-    /// The calls in order, for example "submit SLING-170".
-    public private(set) var calls: [String] = []
-    /// The agent of each submit, or nil.
-    public private(set) var launches: [AgentLaunchSpec?] = []
+    /// The calls in order, for example "submit SLING-170". A copy: a test reads it from another thread.
+    public var calls: [String] { logLock.withLock { logged } }
+    private var logged: [String] = []
+    /// The agent of each submit, or nil. A copy.
+    public var launches: [AgentLaunchSpec?] { logLock.withLock { launched } }
+    private var launched: [AgentLaunchSpec?] = []
     /// Each call throws this error while it is set.
     public var failure: Error?
     /// Each call on one of these keys throws its error. For one part of a folded review.
@@ -148,7 +152,7 @@ public final class FakeReviewSource: ReviewSource, @unchecked Sendable {
     }
 
     public func submit(_ key: String, _ s: SubmitReview) async throws -> ReviewRound {
-        with { launches.append(s.launch) }
+        logLock.withLock { launched.append(s.launch) }
         return try change(key, s.kind ?? .code, "submit") { d in
             let n = d.summary.round + 1
             var count = 0
@@ -270,7 +274,7 @@ public final class FakeReviewSource: ReviewSource, @unchecked Sendable {
     }
 
     private func call(_ name: String) throws {
-        calls.append(name)
+        logLock.withLock { logged.append(name) }
         if let failure { throw failure }
         if let key = name.split(separator: " ").dropFirst().first, let e = failures[String(key)] { throw e }
     }

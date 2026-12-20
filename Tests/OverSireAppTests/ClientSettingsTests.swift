@@ -73,7 +73,8 @@ final class ClientSettingsTests: XCTestCase {
         XCTAssertEqual(cs.home?.repos, ["o/r"])
         cs.cached = { nil }
         var d = AppConfig(repos: ["old/old"])
-        ClientSettings().overlay(&d)
+        // The same instance with no cached value. A new ClientSettings reads the real mirror folder of this Mac.
+        cs.overlay(&d)
         XCTAssertEqual(d.repos, ["old/old"])
     }
 
