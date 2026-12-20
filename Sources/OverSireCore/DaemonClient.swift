@@ -17,12 +17,23 @@ public final class DaemonClient: Sendable {
         self.timeout = timeout
     }
 
+    public static let sessionSchema = 3
+
     public func whoami() async throws -> DaemonInfo { try await get("/v1/whoami") }
 
-    public func sessions() async throws -> DaemonSessionsPage { try await get("/v1/sessions") }
+    public func sessions() async throws -> DaemonSessionsPage { try await get("/v1/sessions?schema=\(Self.sessionSchema)") }
 
     /// Member route. 404: the daemon has no session with this id.
-    public func session(id: String) async throws -> DaemonSession { try await get("/v1/sessions/\(Self.escape(id))") }
+    public func session(id: String) async throws -> DaemonSession {
+        try await get("/v1/sessions/\(Self.escape(id))?schema=\(Self.sessionSchema)")
+    }
+
+    /// Member route. Resumes a limited session now (`at` nil) or at a time.
+    /// 404: the daemon has no session with this id. 409: the session is not limited. 400: the time is too far ahead.
+    public func resume(session id: String, at: Date?) async throws -> DaemonSession {
+        struct Request: Encodable { let at: Date? }
+        return try await post("/v1/sessions/\(Self.escape(id))/resume", Request(at: at))
+    }
 
     /// Member route. The state of a direct work order. 404: the daemon does not know the order.
     public func order(id: String) async throws -> DaemonOrderState { try await get("/v1/orders/\(Self.escape(id))") }

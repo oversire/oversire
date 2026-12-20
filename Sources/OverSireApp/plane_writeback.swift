@@ -50,7 +50,7 @@ enum OverSireBlock {
 }
 
 final class PlaneWriteBack {
-    static let labelColors = ["session:working": "#56B4E9", "session:needs-input": "#E69F00", "session:done": "#009E73"]
+    static let labelColors = ["session:working": "#56B4E9", "session:needs-input": "#E69F00", "session:done": "#009E73", "session:limited": "#CC79A7"]
 
     private struct Done: Codable {
         var links: [String] = []
@@ -85,6 +85,7 @@ final class PlaneWriteBack {
         case .waiting: return "session:needs-input"
         case .done: return "session:done"
         case .failed: return nil
+        case .limited: return "session:limited"
         }
     }
 

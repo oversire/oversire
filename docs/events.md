@@ -49,7 +49,7 @@ An `epic.*` row has the epic as its `parent_item`. The key of the epic is `Epic.
 | ci | `ci.queued`, `ci.started`, `ci.completed`, `ci.rerun`, `ci.cancelled`, `ci.dispatched`, `ci.approved`, `ci.stuck`, `verify.run.ended`, `verify.run.stalled`, `verify.status.posted`, `verify.toolchain.installed`, `verify.deps.installed` |
 | codehost | `pr.opened`, `pr.updated`, `pr.merged`, `pr.closed`, `release.published` |
 | tracker | `item.created`, `item.updated`, `comment.created`, `item.link_added`, `item.attachment_added`, `intake.created`, `intake.accepted`, `intake.declined`, `intake.snoozed`, `intake.duplicated`, `intake.deleted`, `intake.updated`, `epic.created`, `epic.item_added`, `epic.item_removed`, `epic.closed`, `epic.updated`, `vendor.call` |
-| system | `verify.finding.opened`, `verify.toolchain.installed`, `verify.deps.installed`, `queue.picked`, `queue.held`, `runbook.step_started`, `runbook.step_ended`, `job.ran`, `automation.ran`, `vendor.installed`, `vendor.removed`, `settings.reloaded`, `app.opened`, `hooks.repaired`, `daemon.moved`, `daemon.updated`, `daemon.update_failed`, `item.state_changed` (actor `parent-guard`, payload `reason: open-sub-items`), `epic.closed` (actor `epic-auto-close`, payload `reason: all-items-done`), `alert.sent`, `alert.skipped`, `alert.channel_paused`, `limits.warned`, `limits.reached`, `limits.reset`, `approval.allowed`, `approval.held`, `keepgoing.answered`, `keepgoing.skipped` |
+| system | `verify.finding.opened`, `verify.toolchain.installed`, `verify.deps.installed`, `queue.picked`, `queue.held`, `runbook.step_started`, `runbook.step_ended`, `job.ran`, `automation.ran`, `vendor.installed`, `vendor.removed`, `settings.reloaded`, `app.opened`, `hooks.repaired`, `daemon.moved`, `daemon.updated`, `daemon.update_failed`, `item.state_changed` (actor `parent-guard`, payload `reason: open-sub-items`), `epic.closed` (actor `epic-auto-close`, payload `reason: all-items-done`), `alert.sent`, `alert.skipped`, `alert.channel_paused`, `limits.warned`, `limits.reached`, `limits.reset`, `approval.allowed`, `approval.held`, `keepgoing.answered`, `keepgoing.skipped`, `session.limited`, `session.resumed`, `session.resume_planned`, `session.resume_canceled` |
 
 A reader keeps a row of a kind that it does not know.
 
@@ -165,6 +165,8 @@ When the home moves to another daemon, the new home copies all rows of the old h
 - The table keeps the last ProviderEvent hints (`GET /v1/events`) in its own table, `hints`.
 
 Auto-approve and Keep going (`approvals.json`) write the `approval.*` and `keepgoing.*` rows. They have the actor `oversire` (type system). `approval.allowed` and `approval.held` come from the hook (`via: hook`). `keepgoing.answered` and `keepgoing.skipped` come from the daemon (`via: daemon`). The `input` and `question` fields of the payload stay on the home daemon.
+
+A usage limit writes `session.limited`, `session.resumed`, `session.resume_planned` and `session.resume_canceled`. The actor is `auto-resume` (type system) through the hook or the daemon. `session.resume_planned` is a human row through the app or the CLI. The ids start with `limit:<session>:<resetsAt Unix or ->:`. The rest is `limited:<inRow>`, `resumed:<inRow>`, `planned:<resumeAt Unix>` or `canceled`. The summary has no prompt text.
 
 ## Usage rows
 

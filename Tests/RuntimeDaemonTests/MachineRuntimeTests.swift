@@ -124,6 +124,22 @@ final class MachineRuntimeTests: XCTestCase {
         XCTAssertEqual(ws[0].agents.first?.machine, "mba")
     }
 
+    func testLimitedSessionKeepsItsLimit() async throws {
+        let d = FakeDaemon()
+        let workspaces = try contract(DaemonWorkspacesPage.self, "daemon-workspaces-page", "two").workspaces
+        d.runtime.workspaces = workspaces
+        var s = try contract(DaemonSession.self, "daemon-session", "opencode-limited")
+        s.runtime = workspaces[0].runtime
+        s.workspace = workspaces[0].id
+        d.sessions = [s]
+        let ws = try await local(d).workspaces()
+        let a = try XCTUnwrap(ws[0].agents.first)
+        XCTAssertEqual(a.phase, .limited)
+        XCTAssertEqual(a.limit, s.limit)
+        XCTAssertEqual(d.requests.last { $0.url?.path == "/v1/sessions" }?.url?.query, "schema=3")
+        XCTAssertEqual(s.limit?.resume, .planned)
+    }
+
     // MARK: Capabilities
 
     func testCapabilitiesComeFromTheReachableRuntimes() async throws {
@@ -230,7 +246,7 @@ final class MachineRuntimeTests: XCTestCase {
         // The two calls run at the same time. Answer by URL, not by order.
         let http = RecordedHTTP()
         http.on("GET", "http://127.0.0.1:7690/v1/workspaces", 200, #"{"workspaces":[],"errors":{"orca":"Orca is not running."}}"#)
-        http.on("GET", "http://127.0.0.1:7690/v1/sessions", 200, #"{"sessions":[]}"#)
+        http.on("GET", "http://127.0.0.1:7690/v1/sessions?schema=3", 200, #"{"sessions":[]}"#)
         let down = MachineRuntime(machine: "mba", client: DaemonClient(base: DaemonClient.loopback, token: nil, http: http))
         do {
             _ = try await down.workspaces()

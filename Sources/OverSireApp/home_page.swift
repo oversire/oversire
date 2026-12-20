@@ -181,7 +181,7 @@ final class HomePage: Page {
         let used = q.lanes.reduce(0) { $0 + q.busy($1) }, slots = q.lanes.reduce(0) { $0 + AGENTS.slots($1.project) }
         let limits = agents.limits
         let sessionDetail = [slots > 0 ? "\(used) of \(slots) slots" : "\(agents.agents.count) open",
-                             limits.isEmpty ? nil : "\(limits.count) at usage limit until \(limits[0].reset)"]
+                             limits.isEmpty ? nil : "⌛ \(limits.count) limited"]
         out.append(TileSpec(working, sessionDetail) { [weak self] in
             KPITile("Sessions", value: "\(working)", unit: "working", detail: sessionDetail) { self?.go(.work(.worktrees)) }
         })
@@ -278,8 +278,18 @@ final class HomePage: Page {
             return head
         }]
         let agents = data.agentIndex
-        let working = agents.agents.filter { agents.state($0.key) == .working }.sorted { $0.value.since < $1.value.since }
-        var lines: [PageRow] = working.map { k, a in
+        let moving = agents.agents.filter { k, a in
+            agents.state(k) == .working || (a.phase == .limited && a.limit?.resume == .planned && a.limit?.resumeAt != nil)
+        }.sorted { $0.value.since < $1.value.since }
+        var lines: [PageRow] = moving.map { k, a in
+            if a.phase == .limited, let l = a.limit, let resumeAt = l.resumeAt {
+                let tone = Tone(SessionState.limited)
+                let reset = l.resetsAt.map { "resets \(clockFmt.string(from: $0))" } ?? "reset time unknown"
+                let text = "Limited · \(reset) · resumes \(clockFmt.string(from: resumeAt))"
+                return PageRow("agent." + k, text, a.since, resumeAt) { [weak self] in
+                    HomePage.line(tone, k, text, since: a.since, until: resumeAt) { self?.go(.item(k, .session)) }
+                }
+            }
             let tone = Tone(SessionState.working)
             let title = data.projectStore.item(key: k)?.item.title ?? a.message ?? tone.word
             return PageRow("agent." + k, title, a.since) { [weak self] in
@@ -318,15 +328,23 @@ final class HomePage: Page {
         return rows
     }
 
-    private static func line(_ tone: Tone, _ key: String, _ text: String, since: Date, onClick: @escaping () -> Void) -> NSView {
+    private static func line(_ tone: Tone, _ key: String, _ text: String, since: Date, until: Date? = nil, onClick: @escaping () -> Void) -> NSView {
         let k = NSTextField.text(key, size: 11.5, color: Palette.mut, mono: true)
         k.lineBreakMode = .byTruncatingTail
         let t = NSTextField.text(text.replacingOccurrences(of: "\n", with: " "), size: 12.5)
         t.lineBreakMode = .byTruncatingTail
         t.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         t.setContentHuggingPriority(.init(1), for: .horizontal)
-        let age = AgentSession.minutes(Date().timeIntervalSince(since))
-        return Row([Glyph(tone.symbol, color: tone.color, size: 12).fixedWidth(16), k.fixedWidth(112), t, Spacer(), RelativeTimeLabel.since(since)],
+        let trailing: NSView
+        let age: String
+        if let until {
+            trailing = RelativeTimeLabel({ until }, text: { AgentSession.minutes(max(0, $0.timeIntervalSinceNow)) }, format: { "in " + $0 })
+            age = "in " + AgentSession.minutes(max(0, until.timeIntervalSinceNow))
+        } else {
+            trailing = RelativeTimeLabel.since(since)
+            age = AgentSession.minutes(Date().timeIntervalSince(since))
+        }
+        return Row([Glyph(tone.symbol, color: tone.color, size: 12).fixedWidth(16), k.fixedWidth(112), t, Spacer(), trailing],
                    height: 36, label: "\(tone.word): \(key), \(text), \(age)", onClick: onClick)
     }
 

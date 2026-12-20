@@ -21,6 +21,7 @@ final class SessionChatCard: Card, LiveSessionCard, NSTextFieldDelegate {
     private let earlier = ActionButton("Show earlier turns", symbol: "chevron.up", style: .link)
     private lazy var earlierRow = NSStackView.cardRow([earlier, Spacer()], top: 6, bottom: 2)
     private let list = NSStackView(v: [], spacing: 0)
+    private let limitedSlot = NSStackView(v: [], spacing: 0)
     private lazy var empty = NSStackView.cardRow([NSTextField.text("No turns yet.", size: 12, color: Palette.dim)], top: 12, bottom: 12)
     private let field = NSTextField()
     private let sendButton = ActionButton("Send", style: .primary)
@@ -77,6 +78,8 @@ final class SessionChatCard: Card, LiveSessionCard, NSTextFieldDelegate {
         title.setContentCompressionResistancePriority(.required, for: .horizontal)
         add(NSStackView.cardRow([title, chips, Spacer()] + trailing))
         add(CardRule())
+        limitedSlot.isHidden = true
+        add(limitedSlot)
         add(earlierRow)
         add(list)
         add(empty)
@@ -104,6 +107,16 @@ final class SessionChatCard: Card, LiveSessionCard, NSTextFieldDelegate {
         headChips = views
         self.since = since
         refresh()
+    }
+
+    func setLimited(_ view: NSView?) {
+        limitedSlot.arrangedSubviews.forEach { limitedSlot.removeArrangedSubview($0); $0.removeFromSuperview() }
+        if let view {
+            limitedSlot.addFull(view)
+            limitedSlot.isHidden = false
+        } else {
+            limitedSlot.isHidden = true
+        }
     }
 
     // MARK: Stream events

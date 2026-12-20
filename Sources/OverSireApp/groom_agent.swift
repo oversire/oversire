@@ -420,6 +420,9 @@ final class GroomAgent {
         switch a.phase {
         case .failed:
             finish(pk, run, .failed(a.message ?? "The session did not start.", kept: nil))
+        case .limited:
+            let until = a.limit?.resetsAt.map { " until \(clockFmt.string(from: $0))" } ?? ""
+            finish(pk, run, .failed("Usage limit\(until)", kept: nil))
         case .done where n == 0 && !a.needsInput && !old:
             read(pk, run, a)
         default:

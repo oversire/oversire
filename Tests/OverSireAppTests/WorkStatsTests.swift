@@ -89,6 +89,29 @@ final class WorkStatsTests: XCTestCase {
         XCTAssertNil(WorkStats.usageLimit(["5-hour limit reached ∙ resets 3pm"] + Array(repeating: "x", count: 12)), "too far up")
     }
 
+    func testUsageLimitIgnoresADate() {
+        XCTAssertNil(WorkStats.usageLimit(["Usage limit reached for 5 hour. Your limit will reset at 2026-12-21 01:44:03"]))
+        XCTAssertEqual(WorkStats.usageLimit(["Usage limit reached. Reset at 2026-12-21 01:44:03. Try again at 4pm."]), "4pm")
+    }
+
+    func testZAIScreenFallsBackToDaemon() {
+        let index = AgentIndex()
+        let resets = parseISO("2026-12-20T17:44:03Z")!
+        var w = SessionWatch(at: now)
+        w.limit = "3pm"
+        let a = AgentSession(phase: .limited, since: now, paneKey: "s-1",
+                             limit: .init(provider: "zai-coding-plan", code: "1308",
+                                          message: "Usage limit reached for 5 hour. Your limit will reset at 2026-12-21 01:44:03",
+                                          resetsAt: resets, resume: .planned, resumeAt: resets.addingTimeInterval(60), inRow: 0, cap: 3))
+        index.seed("CAR-32", a, watch: w)
+        XCTAssertEqual(index.limits.first?.resetsAt, resets)
+        XCTAssertEqual(index.limits.first?.text, clockFmt.string(from: resets))
+        index.seed("CAR-33", AgentSession(phase: .done, since: now, paneKey: "s-2"), watch: w)
+        let screen = index.limits.first { $0.key == "CAR-33" }
+        XCTAssertNil(screen?.resetsAt)
+        XCTAssertEqual(screen?.text, "3pm")
+    }
+
     func testSessionMinutesCapTheGapAndKeepTwoWeeks() throws {
         let path = NSTemporaryDirectory() + "work-stats-\(UUID().uuidString).json"
         defer { try? FileManager.default.removeItem(atPath: path) }

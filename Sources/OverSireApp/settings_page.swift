@@ -178,7 +178,7 @@ final class SettingsPage: Page, NSTextFieldDelegate {
     }
 
     private static let sharedAnchors: Set<SettingsAnchor> = [.projects, .refresh, .repos, .linking, .writeback, .sessions, .agentsList, .agentAccounts, .importAccounts, .queue, .worktrees, .planner, .use,
-                                                          .approvals, .alwaysAsk, .keepGoing]
+                                                          .approvals, .alwaysAsk, .keepGoing, .afterLimit]
 
     /// Turns off the controls of the shared sections. Their rows stay in view with the data of the last read.
     private func lockShared(_ body: NSStackView) {

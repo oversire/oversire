@@ -1385,8 +1385,15 @@ final class ItemPage: Page, NSTextFieldDelegate {
     /// The live terminal or chat of the session, else its last screen lines.
     private func liveRow(_ a: AgentSession) -> PageRow {
         let s = data.statusJob.item(key)
+        if a.phase == .limited, live?.sessionID != a.paneKey {
+            return PageRow("limited", a, a.limit, sending) { [unowned self] in LimitedCard(agent: a, key: key, data: data) }
+        }
         if let live, live.sessionID == a.paneKey {
-            let fill = { [unowned self] in live.setHead(self.liveChips(a, chat: live is SessionChatCard), since: a.since) }
+            let limited = a.phase == .limited ? LimitedCard(agent: a, key: key, data: data) : nil
+            let fill = { [unowned self] in
+                live.setHead(self.liveChips(a, chat: live is SessionChatCard), since: a.since)
+                live.setLimited(limited)
+            }
             return PageRow("live-" + live.sessionID, ObjectIdentifier(live), Self.sig(a, s), sending, update: { _ in fill() }) { fill(); return live }
         }
         return PageRow("terminal", Self.sig(a, s), tail, sending) { [unowned self] in self.terminalCard(a, status: s) }

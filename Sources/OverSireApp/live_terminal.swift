@@ -15,6 +15,8 @@ protocol LiveSessionCard: NSView {
     func stop()
     /// The chips after the link chip: the agent and the place. The card adds "since <time>".
     func setHead(_ chips: [NSView], since: Date?)
+    /// A banner above the stream, for example the Limited card. nil removes it.
+    func setLimited(_ view: NSView?)
 }
 
 /// The link of a stream, as the cards show it.
@@ -138,6 +140,7 @@ final class LiveTerminalCard: Card, TerminalViewDelegate, LiveSessionCard {
     private let bannerText = NSTextField.text("", size: 12.5, color: Palette.fg, lines: 0)
     private let retry = ActionButton("Retry")
     private let bannerRule = CardRule()
+    private let limitedSlot = NSStackView(v: [], spacing: 0)
     private let footer = NSStackView.cardRow([], spacing: 10, top: 7, bottom: 7)
     private let textField = NSTextField()
     private var observer: NSKeyValueObservation?
@@ -214,6 +217,8 @@ final class LiveTerminalCard: Card, TerminalViewDelegate, LiveSessionCard {
         term.onUse = { [weak self] in self?.autoTake() }
         add(head)
         add(CardRule())
+        limitedSlot.isHidden = true
+        add(limitedSlot)
         add(banner)
         add(bannerRule)
         add(scroll)
@@ -241,6 +246,16 @@ final class LiveTerminalCard: Card, TerminalViewDelegate, LiveSessionCard {
         headChips = views
         self.since = since
         refresh()
+    }
+
+    func setLimited(_ view: NSView?) {
+        limitedSlot.arrangedSubviews.forEach { limitedSlot.removeArrangedSubview($0); $0.removeFromSuperview() }
+        if let view {
+            limitedSlot.addFull(view)
+            limitedSlot.isHidden = false
+        } else {
+            limitedSlot.isHidden = true
+        }
     }
 
     private var attached: StreamAttached? { if case .live(let a) = link { return a }; return nil }
@@ -519,6 +534,101 @@ final class LiveTerminalCard: Card, TerminalViewDelegate, LiveSessionCard {
             fitToView()
         } else if !controlling, abs(scroll.frame.width - fittedWidth) > 0.5 {
             fit()
+        }
+    }
+}
+
+/// The Limited card of the Session tab: the reset time, the raw error, the auto-resume plan and its actions.
+final class LimitedCard: Box {
+    init(agent a: AgentSession, key: String, data: AppData) {
+        let l = a.limit ?? DaemonSession.Limit(resume: .unknownReset)
+        let settings = APPROVALS.settings?.limitResume ?? .defaults
+        super.init(fill: Palette.limit.withAlphaComponent(0.10), border: Palette.limit.withAlphaComponent(0.55), radius: 8)
+        let inner = NSStackView(v: [], spacing: 6)
+        inner.edgeInsets = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 12)
+        inner.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(inner)
+        NSLayoutConstraint.activate([
+            inner.leadingAnchor.constraint(equalTo: leadingAnchor), inner.trailingAnchor.constraint(equalTo: trailingAnchor),
+            inner.topAnchor.constraint(equalTo: topAnchor), inner.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        let short = a.limit?.resetsAt.map { "resets \(clockFmt.string(from: $0))" } ?? "reset time unknown"
+        let title = NSStackView(h: [Glyph("hourglass.circle.fill", color: Palette.limit, size: 13),
+                                    NSTextField.text("Limited", size: 13, weight: .semibold, color: Palette.limit),
+                                    NSTextField.text(short, size: 12.5, color: Palette.mut), Spacer()], spacing: 6)
+        inner.addFull(title)
+        var reset = a.limit?.resetsAt.map { "Resets at \(clockFmt.string(from: $0)) (\(AgentSession.limitCountdown($0.timeIntervalSinceNow)))" } ?? "Reset time unknown"
+        if let m = l.message, !m.isEmpty { reset += " · error: \(m)" }
+        inner.addFull(NSTextField.text(reset, size: 12, color: Palette.mut, lines: 3))
+        let provider = Self.providerName(a, l)
+        let sentence: String
+        switch l.resume {
+        case .planned:
+            if let at = l.resumeAt {
+                sentence = "Usage limit of \(provider). OverSire sends “\(settings.text)” at \(clockFmt.string(from: at))."
+            } else {
+                sentence = "Usage limit of \(provider). OverSire resumes the session after the reset."
+            }
+        case .unknownReset: sentence = "Usage limit of \(provider). The reset time is not known. Press Resume now when the limit is over."
+        case .outOfRange: sentence = "Usage limit of \(provider). The reset time is out of range."
+        case .off: sentence = "Usage limit of \(provider). Auto-resume is off."
+        case .stopped: sentence = "Usage limit of \(provider). Auto-resume stopped after \(l.cap) \(l.cap == 1 ? "try" : "tries")."
+        case .sent: sentence = "Usage limit of \(provider). OverSire sent “\(settings.text)”."
+        case .failed: sentence = "Usage limit of \(provider). The resume did not go through."
+        }
+        inner.addFull(NSTextField.text(sentence, size: 12.5, color: Palette.fg, lines: 3))
+        if l.resume == .planned, let at = l.resumeAt {
+            let tryText = l.cap > 0 ? " · try \(min(l.inRow + 1, l.cap)) of \(l.cap)" : ""
+            let plan = "Resumes \(clockFmt.string(from: at))\(tryText) · \(AgentSession.limitCountdown(at.timeIntervalSinceNow))"
+            inner.addFull(NSTextField.text(plan, size: 11.5, color: Palette.dim))
+        }
+        let now = ActionButton("Resume now", style: .primary) {
+            data.agentIndex.resume(key) { e in
+                if let e { AlertConfirm.tell("Could not resume \(key).", info: e.message, in: nil) }
+            }
+        }
+        now.setAccessibilityLabel("Resume \(key) now")
+        let alt: ActionButton
+        if l.resume == .planned && l.resumeAt != nil {
+            alt = ActionButton("Do not resume") {
+                data.agentIndex.setKeepGoing(key, on: false) { e in
+                    if let e { AlertConfirm.tell("Could not stop auto-resume for \(key).", info: e.message, in: nil) }
+                }
+            }
+            alt.toolTip = "Off: OverSire does not resume this session after the limit"
+            alt.setAccessibilityLabel("Do not resume \(key)")
+        } else {
+            alt = ActionButton("Resume at…") { [weak self] in self?.resumeAt(a, key: key, data: data) }
+            alt.setAccessibilityLabel("Resume \(key) at a time")
+        }
+        inner.addFull(NSStackView(h: [now, alt, Spacer()], spacing: 8))
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Limited. \(reset). \(sentence)")
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    private static func providerName(_ a: AgentSession, _ l: DaemonSession.Limit) -> String {
+        let p = (l.provider ?? "").lowercased()
+        if p.hasPrefix("zai") || p.hasPrefix("zhipuai") { return "Z.AI" }
+        if let p = l.provider, !p.isEmpty { return p }
+        return AgentLimitsBoard.harnessTitle(a.agent.rawValue)
+    }
+
+    private func resumeAt(_ a: AgentSession, key: String, data: AppData) {
+        let picker = NSDatePicker(frame: NSRect(x: 0, y: 0, width: 220, height: 26))
+        picker.datePickerStyle = .textFieldAndStepper
+        picker.datePickerElements = [.yearMonthDay, .hourMinute]
+        let start = a.limit?.resumeAt.map { $0 > Date() ? $0 : Date().addingTimeInterval(3600) } ?? Date().addingTimeInterval(3600)
+        picker.dateValue = start
+        let spec = AlertConfirm.Spec(title: "Resume \(key) at…", info: "OverSire sends the message at this time.", buttons: ["Resume", "Cancel"],
+                                     accessory: picker, focus: picker)
+        AlertConfirm.show(spec, in: window) { [weak self] r in
+            guard r.button == 0 else { return }
+            let at = picker.dateValue
+            data.agentIndex.resume(key, at: at) { e in
+                if let e { AlertConfirm.tell("Could not plan a resume for \(key).", info: e.message, in: self?.window) }
+            }
         }
     }
 }

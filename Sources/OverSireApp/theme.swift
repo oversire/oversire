@@ -19,6 +19,7 @@ enum Palette {
     static let run = pair(0x5AB8EC, 0x1D7FB8)
     static let warn = pair(0xE9A21A, 0xA86F00)
     static let intake = pair(0xB98AD6, 0x8A55AE)
+    static let limit = pair(0xE08FBF, 0xA8487F)
     static let term = pair(0x0F1013, 0xFBFBFC)
     static let termFg = pair(0xD9DBE0, 0x1E2024)
     static let codeType = pair(0xE6D45A, 0x7A6A00)   // types in the diff (OVERSIRE-392)
@@ -93,6 +94,7 @@ struct Tone {
         case .waiting: self = .waiting
         case .done: self = .done
         case .failed: self = Tone(symbol: "xmark.octagon.fill", color: Palette.bad, word: "Failed")
+        case .limited: self = Tone(SessionState.limited)
         }
     }
 
@@ -124,6 +126,7 @@ struct Tone {
         case .waiting: self = .waiting
         case .done: self = .done
         case .failed: self = Tone(symbol: "xmark.octagon.fill", color: Palette.bad, word: "Failed")
+        case .limited: self = Tone(SessionState.limited)
         }
     }
 }

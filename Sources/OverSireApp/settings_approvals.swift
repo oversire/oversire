@@ -155,6 +155,19 @@ final class ApprovalsModel {
         return true
     }
 
+    /// Saves the message for a resume after a usage limit.
+    @discardableResult
+    func setLimitText(_ text: String) async -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty, !t.contains(where: \.isNewline), t.count <= 500 else {
+            notice = "The message needs one line of text, up to 500 characters."
+            post()
+            return false
+        }
+        await change { $0.setAfterLimit { $0.text = t } }
+        return true
+    }
+
     /// "used 41 times today", "not used today" or "off".
     func usedText(_ r: ApprovalRule) -> String {
         guard settings?.isOn(r) == true else { return "off" }
@@ -299,6 +312,12 @@ extension ApprovalSettings {
         case .secrets: alwaysAsk.secrets = on
         }
     }
+
+    mutating func setAfterLimit(_ edit: (inout AfterLimit) -> Void) {
+        var a = limitResume
+        edit(&a)
+        afterLimit = a
+    }
 }
 
 @MainActor let APPROVALS = ApprovalsModel()
@@ -399,6 +418,7 @@ extension SettingsPage {
             autoApprove(b, s, m)
             alwaysAsk(b, s)
             keepGoing(b, s, m)
+            afterLimit(b, s, m)
             recent(b, m)
         }
     }
@@ -463,6 +483,32 @@ extension SettingsPage {
         ]
         rows.forEach { $0.alphaValue = k.on ? 1 : 0.5 }
         b.addFull(approvalSection(.keepGoing, title: "Keep going", tags: ["NEW"], [master] + rows))
+    }
+
+    private func afterLimit(_ b: NSStackView, _ s: ApprovalSettings, _ m: ApprovalsModel) {
+        let k = s.limitResume
+        let master = SwitchRow("Resume after a usage limit",
+                               note: "When a session stops at a usage limit of its provider, OverSire sends a message after the reset.",
+                               noteLines: 2, on: k.on, saves: false) { [weak self] on in self?.save { $0.setAfterLimit { $0.on = on } } }
+        let waits = [(30, "30 s"), (60, "1 min"), (300, "5 min")]
+        let wait = Segmented(waits.map(\.1), selected: waits.firstIndex { $0.0 == k.waitSec } ?? 1, label: "Wait after the reset", saves: false) { [weak self] i in
+            self?.save { $0.setAfterLimit { $0.waitSec = waits[i].0 } }
+        }
+        let caps = [(1, "1"), (3, "3"), (5, "5")]
+        let stop = Segmented(caps.map(\.1), selected: caps.firstIndex { $0.0 == k.cap } ?? 1, label: "Stop after", saves: false) { [weak self] i in
+            self?.save { $0.setAfterLimit { $0.cap = caps[i].0 } }
+        }
+        let message = TextInput(k.text, placeholder: "continue", label: "Message") { v in
+            Task { await APPROVALS.setLimitText(v) }
+        }
+        message.widthAnchor.constraint(equalToConstant: 240).isActive = true
+        let rows: [NSView] = [
+            FieldRow("Wait after the reset", note: "The time after the reset before OverSire sends the message.", wait),
+            FieldRow("Message", note: "OverSire sends this text to the session.", message),
+            FieldRow("Stop after", note: "Resumes in a row for one session. Then you resume it by hand.", stop),
+        ]
+        rows.forEach { $0.alphaValue = k.on ? 1 : 0.5 }
+        b.addFull(approvalSection(.afterLimit, title: "Resume after a usage limit", [master] + rows))
     }
 
     private func recent(_ b: NSStackView, _ m: ApprovalsModel) {

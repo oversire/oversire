@@ -66,6 +66,7 @@ struct MachinesModel: Equatable {
         var status: String
         var sessions: Int
         var waiting: Int
+        var limited: Int
         /// The machine runs the agent sessions of Work and Intake.
         var runsSessions: Bool
         var muted: Bool
@@ -99,7 +100,10 @@ struct MachinesModel: Equatable {
 
         var sessionsText: String {
             let n = sessions == 0 ? "No sessions" : sessions == 1 ? "1 session" : "\(sessions) sessions"
-            return waiting > 0 ? "\(n) · \(waiting) waiting" : n
+            var parts = [n]
+            if waiting > 0 { parts.append("\(waiting) waiting") }
+            if limited > 0 { parts.append("\(limited) limited") }
+            return parts.joined(separator: " · ")
         }
     }
 
@@ -441,7 +445,7 @@ struct MachinesModel: Equatable {
             case nil: online = isThis || (m.lastSeen.map { now.timeIntervalSince($0) < 300 } ?? false)
             default: online = isThis && s.info != nil
             }
-            let active = (s.sessions[name] ?? []).filter { [.starting, .working, .waiting].contains($0.state) }
+            let active = (s.sessions[name] ?? []).filter { [.starting, .working, .waiting, .limited].contains($0.state) }
             let runs = config.sessions.map { $0 == name } ?? isThis
             let addr = m.addrs.first ?? m.host
             let version = isThis ? s.info?.version ?? m.version : m.version
@@ -450,7 +454,8 @@ struct MachinesModel: Equatable {
             return Machine(name: name, host: m.port == 7690 || addr.contains(":") ? addr : "\(addr):\(m.port)", isThis: isThis,
                            home: home, worker: !home, runner: m.roles.contains("runner"), online: online,
                            status: online ? "Online" : Self.offline(m.lastSeen, now: now), sessions: active.count,
-                           waiting: active.filter { $0.state == .waiting }.count, runsSessions: runs, muted: config.muted.contains(name),
+                           waiting: active.filter { $0.state == .waiting }.count, limited: active.filter { $0.state == .limited }.count,
+                           runsSessions: runs, muted: config.muted.contains(name),
                            version: version, behind: false, features: isThis ? s.info.map { $0.features ?? [] } : s.features[name],
                            client: s.readers.contains { $0.machine == name && now.timeIntervalSince($0.seenAt) < Self.clientWindow })
         }
@@ -1321,6 +1326,7 @@ extension SettingsPage {
             name.setContentHuggingPriority(.init(1), for: .horizontal)
             let status = Pill(Tone(symbol: x.online ? "circle.fill" : "circle", color: x.online ? Palette.ok : Palette.dim, word: x.status))
             let sessions = Pill(x.waiting > 0 ? Tone(symbol: "exclamationmark.circle.fill", color: Palette.warn, word: x.sessionsText)
+                                              : x.limited > 0 ? Tone(symbol: "hourglass.circle.fill", color: Palette.limit, word: x.sessionsText)
                                               : Tone(symbol: "terminal", color: Palette.dim, word: x.sessionsText))
             // Only the app on the home Mac makes another machine the home.
             let tips = m.here ? ["Make home", "Mute sessions", "Remove…"] : ["Mute sessions", "Remove…"]

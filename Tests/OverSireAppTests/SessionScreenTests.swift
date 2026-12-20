@@ -115,6 +115,14 @@ final class SessionScreenTests: XCTestCase {
         XCTAssertTrue(f.state(quietAfter: 600).holdsSlot)
     }
 
+    func testLimitedPhaseIsLimited() {
+        let f = SessionFacts(phase: .limited)
+        XCTAssertEqual(f.state(quietAfter: 600), .limited)
+        XCTAssertTrue(f.state(quietAfter: 600).holdsSlot)
+        XCTAssertFalse(f.state(quietAfter: 600).ended)
+        XCTAssertEqual(SessionFacts(phase: .limited, liveTerminals: 0).state(quietAfter: 600), .closed)
+    }
+
     func testTheReportOfTheChecklist() {
         let r = StatusReply(state: .blocked, headline: "", needsYou: [.init(text: "one", kind: "manual-check"), .init(text: "two", kind: "secret")])
         let e = SessionStatus(id: "1", key: "A-1", reply: r, ticks: [false, true], at: Date(), trigger: .turnEnd, byAI: false, read: "")

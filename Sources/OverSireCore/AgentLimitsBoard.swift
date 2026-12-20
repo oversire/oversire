@@ -306,11 +306,17 @@ public struct AgentLimitsBoard: Hashable, Sendable {
         return harnessTitle(s.harness)
     }
 
-    private static func chip(_ s: DaemonSession) -> SessionChip {
+    private static func chip(_ s: DaemonSession, calendar: Calendar, locale: Locale) -> SessionChip {
         let state: String
         switch s.state {
         case .starting: state = "starting"
         case .waiting: state = "needs input"
+        case .limited:
+            if let at = s.limit?.resetsAt {
+                state = "limited until " + format(at, "jmm", calendar, locale)
+            } else {
+                state = "limited, reset unknown"
+            }
         default: state = "working"
         }
         return SessionChip(id: s.id, label: chipLabel(s), machine: s.machine, state: s.state,
@@ -337,8 +343,8 @@ public struct AgentLimitsBoard: Hashable, Sendable {
         }
         let openLevel = rows.filter(\.open).map(\.level).max { $0.rank < $1.rank }
         let state: CardState = openLevel != nil ? .open : rows.contains { $0.level.alerts } ? .acknowledged : .quiet
-        let live = sessions.filter { $0.account == a.id && [.starting, .working, .waiting].contains($0.state) }
-        let chips = live.map(chip)
+        let live = sessions.filter { $0.account == a.id && [.starting, .working, .waiting, .limited].contains($0.state) }
+        let chips = live.map { chip($0, calendar: calendar, locale: locale) }
         let note: String?
         switch a.error?.code {
         case .unavailable?: note = "This login gets no limit numbers. It pays for each token."

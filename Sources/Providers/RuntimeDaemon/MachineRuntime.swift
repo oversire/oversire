@@ -96,7 +96,7 @@ public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, Workspace
                 AgentSession(phase: Self.phase(s), since: s.stateSince, card: w.id, paneKey: s.id, agent: AgentName(rawValue: s.harness),
                              repo: repo, prompt: s.prompt, message: s.lastMessage, key: s.key, startedAt: s.startedAt,
                              profile: s.profile, model: s.model, effort: s.effort, view: s.view, overseer: s.overseer,
-                             auto: s.auto, machine: machine)
+                             auto: s.auto, limit: s.limit, machine: machine)
             }
             return Workspace(id: w.id, repo: repo, path: w.path, name: w.name ?? "", comment: w.comment, liveTerminals: w.liveTerminals,
                              lastActivity: w.lastActivity, agents: agents, kind: Self.kind(w.kind), branch: w.branch ?? "")
@@ -162,6 +162,11 @@ public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, Workspace
             throw ProviderError.vendor(code: Self.noKeepGoing, message: "\(machine) has no Keep going. Update oversire on \(machine).")
         }
         return try await client.setKeepGoing(session: id, on: on)
+    }
+
+    /// Resumes a limited session now or at a time. 404: no such session. 409: not limited.
+    public func resume(session id: String, at: Date?) async throws -> DaemonSession {
+        try await client.resume(session: id, at: at)
     }
 
     // MARK: SessionIO
@@ -337,6 +342,7 @@ public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, Workspace
         case .waiting: return .waiting
         case .done: return .done
         case .failed: return .failed
+        case .limited: return .limited
         }
     }
 

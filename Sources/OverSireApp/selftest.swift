@@ -781,9 +781,11 @@ private func selfTestSessionStatus() {
             (SessionFacts(phase: .starting, sameFor: 30), .working),
             (SessionFacts(phase: .working, sameFor: 700, ticking: true), .longCommand),
             (SessionFacts(phase: .working, sameFor: 700), .quiet),
+            (SessionFacts(phase: .limited, sameFor: 120), .limited),
         ]
         for (f, want) in rows { check(f.state(quietAfter: q) == want, "state: \(f) is \(want), not \(f.state(quietAfter: q))") }
         check(SessionState.background.holdsSlot && !SessionState.blocked.holdsSlot && !SessionState.done.holdsSlot, "state: slots")
+        check(SessionState.limited.holdsSlot && !SessionState.limited.ended, "state: a limited session holds the slot")
         let ask = BlockedText.read(message: "Done.\n\nI can't do the check:\n- a capture on 2 displays\n- a send to Orca", turn: "",
                                    recap: nil, status: .progress)
         check(ask?.steps.map(\.text) == ["a capture on 2 displays", "a send to Orca"], "end: steps from the bullets \(String(describing: ask))")

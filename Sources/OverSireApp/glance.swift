@@ -310,16 +310,17 @@ final class GlanceVC: NSViewController {
         let title = data.workstreams.stream(key)?.item?.title ?? a.repo
         let msg = a.message?.replacingOccurrences(of: "\n", with: " ")
         let st = data.statusJob.item(key)
-        let tone = st?.tone ?? Tone(a.phase)
-        let base = [key, st?.label ?? a.label(), a.phase == .waiting ? msg : nil].compactMap { $0 }
+        let tone = a.phase == .limited ? Tone(SessionState.limited) : st?.tone ?? Tone(a.phase)
+        let main = a.phase == .limited ? a.limitedCountdown(now: data.agentIndex.now()) : st?.label ?? a.label()
+        let base = [key, main, a.phase == .waiting ? msg : nil].compactMap { $0 }
         let sub = (base + [Self.autoCounts(a.auto, short: true)].compactMap { $0 }).joined(separator: " · ")
         let longCounts = Self.autoCounts(a.auto)
         let row = Row([Glyph(tone), TwoLine(title, sub), Spacer()], height: 40,
                       label: "\(tone.word): \(title), \((base + [longCounts].compactMap { $0 }).joined(separator: " · "))") { [weak self] in self?.open(.item(key, .overview)) }
         let tips = [st?.tip, longCounts].compactMap { $0 }
         row.toolTip = tips.isEmpty ? nil : tips.joined(separator: "\n")
-        if a.phase == .working, let auto = a.auto, let id = a.paneKey, let machine = a.machine {
-            row.stack.addArrangedSubview(keepGoingSwitch(auto, session: id, machine: machine))
+        if a.phase == .working || a.phase == .limited, let auto = a.auto, let id = a.paneKey, let machine = a.machine {
+            row.stack.addArrangedSubview(keepGoingSwitch(auto, session: id, machine: machine, limited: a.phase == .limited))
         }
         if let url = data.projectStore.item(key: key)?.item.url { row.itemActions(url: url, key: key, tracker: data.projectStore.trackerName(of: key)) }
         if a.card != nil {
@@ -342,13 +343,16 @@ final class GlanceVC: NSViewController {
     }
 
     /// The tooltip of the session switch.
-    static func keepGoingHelp(on: Bool, afterSec: Int?) -> String {
+    static func keepGoingHelp(on: Bool, afterSec: Int?, limited: Bool = false) -> String {
+        if limited {
+            return on ? "On: OverSire resumes this session after the limit." : "Off: OverSire does not resume this session after the limit"
+        }
         guard on else { return "Off. Each request and each question waits for you." }
         let after = afterSec.map { $0 == 0 ? "at once" : "after \($0 / 60) min" } ?? "after the delay"
         return "Bash and edits by your rules, and go on questions \(after). Until the session ends."
     }
 
-    private func keepGoingSwitch(_ auto: DaemonSession.Auto, session id: String, machine: String) -> NSView {
+    private func keepGoingSwitch(_ auto: DaemonSession.Auto, session id: String, machine: String, limited: Bool = false) -> NSView {
         let label = "Keep going for this session"
         let after = APPROVALS.settings?.keepGoing.afterSec
         let sw = ClosureSwitch(on: auto.keepGoing, label: label) { [weak self] on in
@@ -361,7 +365,7 @@ final class GlanceVC: NSViewController {
                 await MainActor.run { self?.data.agentIndex.poll() }
             }
         }
-        sw.toolTip = Self.keepGoingHelp(on: auto.keepGoing, afterSec: after)
+        sw.toolTip = Self.keepGoingHelp(on: auto.keepGoing, afterSec: after, limited: limited)
         return sw
     }
 

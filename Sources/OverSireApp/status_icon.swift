@@ -19,17 +19,20 @@ struct MenuIconState: Equatable {
     let verifyWaits: Int
     /// The running Verify runs with a stall mark. They give the dot and the label.
     let verifyStalls: Int
+    /// The limited sessions with no plan to resume. They give the dot and the label.
+    let limitedAgents: Int
     /// An agent account at High or Reached that nobody acknowledged. It gives the ◆ or ■ mark.
     let limitMark: AgentLimitLevel?
 
     /// `runbooks`: the runs that wait for the user, at a gate or paused. `reviews`: the reviews where it is your turn.
     init(runs: [(String, [Run])], waitingAgents: Int, unread: Int, unreadDot: Bool, problems: Int = 0, questions: Int = 0, runbooks: Int = 0,
-         reviews: Int = 0, verifyWaits: Int = 0, verifyStalls: Int = 0, limitMark: AgentLimitLevel? = nil, limitText: String? = nil, now: Date = Date()) {
+         reviews: Int = 0, verifyWaits: Int = 0, verifyStalls: Int = 0, limitedAgents: Int = 0, limitMark: AgentLimitLevel? = nil,
+         limitText: String? = nil, now: Date = Date()) {
         let (c, b, l) = overallStatus(runs, now: now)
         color = c; badge = b
         active = hasActive(runs, now: now)
         stuck = stuckRuns(runs, now: now).count
-        dot = waitingAgents > 0 || questions > 0 || runbooks > 0 || reviews > 0 || stuck > 0 || verifyStalls > 0 || (unreadDot && unread > 0)
+        dot = waitingAgents > 0 || questions > 0 || runbooks > 0 || reviews > 0 || stuck > 0 || verifyStalls > 0 || limitedAgents > 0 || (unreadDot && unread > 0)
         self.problems = problems
         let ci = stuck > 0 ? "\(l) · \(stuck) run\(stuck == 1 ? "" : "s") stuck" : l
         var text = waitingAgents > 0 ? "\(ci) · \(waitingAgents) session\(waitingAgents == 1 ? "" : "s") wait\(waitingAgents == 1 ? "s" : "")" : ci
@@ -41,6 +44,8 @@ struct MenuIconState: Equatable {
         if verifyWaits > 0 { text += " · \(verifyWaits) test\(verifyWaits == 1 ? "" : "s") wait\(verifyWaits == 1 ? "s" : "") > 2 min" }
         self.verifyStalls = verifyStalls
         if verifyStalls > 0 { text += " · \(verifyStalls) test\(verifyStalls == 1 ? "" : "s") stalled" }
+        self.limitedAgents = limitedAgents
+        if limitedAgents > 0 { text += " · \(limitedAgents) session\(limitedAgents == 1 ? "" : "s") limited" }
         self.limitMark = limitMark
         if let limitText { text += " · " + limitText }
         label = text

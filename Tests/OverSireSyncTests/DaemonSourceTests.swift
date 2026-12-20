@@ -112,7 +112,7 @@ final class DaemonSourceTests: XCTestCase {
     func testDaemonClientReadsTheContractFixtures() async throws {
         let (client, t) = try replay([
             ("/v1/whoami", try contractFixture("daemon-info", "tailscale-device")),
-            ("/v1/sessions", try contractFixture("daemon-sessions-page", "two")),
+            ("/v1/sessions?schema=3", try contractFixture("daemon-sessions-page", "two")),
             ("/v1/group?devices=all", try contractFixture("group", "two-members")),
             ("/v1/questions", try contractFixture("daemon-questions-page", "two")),
         ], token: "osd1.x")

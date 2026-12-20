@@ -3,7 +3,7 @@ import OverSireCore
 
 // The true state of one agent session. Read in order: the first clear fact wins.
 enum SessionState: String, Codable, CaseIterable {
-    case closed, needsInput, blocked, background, done, working, longCommand, quiet
+    case closed, needsInput, blocked, background, done, working, longCommand, quiet, limited
 
     var label: String {
         switch self {
@@ -15,11 +15,12 @@ enum SessionState: String, Codable, CaseIterable {
         case .working: return "Working"
         case .longCommand: return "Long command"
         case .quiet: return "Quiet"
+        case .limited: return "Limited"
         }
     }
 
     /// True when the session keeps its queue slot.
-    var holdsSlot: Bool { [.needsInput, .background, .working, .longCommand, .quiet].contains(self) }
+    var holdsSlot: Bool { [.needsInput, .background, .working, .longCommand, .quiet, .limited].contains(self) }
 
     /// True when the agent ended its turn.
     var ended: Bool { [.blocked, .background, .done].contains(self) }
@@ -35,6 +36,7 @@ enum SessionState: String, Codable, CaseIterable {
         case .working: return "The screen changed in the last minutes"
         case .longCommand: return "The screen is the same, the spinner counter moves"
         case .quiet: return "Nothing moves"
+        case .limited: return "The daemon saw a usage limit of the provider"
         }
     }
 }
@@ -50,6 +52,7 @@ struct SessionFacts: Equatable {
 
     func state(quietAfter: TimeInterval) -> SessionState {
         if liveTerminals == 0 || phase == .failed { return .closed }
+        if phase == .limited { return .limited }
         switch phase {
         case .waiting: return .needsInput
         case .done: return blocked ? .blocked : shells > 0 ? .background : .done

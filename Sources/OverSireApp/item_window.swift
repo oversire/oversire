@@ -770,6 +770,12 @@ final class ItemWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
         case .working: words = "Session working · " + AgentSession.minutes(Date().timeIntervalSince(a.since))
         case .waiting: words = "Session needs input"
         case .done: words = "Session done"
+        case .limited:
+            if let at = a.limit?.resetsAt {
+                words = "Session limited · resets \(clockFmt.string(from: at)) (\(AgentSession.limitCountdown(at.timeIntervalSinceNow)))"
+            } else {
+                words = "Session limited · reset time unknown"
+            }
         default: words = "Session starting…"
         }
         let t = NSTextField(labelWithString: "◉ " + words)

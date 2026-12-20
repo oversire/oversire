@@ -320,6 +320,9 @@ final class EnhanceAgent {
         switch a.phase {
         case .failed:
             finish(id, run, .failed(a.message ?? "The session did not start.", kept: nil))
+        case .limited:
+            let until = a.limit?.resetsAt.map { " until \(clockFmt.string(from: $0))" } ?? ""
+            finish(id, run, .failed("Usage limit\(until). Try again after the reset.", kept: nil))
         case .done where n == 0 && !a.needsInput:
             read(id, run, a)
         default:

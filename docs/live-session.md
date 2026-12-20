@@ -18,6 +18,10 @@ The stream route and its frames are in `Contract/schema/session-stream.json` and
 
 With no daemon, or when the daemon has no view for the session, the tab shows the last 60 lines of the screen, as before.
 
+### Limited
+
+When a session stops at a usage limit of its provider, the Session tab shows the **Limited** card. It gives the reset time in your time zone, the text of the error, the auto-resume plan with the countdown, and the buttons **Resume now** and **Do not resume** or **Resume at…**. A live session shows the card as a banner above the stream.
+
 ### Terminal
 
 - On a live stream, click the terminal to type. The keys go to the session. ⌘. leaves the terminal. ⌘V pastes the text as one block.

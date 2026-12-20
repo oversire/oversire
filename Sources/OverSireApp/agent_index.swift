@@ -27,12 +27,68 @@ extension AgentSession {
         case .waiting: return "Needs input"
         case .done: return "Session done"
         case .failed: return "Not started"
+        case .limited:
+            if let at = limit?.resetsAt {
+                let reset = "resets " + clockFmt.string(from: at)
+                if limit?.resume == .planned, let ra = limit?.resumeAt { return "Limited · \(reset) · resumes \(clockFmt.string(from: ra))" }
+                return "Limited · \(reset)"
+            }
+            return "Limited · reset time unknown"
         }
     }
 
     static func minutes(_ t: TimeInterval) -> String {
         let m = max(0, Int(t / 60))
         return m < 60 ? "\(m)m" : "\(m / 60)h \(m % 60)m"
+    }
+
+    /// "in 2 h 48 m", "in 4 m".
+    static func limitCountdown(_ seconds: TimeInterval) -> String {
+        let m = seconds > 0 ? max(1, Int(seconds / 60)) : 0
+        if m < 60 { return "in \(m) m" }
+        let h = m / 60, rem = m % 60
+        return rem == 0 ? "in \(h) h" : "in \(h) h \(rem) m"
+    }
+
+    /// "Limited · resets 14:44" or "Limited · reset time unknown".
+    var limitedShort: String {
+        guard let at = limit?.resetsAt else { return "Limited · reset time unknown" }
+        return "Limited · resets \(clockFmt.string(from: at))"
+    }
+
+    /// "Limited · resets 14:44 (in 2 h 48 m)" or "Limited · reset time unknown".
+    func limitedCountdown(now: Date = Date()) -> String {
+        guard let at = limit?.resetsAt else { return "Limited · reset time unknown" }
+        return "Limited · resets \(clockFmt.string(from: at)) (\(AgentSession.limitCountdown(at.timeIntervalSince(now))))"
+    }
+
+    /// "Z.AI GLM 5-hour limit · Resumes in 14 min".
+    var limitHeadline: String {
+        guard let l = limit else { return limitedShort }
+        let p = (l.provider ?? "").lowercased()
+        let name: String
+        if p.hasPrefix("zai") || p.hasPrefix("zhipuai") { name = "Z.AI GLM 5-hour limit" }
+        else if let p = l.provider, !p.isEmpty { name = "\(p) limit" }
+        else { name = "Usage limit" }
+        switch l.resume {
+        case .planned:
+            if let at = l.resumeAt { return "\(name) · Resumes in \(AgentSession.waitText(at.timeIntervalSinceNow))" }
+            return name
+        case .unknownReset: return "\(name) · Reset time unknown"
+        case .outOfRange: return "\(name) · Reset time out of range"
+        case .off: return "\(name) · Auto-resume off"
+        case .stopped: return "\(name) · Stopped after \(l.cap) \(l.cap == 1 ? "try" : "tries")"
+        case .sent: return "\(name) · Resumed"
+        case .failed: return "\(name) · Resume failed"
+        }
+    }
+
+    /// "14 min", "2 h 48 m".
+    static func waitText(_ seconds: TimeInterval) -> String {
+        let m = seconds > 0 ? max(1, Int(seconds / 60)) : 0
+        if m < 60 { return "\(m) min" }
+        let h = m / 60, rem = m % 60
+        return rem == 0 ? "\(h) h" : "\(h) h \(rem) m"
     }
 }
 
@@ -68,6 +124,8 @@ struct OrcaFeed {
         case .waiting: return "Needs input" + msg
         case .done: return "Session done" + msg
         case .failed: return "Did not start" + msg
+        case .limited:
+            return a.limit?.resetsAt.map { "Usage limit, resets " + clockFmt.string(from: $0) } ?? "Usage limit, reset unknown"
         }
     }
 }
@@ -190,7 +248,7 @@ final class AgentIndex: NSObject {
         for (key, a) in agents where a.phase != .failed && a.phase != .starting && !reading.contains(key) {
             let tag = "\(a.phase)|\(a.messageHash)"
             let age = watches[key].map { at.timeIntervalSince($0.readAt) } ?? .infinity
-            guard seen[key] != tag || age >= (a.phase == .done ? 300 : 60) else { continue }
+            guard seen[key] != tag || age >= (a.phase == .done || a.phase == .limited ? 300 : 60) else { continue }
             seen[key] = tag
             read(key) { _ in }
         }
@@ -476,6 +534,44 @@ final class AgentIndex: NSObject {
         Task {
             let s = try? await rt.session(id: id)
             DispatchQueue.main.async { done(s) }
+        }
+    }
+
+    /// Resumes the limited session of the key through its daemon. `at` nil: now.
+    func resume(_ key: String, at: Date? = nil, done: @escaping (ProviderError?) -> Void) {
+        guard let a = agent(key), let id = a.paneKey else {
+            done(.vendor(code: "no_session", message: "The session is closed")); return
+        }
+        guard let rt = a.machine.flatMap({ ENV.machines?.runtime($0) }) ?? runtime() as? MachineRuntime else {
+            done(.vendor(code: "no_daemon", message: "No daemon runs this session.")); return
+        }
+        Task { [weak self] in
+            var err: ProviderError?
+            do { _ = try await rt.resume(session: id, at: at) } catch let e as ProviderError { err = e } catch { err = .transport(error.localizedDescription) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if err == nil { self.poll() }
+                done(err)
+            }
+        }
+    }
+
+    /// Turns the Keep going switch of the session of the key on or off.
+    func setKeepGoing(_ key: String, on: Bool, done: @escaping (ProviderError?) -> Void) {
+        guard let a = agent(key), let id = a.paneKey else {
+            done(.vendor(code: "no_session", message: "The session is closed")); return
+        }
+        guard let rt = a.machine.flatMap({ ENV.machines?.runtime($0) }) ?? runtime() as? MachineRuntime else {
+            done(.vendor(code: "no_daemon", message: "No daemon runs this session.")); return
+        }
+        Task { [weak self] in
+            var err: ProviderError?
+            do { _ = try await rt.setKeepGoing(session: id, on: on) } catch let e as ProviderError { err = e } catch { err = .transport(error.localizedDescription) }
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if err == nil { self.poll() }
+                done(err)
+            }
         }
     }
 

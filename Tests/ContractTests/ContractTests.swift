@@ -301,13 +301,13 @@ final class ContractTests: XCTestCase {
 
     // Schema file → x-oversire-schema. store.json is 2: QueueLane lost lastStarted and error.
     // jobs.json and suggestion.json are 2: the job kind and the proposal type sequence became plan.
-    // daemon.json is 2: the worker types went away (OVERSIRE-322). actions.json is 2: the relation kind duplicate (OVERSIRE-336).
+    // daemon.json is 3: the phase limited. daemon.json was 2: the worker types went away (OVERSIRE-322). actions.json is 2: the relation kind duplicate (OVERSIRE-336).
     // app-call.json is 2: landMerges became shipMerges (OVERSIRE-789). artifact.json is 2: the Trebi target went away (OVERSIRE-964).
     // artifact.json is 3: an artifact has its own id and a list of tickets in place of one key (OVERSIRE-968).
     static let versions: [String: Int] = [
         "refs.json": 1, "provider-event.json": 1, "actions.json": 2, "ai-task.json": 1, "account.json": 1,
         "store.json": storeSchemaVersion, "jobs.json": jobsSchemaVersion, "suggestion.json": suggestionSchemaVersion, "work-order.json": workOrderSchemaVersion, "memory.json": 1,
-        "billing.json": 1, "ai-endpoint.json": 1, "runner.json": 1, "session-digest.json": 1, "daemon.json": 2,
+        "billing.json": 1, "ai-endpoint.json": 1, "runner.json": 1, "session-digest.json": 1, "daemon.json": 3,
         "assistant.json": 1, "session-stream.json": 1, "groom.json": 1, "runbook.json": 1, "review.json": 1,
         "event.json": 1, "event-kinds.json": 1, "app-call.json": 2, "mirror.json": 1, "ci.json": 1,
         "link.json": 1,

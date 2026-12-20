@@ -101,7 +101,7 @@ final class WorkStats {
     }
 
     private static let limitRE = try! NSRegularExpression(
-        pattern: #"(?i)(?:resets?(?: at)?|try again at)\s+(\d{1,2}(?::\d{2})?\s?(?:[ap]m)?)"#)
+        pattern: #"(?i)(?:resets?(?: at)?|try again at)\s+(\d{1,2}(?::\d{2})?\s?(?:[ap]m)?)(?![\d-])"#)
 
     /// Fixed data for the uishots.
     func seed(hours: [Double], merged: [Merged]) {
@@ -186,11 +186,16 @@ final class WorkStats {
 }
 
 extension AgentIndex {
-    /// The sessions that stopped at a usage limit, with the reset time from the screen.
-    var limits: [(key: String, reset: String)] {
+    /// The sessions that stopped at a usage limit. The daemon limit wins; the screen text is the fallback.
+    var limits: [(key: String, resetsAt: Date?, text: String)] {
         agents.keys.sorted().compactMap { k in
-            guard let st = state(k), st != .working, st != .closed, let r = watch(k)?.limit else { return nil }
-            return (k, r)
+            guard let st = state(k), st != .working, st != .closed else { return nil }
+            if let l = agents[k]?.limit {
+                let text = l.resetsAt.map { clockFmt.string(from: $0) } ?? "reset time unknown"
+                return (k, l.resetsAt, text)
+            }
+            guard let r = watch(k)?.limit else { return nil }
+            return (k, nil, r)
         }
     }
 }

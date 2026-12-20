@@ -46,6 +46,10 @@ struct ItemStatus {
         if let a = agent, a.phase == .failed {
             return ItemStatus(source: .phase, tone: Tone(a.phase), text: a.label(now: now), headline: a.message ?? "", facts: [], attention: 4)
         }
+        if let state, state == .limited, let a = agent {
+            let head = a.limit?.resetsAt.map { "Resets at \(clockFmt.string(from: $0))." } ?? "Reset time unknown."
+            return ItemStatus(source: .screen, tone: Tone(SessionState.limited), text: stateText ?? state.label, headline: head, facts: facts, attention: 4)
+        }
         if let s = status, outOfDate == nil {
             let r = s.reply
             let rank = state == .needsInput ? 0 : [.blocked: 1, .stuck: 2, .working: 3][s.state] ?? 4
@@ -54,7 +58,7 @@ struct ItemStatus {
                               facts: facts + ["Read " + s.cause], attention: rank)
         }
         if let st = state {
-            let head = [screen.map { "The screen: \($0)." }, outOfDate].compactMap { $0 }.joined(separator: " ")
+            let head = st == .limited ? (screen ?? "") : [screen.map { "The screen: \($0)." }, outOfDate].compactMap { $0 }.joined(separator: " ")
             return ItemStatus(source: .screen, tone: Tone(st), text: stateText ?? st.label, headline: head,
                               facts: facts + (idleNote.map { [$0] } ?? []),
                               attention: [.needsInput: 0, .blocked: 1, .working: 3, .longCommand: 3][st] ?? 4)

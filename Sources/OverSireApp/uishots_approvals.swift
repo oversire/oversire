@@ -3,8 +3,10 @@ import OverSireCore
 
 // The Approvals scenes of --uishots (OVERSIRE-861). The model is frozen: it makes no network call.
 extension UIShots {
-    /// settings-approvals, -off and -old: the page. questions-keepgoing: the three states of the card. glance-keepgoing: the small popover.
-    static let approvalScenes: Set<String> = ["settings-approvals", "settings-approvals-off", "settings-approvals-old", "questions-keepgoing", "glance-keepgoing"]
+    /// settings-approvals, -off and -old: the page. settings-after-limit: the usage-limit section.
+    /// questions-keepgoing: the three states of the card. glance-keepgoing: the small popover.
+    static let approvalScenes: Set<String> = ["settings-approvals", "settings-approvals-off", "settings-approvals-old", "settings-after-limit",
+                                              "questions-keepgoing", "glance-keepgoing"]
 
     private static let sampleQuestion: QuestionID = "daemon:mbp:OVERSIRE-842:turn"
     private static let sampleKeys = ["OVERSIRE-844", "OVERSIRE-842"]
@@ -24,7 +26,11 @@ extension UIShots {
                     APPROVALS.seed(.ready, settings: UIShots.approvalSettings(off: off), activity: UIShots.approvalActivity(), keepGoing: true)
                 }
                 w.router.go(.settings(.general))
-                w.router.go(.settings(.agents, tab: .approvals))
+                if scene == "settings-after-limit" {
+                    w.router.go(.settings(.agents, tab: .approvals, anchor: SettingsAnchor.afterLimit.rawValue))
+                } else {
+                    w.router.go(.settings(.agents, tab: .approvals))
+                }
                 return nil
             }
         }
@@ -44,6 +50,7 @@ extension UIShots {
         s.revision = 7
         s.autoApprove = !off
         s.keepGoing = .init(on: !off, afterSec: 120, reply: "Yes, continue.", limit: 3)
+        s.afterLimit = AfterLimit(on: !off, waitSec: 60, text: "continue", cap: 3)
         return s
     }
 

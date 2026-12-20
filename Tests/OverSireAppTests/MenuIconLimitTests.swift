@@ -38,4 +38,18 @@ final class MenuIconLimitTests: XCTestCase {
         XCTAssertNotEqual(high, reached)
         XCTAssertEqual(tiff(.warn), none)
     }
+
+    func testLimitedWithoutPlanShowsTheDot() {
+        let k = MenuIconState(runs: [], waitingAgents: 0, unread: 0, unreadDot: false, limitedAgents: 1, now: LimitsFixture.t0)
+        XCTAssertTrue(k.dot)
+        XCTAssertTrue(k.label.hasSuffix(" · 1 session limited"), k.label)
+        let two = MenuIconState(runs: [], waitingAgents: 0, unread: 0, unreadDot: false, limitedAgents: 2, now: LimitsFixture.t0)
+        XCTAssertTrue(two.label.hasSuffix(" · 2 sessions limited"), two.label)
+    }
+
+    func testPlannedLimitHasNoDot() {
+        let k = MenuIconState(runs: [], waitingAgents: 0, unread: 0, unreadDot: false, limitedAgents: 0, now: LimitsFixture.t0)
+        XCTAssertFalse(k.dot)
+        XCTAssertFalse(k.label.contains("limited"))
+    }
 }

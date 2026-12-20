@@ -135,17 +135,18 @@ final class DaemonAskTests: XCTestCase {
 
     func testSessionByID() async throws {
         let http = RecordedHTTP()
-        http.on("GET", "http://mbp:7690/v1/sessions/tab-1:leaf-3", 200, try fixture("daemon-session", "orca-monitoring"))
+        http.on("GET", "http://mbp:7690/v1/sessions/tab-1:leaf-3?schema=3", 200, try fixture("daemon-session", "orca-monitoring"))
         let s = try await client(http).session(id: "tab-1:leaf-3")
         XCTAssertEqual(s.id, "tab-1:leaf-3")
         XCTAssertEqual(s.machine, "mba")
         XCTAssertEqual(http.requests.first?.httpMethod, "GET")
         XCTAssertEqual(http.requests.first?.url?.path, "/v1/sessions/tab-1:leaf-3")
+        XCTAssertEqual(http.requests.first?.url?.query, "schema=3")
     }
 
     func testSessionUnknownIsNotFound() async throws {
         let http = RecordedHTTP()
-        http.on("GET", "http://mbp:7690/v1/sessions/nope", 404, #"{"error":"no session"}"#)
+        http.on("GET", "http://mbp:7690/v1/sessions/nope?schema=3", 404, #"{"error":"no session"}"#)
         do {
             _ = try await client(http).session(id: "nope")
             XCTFail("no error")

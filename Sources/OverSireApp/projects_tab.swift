@@ -445,6 +445,7 @@ final class AgentPill: NSView {
         case .waiting: color = .systemOrange
         case .done: color = .systemGreen
         case .starting, .failed: color = .secondaryLabelColor
+        case .limited: color = Palette.limit
         }
         dashed = agent.phase == .starting || agent.phase == .failed
         let text = status?.label ?? agent.label()

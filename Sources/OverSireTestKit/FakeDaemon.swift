@@ -346,9 +346,23 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
             return try ok(u)
         case ("GET", ["v1", "sessions"]):
             if let e = _sessionsError { throw e }
-            return try ok(DaemonSessionsPage(sessions: _sessions))
+            let (n, bad) = Self.sessionSchema(url)
+            if let bad { return (400, try JSONSerialization.data(withJSONObject: ["error": bad])) }
+            return try ok(DaemonSessionsPage(sessions: _sessions.map { Self.forSchema($0, n) }))
         case ("GET", let p) where p.count == 3 && p[1] == "sessions":
-            return try _sessions.first { $0.id == p[2] }.map(ok) ?? missing
+            let (n, bad) = Self.sessionSchema(url)
+            if let bad { return (400, try JSONSerialization.data(withJSONObject: ["error": bad])) }
+            return try _sessions.first { $0.id == p[2] }.map { try ok(Self.forSchema($0, n)) } ?? missing
+        case ("POST", let p) where p.count == 4 && p[1] == "sessions" && p[3] == "resume":
+            guard let i = _sessions.firstIndex(where: { $0.id == p[2] }) else { return missing }
+            guard _sessions[i].state == .limited else { return (409, Data(#"{"error":"the session is not limited"}"#.utf8)) }
+            struct ResumeBody: Decodable { let at: Date? }
+            let req = try? Self.decoder.decode(ResumeBody.self, from: body ?? Data())
+            var l = _sessions[i].limit ?? DaemonSession.Limit(resume: .planned, inRow: 0, cap: 3)
+            l.resume = .planned
+            l.resumeAt = req?.at ?? now()
+            _sessions[i].limit = l
+            return try ok(_sessions[i])
         case ("GET", ["v1", "questions"]): return try ok(DaemonQuestionsPage(questions: _questions))
         case ("POST", let p) where p.count == 4 && p[1] == "questions" && p[3] == "answer":
             let a = try Self.decoder.decode(RunnerAnswer.self, from: body ?? Data())
@@ -476,6 +490,24 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
             for s in _sessions where !known.contains(s.id) { addRows(Self.startRows(s)) }
             return res
         }
+    }
+
+    private static func sessionSchema(_ url: URL) -> (n: Int, bad: String?) {
+        let v = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "schema" }?.value
+        switch v {
+        case nil, "", "2": return (2, nil)
+        case "3": return (3, nil)
+        default: return (0, "unknown schema \(v ?? "")")
+        }
+    }
+
+    /// As the daemon: an old reader gets done with reason error for a limited session. limit stays.
+    private static func forSchema(_ s: DaemonSession, _ n: Int) -> DaemonSession {
+        guard n < 3, s.state == .limited else { return s }
+        var out = s
+        out.state = .done
+        out.reason = .error
+        return out
     }
 
     // Runs under the lock.

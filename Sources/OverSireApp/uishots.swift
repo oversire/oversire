@@ -288,22 +288,32 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         - Send a capture to Orca.
         Tell me when you have done it.
         """
-        // key, phase, minutes since, live terminals, screen same for, counter moves, shells, message
-        let rows: [(String, AgentSession.Phase, Double, Int, Double, Bool, Int, String?)] = [
-            (UIShots.sessionKey, .waiting, 3, 1, 3, false, 0, "Do you want the Inbox to show the blocked rows too, or only Sessions?"),
-            ("OVERSIRE-109", .done, 26, 1, 26, false, 0, blocked),
-            ("OVERSIRE-142", .done, 27, 1, 2, false, 1, "The tests run in the background. I check the result when they end."),
-            ("OVERSIRE-91", .done, 44, 1, 44, false, 0, "The Planner page is merged into main. All tests pass."),
-            ("OVERSIRE-137", .working, 6, 2, 0.5, false, 0, nil),
-            ("OVERSIRE-141", .working, 52, 1, 41, true, 0, nil),
-            ("OVERSIRE-140", .working, 30, 1, 12, false, 0, nil),
-            ("OVERSIRE-144", .done, 90, 0, 90, false, 0, "Done."),
+        // key, phase, minutes since, live terminals, screen same for, counter moves, shells, message, limit
+        let resets = now.addingTimeInterval(2 * 3600 + 48 * 60)
+        let rows: [(String, AgentSession.Phase, Double, Int, Double, Bool, Int, String?, DaemonSession.Limit?)] = [
+            (UIShots.sessionKey, .waiting, 3, 1, 3, false, 0, "Do you want the Inbox to show the blocked rows too, or only Sessions?", nil),
+            ("OVERSIRE-109", .done, 26, 1, 26, false, 0, blocked, nil),
+            ("OVERSIRE-142", .done, 27, 1, 2, false, 1, "The tests run in the background. I check the result when they end.", nil),
+            ("OVERSIRE-91", .done, 44, 1, 44, false, 0, "The Planner page is merged into main. All tests pass.", nil),
+            ("OVERSIRE-137", .working, 6, 2, 0.5, false, 0, nil, nil),
+            ("OVERSIRE-141", .working, 52, 1, 41, true, 0, nil, nil),
+            ("OVERSIRE-140", .working, 30, 1, 12, false, 0, nil, nil),
+            ("OVERSIRE-144", .done, 90, 0, 90, false, 0, "Done.", nil),
+            ("OVERSIRE-1036", .limited, 4, 1, 4, false, 0, "Usage limit reached for 5 hour. Your limit will reset at 2026-12-21 01:44:03",
+             DaemonSession.Limit(provider: "zai-coding-plan", code: "1308",
+                                 message: "Usage limit reached for 5 hour. Your limit will reset at 2026-12-21 01:44:03",
+                                 resetsAt: resets, resume: .planned, resumeAt: resets.addingTimeInterval(60), inRow: 0, cap: 3)),
+            ("OVERSIRE-1037", .limited, 8, 1, 8, false, 0, "You have reached your usage limit.",
+             DaemonSession.Limit(provider: "openai", code: "rate_limit_exceeded", message: "You have reached your usage limit.",
+                                 resume: .unknownReset, inRow: 0, cap: 3)),
         ]
         var cards: [Workspace] = []
         for (i, r) in rows.enumerated() {
-            let (key, phase, since, live, same, ticking, shells, message) = r
+            let (key, phase, since, live, same, ticking, shells, message, limit) = r
             let card = "uishots-card-\(i)"
-            var a = AgentSession(phase: phase, since: ago(since), card: card, paneKey: "p\(i)", repo: "oversire", message: message)
+            let a = AgentSession(phase: phase, since: ago(since), card: card, paneKey: "p\(i)", repo: "oversire", message: message,
+                                 auto: limit == nil ? nil : DaemonSession.Auto(keepGoing: limit?.resume != .off, allowed: 0, answered: 0, inRow: 0),
+                                 limit: limit, machine: limit == nil ? nil : "mbp")
             var w = SessionWatch(at: ago(same))
             w.fingerprint = "fp-\(key)"
             w.counter = ticking ? "41m 12s · ↓ 88.1k tokens" : nil

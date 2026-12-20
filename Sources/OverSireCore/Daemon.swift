@@ -19,12 +19,55 @@ public struct MachineName: RawRepresentable, Hashable, Sendable, Codable, Expres
 
 /// One agent session on the machine, merged from all sources.
 public struct DaemonSession: Codable, Hashable, Sendable, Identifiable {
-    /// The same values as AgentSession.Phase.
-    public enum State: String, Codable, Sendable { case starting, working, waiting, done, failed }
+    /// The same values as AgentSession.Phase. A value from a newer daemon decodes as done.
+    public enum State: String, Codable, Sendable {
+        case starting, working, waiting, done, failed, limited
+
+        public init(from decoder: Decoder) throws {
+            let s = try decoder.singleValueContainer().decode(String.self)
+            self = State(rawValue: s) ?? .done
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var c = encoder.singleValueContainer()
+            try c.encode(rawValue)
+        }
+    }
     /// monitoring: the session works, but only a background shell runs.
     public enum Reason: String, Codable, Sendable { case question, permission, turnEnd, interrupted, error, monitoring }
     /// chat: the turns from agent-wire. terminal: the agent CLI in a terminal.
     public enum View: String, Codable, Sendable { case chat, terminal }
+
+    /// The resume plan of a session that stopped at a usage limit.
+    public enum Resume: String, Codable, Hashable, Sendable {
+        case planned, unknownReset, outOfRange, off, stopped, sent, failed
+    }
+
+    /// A usage limit of the provider of the session, and the plan to resume it.
+    public struct Limit: Codable, Hashable, Sendable {
+        public var provider: String?
+        public var code: String?
+        public var message: String?
+        /// nil: the reset time is not known.
+        public var resetsAt: Date?
+        public var resume: Resume
+        /// Only with planned.
+        public var resumeAt: Date?
+        public var inRow: Int
+        public var cap: Int
+
+        public init(provider: String? = nil, code: String? = nil, message: String? = nil, resetsAt: Date? = nil,
+                    resume: Resume, resumeAt: Date? = nil, inRow: Int = 0, cap: Int = 0) {
+            self.provider = provider
+            self.code = code
+            self.message = message
+            self.resetsAt = resetsAt
+            self.resume = resume
+            self.resumeAt = resumeAt
+            self.inRow = inRow
+            self.cap = cap
+        }
+    }
 
     public var id: String               // Orca: the pane key <tabId>:<leafId>; CLI: cli:<harness session id>; oversire: s-…
     public var machine: MachineName
@@ -54,6 +97,7 @@ public struct DaemonSession: Codable, Hashable, Sendable, Identifiable {
     public var account: AgentAccountID? // nil: not known yet, or the harness gives no account
     public var definedAccount: String?  // LaunchRequest.definedAccount of the start
     public var auto: Auto?              // nil: the daemon has no data (an old daemon)
+    public var limit: Limit?            // nil: the session did not stop at a usage limit
 
     /// The automatic answers of the session (approvals.json).
     public struct Auto: Codable, Hashable, Sendable {
@@ -71,12 +115,19 @@ public struct DaemonSession: Codable, Hashable, Sendable, Identifiable {
         }
     }
 
+    enum CodingKeys: String, CodingKey {
+        case id, machine, runtime, harness, workspace, terminal, harnessSession, cwd, repo, branch
+        case state, reason, question, prompt, lastMessage, stateSince, startedAt, updatedAt, sources
+        case key, model, effort, profile, view, overseer, account, definedAccount, auto, limit
+    }
+
     public init(id: String, machine: MachineName, runtime: String, harness: String, workspace: String? = nil,
                 terminal: String? = nil, harnessSession: String? = nil, cwd: String, repo: String? = nil, branch: String? = nil,
                 state: State, reason: Reason? = nil, question: QuestionID? = nil, prompt: String? = nil,
                 lastMessage: String? = nil, stateSince: Date, startedAt: Date? = nil, updatedAt: Date, sources: [String], key: String? = nil,
                 model: String? = nil, effort: String? = nil, profile: String? = nil, view: View? = nil,
-                overseer: String? = nil, account: AgentAccountID? = nil, definedAccount: String? = nil, auto: Auto? = nil) {
+                overseer: String? = nil, account: AgentAccountID? = nil, definedAccount: String? = nil, auto: Auto? = nil,
+                limit: Limit? = nil) {
         self.id = id
         self.machine = machine
         self.runtime = runtime
@@ -105,6 +156,40 @@ public struct DaemonSession: Codable, Hashable, Sendable, Identifiable {
         self.account = account
         self.definedAccount = definedAccount
         self.auto = auto
+        self.limit = limit
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        machine = try c.decode(MachineName.self, forKey: .machine)
+        runtime = try c.decode(String.self, forKey: .runtime)
+        harness = try c.decode(String.self, forKey: .harness)
+        workspace = try c.decodeIfPresent(String.self, forKey: .workspace)
+        terminal = try c.decodeIfPresent(String.self, forKey: .terminal)
+        harnessSession = try c.decodeIfPresent(String.self, forKey: .harnessSession)
+        cwd = try c.decode(String.self, forKey: .cwd)
+        repo = try c.decodeIfPresent(String.self, forKey: .repo)
+        branch = try c.decodeIfPresent(String.self, forKey: .branch)
+        state = try c.decode(State.self, forKey: .state)
+        reason = try? c.decodeIfPresent(Reason.self, forKey: .reason)
+        question = try c.decodeIfPresent(QuestionID.self, forKey: .question)
+        prompt = try c.decodeIfPresent(String.self, forKey: .prompt)
+        lastMessage = try c.decodeIfPresent(String.self, forKey: .lastMessage)
+        stateSince = try c.decode(Date.self, forKey: .stateSince)
+        startedAt = try c.decodeIfPresent(Date.self, forKey: .startedAt)
+        updatedAt = try c.decode(Date.self, forKey: .updatedAt)
+        sources = try c.decode([String].self, forKey: .sources)
+        key = try c.decodeIfPresent(String.self, forKey: .key)
+        model = try c.decodeIfPresent(String.self, forKey: .model)
+        effort = try c.decodeIfPresent(String.self, forKey: .effort)
+        profile = try c.decodeIfPresent(String.self, forKey: .profile)
+        view = try c.decodeIfPresent(View.self, forKey: .view)
+        overseer = try c.decodeIfPresent(String.self, forKey: .overseer)
+        account = try c.decodeIfPresent(AgentAccountID.self, forKey: .account)
+        definedAccount = try c.decodeIfPresent(String.self, forKey: .definedAccount)
+        auto = try c.decodeIfPresent(Auto.self, forKey: .auto)
+        limit = try c.decodeIfPresent(Limit.self, forKey: .limit)
     }
 }
 
@@ -300,7 +385,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public var home: MachineName?
     public var device: String?              // set only on a call with a credential
     public var update: DaemonUpdate?
-    public var features: [String]?          // launch-env, agent-secrets, app-calls, mirror, member-calls, mirror-ci, ci, ci-history, ci-redirect, ci-stats, verify, verify-findings, verify-findings-ai, links, cloud-alerts, approvals, keep-going, usage, agent-defs, prices, agent-time, agent-time-tie, cli-clients
+    public var features: [String]?          // launch-env, agent-secrets, app-calls, mirror, member-calls, mirror-ci, ci, ci-history, ci-redirect, ci-stats, verify, verify-findings, verify-findings-ai, links, cloud-alerts, approvals, keep-going, usage, agent-defs, prices, agent-time, agent-time-tie, cli-clients, usage-limit
     public var listen: Listen
     public var alerts: DaemonAlerts?
 
@@ -330,6 +415,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let agentTime = "agent-time"
     public static let agentTimeTie = "agent-time-tie"
     public static let cliClients = "cli-clients"
+    public static let usageLimit = "usage-limit"
 
     public func has(_ feature: String) -> Bool { features?.contains(feature) ?? false }
 

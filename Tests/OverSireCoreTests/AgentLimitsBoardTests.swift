@@ -251,6 +251,19 @@ final class AgentLimitsBoardTests: XCTestCase {
         XCTAssertEqual(window("burst").title, "burst")
     }
 
+    func testLimitedChip() throws {
+        let resets = now.addingTimeInterval(3 * 3600 + 49 * 60)
+        var a = session("a", key: StartKey.work("OVERSIRE-829"), machine: "mini", state: .limited)
+        a.limit = DaemonSession.Limit(provider: "zai-coding-plan", code: "1308", resetsAt: resets, resume: .planned,
+                                      resumeAt: resets.addingTimeInterval(60), inRow: 0, cap: 3)
+        var b = session("b", key: StartKey.work("OVERSIRE-830"), machine: "mbp", state: .limited)
+        b.limit = DaemonSession.Limit(provider: "openai", resume: .unknownReset, inRow: 0, cap: 3)
+        let c = try XCTUnwrap(board(try page(), sessions: [a, b]).cards.first { $0.id == codex })
+        XCTAssertEqual(c.sessions.map(\.id), ["a", "b"])
+        XCTAssertEqual(c.sessions[0].voice, "OVERSIRE-829 on mini, limited until 14:44")
+        XCTAssertEqual(c.sessions[1].voice, "OVERSIRE-830 on mbp, limited, reset unknown")
+    }
+
     func testChipsMatchTheAccount() throws {
         let list = [session("a", key: StartKey.work("OVERSIRE-829"), machine: "mini", state: .waiting),
                     session("b", key: StartKey.enhance("OVERSIRE-1"), machine: "mbp"),

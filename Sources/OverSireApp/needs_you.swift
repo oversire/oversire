@@ -14,6 +14,7 @@ extension Tone {
         case .working: self = Tone(symbol: "bolt.circle.fill", color: Palette.run, word: s.label)
         case .longCommand: self = Tone(symbol: "hourglass", color: Palette.acc, word: s.label)
         case .quiet: self = Tone(symbol: "moon.zzz.fill", color: Palette.intake, word: s.label)
+        case .limited: self = Tone(symbol: "hourglass.circle.fill", color: Palette.limit, word: s.label)
         }
     }
 
@@ -39,6 +40,7 @@ extension AgentIndex {
         case .quiet: return "Quiet " + AgentSession.minutes(same)
         case .longCommand: return "Long command " + AgentSession.minutes(same)
         case .background: return "Background " + AgentSession.minutes(now().timeIntervalSince(a.since))
+        case .limited: return a.limitedShort
         default: return st.label
         }
     }
@@ -53,6 +55,7 @@ extension AgentIndex {
         case .background: let n = w?.shells ?? 1; return "\(n) shell\(n == 1 ? "" : "s") \(n == 1 ? "runs" : "run")"
         case .done, .blocked: return "done at \(clockFmt.string(from: a.since))"
         case .longCommand: return "screen same \(Int(same / 60)) min · counter moves"
+        case .limited: return a.limit?.resetsAt.map { "resets at \(clockFmt.string(from: $0))" } ?? "reset time unknown"
         default: return w.map { relativeAgo($0.changedAt) } ?? "not read yet"
         }
     }
@@ -399,7 +402,7 @@ struct NeedsYou: Equatable {
     // The action that shows on hover.
     enum Act: Equatable {
         case answer, answerInOrca(QuestionID), reply(String), checklist(String), nudge(String), ask(String), approve(String), rerun(repo: String, run: Run), open(String),
-             closeSubItems(String),
+             closeSubItems(String), resume(String),
              runbook(String, key: String, step: String? = nil, title: String),   // a run action of the key
              markDone(key: String, step: String, review: Bool),                   // a menu of the verdicts
              go(Route, String)
@@ -415,6 +418,7 @@ struct NeedsYou: Equatable {
             case .rerun: return "Re-run failed"
             case .open: return "Open PR"
             case .closeSubItems: return "Close sub-items…"
+            case .resume: return "Resume now"
             case .runbook(_, _, _, let t), .go(_, let t): return t
             case .markDone(_, _, let review): return review ? "Mark pass ▾" : "Mark done ▾"
             }
@@ -447,7 +451,7 @@ struct NeedsYou: Equatable {
         case .roundLimit: return Tone(symbol: "exclamationmark.triangle.fill", color: Palette.bad, word: "Review gaps")
         case .needsInput: return Tone(SessionState.needsInput)
         case .blocked: return Tone(SessionState.blocked)
-        case .usageLimit: return Tone(symbol: "hourglass.circle.fill", color: Palette.warn, word: "Usage limit")
+        case .usageLimit: return Tone(SessionState.limited)
         case .stuck: return Tone(StatusReply.State.stuck)
         case .notFinished: return Tone(StatusReply.State.unfinished)
         case .openSubItems: return Tone(symbol: "exclamationmark.triangle.fill", color: Palette.bad, word: "Done with open sub-items")
@@ -610,8 +614,23 @@ struct NeedsYou: Equatable {
             out.append(NeedsYou(kind: .blocked, key: e.key, reason: steps(e.reply.needsYou), at: e.at, route: .item(e.key, .overview),
                                 act: .checklist(e.key)))
         }
-        for l in agents.limits {
-            out.append(NeedsYou(kind: .usageLimit, key: l.key, reason: "Usage limit · resumes \(l.reset)",
+        for key in agents.agents.keys.sorted() {
+            guard let a = agents.agents[key], agents.state(key) == .limited, let l = a.limit else { continue }
+            guard l.resume != .planned && l.resume != .sent else { continue }
+            let reason: String
+            switch l.resume {
+            case .unknownReset: reason = "Limited · reset time unknown · resume by hand"
+            case .outOfRange:
+                reason = l.resetsAt.map { "Limited · resets \(clockFmt.string(from: $0)) · resume by hand" } ?? "Limited · reset time unknown · resume by hand"
+            case .off: reason = "Limited · auto-resume off"
+            case .stopped: reason = "Limited · stopped after \(l.cap) \(l.cap == 1 ? "try" : "tries")"
+            case .failed: reason = "Limited · resume failed · resume by hand"
+            case .planned, .sent: continue
+            }
+            out.append(NeedsYou(kind: .usageLimit, key: key, reason: reason, at: a.since, route: .item(key, .session), act: .resume(key)))
+        }
+        for l in agents.limits where agents.agent(l.key)?.limit == nil {
+            out.append(NeedsYou(kind: .usageLimit, key: l.key, reason: "Limited · resets at \(l.text)",
                                 at: agents.watch(l.key)?.changedAt ?? now, route: .item(l.key, .session)))
         }
         out += checks(data.statusJob.pending)
@@ -693,6 +712,9 @@ final class NeedsYouRow: Row {
                 case .rerun(let repo, let r): data.rerun(repo: repo, runs: [r], failedOnly: true)
                 case .open(let url): if let u = URL(string: url) { NSWorkspace.shared.open(u) }
                 case .closeSubItems(let k): NeedsYouRow.finish(k, data: data, window: NSApp.keyWindow)
+                case .resume(let k): data.agentIndex.resume(k) { e in
+                    if let e { AlertConfirm.tell("Could not resume \(k).", info: e.message, in: NSApp.keyWindow) }
+                }
                 default: NeedsYouRow.perform(a, data: data, go: go, from: primary)
                 }
             }
@@ -724,6 +746,9 @@ final class NeedsYouRow: Row {
             if let step { args["step"] = .string(step) }
             data.actions.click(id, args, in: NSApp.keyWindow)
         case .go(let r, _): go(r)
+        case .resume(let k): data.agentIndex.resume(k) { e in
+            if let e { AlertConfirm.tell("Could not resume \(k).", info: e.message, in: NSApp.keyWindow) }
+        }
         case .markDone(let key, let step, let review):
             let verdicts = review ? [("Mark pass", "pass"), ("Mark gaps", "gaps"), ("Mark blocked", "blocked")] : [("Mark done", "done"), ("Mark blocked", "blocked")]
             let list = verdicts.map { t, v in

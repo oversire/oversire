@@ -40,6 +40,51 @@ final class NeedsYouTests: XCTestCase {
     }
 
     @MainActor
+    func testPlannedLimitIsNotInNeedsYou() {
+        let d = TestAppData()
+        let at = Date()
+        let resets = at.addingTimeInterval(600)
+        d.agentIndex.seed("A-1", AgentSession(phase: .limited, since: at, paneKey: "s-1",
+                                              limit: .init(provider: "zai-coding-plan", resetsAt: resets, resume: .planned,
+                                                           resumeAt: resets.addingTimeInterval(60), inRow: 0, cap: 3), machine: "mbp"))
+        let rows = NeedsYou.collect(d, now: at, runs: []).filter { $0.kind == .usageLimit }
+        XCTAssertTrue(rows.isEmpty)
+    }
+
+    @MainActor
+    func testUnknownResetGivesARowWithResumeNow() {
+        let d = TestAppData()
+        let at = Date()
+        d.agentIndex.seed("A-1", AgentSession(phase: .limited, since: at, paneKey: "s-1",
+                                              limit: .init(provider: "openai", resume: .unknownReset, inRow: 0, cap: 3), machine: "mbp"))
+        let rows = NeedsYou.collect(d, now: at, runs: []).filter { $0.kind == .usageLimit }
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?.reason, "Limited · reset time unknown · resume by hand")
+        XCTAssertEqual(rows.first?.act, .resume("A-1"))
+        XCTAssertEqual(rows.first?.tone.word, "Limited")
+        XCTAssertEqual(rows.first?.tone.symbol, "hourglass.circle.fill")
+        XCTAssertEqual(rows.first?.tone.color, Palette.limit)
+    }
+
+    @MainActor
+    func testDaemonLimitWinsOverTheScreen() {
+        let d = TestAppData()
+        let at = Date()
+        var w = SessionWatch(at: at)
+        w.limit = "3pm"
+        d.agentIndex.seed("A-1", AgentSession(phase: .limited, since: at, paneKey: "s-1",
+                                              limit: .init(provider: "openai", resetsAt: at.addingTimeInterval(600), resume: .off, inRow: 0, cap: 3),
+                                              machine: "mbp"),
+                          watch: w)
+        let rows = NeedsYou.collect(d, now: at, runs: []).filter { $0.kind == .usageLimit }
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows.first?.reason, "Limited · auto-resume off")
+        let l = d.agentIndex.limits.first
+        XCTAssertEqual(l?.resetsAt, at.addingTimeInterval(600))
+        XCTAssertNotEqual(l?.text, "3pm")
+    }
+
+    @MainActor
     func testStuckRunsGiveOneRow() {
         func run(_ n: Int, _ status: String, _ created: String, _ updated: String? = nil) -> Run {
             Run(id: "\(n)id", name: "release", displayTitle: "t", status: status, conclusion: status == "completed" ? "success" : nil, headBranch: "main",

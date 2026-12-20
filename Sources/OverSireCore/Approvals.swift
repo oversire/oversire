@@ -91,9 +91,10 @@ public struct ApprovalSettings: Codable, Hashable, Sendable {
     public var rules: Rules
     public var alwaysAsk: AlwaysAsk
     public var keepGoing: KeepGoing
+    public var afterLimit: AfterLimit?
 
     public init(revision: Int, updatedAt: Date? = nil, updatedBy: String? = nil, autoApprove: Bool, rules: Rules,
-                alwaysAsk: AlwaysAsk, keepGoing: KeepGoing) {
+                alwaysAsk: AlwaysAsk, keepGoing: KeepGoing, afterLimit: AfterLimit? = nil) {
         self.revision = revision
         self.updatedAt = updatedAt
         self.updatedBy = updatedBy
@@ -101,7 +102,11 @@ public struct ApprovalSettings: Codable, Hashable, Sendable {
         self.rules = rules
         self.alwaysAsk = alwaysAsk
         self.keepGoing = keepGoing
+        self.afterLimit = afterLimit
     }
+
+    /// Resume after a usage limit. Absent: the defaults.
+    public var limitResume: AfterLimit { afterLimit ?? .defaults }
 
     public static let defaults = ApprovalSettings(
         revision: 0, autoApprove: false,
@@ -128,6 +133,25 @@ public struct ApprovalSettings: Codable, Hashable, Sendable {
         case .secrets: alwaysAsk.secrets
         }
     }
+}
+
+/// Resume a session after a usage limit of its provider.
+public struct AfterLimit: Codable, Hashable, Sendable {
+    public var on: Bool
+    /// 30, 60 or 300.
+    public var waitSec: Int
+    public var text: String
+    /// 1, 3 or 5.
+    public var cap: Int
+
+    public init(on: Bool, waitSec: Int, text: String, cap: Int) {
+        self.on = on
+        self.waitSec = waitSec
+        self.text = text
+        self.cap = cap
+    }
+
+    public static let defaults = AfterLimit(on: true, waitSec: 60, text: "continue", cap: 3)
 }
 
 /// GET /v1/approvals/activity.

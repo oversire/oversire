@@ -334,6 +334,11 @@ final class AgentsPage: Page {
             head = asks
             headColor = asks.hasPrefix("✦") ? Palette.acc : Palette.ok
             meta = asks.hasPrefix("✦") ? "Open the item to answer" : "The session goes on"
+        } else if let key, let a = data.agentIndex.agent(key), a.card == c.id, a.phase == .limited {
+            head = a.limitHeadline
+            headColor = Palette.limit
+            let msg = a.limit?.message ?? ""
+            meta = msg.isEmpty ? "Resume now to send the message." : String(msg.prefix(120))
         } else if reading {
             head = "Reading the last turn…"
             meta = "Status requested"
@@ -389,6 +394,16 @@ final class AgentsPage: Page {
             slot.addArrangedSubview(b)
         }
         trailing.append(slot)
+        if let key, let a = data.agentIndex.agent(key), a.card == c.id, a.phase == .limited {
+            let resume = ActionButton("Resume now") { [weak self] in
+                guard let self else { return }
+                self.data.agentIndex.resume(key) { e in
+                    if let e { AlertConfirm.tell("Could not resume \(key).", info: e.message, in: self.view.window) }
+                }
+            }
+            resume.setAccessibilityLabel("Resume \(key) now")
+            trailing.append(resume)
+        }
         let open = ActionButton("Open", style: .plain) { [weak self] in
             if let key { self?.go(.item(key, .session)) } else { self?.data.actions.click("session.reveal", ["card": .string(c.id)], in: self?.view.window) }
         }
@@ -433,7 +448,12 @@ final class AgentsPage: Page {
     }
 
     private func tone(_ s: AgentSession.Phase) -> Tone {
-        Tone(s == .waiting ? SessionState.needsInput : s == .working ? .working : .done)
+        switch s {
+        case .waiting: return Tone(SessionState.needsInput)
+        case .working: return Tone(SessionState.working)
+        case .limited: return Tone(SessionState.limited)
+        default: return Tone(SessionState.done)
+        }
     }
 
     /// ⌘R: read each session again and write its status.

@@ -221,7 +221,7 @@ final class StatusJob {
     var pending: [SessionStatus] {
         agents.agents.keys.compactMap { k -> SessionStatus? in
             guard let s = status(k), s.handled == .open, [.done, .unfinished, .stuck].contains(s.state),
-                  let st = agents.state(k), st != .closed, st != .needsInput, outOfDate(s) == nil else { return nil }
+                  let st = agents.state(k), st != .closed, st != .needsInput, st != .limited, outOfDate(s) == nil else { return nil }
             return s
         }.sorted { $0.at > $1.at }
     }
@@ -245,7 +245,7 @@ final class StatusJob {
         world = (workstreams, store)
         guard mayAct() else { return }
         for (key, a) in agents.agents where !reading.contains(key) {
-            guard let st = agents.state(key), st != .closed, !store.isDone(key: key), let w = agents.watch(key) else { continue }
+            guard let st = agents.state(key), st != .closed, st != .limited, !store.isDone(key: key), let w = agents.watch(key) else { continue }
             let fresh = status(key).flatMap { decided(after: $0) }
             guard tried[key] != mark(key, a, w),
                   fresh != nil || status(key).map({ $0.screen != w.fingerprint || $0.message != a.messageHash }) ?? true else { continue }
@@ -278,7 +278,9 @@ final class StatusJob {
 
     /// The keys that "Status for all" reads: each open session of an item that is not Completed or Cancelled.
     var refreshable: [String] {
-        agents.agents.keys.filter { k in agents.state(k).map { $0 != .closed } ?? false && world?.store.isDone(key: k) != true }.sorted()
+        agents.agents.keys.filter { k in
+            agents.state(k).map { $0 != .closed && $0 != .limited } ?? false && world?.store.isDone(key: k) != true
+        }.sorted()
     }
 
     // MARK: Read
@@ -289,7 +291,7 @@ final class StatusJob {
     }
 
     private func run(_ key: String, trigger: SessionStatus.Trigger) {
-        guard let a = agents.agent(key), let st = agents.state(key), let w = agents.watch(key) else { changed(); return }
+        guard let a = agents.agent(key), let st = agents.state(key), st != .limited, let w = agents.watch(key) else { changed(); return }
         tried[key] = mark(key, a, w)
         let found = world?.store.item(key: key)
         let status = found.flatMap { $0.snap.option($0.item.statusOptionId)?.category }

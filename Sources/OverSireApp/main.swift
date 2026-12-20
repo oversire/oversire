@@ -1272,6 +1272,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                               unread: projectStore.unreadCount(), unreadDot: PROJECTS_CFG.menuDot,
                               problems: openProblems.count, questions: questions.open.count, runbooks: NeedsYou.runbooks(RUNBOOKS.open).count,
                               reviews: REVIEWS.yourTurn, verifyWaits: VERIFY.longWaits, verifyStalls: VERIFY.stalled,
+                              limitedAgents: agentIndex.agents.values.filter { $0.phase == .limited && $0.limit?.resume != .planned }.count,
                               limitMark: MainActor.assumeIsolated { LIMITS.board.lightMark }, limitText: MainActor.assumeIsolated { LIMITS.board.lightText })
         // The shots in the open snap baskets, as a count next to the icon.
         let shots = snap.shotCount

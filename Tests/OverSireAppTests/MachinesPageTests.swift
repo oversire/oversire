@@ -261,6 +261,19 @@ final class MachinesModelTests: XCTestCase {
         XCTAssertTrue(m.found.isEmpty)
     }
 
+    func testLimitedCountsAsActive() {
+        var s = snapshot()
+        let limited = DaemonSession(id: "5", machine: "mbp", runtime: "orca", harness: "claude", cwd: "/", state: .limited,
+                                    stateSince: now, updatedAt: now, sources: [],
+                                    limit: .init(provider: "zai-coding-plan", resetsAt: now.addingTimeInterval(600), resume: .planned,
+                                                 resumeAt: now.addingTimeInterval(660), inRow: 0, cap: 3))
+        s.sessions["mbp"] = (s.sessions["mbp"] ?? []) + [limited]
+        let mbp = MachinesModel(s, config: MachinesConfig(), now: now).machines[0]
+        XCTAssertEqual(mbp.sessions, 4)
+        XCTAssertEqual(mbp.limited, 1)
+        XCTAssertEqual(mbp.sessionsText, "4 sessions · 1 waiting · 1 limited")
+    }
+
     func testRuntimeRows() {
         var s = snapshot()
         s.runtimes["mbp"] = [
