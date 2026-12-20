@@ -268,6 +268,8 @@ extension Event {
         public static let runbookStepEnded: Kind = "runbook.step_ended"
         public static let jobRan: Kind = "job.ran"
         public static let automationRan: Kind = "automation.ran"
+        public static let groupHomeChanged: Kind = "group.home_changed"
+        public static let groupHomeRecovered: Kind = "group.home_recovered"
         public static let agentChanged: Kind = "agent.changed"
         public static let agentRemoved: Kind = "agent.removed"
         public static let accountChanged: Kind = "account.changed"

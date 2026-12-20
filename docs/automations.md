@@ -60,6 +60,25 @@ When **Auto start** is on and the app on the home runs the automations, the Queu
 
 Before the first read of the group, the automations also wait. A Mac with no group (one machine) is always the owner.
 
+## Recover the home
+
+Only the home can change the home. When the home machine is lost for good (a dead disk, a stolen Mac), no machine can take its place. Run one command on a WORKER:
+
+```
+oversire group recover-home --from <machine>
+```
+
+The command makes that Mac the home, but only when two conditions are true:
+
+1. The old home does not answer `GET /v1/whoami` on any of its addresses.
+2. Its `lastSeen` in the roster is 15 min ago or more. `--force` goes past this condition.
+
+The command prints the old home and asks you to type its name. `--yes` asks nothing and needs `--from`. The app has no button for a recovery, because a recovery is rare and can harm data. The apps push their stores to the new home. A recovery writes one `group.home_recovered` row.
+
+When the old home comes back, its pull of the roster moves the home away from it: it is a WORKER now. The roster has `homeEpoch`, which goes up at each change of the home. A merge takes `home` from the side with the higher `homeEpoch`. Thus the old home cannot set its stale `home` again, also when it raised its own `version` while it was away.
+
+Settings › Machines shows a banner one time for each `group.home_recovered` row. On a WORKER, the Automations row names the command when the home has been offline for 15 min or more.
+
 ## Shared results
 
 The owner writes the AI results to the synced store, collection `ai-outputs` (`AIOutput` in `Contract/schema/store.json`). There is one record for each kind and subject:

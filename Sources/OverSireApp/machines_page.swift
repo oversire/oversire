@@ -238,25 +238,38 @@ struct MachinesModel: Equatable {
         var state: State
         /// The home of the group. A pause before the first read names it.
         var home = ""
+        /// The line that names the recovery command (OVERSIRE-1024). It shows on a WORKER when the home is offline for
+        /// `recoverAfter` or more. nil: no line.
+        var recover: String? = nil
 
         static let note = "Auto start, Enhance, cleanup, tracker write-back and AI digests run on one Mac only. The other Macs show the results."
+        /// The home must be offline this long before a WORKER can recover it.
+        static let recoverAfter: TimeInterval = 15 * 60
 
-        /// home: the home of the group, for a pause before the first read.
-        init(_ r: AutomationRole, home: String) {
+        /// worker: this Mac is a member that is not the home. homeSeen: the last time that this Mac saw the home.
+        init(_ r: AutomationRole, home: String, worker: Bool = false, homeSeen: Date? = nil, now: Date = Date()) {
             self.home = home
             switch r {
             case .solo, .owner: state = .here
             case .away(let m, let h): state = .away(home: m.isEmpty ? home : m, holder: h.flatMap { $0.isEmpty ? nil : $0 })
-            case .paused(let m): state = .paused(home: m.isEmpty ? home : m)
+            case .paused(let m):
+                let h = m.isEmpty ? home : m
+                state = .paused(home: h)
+                if worker, let seen = homeSeen, now.timeIntervalSince(seen) >= Self.recoverAfter {
+                    recover = "\(h) has been offline since \(RunsFormat.clock(seen, now: now)). "
+                        + "If it is lost, run `oversire group recover-home --from \(h)` on this Mac."
+                }
             }
         }
 
         var detail: String {
+            let text: String
             switch state {
-            case .paused(let h): return "Paused, so that two Macs do not do the same work. They start again when \(h), the home, is online."
-            case .away(let h, nil): return "Open OverSire on \(h). To move the automations, make another Mac the home."
-            case .here, .away: return Self.note
+            case .paused(let h): text = "Paused, so that two Macs do not do the same work. They start again when \(h), the home, is online."
+            case .away(let h, nil): text = "Open OverSire on \(h). To move the automations, make another Mac the home."
+            case .here, .away: text = Self.note
             }
+            return recover.map { text + "\n" + $0 } ?? text
         }
 
         var status: String {
@@ -480,7 +493,11 @@ struct MachinesModel: Equatable {
         // A Mac with no daemon joins as an app, so two apps can share one member.
         let apps = s.group?.devices.filter { $0.kind == .app }.count ?? 0
         let inGroup = s.group != nil && (members.count > 1 || apps > 1)
-        automations = inGroup ? s.automations.map { Automations($0, home: s.group?.home.rawValue ?? "") } : nil
+        // A WORKER (this Mac is a member that is not the home) names the recovery command when the home is offline.
+        let worker = machines.contains { $0.isThis && $0.worker }
+        let homeSeen = members.first { $0.machine == s.group?.home }?.lastSeen
+        automations = inGroup
+            ? s.automations.map { Automations($0, home: s.group?.home.rawValue ?? "", worker: worker, homeSeen: homeSeen, now: now) } : nil
         let home = s.group?.home.rawValue
         let here = machines.contains { $0.isThis && $0.home }
         var reason: String?
@@ -659,6 +676,44 @@ final class MachinesController {
     /// `--uishots` and tests: a fixed snapshot. load() does nothing.
     var frozen = false
     private var setupObserver: Any?
+    /// The banner of a `group.home_recovered` row (OVERSIRE-1024): the id of the row and its text. nil: no banner.
+    private(set) var recovery: (id: String, text: String)?
+    /// The `group.home_recovered` rows that the app saw. Each row shows its banner one time.
+    private var recoveries: Set<String> = []
+    private var deskObserver: Any?
+
+    init() {
+        // Each event frame of the daemons reaches the desk. A `group.home_recovered` row shows its banner one time.
+        deskObserver = NotificationCenter.default.addObserver(forName: EventDesk.received, object: nil, queue: .main) { [weak self] n in
+            (n.object as? Event).map { self?.received($0) }
+        }
+    }
+
+    /// A `group.home_recovered` row shows the banner of the recovery on the page, one time for each row.
+    func received(_ e: Event) {
+        guard e.kind == .groupHomeRecovered, !recoveries.contains(e.id) else { return }
+        recoveries.insert(e.id)
+        recovery = (e.id, Self.recoveryText(e))
+        changed()
+    }
+
+    func dismissRecovery() { recovery = nil }
+
+    /// "<to> is the home now. <from> was offline for <d>." from the payload of the row.
+    static func recoveryText(_ e: Event) -> String {
+        let p = e.payload ?? [:]
+        let to = p["to"]?.string ?? "The new home"
+        let from = p["from"]?.string ?? "the old home"
+        return "\(to) is the home now. \(from) was offline for \(offlineFor(p["silentSeconds"]?.int ?? 0))."
+    }
+
+    /// A time in seconds as "3 h 4 min", "12 min", "45 s".
+    static func offlineFor(_ seconds: Int) -> String {
+        let s = max(0, seconds)
+        if s >= 3600 { return "\(s / 3600) h \((s % 3600) / 60) min" }
+        if s >= 60 { return "\(s / 60) min" }
+        return "\(s) s"
+    }
 
     /// The role of the automations is live, not part of the last read.
     var model: MachinesModel {
@@ -1095,6 +1150,10 @@ extension SettingsPage {
         let m = c.model
         b.addFull(NSTextField.text("The Macs and boxes that run your agents. OverSire gets live session state from the daemon on each one.",
                                    size: 12.5, color: Palette.dim, lines: 2))
+        // A recovery of the home shows this banner one time for each `group.home_recovered` row.
+        if let r = c.recovery {
+            b.addFull(Banner(.info, title: r.text, actions: [ActionButton("Dismiss") { [weak self] in c.dismissRecovery(); self?.reload() }]))
+        }
         if let n = c.notice {
             b.addFull(Banner(.warning, title: n, actions: [ActionButton("Dismiss") { [weak self] in c.notice = nil; self?.reload() }]))
         }
@@ -1359,7 +1418,9 @@ extension SettingsPage {
         // The app on the home is closed, or the home is offline: the automations pause.
         case .away, .paused: tone = Tone(symbol: "exclamationmark.triangle", color: Palette.warn, word: a.status)
         }
-        let note = NSTextField.text(a.detail, size: 11.5, color: Palette.dim, lines: 2)
+        // The line that names the recovery command makes a third line.
+        let lines = a.recover == nil ? 2 : 3
+        let note = NSTextField.text(a.detail, size: 11.5, color: Palette.dim, lines: lines)
         var cells: [NSView] = [TwoLine("Automations", subView: note), Spacer(), Pill(tone)]
         // "Retry" asks the home daemon again after a pause.
         if let verb = a.action {
@@ -1369,7 +1430,7 @@ extension SettingsPage {
             b.setAccessibilityLabel("Retry the automations")
             cells.append(b)
         }
-        return Row(cells, height: 66, label: "Automations, \(a.status)")
+        return Row(cells, height: a.recover == nil ? 66 : 82, label: "Automations, \(a.status)")
     }
 
     private func machineRuntimes(_ b: NSStackView, _ m: MachinesModel) {

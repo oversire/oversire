@@ -694,9 +694,11 @@ public struct Group: Codable, Hashable, Sendable {
     public var revoked: [String]
     public var removed: [Removed]
     public var cloud: Cloud?
+    /// Increases at each change of the home. Nil means 0.
+    public var homeEpoch: Int?
 
     public init(id: String, name: String, home: MachineName, version: Int, members: [GroupMember], devices: [GroupDevice],
-                revoked: [String] = [], removed: [Removed] = [], cloud: Cloud? = nil) {
+                revoked: [String] = [], removed: [Removed] = [], cloud: Cloud? = nil, homeEpoch: Int? = nil) {
         self.id = id
         self.name = name
         self.home = home
@@ -706,6 +708,7 @@ public struct Group: Codable, Hashable, Sendable {
         self.revoked = revoked
         self.removed = removed
         self.cloud = cloud
+        self.homeEpoch = homeEpoch
     }
 }
 

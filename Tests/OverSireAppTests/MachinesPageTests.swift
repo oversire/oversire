@@ -674,6 +674,42 @@ final class MachinesModelTests: XCTestCase {
                        "two apps on one member: the row shows")
     }
 
+    // OVERSIRE-1024: a WORKER names the recovery command when the home is offline for 15 min or more.
+    func testPausedRowNamesTheRecoverCommand() {
+        var s = snapshot()
+        s.automations = .paused("mbp")
+        s.health = [:]
+        // This Mac is mba, a WORKER. mbp, the home, was last seen 20 min ago.
+        s.info = info("mba", "100.71.4.12")
+        s.group?.members = [member("mbp", "100.97.81.23", seen: 1200), member("mba", "100.71.4.12", seen: 0)]
+        let paused = "Paused, so that two Macs do not do the same work. They start again when mbp, the home, is online."
+        let row = MachinesModel(s, config: MachinesConfig(), now: now).automations
+        let since = RunsFormat.clock(now.addingTimeInterval(-1200), now: now)
+        XCTAssertEqual(row?.state, .paused(home: "mbp"))
+        XCTAssertEqual(row?.detail, paused + "\nmbp has been offline since \(since). If it is lost, run `oversire group recover-home --from mbp` on this Mac.")
+        XCTAssertEqual(row?.action, "Retry", "the line has no button")
+
+        // The home was seen 2 min ago: no line.
+        s.group?.members = [member("mbp", "100.97.81.23", seen: 120), member("mba", "100.71.4.12", seen: 0)]
+        let soon = MachinesModel(s, config: MachinesConfig(), now: now).automations
+        XCTAssertEqual(soon?.detail, paused)
+        XCTAssertNil(soon?.recover)
+
+        // A CLIENT (a Mac with an app and no daemon) does not show the line.
+        s.info = nil
+        s.group?.members = [member("mbp", "100.97.81.23", seen: 1200)]
+        s.group?.devices = [GroupDevice(deviceId: "A1", name: "OverSire on mbp", kind: .app, machine: "mbp", issuedBy: "mbp", issuedAt: now),
+                            GroupDevice(deviceId: "A2", name: "OverSire on mba", kind: .app, machine: "mba", issuedBy: "mbp", issuedAt: now)]
+        let client = MachinesModel(s, config: MachinesConfig(), now: now).automations
+        XCTAssertEqual(client?.state, .paused(home: "mbp"))
+        XCTAssertEqual(client?.detail, paused)
+        XCTAssertNil(client?.recover)
+
+        // The scene `machines-auto-paused` is a WORKER of a home that is offline for 2 h.
+        let scene = MachinesModel(MachinesSnapshot.sample("machines-auto-paused", now: now), config: MachinesConfig(), now: now).automations
+        XCTAssertTrue(scene?.detail.contains("run `oversire group recover-home --from devbox` on this Mac.") == true, scene?.detail ?? "")
+    }
+
     // OVERSIRE-524
     private func modeModel(_ s: MachinesSnapshot, mode: AppMode = .full, reader: Bool = true) -> MachinesModel.Mode {
         MachinesModel(s, config: MachinesConfig(), now: now, mode: mode, keptAccounts: 3, clientReader: reader).mode
@@ -976,6 +1012,40 @@ final class MachinesModelTests: XCTestCase {
         XCTAssertNil(c.notice)
         await c.revoke(d)
         XCTAssertNotNil(c.notice, "a second revoke finds no device")
+    }
+
+    // OVERSIRE-1024: a `group.home_recovered` row shows its banner one time.
+    func testRecoveryBanner() {
+        let c = MachinesController()
+        c.frozen = true
+        c.changed = {}
+        func event(_ id: String, kind: Event.Kind = .groupHomeRecovered, seconds: Int = 11040) -> Event {
+            Event(seq: 1, seenAt: now, draft: EventDraft(id: id, at: now, kind: kind, actorType: .human, actor: "flarco@gmail.com", via: "cli",
+                                                         summary: "mini is the home; mbp was offline for 3 h 4 min",
+                                                         payload: ["from": .string("mbp"), "to": .string("mini"), "silentSeconds": .int(seconds),
+                                                                   "forced": .bool(false), "records": .int(0)]))
+        }
+        XCTAssertNil(c.recovery)
+        let e = event("group:g-1:recovered:1")
+        c.received(e)
+        XCTAssertEqual(c.recovery?.id, e.id)
+        XCTAssertEqual(c.recovery?.text, "mini is the home now. mbp was offline for 3 h 4 min.")
+
+        // The same row after a dismiss shows no banner again.
+        c.dismissRecovery()
+        c.received(e)
+        XCTAssertNil(c.recovery)
+
+        // Another kind of row does nothing. Another recovery shows its text.
+        c.received(event("group:g-1:home:1", kind: .groupHomeChanged))
+        XCTAssertNil(c.recovery)
+        c.received(event("group:g-1:recovered:2", seconds: 300))
+        XCTAssertEqual(c.recovery?.text, "mini is the home now. mbp was offline for 5 min.")
+        c.dismissRecovery()
+        XCTAssertNil(c.recovery)
+        XCTAssertEqual(MachinesController.offlineFor(-5), "0 s")
+        XCTAssertEqual(MachinesController.offlineFor(45), "45 s")
+        XCTAssertEqual(MachinesController.offlineFor(3600), "1 h 0 min")
     }
 }
 
