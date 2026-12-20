@@ -133,6 +133,9 @@ final class AppCalls: @unchecked Sendable {
         "vendor.install", "vendor.remove",
     ]
 
+    /// The actions about the app or the setup of the Mac where the command runs. A daemon with no app does not send them to the home (OVERSIRE-1027). `run(_:)` does not use it.
+    static let stayOnThisMac: Set<String> = thisMacOnly.union(["app.loginItem"])
+
     private let catalog: any ActionCatalog
     private let vendor: VendorCalls?
     private let humanOnlyIds: Set<String>

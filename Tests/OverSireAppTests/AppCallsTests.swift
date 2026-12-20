@@ -426,14 +426,18 @@ final class AppCallsTests: XCTestCase {
         return (calls, seen, results)
     }
 
+    // OVERSIRE-1028: the client of a daemon credential runs as a remote CLI, as a paired CLI does. The app code does not change.
     func testClientCallRunsAsRemoteCLI() async {
         let (calls, seen, results) = callerRig()
+        let daemon = MemberCaller(machine: "mini", name: "oversire on mini", device: "d-7")
         await calls.handle(AppCall(id: "r", action: "item.list", agent: "codex", client: MemberCaller(machine: "mba", name: "oversire CLI on mba", device: "d-1")))
+        await calls.handle(AppCall(id: "f", action: "item.list", agent: "codex", client: daemon))
+        await calls.handle(AppCall(id: "s", action: "session.start", agent: "codex", client: daemon))
         let callers = await seen.callers
-        XCTAssertEqual(callers, [.remoteCLI(machine: "mba", agent: "codex")])
-        XCTAssertEqual(callers.first?.actor.via, "cli@mba")
+        XCTAssertEqual(callers, [.remoteCLI(machine: "mba", agent: "codex"), .remoteCLI(machine: "mini", agent: "codex")])
+        XCTAssertEqual(callers.map { $0.actor.via }, ["cli@mba", "cli@mini"])
         let r = await results.results
-        XCTAssertEqual(r.map(\.status), [.ok])
+        XCTAssertEqual(r.map(\.status), [.ok, .ok, .notAllowed])
     }
 
     func testCallWithoutClientRunsAsCLI() async {
@@ -472,5 +476,12 @@ final class AppCallsTests: XCTestCase {
         await calls.handle(AppCall(id: "plain", action: "cloud.login"))
         let local = await results.results.suffix(2).map(\.status)
         XCTAssertEqual(local, [.ok, .ok])
+    }
+
+    // OVERSIRE-1028
+    func testStayOnThisMacHoldsThisMacOnly() {
+        XCTAssertTrue(AppCalls.thisMacOnly.isSubset(of: AppCalls.stayOnThisMac))
+        XCTAssertTrue(AppCalls.stayOnThisMac.contains("app.loginItem"))
+        XCTAssertTrue(AppCalls.stayOnThisMac.isSubset(of: AppCalls.allowed.union(AppCalls.humanOnly)))
     }
 }

@@ -47,13 +47,14 @@ final class AppActionsParityTests: XCTestCase {
         let actions: [[String: Any]] = try decisions.sorted { $0.0 < $1.0 }.map { id, cli in
             var o: [String: Any] = ["id": id, "kind": try XCTUnwrap(kinds[id], "\(id) is not in the catalog").rawValue, "cli": cli]
             if let reason = AppCalls.excluded[id] { o["reason"] = reason }
+            if AppCalls.stayOnThisMac.contains(id) { o["thisMac"] = true }
             return o
         }
         let doc: [String: Any] = [
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "$id": "https://oversire.dev/contract/cli-access.json",
             "title": "OverSire CLI access",
-            "description": "The decision for each action of the app catalog (OVERSIRE-652): allowed (any caller), humanOnly (a human only) or excluded (no command, with a reason). The cli tests read this list. AppActionsParityTests writes it: OVERSIRE_WRITE_CONTRACT=1.",
+            "description": "The decision for each action of the app catalog (OVERSIRE-652): allowed (any caller), humanOnly (a human only) or excluded (no command, with a reason). The cli tests read this list. AppActionsParityTests writes it: OVERSIRE_WRITE_CONTRACT=1. thisMac marks an action that a daemon with no app keeps on its Mac (OVERSIRE-1027).",
             "x-oversire-schema": 1,
             "$defs": [
                 "Access": [
@@ -65,6 +66,7 @@ final class AppActionsParityTests: XCTestCase {
                         "kind": ["enum": ["read", "change", "outward", "settings"]],
                         "cli": ["enum": ["allowed", "humanOnly", "excluded"]],
                         "reason": ["type": "string"],
+                        "thisMac": ["type": "boolean", "description": "The action is about the app or the setup of the Mac where the command runs. A daemon with no app keeps it on its Mac (OVERSIRE-1027)."],
                     ],
                 ],
             ],
