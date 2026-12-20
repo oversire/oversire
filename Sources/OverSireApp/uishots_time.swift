@@ -226,6 +226,7 @@ extension UIShots {
             let merge = Event(seq: 9900, seenAt: last, draft: EventDraft(id: "uishots-time-merge", at: last.addingTimeInterval(40 * 60), kind: .gitMerge, item: keys[0],
                                                                        project: "oversire", actorType: .agent, actor: "claude", via: "git", summary: "Merged \(keys[0])"))
             EPIC_BURNUPS.enabled = false
+            EPIC_STUBS.enabled = false
             EPIC_BURNUPS.seed(epic.eventKey, (UIShots.savedBurnUp?.rows ?? []) + [merge])
             let mode: EpicTimeMode = scene == "time:epic-wall" ? .wall : .agent
             w.router.go(.epic("OVERSIRE", UIShots.epicID.rawValue, .time))

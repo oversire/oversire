@@ -111,6 +111,7 @@ final class EpicPage: Page {
     override var parts: [PagePart] {
         guard let (snap, epic) = found() else { return [data.projectStore.plane] }
         var out = [data.projectStore.part([snap.summary.ref.storeKey])]
+        if let p = EPIC_STUBS.part(epic.eventKey) { out.append(p) }
         switch tab {
         case .items: break
         case .changes:
@@ -134,6 +135,7 @@ final class EpicPage: Page {
     override func reload(reason: String) {
         if let (snap, epic) = found() {
             let keys = snap.members(of: epic.id).compactMap(\.key)
+            loadStubs(snap, epic)
             switch tab {
             case .items: break
             case .changes:
@@ -155,6 +157,24 @@ final class EpicPage: Page {
             pageBusy = data.projectsLoading
         }
         super.reload(reason: reason)
+    }
+
+    /// Reads the members that the project read left out.
+    private func loadStubs(_ snap: ProjectSnapshot, _ e: Epic) {
+        let loaded = Set(snap.items.map(\.id))
+        let stubs = snap.members(of: e.id).compactMap { m in
+            loaded.contains(m.id) ? nil : m.key.map { EpicStubs.Stub(id: m.id, key: $0, stateId: m.state) }
+        }
+        guard !stubs.isEmpty else { return }
+        let store = data.projectStore
+        EPIC_STUBS.load(e.eventKey, epic: e.id, project: snap.summary.ref.storeKey, stubs: stubs) { [weak store] key in
+            await withCheckedContinuation { c in
+                DispatchQueue.main.async {
+                    guard let store else { return c.resume(returning: .failure(.notFound)) }
+                    store.readItem(key: key) { c.resume(returning: $0) }
+                }
+            }
+        }
     }
 
     override func sections() -> [PageSection]? {
@@ -1101,7 +1121,9 @@ final class EpicPage: Page {
         let loaded = Dictionary(snap.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let list = snap.members(of: e.id).compactMap { m -> EpicMember? in
             if let item = loaded[m.id] { return .item(item) }
-            return m.key.map { .stub(id: m.id, key: $0, stateId: m.state) }
+            guard let key = m.key else { return nil }
+            if let item = EPIC_STUBS.item(e.eventKey, .init(id: m.id, key: key, stateId: m.state)) { return .item(item) }
+            return .stub(id: m.id, key: key, stateId: m.state)
         }
         return list.sorted { a, b in
             let (da, db) = (snap.isClosed(a.stateId), snap.isClosed(b.stateId))

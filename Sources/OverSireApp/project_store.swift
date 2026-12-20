@@ -1037,13 +1037,23 @@ final class ProjectStore {
     }
 
     /// The fields of one item from the tracker, not from the snapshot. The editor reads it before a save.
+    /// A loaded item, or an index stub past the item limit. A stub uses the project URL: the tracker reads by id.
+    private func readTarget(_ key: String) -> (ProjectSnapshot, ItemRef)? {
+        if let found = item(key: key) { return found.item.ref(in: found.snap.summary.ref).map { (found.snap, $0) } }
+        let k = key.uppercased()
+        for snap in snapshots.values {
+            guard let s = snap.index?.first(where: { $0.key?.uppercased() == k }), let url = URL(string: snap.summary.url) else { continue }
+            return (snap, ItemRef(project: snap.summary.ref, id: s.id, key: s.key ?? key, url: url))
+        }
+        return nil
+    }
+
     func readItem(key: String, done: @escaping (Result<Item, ProviderError>) -> Void) {
         if remote != nil {
             remoteRead("item", ["item": .string(key)], done: done)
             return
         }
-        guard let found = item(key: key), let client = trackers.tracker(found.snap.summary.ref.workspace),
-              let ref = found.item.ref(in: found.snap.summary.ref) else { done(.failure(.notFound)); return }
+        guard let (snap, ref) = readTarget(key), let client = trackers.tracker(snap.summary.ref.workspace) else { done(.failure(.notFound)); return }
         CallPriority.task(.user) {
             let r = await Result(awaiting: { try await Self.item(client, ref) })
             DispatchQueue.main.async { done(r) }

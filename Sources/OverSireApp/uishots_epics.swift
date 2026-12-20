@@ -82,6 +82,7 @@ extension UIShots {
         JOURNAL.lookPath = nil
         JOURNAL.seed(key, epicRows)
         EPIC_BURNUPS.enabled = false
+        EPIC_STUBS.enabled = false
         EPIC_BURNUPS.seed(key, memberRows)
         print("UISHOTS epics \(desk.map(\.key))")
     }
@@ -177,6 +178,7 @@ extension UIShots {
         JOURNAL.lookPath = nil
         JOURNAL.seed(key, epicRows)
         EPIC_BURNUPS.enabled = false
+        EPIC_STUBS.enabled = false
         EPIC_BURNUPS.seed(key, member)
         w.router.go(.epic("OVERSIRE", Self.epicID.rawValue, .timeline))
     }
@@ -311,6 +313,7 @@ extension UIShots {
         JOURNAL.lookPath = nil
         JOURNAL.seed(epic.eventKey, [])
         EPIC_BURNUPS.enabled = false
+        EPIC_STUBS.enabled = false
         EPIC_BURNUPS.seed(epic.eventKey, rows)
         w.router.go(.epic("OVERSIRE", Self.epicID.rawValue, .changes))
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
