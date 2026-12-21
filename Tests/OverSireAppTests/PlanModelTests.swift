@@ -1,3 +1,4 @@
+import AppKit
 import OverSireCore
 import XCTest
 @testable import OverSireApp
@@ -58,5 +59,45 @@ final class PlanModelTests: XCTestCase {
         let before = model.fingerprint
         RUNBOOKS.set([run(3, Runbook.planID, .running)])
         XCTAssertNotEqual(PlanModel.build(data: d, snap: snap, controls: PlanControls(), today: today).fingerprint, before, "a new planning run builds the plan again")
+    }
+
+    func testEpicHueAndCode() {
+        let d = TestAppData()
+        let titles = ["Discovery", "Decisions", "CI checks", "Mobile client", "Planner cloud", "Linear tracker", "GitLab host"]
+        let epics = titles.enumerated().map {
+            Epic(id: EpicID(rawValue: "e\($0.offset)"), title: $0.element, state: .active, url: "u", project: ref)
+        }
+        let snap = ProjectSnapshot(summary: ProjectSummary(ref: ref, identifier: "ENG", title: "Board", url: "", closed: false),
+                                   statusOptions: [todo, done], items: [], fetchedAt: today, epics: epics)
+        let model = PlanModel.build(data: d, snap: snap, controls: PlanControls(), today: today)
+        func hue(_ n: Int) -> String { hex(model.epicHue(EpicID(rawValue: "e\(n)"))) }
+        XCTAssertEqual((0..<7).map(hue), ["56B4E9", "CC79A7", "009E73", "D55E00", "0072B2", "E69F00", "56B4E9"], "the seventh epic takes the first hue again")
+        XCTAssertEqual(hex(model.epicHue(nil)), "8A8F98")
+        XCTAssertEqual(model.epicCode(EpicID(rawValue: "e0")), "DIS")
+        XCTAssertEqual(model.epicCode(EpicID(rawValue: "e1")), "DEC")
+        XCTAssertEqual(model.epicCode(EpicID(rawValue: "e2")), "CIC", "only letters count")
+        XCTAssertEqual(model.epicCode(nil), "—")
+    }
+
+    func testOutsideTitleAndState() {
+        let d = TestAppData()
+        let snap = snap()
+        d.projectStore.seed(snap)
+        let before = PlanModel.build(data: d, snap: snap, controls: PlanControls(), today: today)
+        XCTAssertNil(before.outsideTitle("SLING-40"))
+        XCTAssertEqual(before.outsideState("SLING-40"), "state unknown", "no loaded snapshot has the key")
+        let sling = ProjectRef(workspace: "w", id: "sling")
+        let item = Item(id: "s40", key: "SLING-40", title: "Sync from Mac", url: "", statusOptionId: todo.id, fields: [:], assignees: [], labels: [],
+                        author: nil, updatedBy: nil, updatedAt: today, activityAt: today, commentCount: 0, lastComment: nil, mentionsMe: false)
+        d.projectStore.seed(ProjectSnapshot(summary: ProjectSummary(ref: sling, identifier: "SLING", title: "Sling", url: "", closed: false),
+                                            statusOptions: [todo, done], items: [item], fetchedAt: today))
+        let after = PlanModel.build(data: d, snap: snap, controls: PlanControls(), today: today)
+        XCTAssertEqual(after.outsideTitle("sling-40"), "Sync from Mac", "the key has no case")
+        XCTAssertEqual(after.outsideState("SLING-40"), "Todo")
+    }
+
+    private func hex(_ c: NSColor) -> String {
+        let s = c.usingColorSpace(.sRGB)!
+        return [s.redComponent, s.greenComponent, s.blueComponent].map { String(format: "%02X", Int(($0 * 255).rounded())) }.joined()
     }
 }
