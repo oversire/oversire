@@ -493,7 +493,7 @@ final class ContractTests: XCTestCase {
         let catalog = try EventCatalog.load(contract: Self.root)
         let dir = Self.root.appendingPathComponent("fixtures/event")
         let names = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".json") }
-        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json", "wait.started-turn-end.json", "agent.changed-cli.json", "account.changed-imported.json", "secret.resolved-account.json", "session.started-defined-account.json", "price.changed-account.json", "price.changed-removed.json", "account.changed-vendor.json", "account.removed-vendor.json", "account.changed-cloud.json", "settings.changed-cloud.json", "artifact.saved-draft.json", "hooks.repaired-added.json", "project.settings_changed-runbooks.json"]
+        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json", "wait.started-turn-end.json", "agent.changed-cli.json", "account.changed-imported.json", "secret.resolved-account.json", "session.started-defined-account.json", "price.changed-account.json", "price.changed-removed.json", "account.changed-vendor.json", "account.removed-vendor.json", "account.changed-cloud.json", "settings.changed-cloud.json", "artifact.saved-draft.json", "hooks.repaired-added.json", "project.settings_changed-runbooks.json", "runbook.changed-fixed.json"]
         XCTAssertEqual(Set(names).subtracting(special), Set(catalog.kinds.keys.map { "\($0).json" }), "one fixture for each kind")
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
@@ -503,6 +503,29 @@ final class ContractTests: XCTestCase {
             if !special.contains(name) { XCTAssertEqual("\(e.kind.rawValue).json", name) }
         }
         XCTAssertFalse(catalog.problems(EventDraft(id: "x:1", at: Date(), kind: "made.up", actorType: .human, actor: "a", via: "cli", summary: "")).isEmpty)
+    }
+
+    /// OVERSIRE-1080: a runbook change and its fix. Each one follows the catalog.
+    func testRunbookChangedFixtures() throws {
+        let catalog = try EventCatalog.load(contract: Self.root)
+        let dir = Self.root.appendingPathComponent("fixtures/event")
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let cases: [(name: String, action: String, actor: ActorType, summary: String, fields: [String]?, fix: String?)] = [
+            ("runbook.changed", "saved", .human, "Runbook ship saved: steps", ["steps"], nil),
+            ("runbook.changed-fixed", "fixed", .agent, "Runbook ship fixed: Use claude-sonnet (steps)", ["steps"], "Use claude-sonnet"),
+        ]
+        for c in cases {
+            let e = try dec.decode(Event.self, from: Data(contentsOf: dir.appendingPathComponent(c.name + ".json")))
+            XCTAssertEqual(e.kind, .runbookChanged, c.name)
+            XCTAssertEqual(catalog.problems(e.draft), [], c.name)
+            XCTAssertEqual(e.draft.actorType, c.actor, c.name)
+            XCTAssertEqual(e.draft.summary, c.summary, c.name)
+            XCTAssertEqual(e.draft.payload?["runbook"]?.string, "ship", c.name)
+            XCTAssertEqual(e.draft.payload?["action"]?.string, c.action, c.name)
+            XCTAssertEqual(e.draft.payload?["fields"]?.array?.compactMap(\.string), c.fields, c.name)
+            XCTAssertEqual(e.draft.payload?["fix"]?.string, c.fix, c.name)
+        }
     }
 
     func testAlertRequestKeepsAnUnknownValue() throws {

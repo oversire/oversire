@@ -48,12 +48,51 @@ final class RunbookRunTests: XCTestCase {
     func testTheStartRefusesABadRunbookAndNoRoot() throws {
         let cfg = config()
         var book = try XCTUnwrap(cfg.runtime.runbook("ship"))
-        book.steps[0].agent = "gone"
+        book.steps[1].review?.fix = "implement"
         XCTAssertThrowsError(try starter(nil, cfg: cfg).request(book, item: item, in: summary)) { e in
-            XCTAssertEqual((e as? RunbookRefusal)?.problems.map(\.text), ["Implement: there is no agent gone."])
+            XCTAssertEqual((e as? RunbookRefusal)?.problems.map(\.text), ["Review Implementation: the fix step must be a step after the review."])
         }
         XCTAssertThrowsError(try starter(nil, cfg: cfg, root: nil).request(cfg.runtime.runbooks[0], item: item, in: summary)) { e in
             XCTAssertEqual(e as? SessionStartError, .noRoot("OVERSIRE"))
+        }
+    }
+
+    // OVERSIRE-1080: an unknown agent does not refuse the start. The daemon runs the default agent under the unknown name.
+    func testStartRunsTheFallbackForAnUnknownAgent() throws {
+        let cfg = config()
+        var book = try XCTUnwrap(cfg.runtime.runbook("ship"))
+        book.steps[0].agent = "clause-sonnet"
+        let s = try starter(nil, cfg: cfg).request(book, item: item, in: summary)
+        XCTAssertEqual(Set(s.agents.keys), ["clause-sonnet", "claude-max"])
+        XCTAssertEqual(s.agents["clause-sonnet"]?.cli, "claude")
+        XCTAssertEqual(s.agents["clause-sonnet"]?.profile, "claude", "the spec is the one of the default agent")
+        XCTAssertEqual(s.agents["clause-sonnet"]?.command, "claude -n OVERSIRE-341")
+        XCTAssertEqual(s.runbook, book, "the runbook keeps the name of the step")
+    }
+
+    func testStartStillRefusesAnError() throws {
+        let cfg = config()
+        var book = try XCTUnwrap(cfg.runtime.runbook("ship"))
+        book.steps[0].agent = "clause-sonnet"
+        book.steps[2].prompt = "Fix the gaps in {group}."
+        XCTAssertThrowsError(try starter(nil, cfg: cfg).request(book, item: item, in: summary)) { e in
+            let r = e as? RunbookRefusal
+            XCTAssertEqual(r?.message, "Ship has problems.")
+            XCTAssertEqual(r?.problems.map(\.text), ["Implement Fixes: the prompt has no {done}."], "the warning is not in the refusal")
+        }
+    }
+
+    /// The machine check takes the agent that runs: the default agent for an unknown name.
+    func testTheMachineCheckTakesTheResolvedAgent() async throws {
+        var cfg = config()
+        cfg.runtime.runsOn["claude"] = ["mini"]
+        var book = try XCTUnwrap(cfg.runtime.runbook("ship"))
+        book.steps[0].agent = "clause-sonnet"
+        do {
+            _ = try await starter(FakeRuntime(), cfg: cfg).start(book, item: item, in: summary)
+            XCTFail("the default agent does not run on this machine")
+        } catch {
+            XCTAssertEqual(error as? SessionStartError, .runsOn("claude runs only on mini. Run sessions on is \(FakeRuntime().account.id)."))
         }
     }
 

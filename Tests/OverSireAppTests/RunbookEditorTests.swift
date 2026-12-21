@@ -130,6 +130,44 @@ final class RunbookEditorTests: XCTestCase {
         XCTAssertEqual(e.runbooks.map(\.id), ["plan", "ship", "fix"])
     }
 
+    // OVERSIRE-1080: each edit of the editor writes one runbook.changed row for the user.
+
+    func testEachEditWritesAnEvent() async {
+        let outlet = EventDeskTests.Outlet()
+        let desk = EventDesk(outlet: outlet)   // as EventDeskTests.desk(_:clock:)
+        desk.now = Date.init
+        e = RunbookEditor(undo: RunbookUndo(bus: ChangeBus(), events: { desk }))
+        e.follow()
+        e.rename("Full and tests")
+        e.set("plan") { $0.agent = "codex" }
+        XCTAssertEqual(e.addRunbook(), "runbook")
+        e.delete("runbook")
+        for _ in 0..<4 { XCTAssertNotNil(e.undoLast()) }
+        PROJECTS_CFG.runtime.runbooks = []
+        e.restoreDefaults()
+        await desk.settled()
+        let rows = await outlet.rows
+        XCTAssertEqual(rows.map { $0.payload?["action"]?.string }, ["saved", "saved", "created", "deleted", "undone", "undone", "undone", "undone", "restored"])
+        XCTAssertEqual(rows.map { $0.payload?["fields"]?.array?.compactMap(\.string) },
+                       [["name"], ["steps"], nil, nil, nil, nil, ["steps"], ["name"], nil], "an undone row keeps the fields of its change")
+        XCTAssertEqual(rows.map { $0.payload?["runbook"]?.string }, ["full", "full", "runbook", "runbook", "runbook", "runbook", "full", "full", "plan, ship, fix"])
+        XCTAssertEqual(rows.first?.summary, "Runbook full saved: name")
+        XCTAssertEqual(rows.last?.summary, "Runbook plan, ship, fix restored")
+        XCTAssertTrue(rows.allSatisfy { $0.kind == .runbookChanged && $0.actorType == .human && $0.payload?["fix"] == nil })
+    }
+
+    func testTheEditorTakesTheOrcaList() {
+        PROJECTS_CFG.runtime.runbooks = PROJECTS_CFG.runtime.defaultRunbooks
+        e.follow()
+        XCTAssertEqual(e.runbook?.id, "plan")
+        XCTAssertEqual(e.problems, [], "no list: no Orca warning")
+        e.orcaAgents = { ["codex"] }
+        XCTAssertEqual(e.problems.map(\.step), ["plan", "review-plan", "plan-fixes"], "each step of Plan runs the claude CLI, which Orca does not list")
+        XCTAssertEqual(e.problems.first?.text, "Plan: Orca does not list claude (orca agent installed).")
+        e.orcaAgents = { ["claude"] }
+        XCTAssertEqual(e.problems, [])
+    }
+
     func testTheAssistantSeesTheRunbook() {
         e.open = "implement"
         let c = e.context(route: .settings(.agents, tab: .runbooks), projects: ["SLING"])

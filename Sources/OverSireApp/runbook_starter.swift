@@ -11,16 +11,17 @@ struct RunbookStarter {
     var noteNoTabs: (String) -> Void = SessionTab.noTabsNote
 
     /// The body of the start. Each agent of the steps resolves as a Work start of the item: the command name is the item key.
+    /// An unknown agent does not refuse the start (OVERSIRE-1080): the daemon runs the default agent under the unknown name.
     /// `place` nil takes the setting of the project. With `snap`, the place tab names the tab of the epic, the parent item or the item.
     /// The daemon makes the title of each step pane. Plan has no work dir: its steps read the repo in place.
     func request(_ book: Runbook, item: Item, in summary: ProjectSummary, at step: String? = nil, place: SessionPlace? = nil,
                  snap: ProjectSnapshot? = nil) throws -> RunbookStart {
         guard let repo = root(summary), !repo.isEmpty else { throw SessionStartError.noRoot(summary.identifier) }
         let rt = cfg().runtime
-        let problems = book.validate(agents: rt.runbookAgents)
-        guard problems.isEmpty else { throw RunbookRefusal(message: "\(book.name) has problems.", problems: problems) }
+        let errors = book.validate(agents: rt.runbookAgents, fallback: rt.agent).errors
+        guard errors.isEmpty else { throw RunbookRefusal(message: "\(book.name) has problems.", problems: errors) }
         var agents: [String: AgentLaunchSpec] = [:]
-        for name in Set(book.steps.map(\.agent)) { agents[name] = try spec(name, key: item.key, title: item.title) }
+        for name in Set(book.steps.map(\.agent)) { agents[name] = try spec(rt.runbookAgent(name).name, key: item.key, title: item.title) }
         let ref = ItemRef(project: summary.ref, id: item.id, key: item.key, url: URL(string: item.url) ?? URL(string: "about:blank")!)
         var s = RunbookStart(item: ref, title: item.title, repo: repo, runbook: book, agents: agents, startAt: step)
         if let snap, (place ?? cfg().sessionPlace(summary.identifier)) == .tab {
@@ -48,8 +49,10 @@ struct RunbookStarter {
         let s = try request(book, item: item, in: summary, at: step, place: place, snap: snap)
         guard let rt = runtime() else { throw SessionStartError.noRuntime }
         guard rt.capabilities.contains(.runbooks) else { throw SessionStartError.noRunbooks }
+        // An unknown agent runs the default agent, so the machine check takes the resolved names.
         for name in Set(book.steps.map(\.agent)).sorted() {
-            if let why = cfg().runtime.launch(name, name: item.key, key: item.key, title: item.title).refusal(on: rt.account.id) {
+            let agent = cfg().runtime.runbookAgent(name).name
+            if let why = cfg().runtime.launch(agent, name: item.key, key: item.key, title: item.title).refusal(on: rt.account.id) {
                 throw SessionStartError.runsOn(why)
             }
         }

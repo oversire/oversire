@@ -24,7 +24,7 @@ final class AppCalls: @unchecked Sendable {
         "question.list", "question.answer", "question.dismiss", "session.reveal", "session.history", "session.tail",
         "status.approve", "status.ask", "status.hold", "status.markBlocked", "status.snooze",
         // F-RB runbooks
-        "runbook.list","runbook.get", "runbook.validate", "runbook.status", "runbook.create", "runbook.update", "runbook.setDefault", "runbook.undo",
+        "runbook.list","runbook.get", "runbook.validate", "runbook.status", "runbook.create", "runbook.update", "runbook.fix", "runbook.setDefault", "runbook.undo",
         "runbook.approve", "runbook.pause", "runbook.resume", "runbook.retry", "runbook.skip",
         // F-RT runtimes, workspaces and worktrees
         // F-Q queue and planner

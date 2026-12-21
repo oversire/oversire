@@ -99,6 +99,12 @@ extension RuntimeConfig {
     /// The names that a runbook step can name: the agents of the Start menu.
     var runbookAgents: Set<String> { Set(startAgents) }
 
+    /// The agent that a step with the name `name` runs (OVERSIRE-1080). A known name runs as itself.
+    /// An unknown name runs `agent`, the default, and `fallback` is true.
+    func runbookAgent(_ name: String) -> (name: String, fallback: Bool) {
+        runbookAgents.contains(name) ? (name: name, fallback: false) : (name: agent, fallback: true)
+    }
+
     var defaultRunbooks: [Runbook] { Runbook.defaults(agents: runbookAgents, base: agent) }
 
     /// An old id (full, small, plan-only) finds its new runbook when the config has no runbook of that id.
