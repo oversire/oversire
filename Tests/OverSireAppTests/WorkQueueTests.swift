@@ -1,5 +1,6 @@
 import OverSireCore
 import OverSireSync
+import OverSireTestKit
 import XCTest
 @testable import OverSireApp
 
@@ -189,5 +190,158 @@ final class WorkQueueTests: XCTestCase {
             XCTAssertEqual(world.startWhen(lane), .ciPassed)
             XCTAssertNil(world.startWhen(QueueLane(project: "plane:ocral:p2", identifier: "SLING")), "a project with no rule gives nil")
         }
+    }
+
+    // MARK: OVERSIRE-1091: the map order and the pins
+
+    private actor Rows: EventOutlet {
+        var all: [EventDraft] = []
+        func append(_ drafts: [EventDraft]) async { all += drafts }
+        func link(_ links: [ItemLink]) async {}
+    }
+
+    /// A queue on a fake tracker with the items OVERSIRE-1 to 3 in one epic. Their estimates are 2, 2 and 6 days,
+    /// so the map makes the last item critical. Their priorities are Low, Urgent and None. The queue reads the graph of the project.
+    @MainActor
+    private func mapRig() -> (d: TestAppData, rows: Rows, project: String) {
+        let fake = FakeTracker()
+        let d = TestAppData(trackers: EpicRig.Trackers(fake))
+        let rows = Rows()
+        d.projectStore.events = EventDesk(outlet: rows)
+        let ref = fake.project
+        let priorities = ["Low", "Urgent", "None"]
+        let items = (1...3).map { n in
+            Item(id: "i\(n)", key: "OVERSIRE-\(n)", title: "Item \(n)", url: "", statusOptionId: "t",
+                 fields: [Item.estimateField: n == 3 ? "6" : "2", "Priority": priorities[n - 1]], assignees: [], labels: [],
+                 author: nil, updatedBy: nil, updatedAt: Date(), activityAt: Date(), commentCount: 0, lastComment: nil, mentionsMe: false)
+        }
+        let epic = Epic(id: EpicID(rawValue: "e"), title: "Epic", state: .active, url: "", project: ref)
+        let snap = ProjectSnapshot(summary: ProjectSummary(ref: ref, identifier: "OVERSIRE", title: "OverSire", url: "", closed: false),
+                                   statusOptions: [StatusOption(id: "t", name: "Todo", color: "", group: "unstarted")],
+                                   items: items, fetchedAt: Date(), epics: [epic])
+        d.projectStore.seed(snap)
+        let g = PlanGraph.build(snap, epics: [epic], relations: [:], signals: PlanSignals(), today: Date(), scope: .project)
+        let p = (g, PlanSchedule.build(g))
+        d.queue.plan = { _ in p }
+        d.queue.mayAct = { false }
+        return (d, rows, ref.storeKey)
+    }
+
+    private static let mapOrder = ["OVERSIRE-3", "OVERSIRE-1", "OVERSIRE-2"]
+
+    @MainActor
+    func testEntriesFollowTheMapOrder() {
+        let r = mapRig()
+        r.d.queue.add(key: "OVERSIRE-1")
+        r.d.queue.add(key: "OVERSIRE-2")
+        XCTAssertEqual(r.d.queue.lanes.first?.entries.map(\.key), ["OVERSIRE-1", "OVERSIRE-2"])
+        r.d.queue.add(key: "OVERSIRE-3")
+        XCTAssertEqual(r.d.queue.lanes.first?.entries.map(\.key), Self.mapOrder, "add sorts the lane at once")
+        r.d.queue.tick(workstreams: WorkstreamIndex())
+        XCTAssertEqual(r.d.queue.lanes.first?.entries.map(\.key), Self.mapOrder, "the critical item is first")
+        XCTAssertEqual(r.d.queue.upNext(store: r.d.projectStore).map(\.key), ["OVERSIRE-3"])
+    }
+
+    @MainActor
+    func testSortWorksWithAutoStartOff() {
+        let saved = AGENTS
+        AGENTS.autoStart = false
+        defer { AGENTS = saved }
+        let r = mapRig()
+        for n in 1...3 { r.d.queue.add(key: "OVERSIRE-\(n)") }
+        r.d.queue.tick(workstreams: WorkstreamIndex())
+        XCTAssertEqual(r.d.queue.lanes.first?.entries.map(\.key), Self.mapOrder, "tick sorts before the auto start switch")
+        XCTAssertNil(r.d.queue.state(r.project)?.error, "nothing starts with auto start off")
+    }
+
+    @MainActor
+    func testNoGraphKeepsThePriorityOrder() {
+        let r = mapRig()
+        r.d.queue.plan = { _ in nil }
+        for n in 1...3 { r.d.queue.add(key: "OVERSIRE-\(n)") }
+        r.d.queue.tick(workstreams: WorkstreamIndex())
+        XCTAssertEqual(r.d.queue.lanes.first?.entries.map(\.key), ["OVERSIRE-2", "OVERSIRE-1", "OVERSIRE-3"], "Urgent first, then the others by priority")
+        XCTAssertTrue(r.d.queue.pin("OVERSIRE-1", on: true, by: .user))
+        XCTAssertEqual(r.d.queue.pins(r.project), ["OVERSIRE-1"])
+        XCTAssertEqual(r.d.queue.lanes.first?.entries.map(\.key), ["OVERSIRE-2", "OVERSIRE-1", "OVERSIRE-3"], "with no graph the pin does not sort the entries")
+    }
+
+    @MainActor
+    func testPinMovesAnItemFirstAndKeepsTheLane() async throws {
+        let r = mapRig()
+        XCTAssertTrue(r.d.queue.pin("oversire-3", on: true, by: .user), "the key is not case-sensitive")
+        XCTAssertEqual(r.d.queue.lane(r.project)?.entries, [], "the pinned item is no entry, and the lane stays")
+        XCTAssertEqual(r.d.queue.lane(r.project)?.pins, ["OVERSIRE-3"])
+        XCTAssertEqual(r.d.queue.pins(r.project), ["OVERSIRE-3"])
+        XCTAssertFalse(r.d.queue.contains("OVERSIRE-3"), "a pin is not an entry")
+        XCTAssertFalse(r.d.queue.pin("OVERSIRE-9", on: true, by: .user), "no tracked project has the key")
+        await r.d.projectStore.events.settled()
+        let rows = await r.rows.all.filter { $0.kind == .queuePinned }
+        let row = try XCTUnwrap(rows.first)
+        XCTAssertEqual(rows.count, 1, "one queue.pinned event")
+        XCTAssertEqual(row.item, "OVERSIRE-3")
+        XCTAssertEqual(row.project, "oversire")
+        XCTAssertEqual(row.payload?["on"], .bool(true))
+        XCTAssertEqual(row.actorType, .human)
+        XCTAssertEqual(row.summary, "Pinned OVERSIRE-3 first in the queue of OVERSIRE")
+        XCTAssertEqual(EventCatalog.repo.problems(row), [])
+    }
+
+    @MainActor
+    func testMoveRefusesAnUnpinnedEntry() {
+        let r = mapRig()
+        for n in 1...3 { r.d.queue.add(key: "OVERSIRE-\(n)") }
+        XCTAssertFalse(r.d.queue.move("OVERSIRE-1", by: -1))
+        XCTAssertEqual(r.d.queue.lanes.first?.entries.map(\.key), Self.mapOrder, "an unpinned entry does not move")
+        XCTAssertTrue(r.d.queue.pin("OVERSIRE-2", on: true, by: .user))
+        XCTAssertEqual(r.d.queue.lanes.first?.entries.map(\.key), ["OVERSIRE-2", "OVERSIRE-3", "OVERSIRE-1"], "the pinned entry is first")
+        XCTAssertTrue(r.d.queue.move("OVERSIRE-2", by: -1), "a pinned entry at the top stays")
+        XCTAssertEqual(r.d.queue.pins(r.project), ["OVERSIRE-2"])
+        XCTAssertFalse(r.d.queue.move("OVERSIRE-9", by: 1))
+    }
+
+    @MainActor
+    func testMoveReordersPins() {
+        let r = mapRig()
+        for n in 1...3 { r.d.queue.add(key: "OVERSIRE-\(n)") }
+        for k in ["OVERSIRE-1", "OVERSIRE-2", "OVERSIRE-3"] { XCTAssertTrue(r.d.queue.pin(k, on: true, by: .user)) }
+        XCTAssertEqual(r.d.queue.pins(r.project), ["OVERSIRE-3", "OVERSIRE-2", "OVERSIRE-1"], "a new pin goes to the top")
+        XCTAssertEqual(r.d.queue.lanes.first?.entries.map(\.key), ["OVERSIRE-3", "OVERSIRE-2", "OVERSIRE-1"])
+        XCTAssertTrue(r.d.queue.move("OVERSIRE-1", by: -1))
+        XCTAssertEqual(r.d.queue.pins(r.project), ["OVERSIRE-3", "OVERSIRE-1", "OVERSIRE-2"])
+        XCTAssertEqual(r.d.queue.lanes.first?.entries.map(\.key), ["OVERSIRE-3", "OVERSIRE-1", "OVERSIRE-2"], "the entries follow the pins")
+        XCTAssertTrue(r.d.queue.move("OVERSIRE-3", by: 2))
+        XCTAssertEqual(r.d.queue.pins(r.project), ["OVERSIRE-1", "OVERSIRE-2", "OVERSIRE-3"])
+        XCTAssertTrue(r.d.queue.pin("OVERSIRE-2", on: false, by: .user))
+        XCTAssertEqual(r.d.queue.pins(r.project), ["OVERSIRE-1", "OVERSIRE-3"])
+        XCTAssertEqual(r.d.queue.lanes.first?.entries.map(\.key), ["OVERSIRE-1", "OVERSIRE-3", "OVERSIRE-2"], "an unpinned entry is back in the map order")
+    }
+
+    @MainActor
+    func testReorderSetsPins() {
+        let r = mapRig()
+        for n in 1...3 { r.d.queue.add(key: "OVERSIRE-\(n)") }
+        r.d.queue.reorder(r.project, keys: ["oversire-2", "OVERSIRE-1"])
+        XCTAssertEqual(r.d.queue.pins(r.project), ["OVERSIRE-2", "OVERSIRE-1"])
+        XCTAssertEqual(r.d.queue.lanes.first?.entries.map(\.key), ["OVERSIRE-2", "OVERSIRE-1", "OVERSIRE-3"])
+        r.d.queue.reorder(r.project, keys: [])
+        XCTAssertNil(r.d.queue.lane(r.project)?.pins)
+        XCTAssertEqual(r.d.queue.lanes.first?.entries.map(\.key), Self.mapOrder, "the map order again")
+    }
+
+    func testLaneWithNoPinsEncodesNoPinsKey() throws {
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        enc.outputFormatting = .sortedKeys
+        let old = String(decoding: try enc.encode(lane), as: UTF8.self)
+        XCTAssertFalse(old.contains("pins"), old)
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        XCTAssertEqual(try dec.decode(QueueLane.self, from: Data(old.utf8)).pins, nil, "a lane of the old JSON has no pins")
+        XCTAssertNil(QueueLane(project: "p", identifier: "P").pins, "the default is nil, not an empty list")
+        let pinned = QueueLane(project: lane.project, identifier: "OVERSIRE", pins: ["OVERSIRE-5"])
+        let json = try enc.encode(pinned)
+        XCTAssertEqual(String(decoding: json, as: UTF8.self), #"{"entries":[],"identifier":"OVERSIRE","pins":["OVERSIRE-5"],"project":"plane:ocral:p1"}"#)
+        XCTAssertEqual(try dec.decode(QueueLane.self, from: json), pinned)
     }
 }

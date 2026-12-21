@@ -149,6 +149,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         projectStore.busy = busy
         queue.areaBook = { [unowned self] in UIShots.cloud == true ? self.areas : nil }
         queue.planner = { [unowned self] in UIShots.cloud == true ? self.planner : nil }
+        queue.plan = { [unowned self] in WorkQueue.plan(of: $0, store: self.projectStore) }
         if UIShots.loading { RunPage.source = NeverAnswers() }
     }
 

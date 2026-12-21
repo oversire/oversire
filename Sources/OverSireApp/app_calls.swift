@@ -28,7 +28,7 @@ final class AppCalls: @unchecked Sendable {
         "runbook.approve", "runbook.pause", "runbook.resume", "runbook.retry", "runbook.skip",
         // F-RT runtimes, workspaces and worktrees
         // F-Q queue and planner
-        "queue.list", "queue.add", "queue.remove", "queue.move", "plan.list", "plan.accept", "plan.dismiss",
+        "queue.list", "queue.add", "queue.remove", "queue.move", "queue.pin", "plan.list", "plan.accept", "plan.dismiss",
         // F-PR pull requests
         "pr.list", "pr.get", "pr.approve", "pr.requestChanges", "pr.comment", "pr.merge", "pr.close", "pr.deleteBranch",
         // F-CI CI, verify and test maps

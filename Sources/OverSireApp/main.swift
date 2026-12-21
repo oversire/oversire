@@ -696,6 +696,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
         queue.areaBook = { [unowned self] in UIShots.cloud ?? self.relay.canRun ? self.areas : nil }
         queue.planner = { [unowned self] in UIShots.cloud ?? self.relay.canRun ? self.planner : nil }
+        // OVERSIRE-1091: the lanes follow the map order.
+        queue.plan = { [unowned self] in WorkQueue.plan(of: $0, store: self.projectStore) }
         // A loaded blocker can free or hold a queue entry.
         NotificationCenter.default.addObserver(forName: RelationCache.changed, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }

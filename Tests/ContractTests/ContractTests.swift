@@ -534,6 +534,32 @@ final class ContractTests: XCTestCase {
         }
     }
 
+    /// OVERSIRE-1091: a lane with pins, and the row of a pin. The old fixtures of a lane have no `pins` key.
+    func testQueuePinnedFixtures() throws {
+        let catalog = try EventCatalog.load(contract: Self.root)
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let dir = Self.root.appendingPathComponent("fixtures")
+        let lane = try dec.decode(QueueLane.self, from: Data(contentsOf: dir.appendingPathComponent("queue-lane/pinned.json")))
+        XCTAssertEqual(lane.pins, ["TOWERTAIL-5", "TOWERTAIL-3"], "the first pin names an item that is no entry")
+        XCTAssertEqual(lane.entries.map(\.key), ["TOWERTAIL-3"])
+        for name in ["empty.json", "runbook-entry.json", "two-entries.json"] {
+            let json = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("queue-lane/\(name)"))) as? [String: Any]
+            XCTAssertNil(json?["pins"], name)
+        }
+        let e = try dec.decode(Event.self, from: Data(contentsOf: dir.appendingPathComponent("event/queue.pinned.json")))
+        XCTAssertEqual(e.kind, .queuePinned)
+        XCTAssertEqual(catalog.problems(e.draft), [])
+        XCTAssertEqual(e.draft.payload?["on"], .bool(true))
+        XCTAssertEqual(e.project, "oversire")
+        XCTAssertEqual(e.draft.actorType, .human)
+        let kinds = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: Self.root.appendingPathComponent("schema/event-kinds.json"))) as? [String: Any])
+        let entry = try XCTUnwrap((kinds["kinds"] as? [[String: Any]])?.first { $0["kind"] as? String == "queue.pinned" })
+        XCTAssertEqual(entry["domain"] as? String, "human")
+        XCTAssertEqual((entry["actorTypes"] as? [String])?.sorted(), ["agent", "human"])
+        XCTAssertEqual((entry["payload"] as? [String: Any])?["required"] as? [String], ["on"])
+    }
+
     func testAlertRequestKeepsAnUnknownValue() throws {
         let r = try JSONDecoder().decode(AlertRequest.self, from: Data(#""later""#.utf8))
         XCTAssertEqual(r.rawValue, "later")

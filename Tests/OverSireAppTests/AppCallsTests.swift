@@ -232,7 +232,7 @@ final class AppCallsTests: XCTestCase {
 
     // OVERSIRE-659
     func testQueueAndPlanIds() async {
-        for id in ["queue.list", "queue.add", "queue.remove", "queue.move", "plan.list", "plan.accept", "plan.dismiss"] {
+        for id in ["queue.list", "queue.add", "queue.remove", "queue.move", "queue.pin", "plan.list", "plan.accept", "plan.dismiss"] {
             XCTAssertTrue(AppCalls.allowed.contains(id), id)
             XCTAssertNil(AppCalls.excluded[id], id)
         }
