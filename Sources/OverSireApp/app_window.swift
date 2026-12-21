@@ -14,6 +14,8 @@ protocol AppData: AnyObject {
     var workstreams: WorkstreamIndex { get }
     var cleaner: Cleaner { get }
     var queue: WorkQueue { get }
+    /// The autopilot engine of each project (OVERSIRE-1099).
+    var pilot: QueuePilot { get }
     /// The event rows of today of each project, for the Queue page.
     var queueLog: QueueLogBook { get }
     var memory: ProjectMemory { get }
