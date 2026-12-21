@@ -19,7 +19,7 @@ struct AlertActions {
         }
     }
 
-    private static let requests = "permission, question, plan or turnQuestion."
+    private static let requests = "permission, question, plan, turnQuestion or verifyQueue."
 
     private var show: ActionSpec {
         let alerts = alerts

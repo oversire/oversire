@@ -114,6 +114,10 @@ final class NoticeRouteTests: XCTestCase {
         XCTAssertEqual(route("verify-stall:vr_1"), .verifyRun("vr_1"))
     }
 
+    func testVerifyQueueOpensTheRuns() {
+        XCTAssertEqual(route("verify-queue:mbp"), .runs(.all))
+    }
+
     func testQuestionWithoutKeyIsNil() {
         XCTAssertNil(route("agent:question"))
     }

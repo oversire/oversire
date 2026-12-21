@@ -331,11 +331,11 @@ public final class DaemonClient: Sendable {
         try await get("/v1/verify/stats" + Self.query(["days": String(days), "org": org]))
     }
 
-    /// Open gives the queued and running runs. Else the newest 50 runs.
+    /// Open gives the queued and running runs, at most 200 of each. Else the newest 50 runs.
     public func verifyRuns(open: Bool) async throws -> [VerifyRun] {
         guard open else { return (try await get("/v1/verify/runs?limit=50") as VerifyRunsPage).runs }
-        let queued: VerifyRunsPage = try await get("/v1/verify/runs?state=queued")
-        let running: VerifyRunsPage = try await get("/v1/verify/runs?state=running")
+        let queued: VerifyRunsPage = try await get("/v1/verify/runs?state=queued&limit=200")
+        let running: VerifyRunsPage = try await get("/v1/verify/runs?state=running&limit=200")
         return running.runs + queued.runs
     }
 

@@ -197,7 +197,10 @@ final class CloudAlertsTests: XCTestCase {
         let ended = AlertHistoryRow(wait: "w3", request: .plan, machine: "mini", startedAt: at(19, 40), state: .skipped, reason: .sessionEnded)
         let retry = AlertHistoryRow(wait: "w4", request: .permission, machine: "mba", startedAt: at(18, 2), state: .sent, sentAt: at(18, 13),
                                     attempts: [AlertAttempt(channel: "ch_1", status: 429, at: at(18, 12)), AlertAttempt(channel: "ch_1", status: 204, at: at(18, 13))])
+        let cleared = AlertHistoryRow(wait: "w5", request: .verifyQueue, machine: "mbp", startedAt: at(17, 28), state: .skipped, reason: .sessionGone)
         let now = at(23, 0)
+        XCTAssertEqual(CloudAlerts.result(cleared, now: now), "Not sent: the queue is clear")
+        XCTAssertEqual(CloudAlerts.requestTitle(.verifyQueue), "Stuck Verify queue")
         XCTAssertEqual(CloudAlerts.result(sent, now: now), "Sent after 10 min")
         XCTAssertEqual(CloudAlerts.result(answered, now: now), "Not sent: answered after 6 min")
         XCTAssertEqual(CloudAlerts.result(ended, now: now), "Not sent: session ended")
