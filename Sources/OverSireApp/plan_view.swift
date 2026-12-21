@@ -18,16 +18,17 @@ enum PlanColor {
     }
 }
 
-/// The Plan tab: the toolbar and one segment. Map and Timeline come in their own files and change only `segmentView(for:)`.
+/// The Plan tab: the toolbar and one segment. Map, Timeline and Queue come in their own files and change only `segmentView(for:)`.
 final class PlanView: NSStackView {
     enum Segment: String, CaseIterable {
-        case summary, map, timeline
+        case summary, map, timeline, queue
 
         var title: String {
             switch self {
             case .summary: return "Summary"
             case .map: return "Map"
             case .timeline: return "Timeline"
+            case .queue: return "Queue"
             }
         }
     }
@@ -66,15 +67,22 @@ final class PlanView: NSStackView {
         case .summary: return PlanSummaryView(model, controls: controls, host: host)
         case .map: return PlanMapPane(model, controls: controls, host: host)
         case .timeline: return PlanGanttSegment(model, controls: controls, host: host)
+        case .queue: return PlanQueuePane(model, controls: controls, host: host)
         }
     }
 
     private func toolbar() -> NSView {
         let c = controls
-        var views: [NSView] = [Segmented(Segment.allCases.map(\.title), selected: Segment.allCases.firstIndex(of: c.segment) ?? 0, label: "Plan view") { [weak self] i in
+        // The Queue segment shows the count of Up next.
+        let upNext = PlanQueuePane.upNextCount(model, host: host)
+        let segments = Segmented(Segment.allCases.map { $0 == .queue ? PlanQueueModel.segmentLabel(upNext) : $0.title },
+                                 selected: Segment.allCases.firstIndex(of: c.segment) ?? 0, label: "Plan view") { [weak self] i in
             self?.host?.show(plan: Segment.allCases[i], focus: nil, epic: nil)
-        }]
-        if c.segment != .summary {
+        }
+        if let i = Segment.allCases.firstIndex(of: .queue) { segments.setToolTip(PlanQueueModel.segmentTip(upNext), forSegment: i) }
+        var views: [NSView] = [segments]
+        // Queue has no epics to filter, no critical path to hide and no planned epic to fold.
+        if c.segment != .summary && c.segment != .queue {
             views.append(Segmented(["All epics", "Active and linked"], selected: c.mode == .all ? 0 : 1, label: "Epics to show") { [weak self] i in
                 c.mode = i == 0 ? .all : .activeAndLinked
                 self?.host?.planChanged()

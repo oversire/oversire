@@ -1417,6 +1417,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         } else if p == "project-list-epics" || p == "project-list-epics-collapsed" || p == "plan-summary-hover" {
             self.epicListState(p, in: w)
         } else if p.hasPrefix("project-plan") {
+            // project-plan-queue and project-plan-queue-settings: the Queue of the Plan tab (uishots_plan_queue.swift).
+            defer { if p.hasPrefix("project-plan-queue") { self.planQueueScene(p, in: w) } }
             self.planState(p, in: w)
         } else if p.hasPrefix("projectreview:") {
             // projectreview:pr or local: Project settings › Review, with the setting seeded in memory.
@@ -1554,7 +1556,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         let panel: Int? = snapPanel?.windowNumber ?? basketPanel?.windowNumber ?? sessionWindow?.windowNumber ?? glance?.windowNumber
         let popup: Int? = QueuePage.windowNumber ?? GroomSheet.windowNumber ?? MachineSheets.windowNumber ?? CommandPalette.windowNumber
-        let tip: Int? = HoverSummary.windowNumber ?? ExplainPopover.windowNumber ?? EpicPicker.windowNumber
+        let tip: Int? = HoverSummary.windowNumber ?? ExplainPopover.windowNumber ?? EpicPicker.windowNumber ?? QueueSettingsPopover.windowNumber
         p.arguments = ["-x", "-o", "-l", "\(panel ?? popup ?? tip ?? num)", out]
         try? p.run()
         p.waitUntilExit()
