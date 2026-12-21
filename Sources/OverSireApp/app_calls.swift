@@ -11,7 +11,7 @@ final class AppCalls: @unchecked Sendable {
     /// Run from the CLI by a human or an agent.
     static let allowed: Set<String> = [
         // existing
-        "item.get", "item.list", "item.history", "item.markdown", "item.setEpic", "epic.list", "epic.show", "epic.plan", "epic.create", "epic.update", "epic.close", "epic.addItems", "epic.removeItems", "epic.autoClose",
+        "item.get", "item.list", "item.history", "item.markdown", "item.setEpic", "epic.list", "epic.show", "epic.plan", "epic.scope", "epic.create", "epic.update", "epic.close", "epic.addItems", "epic.removeItems", "epic.autoClose",
         "project.northStar", "project.setNorthStar", "project.review", "project.setReview", "project.links", "project.setLinks", "project.runbooks", "project.setRunbooks", "project.sessions", "project.setSessions", "review.openPR", "review.mergePR",
         "project.artifacts", "project.setArtifacts",
         "item.setStatus", "item.setPriority", "item.update", "item.edit", "item.comment", "item.assignMe", "item.assign", "item.start", "item.reopen",

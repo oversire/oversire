@@ -257,6 +257,48 @@ struct EpicActions {
                     done(.ok(summary: m.planText(only: only), data: m.planJSON(only: only, shortIDs: d.projectStore.epicShortIDs)))
                 }
             },
+            ActionSpec(id: "epic.scope", title: "Run scope",
+                       help: "Gives the leaf tickets of a run of an epic or of a parent item: the open leaves in plan order, each with its "
+                       + "parent, its blockers in the scope and its open blockers outside the scope. Give an epic, or the key of a parent item. "
+                       + "Relations that did not load yet can change the order.",
+                       kind: .read, input: ActionSpec.args(["project": Self.projectOptional, "epic": Self.epic, "key": ItemActions.key]),
+                       capability: .epics) { a in
+                await link.run { d, done in
+                    let store = d.projectStore
+                    let text = a.string("epic") ?? "", key = a.string("key") ?? ""
+                    guard !text.isEmpty || !key.isEmpty else { done(.notAllowed("Give an epic or the key of a parent item.")); return }
+                    guard text.isEmpty || key.isEmpty else { done(.notAllowed("Give an epic or a key, not both.")); return }
+                    func ofEpic(_ snap: ProjectSnapshot, _ e: Epic) {
+                        store.loadPlan(snap.summary.ref.storeKey)
+                        let m = PlanModel.build(data: d, snap: snap, controls: PlanControls())
+                        done(.ok(summary: m.scopeText(epic: e, parent: nil, graph: m.graph, relations: m.progress),
+                                 data: m.scopeJSON(epic: e, shortID: store.epicShortIDs[e], parent: nil, graph: m.graph, relations: m.progress)))
+                    }
+                    if !text.isEmpty {
+                        switch store.lookUpEpic(text, project: a.string("project")) {
+                        case .refused(let why): done(.notAllowed(why))
+                        case .found(let snap, let e): ofEpic(snap, e)
+                        }
+                    } else if let e = store.allEpics.first(where: { $0.epic.key?.uppercased() == key.uppercased() }) {
+                        ofEpic(e.snap, e.epic) // a key that names an epic (a Jira key) is that epic
+                    } else if let hit = store.item(key: key) {
+                        // The open leaves under a parent item, in any state.
+                        let (snap, parent) = (hit.snap, hit.item)
+                        guard snap.openSubItems(of: parent.id) > 0 else { done(.notAllowed("\(parent.key) is one ticket. A run of one ticket is a Ship.")); return }
+                        let keys = PlanGraph.scopeKeys(snap, epics: snap.epics ?? [], root: parent.key)
+                        let at = Dictionary(snap.items.map { ($0.key.uppercased(), $0.updatedAt) }, uniquingKeysWith: { x, _ in x })
+                        store.relations.loadPlan(keys, updatedAt: { at[$0.uppercased()] })
+                        let m = PlanModel.build(data: d, snap: snap, controls: PlanControls())
+                        let graph = PlanGraph.build(snap, epics: snap.epics ?? [], relations: store.relations.byKey, signals: m.signals, today: m.today,
+                                                    outside: { store.doneState(key: $0) }, scope: .under, root: parent.key)
+                        let relations = store.relations.progress(keys)
+                        done(.ok(summary: m.scopeText(epic: nil, parent: parent, graph: graph, relations: relations),
+                                 data: m.scopeJSON(epic: nil, shortID: "", parent: parent, graph: graph, relations: relations)))
+                    } else {
+                        done(.notAllowed("OverSire has no loaded item \(key.uppercased())."))
+                    }
+                }
+            },
         ]
     }
 
