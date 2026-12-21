@@ -330,7 +330,7 @@ enum Route: Equatable {
         .run(repo: "oversire/oversire", id: "123"), .verifyRun("v6"), .verifyRun("v7"), .prs, .artifacts(nil), .insights(.overview), .insights(.ci), .insights(.ci, focus: "oversire/cli"),
         .insights(.load), .insights(.findings), .insights(.usage), .insights(.findings, focus: UIShots.findingID), .settings(.ai), .settings(.general), .settings(.accounts), .settings(.agents),
         .settings(.projects, tab: .repos), .settings(.agents, tab: .queue), .settings(.runbooks),
-        .project("FRITZ"), .projectSettings("FRITZ", .appearance), .projectSettings("OVERSIRE", .tests), .item("FRITZ-17", .overview), .item("FRITZ-17", .session),
+        .project("FRITZ"), .projectSettings("FRITZ", .appearance), .projectSettings("OVERSIRE", .tests), .projectSettings("OVERSIRE", .sessions), .item("FRITZ-17", .overview), .item("FRITZ-17", .session),
         .item("FRITZ-17", .changes), .item("FRITZ-17", .usage), .item("OVERSIRE-349", .plan), .epic("OVERSIRE", UIShots.epicID.rawValue, .overview),
         .epic("OVERSIRE", UIShots.epicID.rawValue, .steps), .epic("OVERSIRE", UIShots.epicID.rawValue, .changes),
         .epic("OVERSIRE", UIShots.epicID.rawValue, .usage),

@@ -51,6 +51,13 @@ final class ProjectListView: NSStackView {
         return mirrored.workspaces == nil ? "Update OverSire on \(home) to track projects here." : "\(home) has no tracker account. Add one on \(home)."
     }
 
+    /// "Plan · Ship": the runbooks that plan and ship an item of a project (OVERSIRE-1082). Empty when the project has neither.
+    static func runbookText(_ key: String) -> String {
+        let plan = PROJECTS_CFG.runbook(for: key, use: .plan), ship = PROJECTS_CFG.runbook(for: key)
+        guard plan != nil || ship != nil else { return "" }
+        return [plan?.name ?? "no runbook", ship?.name ?? "no runbook"].joined(separator: " · ")
+    }
+
     private func row(_ p: ProjectSummary) -> NSView {
         let key = p.identifier.uppercased()
         let s = PROJECTS_CFG.local(key)
@@ -67,14 +74,12 @@ final class ProjectListView: NSStackView {
             m.toolTip = "This project sends no notifications."
             views.append(m)
         }
-        let books = PROJECTS_CFG.runtime.runbooks
-        if !books.isEmpty {
-            let current = PROJECTS_CFG.runbook(for: key)?.id
-            let pick = PopUp(books.map(\.name), selected: books.firstIndex { $0.id == current } ?? 0, label: "Runbook of \(p.title)") { i in
-                RUNBOOK_UNDO.change("Default of \(key)") { $0.setRunbook(books[i].id, for: key) }
-            }
-            pick.toolTip = "The runbook that a start of an item of \(key) uses."
-            views += [NSTextField.text("Runbook", size: 11.5, color: Palette.dim), pick]
+        let runbooks = Self.runbookText(key)
+        if !runbooks.isEmpty {
+            let t = NSTextField.text(runbooks, size: 11.5, color: Palette.dim)
+            t.toolTip = "The runbooks that plan and ship an item of \(p.title). Change them on the Work card of the project settings."
+            t.setAccessibilityLabel("Runbooks: \(runbooks)")
+            views.append(t)
         }
         let model = ArtifactsPopupModel(current: s.artifacts, accounts: accounts())
         let pick = PopUp(model.titles, selected: model.selected, label: "Artifacts of \(p.title)") { [weak self] i in
@@ -297,8 +302,9 @@ extension SettingsPage {
     func projects(_ b: NSStackView) {
         // A new defined account of Claude on home shows in the popup.
         data.agentCatalog.refreshIfDue()
+        // The button opens the Work card: the runbooks, the agent of one session and the rule for an item with no spec (OVERSIRE-1082).
         let list = ProjectListView(catalog: data.projectCatalog, accounts: { [weak self] in self?.data.agentCatalog.accounts.accounts ?? [] }) { [weak self] key in
-            self?.go(.projectSettings(key, .appearance))
+            self?.go(.projectSettings(key, .sessions))
         }
         list.identifier = SettingsAnchor.projects.id
         b.addFull(list)

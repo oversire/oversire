@@ -5,7 +5,13 @@ enum ProjectSettingsSection: String, CaseIterable {
     case appearance, links, memory, sessions, review, epics, tests, notifications
     case general, workflow, labels, members, features
 
-    var title: String { self == .memory ? "Vision and memory" : rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    var title: String {
+        switch self {
+        case .memory: return "Vision and memory"
+        case .sessions: return "Work"
+        default: return rawValue.prefix(1).uppercased() + rawValue.dropFirst()
+        }
+    }
     var local: Bool { [.appearance, .links, .memory, .sessions, .review, .epics, .tests, .notifications].contains(self) }
 
     var symbol: String {
@@ -621,33 +627,80 @@ final class ProjectSettingsPage: Page {
         return agents
     }
 
+    /// "Plan · 3 steps": a runbook of the Work card.
+    static func runbookTitle(_ b: Runbook) -> String { "\(b.name) · \(b.steps.count) step\(b.steps.count == 1 ? "" : "s")" }
+
+    /// The section Work (OVERSIRE-1082). The card "Work" holds the two runbooks of the project, the agent of one session with its model
+    /// (OVERSIRE-1077), and the rule for an item with no spec. The card "Agent sessions" holds the prompt rows.
     private func sessions(_ body: NSStackView) {
         let l = local
-        let c = card("Agent sessions", local: true)
+        let c = card("Work", local: true)
+        let books = PROJECTS_CFG.runtime.runbooks
+        func runbookPopup(_ label: String, _ current: String?, _ arg: String) -> NSView {
+            guard !books.isEmpty else { return NSTextField.text("No runbook", size: 12, color: Palette.dim) }
+            return PopUp(books.map(Self.runbookTitle), selected: books.firstIndex { $0.id == current } ?? 0, label: label) { [weak self] i in
+                self?.setRunbooks([arg: .string(books[i].id)])
+            }
+        }
+        c.add(field("Plan with", runbookPopup("Plan with", PROJECTS_CFG.runbook(for: key, use: .plan)?.id, "plan"), help: "Map › Plan, and items with no spec."))
+        c.add(field("Ship with", runbookPopup("Ship with", PROJECTS_CFG.runbook(for: key)?.id, "ship"), help: "Map › Ship, Start, and the queue."))
+
         let agents = sessionAgents
         let titles = ["App default (\(PROJECTS_CFG.runtime.agent))"] + agents.map { OrcaAgentName.id($0).map(OrcaAgentName.label) ?? $0 }
-        c.add(field("Agent", PopUp(titles, selected: l.agent.flatMap { agents.firstIndex(of: $0) }.map { $0 + 1 } ?? 0, label: "Agent") { [weak self] i in
-            // Another agent starts with the default model.
-            self?.saveSessions(SessionsChange(agent: .some(i == 0 ? nil : agents[i - 1]), model: .some(nil)))
-        }, help: "The agent that the runtime starts for this project. An agent of Orca starts through Orca and takes the model below. "
+        c.add(field("One session agent", PopUp(titles, selected: l.agent.flatMap { agents.firstIndex(of: $0) }.map { $0 + 1 } ?? 0, label: "One session agent") { [weak self] i in
+            self?.setAgent(i == 0 ? nil : agents[i - 1])
+        }, help: "The agent that the runtime starts for this project, from Map › One session. An agent of Orca starts through Orca and takes the model below. "
                      + "The app default and the start command of each OverSire agent are in Settings › Agents."))
         c.add(field("Model", modelPopup(l.agent ?? PROJECTS_CFG.runtime.agent), help: l.agent.flatMap(OrcaAgentName.id) != nil
                     ? "The model that Orca gives the agent. Default: Orca picks the model of the agent."
                     : "The model of the agent for this project. Default: the model of the agent in Settings › Agents."))
-        c.add(SwitchRow("Use the app default prompt", note: PROJECTS_CFG.runtime.prompt, on: l.prompt == nil) { [weak self] on in
+
+        let rules: [(NoSpecRule, String)] = [(.planFirst, "Plan it first, then ship it"), (.hold, "Hold it until I plan it")]
+        c.add(field("An item with no spec", PopUp(rules.map(\.1), selected: rules.firstIndex { $0.0 == PROJECTS_CFG.noSpec(for: key) } ?? 0, label: "An item with no spec") { [weak self] i in
+            self?.setRunbooks(["noSpec": .string(rules[i].0.rawValue)])
+        }, help: "Plan it first: the item goes through Plan with before Ship with. Hold it: the item waits until you plan it."))
+        c.add(NSTextField.text("A new project starts with Plan and Ship.", size: 11, color: Palette.dim))
+        body.addFull(c)
+
+        let s = card("Agent sessions", local: true)
+        s.add(SwitchRow("Use the app default prompt", note: PROJECTS_CFG.runtime.prompt, on: l.prompt == nil) { [weak self] on in
             guard let self else { return }
             self.editLocal { $0.prompt = on ? nil : PROJECTS_CFG.runtime.prompt }
         })
         if let prompt = l.prompt {
-            c.add(field("Prompt", TextInput(prompt, label: "Prompt template", mono: true, lines: 3) { [weak self] v in
+            s.add(field("Prompt", TextInput(prompt, label: "Prompt template", mono: true, lines: 3) { [weak self] v in
                 guard let self, v != self.local.prompt else { return }
                 self.editLocal { $0.prompt = v }
             }, help: "Placeholders: {url}, {group}, {key}, {title}."))
         }
-        body.addFull(c)
+        body.addFull(s)
     }
 
-    /// The Model popup of "Agent sessions" (OVERSIRE-1077): the default first, then the models of the agent. An agent kind of Orca lists
+    /// A pick of the Work card goes through project.setRunbooks (OVERSIRE-1079), so Undo on the Runbooks page and the event row apply.
+    /// A refusal shows in the note banner. `then` runs after a pick that worked.
+    private func setRunbooks(_ args: [String: JSONValue], then: (() -> Void)? = nil) {
+        var a = args
+        a["project"] = .string(key)
+        data.actions.run("project.setRunbooks", a) { [weak self] r in
+            guard let self else { return }
+            switch r {
+            case .ok: self.note = nil; then?()
+            case .failed(let m), .notAllowed(let m): self.note = (.bad, "OverSire did not change the setting: \(m)")
+            }
+            self.reload()
+        }
+    }
+
+    /// The agent of one session. Another agent starts with the default model (OVERSIRE-1077).
+    private func setAgent(_ name: String?) {
+        let hadModel = local.agentModel, before = local.agent
+        setRunbooks(["agent": .string(name ?? "")]) { [weak self] in
+            guard let self, hadModel != nil, self.local.agent != before else { return }
+            self.saveSessions(SessionsChange(model: .some(nil)))
+        }
+    }
+
+    /// The Model popup of the Work card (OVERSIRE-1077): the default first, then the models of the agent. An agent kind of Orca lists
     /// the models that Orca sees, with their efforts. The models of an Orca agent can differ by workspace, so the read names the workspace of the project.
     private func modelPopup(_ agent: String) -> PopUp {
         let book = AgentModelBook.shared
