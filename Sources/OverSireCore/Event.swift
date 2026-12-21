@@ -266,6 +266,7 @@ extension Event {
         public static let queueHeld: Kind = "queue.held"
         public static let runbookStepStarted: Kind = "runbook.step_started"
         public static let runbookStepEnded: Kind = "runbook.step_ended"
+        public static let runbookChanged: Kind = "runbook.changed"
         public static let jobRan: Kind = "job.ran"
         public static let automationRan: Kind = "automation.ran"
         public static let groupHomeChanged: Kind = "group.home_changed"

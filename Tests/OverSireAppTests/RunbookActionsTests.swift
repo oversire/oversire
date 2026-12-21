@@ -44,9 +44,9 @@ final class RunbookActionsTests: XCTestCase {
 
     override func tearDown() { PROJECTS_CFG = saved }
 
-    private func call(_ id: String, _ args: [String: JSONValue] = [:]) async -> ActionResult {
+    private func call(_ id: String, _ args: [String: JSONValue] = [:], as caller: ActionCaller = .user) async -> ActionResult {
         guard let s = actions.specs.first(where: { $0.id == id }) else { XCTFail("no action \(id)"); return .failed("") }
-        return await s.perform(ActionArgs(.object(args)))
+        return await s.perform(ActionArgs(.object(args), caller: caller))
     }
 
     private func refused(_ r: ActionResult) -> String? { if case .notAllowed(let m) = r { return m }; return nil }
@@ -85,7 +85,12 @@ final class RunbookActionsTests: XCTestCase {
         let v = await call("runbook.validate", ["runbook": bad])
         XCTAssertEqual(v.data?["valid"], .bool(false))
         XCTAssertEqual(v.data?["problems"]?.array?.compactMap { $0["text"]?.string },
-                       ["Do: there is no agent gone.", "Do: the prompt has no {done}.", "Do: {who} is not a placeholder."])
+                       ["Do: there is no agent gone. The step runs claude, the default.", "Do: the prompt has no {done}.", "Do: {who} is not a placeholder."])
+        XCTAssertEqual(v.data?["problems"]?.array?.map { $0["level"]?.string }, ["warning", "error", "error"], "an unknown agent is a warning, the others are errors")
+        let gone = v.data?["problems"]?.array?.first
+        XCTAssertEqual([gone?["agent"]?.string, gone?["fallback"]?.string, gone?["step"]?.string], ["gone", "claude", "do"])
+        XCTAssertEqual(gone?["fixes"]?.array?.compactMap(\.string), ["Use claude"], "a name far from each agent gets the default")
+        XCTAssertEqual(v.summary, "▲ Do: there is no agent gone. The step runs claude, the default.\n! Do: the prompt has no {done}.\n! Do: {who} is not a placeholder.")
         await expectSummary("runbook.validate", ["id": .string("full")], "✓ Valid: Plan & Refine → Review Plan → Implement Plan Fixes → Implement → Review Implementation → Implement Fixes.")
     }
 
@@ -175,6 +180,140 @@ final class RunbookActionsTests: XCTestCase {
         while undo.undo() != nil { count += 1 }
         XCTAssertEqual(count, RunbookUndo.limit)
         XCTAssertEqual(PROJECTS_CFG.runtime.runbooks[0].name, "Full 4")
+    }
+
+    // MARK: Fix and events (OVERSIRE-1080)
+
+    /// Sets the agent of a step of a saved runbook, as a typo of the user does.
+    private func setAgent(_ runbook: String, _ step: String, _ agent: String) {
+        var c = PROJECTS_CFG
+        guard let i = c.runtime.runbooks.firstIndex(where: { $0.id == runbook }), let j = c.runtime.runbooks[i].index(of: step) else { return XCTFail("no step \(step)") }
+        c.runtime.runbooks[i].steps[j].agent = agent
+        PROJECTS_CFG = c
+    }
+
+    private let useSonnet: JSONValue = .object([
+        "step": .string("implement"), "text": .string("Implement: there is no agent clause-sonnet. The step runs claude, the default."),
+        "level": .string("warning"), "agent": .string("clause-sonnet"), "fallback": .string("claude"), "fixes": .array([.string("Use claude-sonnet")]),
+    ])
+
+    func testFixUsesTheNearAgentAndUndoRevertsIt() async throws {
+        PROJECTS_CFG.runtime.add("claude-sonnet", cli: "claude")
+        setAgent("small", "implement", "clause-sonnet")
+        let v = await call("runbook.validate", ["id": .string("small")])
+        XCTAssertEqual(v.data?["valid"], .bool(true), "the warning does not refuse the start")
+        XCTAssertEqual(v.data?["problems"]?.array, [useSonnet])
+        XCTAssertEqual(v.summary, "▲ Implement: there is no agent clause-sonnet. The step runs claude, the default.")
+
+        let fixed = await call("runbook.fix", ["id": .string("small"), "step": .string("implement")])
+        XCTAssertEqual(fixed.summary, "Small fixed: Use claude-sonnet.")
+        XCTAssertEqual(fixed.data, .object(["fixed": .array([.string("Use claude-sonnet")]), "problems": .array([])]))
+        XCTAssertEqual(PROJECTS_CFG.runtime.runbook("small")?.step("implement")?.agent, "claude-sonnet")
+        XCTAssertEqual(actions.undo.last, "Fix Small")
+        await expectSummary("runbook.undo", "Undid: Fix Small.")
+        XCTAssertEqual(PROJECTS_CFG.runtime.runbook("small")?.step("implement")?.agent, "clause-sonnet")
+
+        await expectRefused("runbook.fix", ["id": .string("small")], "Give a step or all.")
+        await expectRefused("runbook.fix", ["id": .string("small"), "step": .string("implement"), "all": .bool(true)], "Give a step or all.")
+        await expectRefused("runbook.fix", ["id": .string("small"), "step": .string("review")], "review has no problem with a fix.")
+        await expectRefused("runbook.fix", ["id": .string("small"), "step": .string("nope")], "Small has no step nope.")
+        await expectRefused("runbook.fix", ["id": .string("small"), "step": .string("implement"), "pick": .int(1)],
+                            "implement has no fix 1. The fixes: Use claude-sonnet.")
+        await expectRefused("runbook.fix", ["id": .string("gone"), "all": .bool(true)], "There is no runbook gone. The runbooks: full, small, plan-only.")
+        await expectRefused("runbook.fix", ["id": .string("full"), "all": .bool(true)], "Full has no problem with a fix.")
+    }
+
+    func testFixAllMakesClaudeMax() async throws {
+        PROJECTS_CFG.runtime.remove("claude-max")
+        let planOnly = try XCTUnwrap(PROJECTS_CFG.runtime.runbook("plan-only"))
+        let strong: [JSONValue] = [.string("Make claude-max (opus · max)"), .string("Use claude")]
+        let before = await call("runbook.validate", ["id": .string("plan-only")])
+        XCTAssertEqual(before.data?["valid"], .bool(true), "the strong agent that does not exist is a warning")
+        let fixes: [[JSONValue]] = (before.data?["problems"]?.array ?? []).map { $0["fixes"]?.array ?? [] }
+        XCTAssertEqual(fixes, [strong, strong])
+        let seen = Seen()
+        await MainActor.run { d.agentCatalog.record = { k, _, _, _ in seen.kinds.append(k) } }
+
+        let fixed = await call("runbook.fix", ["id": .string("plan-only"), "all": .bool(true)])
+        XCTAssertEqual(fixed.summary, "Plan only fixed: Make claude-max (opus · max).")
+        XCTAssertEqual(fixed.data?["fixed"]?.array?.compactMap(\.string), ["Make claude-max (opus · max)"], "one strong agent for the two problems")
+        XCTAssertEqual(fixed.data?["problems"], .array([]))
+        XCTAssertEqual(PROJECTS_CFG.runtime.profile("claude-max"), AgentProfile(cli: "claude", model: "opus", effort: "max"), "the agent exists on this Mac now")
+        XCTAssertEqual(PROJECTS_CFG.runtime.runbook("plan-only")?.steps.map(\.agent), planOnly.steps.map(\.agent), "the steps keep claude-max")
+        XCTAssertEqual(PROJECTS_CFG.runtime.runbook("plan-only")?.validate(agents: PROJECTS_CFG.runtime.runbookAgents), [], "no problem is left")
+        XCTAssertEqual(seen.kinds, [.agentChanged], "the agent.changed row comes from the catalog, as for agent.save")
+        XCTAssertNil(actions.undo.last, "no step changed: there is nothing to undo")
+
+        // The second fix of a problem of the strong agent is the default agent.
+        PROJECTS_CFG.runtime.remove("claude-max")
+        let useDefault = await call("runbook.fix", ["id": .string("plan-only"), "step": .string("plan"), "pick": .int(1)])
+        XCTAssertEqual(useDefault.summary, "Plan only fixed: Use claude.\n▲ Implement Plan Fixes: there is no agent claude-max. The step runs claude, the default.")
+        XCTAssertEqual(useDefault.data?["problems"]?.array?.compactMap { $0["step"]?.string }, ["plan-fixes"], "the other step keeps its warning")
+        XCTAssertEqual(PROJECTS_CFG.runtime.runbook("plan-only")?.step("plan")?.agent, "claude")
+    }
+
+    func testCreateSavesARunbookWithOnlyWarnings() async throws {
+        let typo: JSONValue = .object(["name": .string("Typo"), "steps": .array([
+            .object(["name": .string("Do"), "agent": .string("clause"), "prompt": .string("Do {url}. End with {done}.")]),
+        ])])
+        let made = await call("runbook.create", ["runbook": typo])
+        XCTAssertEqual(made.summary, "Typo is saved (id typo).\n▲ Do: there is no agent clause. The step runs claude, the default.")
+        XCTAssertEqual(steps("typo"), ["do"])
+        let changed = await call("runbook.update", ["id": .string("typo"), "patch": .array([.object(["op": .string("set"), "step": .string("do"), "agent": .string("nobody")])])])
+        XCTAssertEqual(changed.summary, "Typo is saved: Do.\n▲ Do: there is no agent nobody. The step runs claude, the default.")
+        let bad = await call("runbook.update", ["id": .string("typo"), "patch": .array([.object(["op": .string("set"), "step": .string("do"), "prompt": .string("No marker.")])])])
+        XCTAssertEqual(refused(bad), "Typo has problems. Nothing is saved.\n! Do: the prompt has no {done}.", "an error still refuses the save")
+        let fixed = await call("runbook.fix", ["id": .string("typo"), "step": .string("do")])
+        XCTAssertEqual(fixed.summary, "Typo fixed: Use claude.")
+        XCTAssertEqual(PROJECTS_CFG.runtime.runbook("typo")?.step("do")?.agent, "claude")
+    }
+
+    private final class Seen { var kinds: [Event.Kind] = [] }
+
+    /// The fake desk of EventDeskTests.desk(_:clock:): the rows go to the outlet, not to a daemon.
+    private func fakeDesk() async -> (EventDesk, EventDeskTests.Outlet) {
+        await MainActor.run {
+            let outlet = EventDeskTests.Outlet()
+            let desk = EventDesk(outlet: outlet)
+            desk.machine = { "mba" }
+            desk.email = { "fritz@example.com" }
+            desk.now = Date.init
+            actions.undo = RunbookUndo(bus: d.bus, events: { desk })
+            return (desk, outlet)
+        }
+    }
+
+    func testEachRunbookChangeWritesAnEvent() async throws {
+        PROJECTS_CFG.runtime.add("claude-sonnet", cli: "claude")
+        let (desk, outlet) = await fakeDesk()
+        _ = await call("runbook.create", ["runbook": quick])
+        _ = await call("runbook.update", ["id": .string("quick-fix"), "patch": .array([.object(["op": .string("set"), "step": .string("fix-it"), "agent": .string("claude-sonet")])])])
+        let fixed = await call("runbook.fix", ["id": .string("quick-fix"), "step": .string("fix-it")], as: .cli(agent: "claude s1"))
+        XCTAssertEqual(fixed.summary, "Quick fix fixed: Use claude-sonnet.")
+        await expectSummary("runbook.undo", "Undid: Fix Quick fix.")
+        await desk.settled()
+        let rows = await outlet.rows
+        XCTAssertEqual(rows.map(\.kind), [.runbookChanged, .runbookChanged, .runbookChanged, .runbookChanged])
+        XCTAssertEqual(rows.map { $0.payload?["action"]?.string }, ["created", "saved", "fixed", "undone"])
+        XCTAssertEqual(rows.map { $0.payload?["runbook"]?.string }, ["quick-fix", "quick-fix", "quick-fix", "quick-fix"])
+        XCTAssertEqual(rows.map { $0.payload?["fields"]?.array?.compactMap(\.string) }, [nil, ["steps"], ["steps"], ["steps"]])
+        XCTAssertEqual(rows.map(\.summary), ["Runbook quick-fix created", "Runbook quick-fix saved: steps",
+                                             "Runbook quick-fix fixed: Use claude-sonnet (steps)", "Runbook quick-fix undone: steps"])
+        XCTAssertEqual(rows.map(\.actorType), [.human, .human, .agent, .human], "an agent that runs the command is the actor")
+        XCTAssertEqual(rows[2].actor, "claude s1")
+        XCTAssertEqual(rows[2].payload?["fix"]?.string, "Use claude-sonnet")
+        XCTAssertEqual(rows.map { $0.payload?.keys.sorted() },
+                       [["action", "runbook"], ["action", "fields", "runbook"], ["action", "fields", "fix", "runbook"], ["action", "fields", "runbook"]])
+        XCTAssertEqual(Set(rows.map(\.id)).count, 4, "each row has its own id")
+    }
+
+    func testADefaultChangeWritesNoRunbookRow() async throws {
+        let (desk, outlet) = await fakeDesk()
+        _ = await call("runbook.setDefault", ["project": .string("SLING"), "id": .string("small")])
+        await expectSummary("runbook.undo", "Undid: Default of SLING.")
+        await desk.settled()
+        let rows = await outlet.rows
+        XCTAssertTrue(rows.isEmpty, "the project defaults write project.settings_changed (OVERSIRE-1079), not runbook.changed")
     }
 
     // OVERSIRE-1079

@@ -19,10 +19,13 @@ final class RunbookEditor {
 
     init(undo: RunbookUndo = RUNBOOK_UNDO) { self.undo = undo }
 
+    /// The agents that Orca lists on the sessions machine (OVERSIRE-1074). Nil: no Orca warning.
+    var orcaAgents: () -> Set<String>? = { nil }
+
     var runbooks: [Runbook] { PROJECTS_CFG.runtime.runbooks }
     var runbook: Runbook? { runbooks.first { $0.id == selected } ?? runbooks.first }
     var agents: [String] { PROJECTS_CFG.runtime.startAgents }
-    var problems: [RunbookProblem] { runbook?.validate(agents: PROJECTS_CFG.runtime.runbookAgents) ?? [] }
+    var problems: [RunbookProblem] { runbook.map { RunbookCheck(runtime: PROJECTS_CFG.runtime, orcaAgents: orcaAgents()).problems($0) } ?? [] }
     var undoLabel: String? { undo.last }
 
     /// The line under the table when the runbook has no problems.
@@ -76,7 +79,7 @@ final class RunbookEditor {
         var n = b
         body(&n)
         guard n != b else { return }
-        undo.change("Change \(b.name)") { c in
+        undo.change("Change \(b.name)", event: RunbookEvent(runbook: b.id, action: "saved", fields: n.changedFields(from: b), actor: .user)) { c in
             guard let i = c.runtime.runbooks.firstIndex(where: { $0.id == b.id }) else { return }
             c.runtime.runbooks[i] = n
         }
@@ -150,7 +153,7 @@ final class RunbookEditor {
         let id = Self.free("runbook", in: Set(runbooks.map(\.id)))
         let step = RunbookStep(id: "implement", name: "Implement", agent: PROJECTS_CFG.runtime.agent, prompt: Runbook.Prompt.implement)
         let b = Runbook(id: id, name: "New runbook", steps: [step])
-        undo.change("New \(b.name)") { $0.runtime.runbooks.append(b) }
+        undo.change("New \(b.name)", event: RunbookEvent(runbook: b.id, action: "created", actor: .user)) { $0.runtime.runbooks.append(b) }
         known.insert(id)
         select(id)
         return id
@@ -161,7 +164,7 @@ final class RunbookEditor {
         guard var n = runbook else { return nil }
         n.id = Self.free(n.id + "-copy", in: Set(runbooks.map(\.id)))
         n.name += " copy"
-        undo.change("New \(n.name)") { $0.runtime.runbooks.append(n) }
+        undo.change("New \(n.name)", event: RunbookEvent(runbook: n.id, action: "created", actor: .user)) { $0.runtime.runbooks.append(n) }
         known.insert(n.id)
         select(n.id)
         return n.id
@@ -169,13 +172,14 @@ final class RunbookEditor {
 
     func delete(_ id: String) {
         guard let b = runbooks.first(where: { $0.id == id }) else { return }
-        undo.change("Delete \(b.name)") { $0.removeRunbook(id) }
+        undo.change("Delete \(b.name)", event: RunbookEvent(runbook: b.id, action: "deleted", actor: .user)) { $0.removeRunbook(id) }
         if selected == id { selected = nil; open = nil; seen = nil }
     }
 
     /// Full, Small and Plan only, for an empty list.
     func restoreDefaults() {
-        undo.change("Default runbooks") { $0.runtime.runbooks = $0.runtime.defaultRunbooks }
+        let restored = PROJECTS_CFG.runtime.defaultRunbooks.map(\.id).joined(separator: ", ")
+        undo.change("Default runbooks", event: RunbookEvent(runbook: restored, action: "restored", actor: .user)) { $0.runtime.runbooks = $0.runtime.defaultRunbooks }
     }
 
     /// The label of the change that it reverted.

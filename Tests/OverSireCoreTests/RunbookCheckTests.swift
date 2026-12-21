@@ -31,6 +31,40 @@ final class RunbookCheckTests: XCTestCase {
         XCTAssertEqual(texts(Runbook(id: "x", name: "X", steps: [step("a", agent: "gpt")])), ["A: there is no agent gpt."])
     }
 
+    // OVERSIRE-1080
+
+    func testUnknownAgentIsAWarningWithAFallback() throws {
+        let b = Runbook(id: "x", name: "X", steps: [step("a", agent: "clause-sonnet"), step("r", agent: "claude")])
+        let p = b.validate(agents: agents, fallback: "claude")
+        XCTAssertEqual(p.map(\.text), ["A: there is no agent clause-sonnet. The step runs claude, the default."])
+        XCTAssertEqual(p.first?.level, .warning)
+        XCTAssertEqual(p.first?.agent, "clause-sonnet")
+        XCTAssertEqual(p.first?.fallback, "claude")
+        XCTAssertEqual(p.errors, [], "a warning does not block the start")
+    }
+
+    func testUnknownAgentIsAnErrorWithNoFallback() throws {
+        let b = Runbook(id: "x", name: "X", steps: [step("a", agent: "gpt")])
+        for fallback: String? in [nil, "gone"] {
+            let p = b.validate(agents: agents, fallback: fallback)
+            XCTAssertEqual(p.map(\.text), ["A: there is no agent gpt."], "no fallback, or a fallback that does not exist")
+            XCTAssertEqual(p.first?.level, .error)
+            XCTAssertEqual(p.first?.agent, "gpt")
+            XCTAssertNil(p.first?.fallback)
+            XCTAssertEqual(p.errors.count, 1)
+        }
+    }
+
+    func testAProblemWithNoLevelDecodesAsAnError() throws {
+        let old = Data(#"[{"step":"build","text":"no {done}"}, {"text":"x","level":"warning"}]"#.utf8)
+        let p = try JSONDecoder().decode([RunbookProblem].self, from: old)
+        XCTAssertEqual(p.map(\.level), [.error, .warning])
+        XCTAssertNil(p[0].agent)
+        XCTAssertNil(p[0].fallback)
+        XCTAssertEqual(p[1].step, nil)
+        XCTAssertEqual(try JSONDecoder().decode([RunbookProblem].self, from: JSONEncoder().encode(p)), p, "the level survives a round trip")
+    }
+
     func testPromptNeedsDoneAndKnownPlaceholders() {
         XCTAssertEqual(texts(Runbook(id: "x", name: "X", steps: [step("a", prompt: "Do {key} in {branch}.")])),
                        ["A: the prompt has no {done}.", "A: {branch} is not a placeholder."])
