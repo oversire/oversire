@@ -2,8 +2,8 @@ import Cocoa
 import OverSireCore
 
 // ─── Work queue ──────────────────────────────────────────────────────────────
-// Items wait in one lane per project. The first item with no open blocker starts in Orca when a slot is free
-// and its start condition holds.
+// Items wait in one lane per project. Start now, or autopilot (QueuePilot, OVERSIRE-1099), starts the first item with
+// no open blocker when a slot is free and its start condition holds.
 
 extension QueueEntry.Condition {
     var label: String {
@@ -132,18 +132,21 @@ extension QueueLane {
             if p.next == nil { p.next = e.key }
         }
         guard let first = entries.first(where: { $0.key == p.next }), world.busy(self) < world.slots(self) else { return p }
-        let above = state?.lastStarted
-        let holds: Bool
-        switch world.startWhen(self) ?? first.condition {
-        case .slot: holds = true
-        case .ciPassed: holds = above.map(world.ciPassed) ?? true
-        case .done: holds = above.map(world.done) ?? true
+        if Self.holds(world.startWhen(self) ?? first.condition, above: state?.lastStarted, world: world) { p.entry = first }
+        return p
+    }
+
+    /// Whether a start condition holds now. `above`: the last item that started in the lane; nil: nothing started.
+    /// Autopilot reads the same rule for a project with no lane (OVERSIRE-1099).
+    static func holds(_ c: QueueEntry.Condition, above: String?, world: QueueWorld) -> Bool {
+        switch c {
+        case .slot: return true
+        case .ciPassed: return above.map(world.ciPassed) ?? true
+        case .done: return above.map(world.done) ?? true
         case .tonight:
             let h = Calendar.current.component(.hour, from: world.now)
-            holds = h >= 22 || h < 6
+            return h >= 22 || h < 6
         }
-        if holds { p.entry = first }
-        return p
     }
 
     private static func hold(_ key: String, world: QueueWorld, busyAreas: [String: String]) -> QueueHold? {
@@ -175,6 +178,8 @@ final class WorkQueue {
     var plan: (QueueLane) -> (graph: PlanGraph, schedule: PlanSchedule)? = { _ in nil }
     /// False when another app owns the automations (AutomationOwner).
     var mayAct: () -> Bool = { true }
+    /// Autopilot is on for the project (store key). Only then do the lanes write their `queue.held` rows (OVERSIRE-1099).
+    var autopilotOn: (String) -> Bool = { _ in false }
     var runs: () -> [RunbookRun] = { RUNBOOKS.open }
     /// Starts a run of an entry with a runbook. `done` gets the error text, on the main thread.
     var startRun: (Runbook, Item, ProjectSummary, @escaping (String?) -> Void) -> Void = { book, item, summary, done in
@@ -359,20 +364,20 @@ final class WorkQueue {
             startWhen: { lane in PROJECTS_CFG.local(lane.identifier).queue?.startWhen })
     }
 
-    // Adds items from Plane triggers, puts the lanes in the map order, then starts what is due. Call it after each data change.
+    // Adds items from Plane triggers, puts the lanes in the map order, then writes the held rows. It starts no entry:
+    // Start now and autopilot (QueuePilot) start the entries. Call it after each data change.
     func tick(workstreams: WorkstreamIndex) {
         absorbTriggers()
         sortLanes()
         store.relations.load(lanes.flatMap { $0.entries.map(\.key) })
-        guard AGENTS.autoStart, agents.ready != nil, mayAct() else { return }
+        guard agents.ready != nil, mayAct() else { return }
         let world = world(workstreams: workstreams)
         for lane in lanes {
             let p = lane.pick(state: states[lane.project], world: world)
             let id = store.snapshots[lane.project]?.summary.identifier ?? lane.project
             for e in lane.entries {
-                if let h = p.holds[e.key], h != .unknown { EVENTS.held(e.key, project: id, lane: lane.project, reason: h.reason) } else { EVENTS.released(e.key) }
+                if autopilotOn(lane.project), let h = p.holds[e.key], h != .unknown { EVENTS.held(e.key, project: id, lane: lane.project, reason: h.reason) } else { EVENTS.released(e.key) }
             }
-            if let e = p.entry { start(e.key, project: lane.project) }
         }
     }
 

@@ -34,6 +34,8 @@ final class TestAppData: AppData {
     let workstreams = WorkstreamIndex()
     let cleaner = Cleaner(defaults: UserDefaults(suiteName: "oversire-tests")!)
     lazy var queue = WorkQueue(writes: writes, store: projectStore, agents: agentIndex)
+    lazy var reviews = ReviewBook(sources: { [] }, bus: bus)
+    lazy var pilot = QueuePilot(writes: writes, store: projectStore, queue: queue, reviews: reviews, agents: agentIndex, events: projectStore.events)
     lazy var queueLog: QueueLogBook = {
         let b = QueueLogBook(bus: bus)
         b.reads = false

@@ -77,4 +77,18 @@ final class DaemonClientTests: XCTestCase {
         _ = try await c.models(agent: "opencode", runtime: "orca", repo: nil)
         XCTAssertEqual(http.requests.last?.url?.absoluteString, path)
     }
+
+    /// OVERSIRE-1099: the log of autopilot reads the `autopilot.*` rows of the home daemon. A cursor of 0 sends no `after`.
+    func testEventRowsReadsTheAutopilotKinds() async throws {
+        let http = RecordedHTTP()
+        http.on("GET", base + "/v1/events/rows?kinds=autopilot.*&limit=500", 200, try fixture("event-page", "tree"))
+        let c = DaemonClient(base: DaemonClient.loopback, token: nil, http: http)
+        let page = try await c.eventRows(kinds: ["autopilot.*"], project: nil, since: nil, after: 0, limit: 500)
+        XCTAssertEqual(page.events.count, 4)
+        XCTAssertEqual(page.head, 4120)
+        let r = try XCTUnwrap(http.requests.last)
+        XCTAssertEqual(r.httpMethod, "GET")
+        XCTAssertEqual(r.url?.path, "/v1/events/rows")
+        XCTAssertEqual(URLComponents(url: r.url!, resolvingAgainstBaseURL: false)?.queryItems?.map { "\($0.name)=\($0.value ?? "")" }, ["kinds=autopilot.*", "limit=500"])
+    }
 }

@@ -254,6 +254,22 @@ final class WorkQueueTests: XCTestCase {
         XCTAssertNil(r.d.queue.state(r.project)?.error, "nothing starts with auto start off")
     }
 
+    // OVERSIRE-1099: the global auto start is gone. Start now and autopilot (QueuePilot) start the entries.
+    @MainActor
+    func testTickStartsNoEntry() {
+        let r = mapRig()
+        r.d.queue.mayAct = { true }
+        r.d.agentIndex.runtime = { FakeRuntime() }
+        var starts = 0
+        r.d.queue.startRun = { _, _, _, _ in starts += 1 }
+        for n in 1...3 { r.d.queue.add(key: "OVERSIRE-\(n)") }
+        r.d.queue.tick(workstreams: WorkstreamIndex())
+        XCTAssertEqual(r.d.queue.count, 3, "the entries stay in the lane")
+        XCTAssertEqual(starts, 0, "tick starts nothing")
+        XCTAssertNil(r.d.queue.state(r.project)?.error, "no start, so no workspace error")
+        XCTAssertEqual(r.d.queue.upNext(store: r.d.projectStore).map(\.key), ["OVERSIRE-3"], "the lane still tells what is up next")
+    }
+
     @MainActor
     func testNoGraphKeepsThePriorityOrder() {
         let r = mapRig()

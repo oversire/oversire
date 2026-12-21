@@ -143,6 +143,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     let workstreams = WorkstreamIndex()
     let cleaner = Cleaner()
     lazy var queue = WorkQueue(writes: STORE_WRITES, store: projectStore, agents: agentIndex)
+    /// The autopilot engine of each project (OVERSIRE-1099).
+    lazy var pilot = QueuePilot(writes: STORE_WRITES, store: projectStore, queue: queue, reviews: REVIEWS, agents: agentIndex, events: EVENTS)
     lazy var queueLog = QueueLogBook()
     lazy var ciOps = CIOps(accounts: ENV, rights: { AGENTS.ci }, tracked: { Set(REPOS) }, desk: { EVENTS },
                            refresh: { [weak self] repo in
@@ -672,7 +674,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             self?.updateIcon()
         }
         let sources: [(Notification.Name, DataDomains)] = [
-            (WorkQueue.changed, .queue), (WorkStats.changed, .stats), (StatusJob.changed, .summaries), (EnhanceAgent.changed, .intake), (GroomAgent.changed, .intake),
+            (WorkQueue.changed, .queue), (QueuePilot.changed, .queue), (WorkStats.changed, .stats), (StatusJob.changed, .summaries), (EnhanceAgent.changed, .intake), (GroomAgent.changed, .intake),
             (SessionNotes.changed, .agents), (CIAssist.changed, .runs), (ItemAreaBook.changed, .planner), (SuggestionBook.changed, .planner),
             (PlannerBook.changed, .planner), (AttachmentBook.changed, .projects), (ArtifactBook.changed, .projects),
         ]
@@ -698,10 +700,12 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         queue.planner = { [unowned self] in UIShots.cloud ?? self.relay.canRun ? self.planner : nil }
         // OVERSIRE-1091: the lanes follow the map order.
         queue.plan = { [unowned self] in WorkQueue.plan(of: $0, store: self.projectStore) }
+        wirePilot()
         // A loaded blocker can free or hold a queue entry.
         NotificationCenter.default.addObserver(forName: RelationCache.changed, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.queue.tick(workstreams: self.workstreams)
+            self.pilot.tick(workstreams: self.workstreams)
             self.bus.post(DataChange(.relations, origin: .event))
         }
         NotificationCenter.default.addObserver(forName: ProjectCatalog.changed, object: projectCatalog, queue: .main) { [weak self] _ in
@@ -710,6 +714,28 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             self.touchMirror(.catalog, nil)
             self.syncPlaneWorkspaces()
         }
+    }
+
+    /// OVERSIRE-1099: autopilot reads the map order and the start rule (OVERSIRE-1090), and the runbooks of the project (OVERSIRE-1078).
+    private func wirePilot() {
+        pilot.order = { [unowned self] k in QueuePilot.candidates(project: k, queue: self.queue, store: self.projectStore, workstreams: self.workstreams) }
+        pilot.mayStartNow = { [unowned self] k in QueuePilot.mayStart(project: k, queue: self.queue, store: self.projectStore, workstreams: self.workstreams) }
+        pilot.planEnd = { [unowned self] k in QueuePilot.forecastEnd(project: k, queue: self.queue, store: self.projectStore) }
+        pilot.runsOn = { [unowned self] in
+            switch self.automations?.role {
+            case .owner(let l): return l.holderName
+            case .away(let home, _), .paused(let home): return home.isEmpty ? nil : home
+            case .solo, .none: return nil
+            }
+        }
+        pilot.applySlots = { [unowned self] p, n in
+            AGENTS.slots[p.ref.storeKey] = n
+            saveConfig()
+            // The hub gate reads the slots from the Planner settings, as queue.setSlots does.
+            if self.planner.settings(p.ref.storeKey).slots != n { self.planner.update(p.ref.storeKey) { $0.slots = n } }
+        }
+        // Only the lanes of projects with autopilot on write their held rows.
+        queue.autopilotOn = { [unowned self] in self.pilot.phase($0) == .on }
     }
 
     // Registers the quick capture shortcut again. Settings → Projects calls it after a save.
@@ -1393,6 +1419,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         let mode = MODE
         let may: () -> Bool = { [weak self] in ClientMode.mayAct(mode, owner: self?.automations?.mayAct) }
         queue.mayAct = may
+        pilot.mayAct = may
         enhanceAgent.mayAct = may
         cleaner.mayAct = may
         writeBack.mayAct = may
@@ -1533,6 +1560,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     func reloadList(_ change: DataChange? = nil, origin: DataChange.Origin = .poll) {
         workstreams.rebuild(store: projectStore, agents: agentIndex, runs: grouped, prs: prGrouped)
         queue.tick(workstreams: workstreams)
+        pilot.tick(workstreams: workstreams)
         statusJob.tick(workstreams: workstreams, store: projectStore)
         sessions.tick()
         if !firstLoad, ciAssist.digestDue() {
