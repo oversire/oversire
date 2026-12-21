@@ -157,6 +157,19 @@ extension QueueLane {
     }
 }
 
+/// What `WorkQueue.add(keys:)` did with the keys. Each list is in the given order.
+struct QueueAddResult: Equatable {
+    var added: [String] = []
+    var queued: [String] = []     // the keys that were in the queue
+    var unknown: [String] = []    // the keys of no tracked project
+
+    /// "A", "A and B", "A, B and C".
+    static func line(_ keys: [String]) -> String {
+        guard let last = keys.last else { return "" }
+        return keys.count == 1 ? last : keys.dropLast().joined(separator: ", ") + " and " + last
+    }
+}
+
 final class WorkQueue {
     static let changed = Notification.Name("WorkQueueChanged")
 
@@ -244,9 +257,40 @@ final class WorkQueue {
     /// Adds the item of a key to the lane of its project. False when no tracked project has the key.
     @discardableResult
     func add(key: String, runbook: String? = nil) -> Bool {
-        guard let f = store.item(key: key) else { return false }
-        add(f.item, snap: f.snap, runbook: runbook)
-        return true
+        add(keys: [key], runbook: runbook).unknown.isEmpty
+    }
+
+    /// Adds the items of the keys, in the given order, as one block in the lane of each project (OVERSIRE-1089): the first
+    /// new key of a lane goes to its priority place, each next new key of the lane right after the one before it.
+    /// Keys in the queue and keys of no tracked project are skipped. As each add, the lane follows the map order. One save.
+    @discardableResult
+    func add(keys: [String], runbook: String? = nil, source: QueueEntry.Source = .you) -> QueueAddResult {
+        var r = QueueAddResult()
+        var last: [Int: Int] = [:]   // lane index → the place of the last new entry of the block
+        for raw in keys {
+            let key = raw.uppercased()
+            if contains(key) { r.queued.append(key); continue }
+            guard let f = store.item(key: key) else { r.unknown.append(key); continue }
+            let pk = f.snap.summary.ref.storeKey
+            if !lanes.contains(where: { $0.project == pk }) {
+                lanes.append(QueueLane(project: pk, identifier: f.snap.summary.identifier))
+            }
+            let li = lanes.firstIndex { $0.project == pk }!
+            let at: Int
+            if let prev = last[li] {
+                at = prev + 1
+            } else {
+                at = LaneOrder.insert(f.item.fields["Priority"], into: lanes[li].entries.map(\.key)) { [store] in store.item(key: $0)?.item.fields["Priority"] }
+            }
+            lanes[li].entries.insert(QueueEntry(key: key, title: f.item.title, added: Date(), source: source, runbook: runbook), at: at)
+            last[li] = at
+            r.added.append(key)
+            seen.insert(key)
+        }
+        guard !r.added.isEmpty else { return r }
+        sortLanes()
+        save()
+        return r
     }
 
     func remove(_ key: String) {
