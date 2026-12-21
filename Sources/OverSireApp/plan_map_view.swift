@@ -5,6 +5,7 @@ import OverSireCore
 // One graph of the project on a canvas (OVERSIRE-1064). The user zooms and pans. The ruler stays on top and the gutter
 // on the left. Each state has a glyph and each edge kind a line style, so color is never the only signal.
 // The user selects one item or many (OVERSIRE-1085). A bar at the bottom of the canvas shows the selection.
+// A right-click menu acts on the selection (OVERSIRE-1086).
 
 /// The Map segment of the Plan tab: the critical strip, the canvas in a framed box, the bar of the selection and the legend.
 final class PlanMapPane: NSView, PlanToolbarProviding {
@@ -18,6 +19,7 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
     private weak var host: PlanHost?
     private let geometry: PlanMapModel
     private let map: PlanMapView
+    private let mapMenu: MapMenu
     private let box = Box(fill: Palette.bg, border: Palette.line, radius: 10)
     /// Nil when no node is critical.
     private var strip: PlanCriticalStrip?
@@ -48,6 +50,7 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
             }
         }
         map = PlanMapView(geometry, plan: model, transform: .identity)
+        mapMenu = MapMenu(host: host, snap: model.snap, graph: model.graph, schedule: model.schedule)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         setContentHuggingPriority(.init(1), for: .vertical)
@@ -67,7 +70,17 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
         map.onHover = { [weak self] target, rect in self?.hover(target, rect) }
         map.onOpen = { [weak self] k, inTracker in self?.open(k, inTracker: inTracker) }
         map.onTransform = { [weak self] t in self?.transformed(t) }
+        map.onMenu = { [weak self] s, node, point in self?.showMenu(s, node: node, at: point) }
+        map.onCopyKeys = { [weak self] keys in
+            guard let self else { return }
+            self.mapMenu.perform(.copyKeys(keys), anchor: self.map)
+        }
         bar.onClear = { [weak self] in self?.apply(MapSelection()) }
+        bar.actions = { [weak self] ordered, many in self?.barButtons(ordered, many: many) ?? [] }
+        // The menu changes the selection through the pane, and its alerts open on the window of the map.
+        mapMenu.anchor = map
+        mapMenu.selection = { [weak self] in self?.map.selection ?? MapSelection() }
+        mapMenu.onSelect = { [weak self] in self?.apply($0) }
 
         box.addSubview(map)
         // The bar floats at the bottom of the canvas, in the middle.
@@ -223,6 +236,63 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
         return address.flatMap { $0.isEmpty ? nil : URL(string: $0) }
     }
 
+    // MARK: Menu
+
+    /// The menu of the selection at a node: a right-click, ⇧F10, the context menu key or VoiceOver (OVERSIRE-1086).
+    private func showMenu(_ s: MapSelection, node: String, at p: CGPoint) {
+        tips.hide()
+        mapMenu.menu(for: s, external: model.graph.nodes[node] == nil).popUp(positioning: nil, at: p, in: map)
+    }
+
+    /// The buttons of the bar: Open, Plan and Ship for one key; Plan N together, Ship N in map order and Add N to the queue
+    /// for many keys. A button shows only when its entry is on (OVERSIRE-1086).
+    private func barButtons(_ ordered: [String], many: Bool) -> [NSView] {
+        let entries = mapMenu.entries(for: map.selection, external: model.graph.nodes[ordered.first ?? ""] == nil)
+        /// The button of the entry with that action name. It runs the action of the entry.
+        func button(_ id: String, _ title: (Int) -> String, _ name: String, primary: Bool = false, help: String) -> NSView? {
+            guard let e = entries.first(where: { $0.action?.name == name }), e.enabled, let a = e.action else { return nil }
+            let b = ActionButton(title(a.keys.count), style: primary ? .primary : .plain) { [weak self] in
+                guard let self else { return }
+                self.mapMenu.perform(a, anchor: self.map)
+            }
+            b.controlSize = .small
+            b.identifier = NSUserInterfaceItemIdentifier(id)
+            b.toolTip = help
+            b.setAccessibilityLabel("\(b.title): \(help)")
+            return b
+        }
+        guard !ordered.isEmpty else { return [] }
+        if many {
+            return [
+                button("map-sel-together", { "Plan \($0) together" }, "planTogether", primary: true, help: "One session plans the items together."),
+                button("map-sel-ship", { "Ship \($0) in map order" }, "shipInOrder", help: "One group for each item, in map order."),
+                button("map-sel-queue", { "Add \($0) to the queue" }, "addToQueue", help: "The items go into the queue in map order."),
+            ].compactMap { $0 }
+        }
+        return [
+            button("map-sel-open", { _ in "Open" }, "open", help: "Opens the item page."),
+            button("map-sel-plan", { _ in "Plan" }, "plan", help: "Runs the Plan runbook of the project."),
+            button("map-sel-ship", { _ in "Ship" }, "ship", primary: true, help: "Runs the Ship runbook of the project."),
+        ].compactMap { $0 }
+    }
+
+    /// For `--uishots`: the menu of the selection as a plain view at the node. A native menu is not in a window snapshot.
+    /// The view stays in the canvas above the bar, so the strip, the bar and the legend stay visible.
+    @discardableResult
+    func showMenuPreview(at key: String) -> MapMenuPreview {
+        // A new pane has no place for its nodes before the first layout.
+        window?.contentView?.layoutSubtreeIfNeeded()
+        let v = MapMenuPreview(mapMenu.entries(for: map.selection, external: model.graph.nodes[key] == nil))
+        addSubview(v, positioned: .above, relativeTo: nil)
+        // The bottom right of the node, where the native menu opens. The node stays visible.
+        let r = map.convert(map.rect(of: key), to: self)
+        let bottom = bar.isHidden ? box.frame.maxY - 4 : bar.convert(bar.bounds, to: self).minY - 8
+        let c = CGRect(x: box.frame.minX + 4, y: box.frame.minY + 4, width: box.frame.width - 8, height: bottom - box.frame.minY - 4)
+        v.frame.origin = NSPoint(x: min(max(c.minX, r.maxX + 4), max(c.minX, c.maxX - v.frame.width)),
+                                 y: min(max(c.minY, r.maxY - 4), max(c.minY, c.maxY - v.frame.height)))
+        return v
+    }
+
     /// A jump to a key: the Find field, a chip of the strip or a link of a tip. It is a click on the node.
     private func jump(_ key: String) {
         tips.hide()
@@ -264,17 +334,17 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
             mark("◌", "waits"), mark("▲", "needs your answer"), mark("▲", "in the corner: waits on another project"),
             NSTextField.text("Double-click opens the item · ⌥ double-click opens the tracker · ⌃scroll or pinch zooms · drag pans",
                              size: 12, color: Palette.dim),
-            NSTextField.text("⇧click, ⌘click or ⇧drag selects more · Esc clears", size: 12, color: Palette.dim),
+            NSTextField.text("⇧click, ⌘click or ⇧drag selects more · Esc clears · right-click or ⇧F10 opens the menu", size: 12, color: Palette.dim),
         ])
     }
 }
 
 /// The bar of a selection on the Map (OVERSIRE-1085): a panel that floats at the bottom of the canvas. One key shows its
 /// key and its title. Many keys show the count and the keys in map order, at most 6, then "+N".
-/// `actions` gives the buttons of the selection. They come with the menu of OVERSIRE-1086.
+/// `actions` gives the buttons of the selection from the entries of the menu (OVERSIRE-1086): `map-sel-open`, `map-sel-plan`
+/// and `map-sel-ship` for one key; `map-sel-together`, `map-sel-ship` and `map-sel-queue` for many keys.
 private final class MapSelectionBar: Box {
-    /// The keys in map order, then true when many keys are selected. The buttons of OVERSIRE-1086 are `map-sel-plan` and
-    /// `map-sel-ship` for one key, `map-sel-together` and `map-sel-queue` for many.
+    /// The keys in map order, then true when many keys are selected.
     var actions: ([String], Bool) -> [NSView] = { _, _ in [] }
     var onClear: () -> Void = {}
     private let row = NSStackView(h: [], spacing: 8)
@@ -481,7 +551,8 @@ final class PlanFindField: NSTextField, NSTextFieldDelegate {
 /// The drawn map: a canvas of content points, with a ruler on top and a gutter on the left. The ruler and the gutter
 /// stay in place when the canvas pans. Hover or keyboard focus dims the nodes that are not linked and shows the tip.
 /// A click selects. ⇧ or ⌘ with a click, Space and a ⇧ drag select many items. A double-click opens the item, with ⌥
-/// in the tracker. Return opens the focused node.
+/// in the tracker. Return opens the focused node. A right-click, ⇧F10 and the context menu key open the menu of the
+/// selection at a node. ⌘C copies the selected keys in map order.
 final class PlanMapView: NSView {
     enum Target: Equatable { case node(String) }
 
@@ -503,6 +574,10 @@ final class PlanMapView: NSView {
     var onOpen: (String, Bool) -> Void = { _, _ in }
     /// Each change of the zoom or the pan.
     var onTransform: (PlanCanvasTransform) -> Void = { _ in }
+    /// The menu of the selection opens at a node (OVERSIRE-1086): the selection, the key of the node and a point of the view.
+    var onMenu: (MapSelection, String, NSPoint) -> Void = { _, _, _ in }
+    /// ⌘C: the selected keys in map order.
+    var onCopyKeys: ([String]) -> Void = { _ in }
     /// The selected keys. Each draws a ring.
     var selection = MapSelection() { didSet { if selection != oldValue { needsDisplay = true } } }
     /// The keyboard place. It also dims like a hover.
@@ -536,7 +611,7 @@ final class PlanMapView: NSView {
         setAccessibilityRole(.group)
         setAccessibilityLabel("Dependency map. Arrow keys move between items. Tab goes to the next item. Return opens an item. "
                               + "Space adds it to the selection or removes it. Shift click and Shift drag select many items. Escape clears "
-                              + "the selection. Plus and minus zoom. Zero fits the map.")
+                              + "the selection. Plus and minus zoom. Zero fits the map. Shift F10 shows a menu of actions.")
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -1007,6 +1082,9 @@ final class PlanMapView: NSView {
         }
     }
 
+    /// The frame of the node of a key, in the points of the view.
+    func rect(of key: String) -> CGRect { rect(.node(key)) }
+
     override func mouseMoved(with event: NSEvent) {
         guard PlanMapPane.preset == nil else { return }
         let h = hit(convert(event.locationInWindow, from: nil))
@@ -1021,8 +1099,39 @@ final class PlanMapView: NSView {
         onHover(nil, .zero)
     }
 
+    /// A right-click or a ⌃ click on a node: the menu of the selection at that point (OVERSIRE-1086). The pane pops the
+    /// menu up, so AppKit gets none. Empty space gives no menu.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let p = convert(event.locationInWindow, from: nil)
+        guard case .node(let k)? = hit(p) else { return nil }
+        offerMenu(at: k, point: p)
+        return nil
+    }
+
+    /// The menu of the selection at a node: a right-click, ⇧F10, the context menu key or VoiceOver. A node that is not
+    /// selected becomes the only selected key, as a click on it. False when the key is not a node.
+    @discardableResult
+    func offerMenu(at key: String, point p: CGPoint) -> Bool {
+        guard model.node(key) != nil else { return false }
+        window?.makeFirstResponder(self)
+        focusKey = key
+        if !selection.keys.contains(key) {
+            selection.click(key, extend: false)
+            onSelection(selection)
+        }
+        onMenu(selection, key, p)
+        return true
+    }
+
+    /// Where the menu opens at a node with no pointer: its bottom right corner.
+    private func menuPoint(_ key: String) -> CGPoint {
+        let r = rect(of: key)
+        return CGPoint(x: r.maxX - 10, y: r.maxY - 4)
+    }
+
     /// A click on a node selects it. ⇧ or ⌘ with the click adds the node or removes it. A double-click opens the node,
     /// with ⌥ in the tracker. A drag on the rest pans. ⇧ and a drag on the canvas draws a rectangle that adds the nodes in it.
+    /// A ⌃ click opens the menu of the node: `menu(for:)` selects, as a right-click does.
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let p = convert(event.locationInWindow, from: nil)
@@ -1034,6 +1143,7 @@ final class PlanMapView: NSView {
             return
         }
         focusKey = k
+        if flags.contains(.control) { return }
         if event.clickCount == 2 { onOpen(k, flags.contains(.option)); return }
         selection.click(k, extend: flags.contains(.shift) || flags.contains(.command))
         onSelection(selection)
@@ -1152,8 +1262,20 @@ final class PlanMapView: NSView {
             selection.clear()
             onSelection(selection)
             onHover(nil, .zero)
+        case 109 where shift, 110:                                  // ⇧F10 and the context menu key: the menu at the focused node
+            if let k = focusKey { offerMenu(at: k, point: menuPoint(k)) }
         default: super.keyDown(with: event)
         }
+    }
+
+    /// ⌘C copies the selected keys in map order. With no selected key, the command goes on to the next responder.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        guard window?.firstResponder === self, mods == .command, event.charactersIgnoringModifiers?.lowercased() == "c", !selection.isEmpty else {
+            return super.performKeyEquivalent(with: event)
+        }
+        onCopyKeys(selection.ordered(graph: plan.graph, schedule: plan.schedule))
+        return true
     }
 
     // MARK: Scroll
@@ -1183,7 +1305,8 @@ final class PlanMapView: NSView {
     // MARK: Accessibility
 
     /// One group for each lane, one button for each node. The press of a button is a click on the node: it selects the
-    /// key. A node that gets the focus comes into view.
+    /// key. The menu action of a button opens the menu of the selection, which has "Open". A node that gets the focus
+    /// comes into view.
     override func accessibilityChildren() -> [Any]? {
         let c = canvas
         var out: [Any] = []
@@ -1191,7 +1314,8 @@ final class PlanMapView: NSView {
             let laneRect = CGRect(x: 0, y: c.minY + transform.ty + transform.k * l.y, width: bounds.width, height: transform.k * l.height)
             let buttons: [Any] = model.nodes.filter { $0.lane == i }.map { n in
                 MapElement(role: .button, label: n.label, frame: view(n.frame), parent: self, selected: selection.keys.contains(n.key),
-                           press: { [weak self] in self?.press(n.key) }, focus: { [weak self] in self?.reveal(n.frame) })
+                           press: { [weak self] in self?.press(n.key) }, focus: { [weak self] in self?.reveal(n.frame) },
+                           showMenu: { [weak self] in self?.offerMenu(at: n.key, point: self?.menuPoint(n.key) ?? .zero) ?? false })
             }
             guard !buttons.isEmpty else { continue }
             out.append(MapElement(role: .group, label: laneText(l).spoken, frame: laneRect, parent: self, children: buttons))
@@ -1204,12 +1328,14 @@ final class PlanMapView: NSView {
 private final class MapElement: NSAccessibilityElement {
     private let press: (() -> Void)?
     private let focus: (() -> Void)?
+    private let showMenu: (() -> Bool)?
     private let selected: Bool
 
     init(role: NSAccessibility.Role, label: String, frame: CGRect, parent: NSView, children: [Any] = [],
-         selected: Bool = false, press: (() -> Void)? = nil, focus: (() -> Void)? = nil) {
+         selected: Bool = false, press: (() -> Void)? = nil, focus: (() -> Void)? = nil, showMenu: (() -> Bool)? = nil) {
         self.press = press
         self.focus = focus
+        self.showMenu = showMenu
         self.selected = selected
         super.init()
         setAccessibilityRole(role)
@@ -1224,6 +1350,11 @@ private final class MapElement: NSAccessibilityElement {
     override func accessibilityPerformPress() -> Bool {
         press?()
         return press != nil
+    }
+
+    override func accessibilityPerformShowMenu() -> Bool {
+        let shown = showMenu?()
+        return shown == true
     }
 
     override func setAccessibilityFocused(_ accessibilityFocused: Bool) {

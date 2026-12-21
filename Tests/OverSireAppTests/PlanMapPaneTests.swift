@@ -80,6 +80,27 @@ final class PlanMapPaneTests: XCTestCase {
     /// The text fields of the bar, from left to right.
     private var barTexts: [String] { bar?.subviews.first?.subviews.compactMap { ($0 as? NSTextField)?.stringValue } ?? [] }
 
+    /// The buttons of the bar, from left to right.
+    private var barButtons: [NSButton] { bar?.subviews.first?.subviews.compactMap { $0 as? NSButton } ?? [] }
+
+    /// The titles of the buttons of the bar. × is an icon button with no title of its own.
+    private var barTitles: [String] { barButtons.compactMap { ($0 as? ActionButton)?.title } }
+
+    /// A pane on a host that lives as long as the pane: the pane holds its host weakly.
+    private func hostedPane() -> (PlanMapPane, PaneHost) {
+        let host = PaneHost(PlanMapSample.shared.data)
+        let p = PlanMapPane(plan, controls: PlanControls(), host: host)
+        let root = SharedWindow.instance.contentView!
+        root.subviews.forEach { $0.removeFromSuperview() }
+        root.addSubview(p)
+        NSLayoutConstraint.activate([
+            p.leadingAnchor.constraint(equalTo: root.leadingAnchor), p.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            p.topAnchor.constraint(equalTo: root.topAnchor), p.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        ])
+        root.layoutSubtreeIfNeeded()
+        return (p, host)
+    }
+
     /// True when the node of the key is fully in the canvas, past the gutter and the ruler.
     private func shows(_ key: String) -> Bool {
         guard let n = map.model.node(key) else { return false }
@@ -189,9 +210,66 @@ final class PlanMapPaneTests: XCTestCase {
         XCTAssertEqual(barTexts, ["7 selected", "OVERSIRE-431, OVERSIRE-437, OVERSIRE-440, OVERSIRE-432, OVERSIRE-433, OVERSIRE-435 +1"],
                        "the same start day: the graph order, then the key order")
         XCTAssertEqual(bar?.accessibilityLabel(), "7 selected: OVERSIRE-431, OVERSIRE-437, OVERSIRE-440, OVERSIRE-432, OVERSIRE-433, OVERSIRE-435, OVERSIRE-436")
-        XCTAssertNil(bar?.descendant { ["map-sel-plan", "map-sel-ship", "map-sel-together", "map-sel-queue"].contains($0.identifier?.rawValue ?? "") },
-                     "the buttons of the actions come with the menu of OVERSIRE-1086")
-        XCTAssertEqual(bar?.subviews.first?.subviews.filter { $0 is NSButton }.count, 1, "only × is a button")
+        XCTAssertEqual(barButtons.compactMap { $0.identifier?.rawValue }, ["map-sel-clear"], "with no command for many items in the build, the bar has only ×")
+    }
+
+    /// The bar shows the buttons of the menu (OVERSIRE-1086). A button shows only when its entry is on.
+    func testSelectionBarShowsTheButtonsOfTheMenu() {
+        func ids() -> [String] { barButtons.compactMap { $0.identifier?.rawValue } }
+        // The pane holds its host weakly, and the buttons run through the host: keep the host.
+        let (kept, host) = hostedPane()
+        defer { withExtendedLifetime(host) {} }
+        pane = kept
+        map = pane.descendant { $0 is PlanMapView } as? PlanMapView
+        click(PlanMapSample.key(436))
+        XCTAssertEqual(ids(), ["map-sel-open", "map-sel-plan", "map-sel-ship", "map-sel-clear"])
+        XCTAssertEqual(barTitles, ["Open", "Plan", "Ship"])
+        XCTAssertEqual(barButtons.first { $0.identifier?.rawValue == "map-sel-open" }?.accessibilityLabel(), "Open: Opens the item page.")
+        XCTAssertEqual(barButtons.first { $0.identifier?.rawValue == "map-sel-ship" }?.toolTip, "Runs the Ship runbook of the project.")
+        // With no command for many items in the build, a selection of many keys has no button.
+        click(PlanMapSample.key(432), modifiers: [.shift])
+        XCTAssertEqual(ids(), ["map-sel-clear"])
+        XCTAssertEqual(barTitles, [])
+        // With the commands, the bar shows them.
+        var planned: [[String]] = []
+        MapMany.planTogether = { keys, _, _, _ in planned.append(keys) }
+        MapMany.shipInOrder = { _, _, _ in }
+        MapMany.addToQueue = { _, _, _ in }
+        defer { MapMany.planTogether = nil; MapMany.shipInOrder = nil; MapMany.addToQueue = nil }
+        click(PlanMapSample.key(431), modifiers: [.shift])
+        XCTAssertEqual(ids(), ["map-sel-together", "map-sel-ship", "map-sel-queue", "map-sel-clear"])
+        XCTAssertEqual(barTitles, ["Plan 3 together", "Ship 3 in map order", "Add 3 to the queue"])
+        XCTAssertEqual(barButtons.first { $0.identifier?.rawValue == "map-sel-together" }?.accessibilityLabel(),
+                       "Plan 3 together: One session plans the items together.")
+        (barButtons.first { $0.identifier?.rawValue == "map-sel-together" } as? ActionButton)?.onClick?()
+        XCTAssertEqual(planned, [[PlanMapSample.key(431), PlanMapSample.key(432), PlanMapSample.key(436)]], "the keys are in map order")
+        // An item of another project has Open only.
+        click("sling-940")
+        XCTAssertEqual(ids(), ["map-sel-open", "map-sel-clear"])
+    }
+
+    /// For `--uishots`: the menu of the selection as a plain view at the node. It lists the entries of the menu.
+    func testMenuPreviewListsTheEntriesOfTheMenu() throws {
+        /// The titles of the entries of a preview, from top to bottom.
+        func titles(_ v: MapMenuPreview) -> [String] { v.subviews.first?.subviews.compactMap { $0.accessibilityLabel() } ?? [] }
+        let tracker = ENV.trackerName(plan.snap.summary.ref.account)
+        click(PlanMapSample.key(432))
+        let v = pane.showMenuPreview(at: PlanMapSample.key(432))
+        XCTAssertEqual(v.accessibilityLabel(), "Map menu")
+        XCTAssertEqual(titles(v), ["Open", "Open in \(tracker)", "Plan (runbook Plan)", "Ship (runbook Ship)", "One session…",
+                                   "Pin first in the queue", "Select its chain", "Add a blocker…", "Copy key"])
+        XCTAssertEqual(v.frame.width, MapMenuPreview.minWidth, "a narrow menu takes the least width")
+        // It sits at the bottom right of the node and stays in the canvas, above the bar.
+        let r = map.convert(map.rect(of: PlanMapSample.key(432)), to: pane)
+        let box = try XCTUnwrap(map.superview).frame
+        let bar = try XCTUnwrap(self.bar).convert(self.bar!.bounds, to: pane)
+        let c = CGRect(x: box.minX + 4, y: box.minY + 4, width: box.width - 8, height: bar.minY - 8 - box.minY - 4)
+        XCTAssertEqual(v.frame.minX, min(max(c.minX, r.maxX + 4), max(c.minX, c.maxX - v.frame.width)))
+        XCTAssertEqual(v.frame.minY, min(max(c.minY, r.maxY - 4), max(c.minY, c.maxY - v.frame.height)))
+        XCTAssertTrue(c.contains(v.frame), "the preview covers neither the strip, nor the bar, nor the legend")
+        // An item of another project gets its own menu.
+        click("SLING-940")
+        XCTAssertEqual(titles(pane.showMenuPreview(at: "SLING-940")), ["Open", "Open in \(tracker)", "Select its chain", "Remove the link", "Copy key"])
     }
 
     /// "Select its chain" adds the blockers and the dependents of the key, also through other items.
