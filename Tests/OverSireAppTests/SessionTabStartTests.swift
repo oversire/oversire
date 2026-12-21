@@ -152,4 +152,37 @@ final class SessionTabStartTests: XCTestCase {
         XCTAssertNil(r.branch, "an empty branch goes to the daemon as none")
         XCTAssertEqual(r.title, "CAR-146 · claude")
     }
+
+    /// An agent kind of Orca (OVERSIRE-1077) sends no command: the daemon builds it. When Orca opens the agent in its own tab, the note of the
+    /// launch goes to the toast.
+    @MainActor
+    func testLaunchNoteShowsInTheToast() async throws {
+        let d = FakeDaemon()
+        let snap = snapshot([item(146, epic: epic.id)], epics: [epic])
+        let (a, _) = index(try await host(d), snap: snap, binding: nil)
+        let notes = Notes()
+        a.noteLaunch = { notes.machines.append($0) }
+        d.runtime.startNote = "opencode opens in its own tab: OverSire cannot give it the effort high."
+        let launch = try await withCheckedContinuation { (c: CheckedContinuation<Result<Launch, ProviderError>, Never>) in
+            DispatchQueue.main.async { a.start(snap.items[0], root: self.root, agent: "orca:opencode", model: "opencode-go/deepseek-v4.1-flash") { c.resume(returning: $0) } }
+        }.get()
+        let r = try XCTUnwrap(request(d))
+        XCTAssertEqual(r.runtimeAgent, "opencode")
+        XCTAssertEqual(r.agent.rawValue, "opencode")
+        XCTAssertEqual(r.profile, "orca:opencode")
+        XCTAssertNil(r.command, "the kind starts itself")
+        XCTAssertEqual(r.model, "opencode-go/deepseek-v4.1-flash")
+        XCTAssertEqual(r.title, "CAR-146 · opencode")
+        XCTAssertEqual(launch.note, "opencode opens in its own tab: OverSire cannot give it the effort high.")
+        XCTAssertEqual(notes.machines, ["opencode opens in its own tab: OverSire cannot give it the effort high."], "the toast says why")
+
+        // A start with no note shows no toast. The `model` arg of session.start goes into the request.
+        d.runtime.startNote = nil
+        _ = try await withCheckedContinuation { (c: CheckedContinuation<Result<Launch, ProviderError>, Never>) in
+            DispatchQueue.main.async { a.start(snap.items[0], root: self.root, agent: "orca:omp", model: "omp-go/x") { c.resume(returning: $0) } }
+        }.get()
+        XCTAssertEqual(notes.machines.count, 1)
+        let second = try XCTUnwrap(request(d, 1))
+        XCTAssertEqual([second.runtimeAgent, second.model, second.title], ["omp", "omp-go/x", "CAR-146 · omp"])
+    }
 }

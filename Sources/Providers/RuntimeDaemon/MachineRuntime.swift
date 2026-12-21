@@ -8,7 +8,7 @@ extension ProviderID {
 /// The agent runtimes of one machine, through its oversire daemon. The account id is the machine name.
 /// The daemon talks to the runtimes of its machine. This adapter talks only to the daemon.
 /// The capabilities come from GET /v1/runtimes: call `refresh()` or `probe()` first.
-public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, WorkspaceRemoving, SessionHistoryReading,
+public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, WorkspaceRemoving, SessionHistoryReading, RuntimeAgentListing,
                              @unchecked Sendable {
     /// The runtime of a workspace that the adapter did not see in a listing.
     public static let defaultRuntime = "orca"
@@ -51,7 +51,7 @@ public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, Workspace
         var caps: Set<Capability> = [.questions]
         for r in runtimes where r.reachable { caps.formUnion(r.capabilities.map(Capability.init(rawValue:))) }
         let parts: Set<Capability> = [.sessionInput, .sessionTail, .sessionHistory, .hostFiles, .removeWorkspace, .sessionKey, .questions, .sessionStream,
-                                     .runbooks]
+                                     .runbooks, .agentKinds]
         return caps.intersection(reveals ? parts.union([.reveal]) : parts)
     }
 
@@ -110,13 +110,15 @@ public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, Workspace
     }
 
     /// Starts the session on the first reachable runtime with workspaces, else on the first reachable runtime.
+    /// A request with `runtimeAgent` goes to a reachable runtime that lists agent kinds (OVERSIRE-1077).
     public func launch(_ r: LaunchRequest) async throws -> Launch {
         try await checkEnv(plain: r.env?.isEmpty == false, secrets: r.envSecrets?.isEmpty == false)
         try await checkTabs(r.tab != nil || r.workDir != nil)
         var r = r
         if try await !acceptsDefs(agent: r.profile ?? r.agent.rawValue, account: r.definedAccount, mode: r.mode) { r.mode = nil }
         let rts = try await refresh().filter(\.reachable)
-        guard let rt = (rts.first { $0.capabilities.contains("workspaces") } ?? rts.first)?.id else {
+        let wants = r.runtimeAgent == nil ? "workspaces" : Capability.agentKinds.rawValue
+        guard let rt = (rts.first { $0.capabilities.contains(wants) } ?? rts.first)?.id else {
             throw ProviderError.transport("\(machine) has no agent runtime that runs")
         }
         let res = try await run(.start(r), runtime: rt)
@@ -124,7 +126,8 @@ public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, Workspace
         // A reused session can be on another runtime than the one asked.
         let owner = rts.contains { $0.id == s.workspace.account.provider.rawValue } ? s.workspace.account.provider.rawValue : rt
         lock.withLock { runtimeOf[s.workspace.id] = owner }
-        return Launch(card: s.workspace.id, handle: s.id, paneKey: res.paneKey ?? "", turnStarted: res.turnStarted ?? false, reused: res.reused ?? false)
+        return Launch(card: s.workspace.id, handle: s.id, paneKey: res.paneKey ?? "", turnStarted: res.turnStarted ?? false, reused: res.reused ?? false,
+                      note: res.note)
     }
 
     /// The error codes of a start with env, or of a start in a tab, on an old daemon.
@@ -231,6 +234,22 @@ public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, Workspace
 
     /// The models of an agent CLI on this machine.
     public func models(agent: String) async throws -> AgentModels { try await client.models(agent: agent) }
+
+    // MARK: RuntimeAgentListing (OVERSIRE-1077)
+
+    /// The agent kinds of the first reachable runtime that lists them, for example opencode and omp in Orca.
+    /// `.unsupported`: no reachable runtime lists agent kinds.
+    public func runtimeAgents() async throws -> [RuntimeAgent] {
+        guard let rt = try await refresh().first(where: { $0.reachable && $0.capabilities.contains(Capability.agentKinds.rawValue) }) else {
+            throw ProviderError.unsupported(.agentKinds)
+        }
+        return try await client.runtimeAgents(runtime: rt.id).agents
+    }
+
+    /// The models of an agent kind of a runtime on this machine. Orca probes for the list.
+    public func models(agent: String, runtime id: String, repo: String?) async throws -> AgentModels {
+        try await client.models(agent: agent, runtime: id, repo: repo)
+    }
 
     // MARK: HostFileWriting
 

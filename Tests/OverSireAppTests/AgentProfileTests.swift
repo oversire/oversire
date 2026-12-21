@@ -229,6 +229,70 @@ final class AgentProfileTests: XCTestCase {
         XCTAssertEqual(m.termName.prefix(7), "claude-")
     }
 
+    // MARK: Orca agents (OVERSIRE-1077)
+
+    func testOrcaNameGivesRuntimeAgentLaunch() {
+        let r = RuntimeConfig()
+        XCTAssertEqual(r.profile("orca:opencode"), AgentProfile(cli: "opencode"))
+        XCTAssertFalse(r.profile("orca:opencode").hasEffort, "opencode takes no effort")
+        let l = r.launch("orca:opencode", name: "x", key: "X-1", title: "t")
+        XCTAssertEqual(l, AgentLaunch(profile: "orca:opencode", cli: "opencode", runtimeAgent: "opencode"))
+        XCTAssertNil(l.command, "the kind starts itself, so the daemon builds the command")
+        XCTAssertFalse(l.hasEnv, "the kind takes no env")
+        XCTAssertNil(l.refusal(on: "mbp"))
+        var req = LaunchRequest(repo: "/r", agent: AgentName(rawValue: "opencode"), prompt: "p")
+        req.apply(l)
+        XCTAssertEqual([req.agent.rawValue, req.runtimeAgent, req.profile, req.command], ["opencode", "opencode", "orca:opencode", nil])
+        let spec = l.spec(command: nil)
+        XCTAssertEqual([spec.cli, spec.profile, spec.runtimeAgent, spec.command], ["opencode", "orca:opencode", "opencode", nil])
+        // A profile of the config gives the model.
+        var custom = RuntimeConfig()
+        custom.profiles["orca:opencode"] = AgentProfile(cli: "opencode", model: "kimi")
+        XCTAssertEqual(custom.launch("orca:opencode", name: "x", key: "X-1", title: "t").model, "kimi")
+        // The launch of an OverSire agent has no kind.
+        let plain = r.launch("opencode", name: "x", key: "X-1", title: "t")
+        XCTAssertNil(plain.runtimeAgent)
+        XCTAssertEqual(plain.command, "opencode")
+        XCTAssertTrue(r.addedAgents.isEmpty, "the built-in CLIs are not agents that the user added")
+        var added = RuntimeConfig()
+        added.add("claude-max", cli: "claude")
+        added.setProfile("claude", AgentProfile(cli: "claude", model: "claude-opus-5-5"))
+        XCTAssertEqual(added.addedAgents, ["claude-max"], "a profile on a built-in CLI does not make it an added agent")
+    }
+
+    @MainActor
+    func testModelBookReadsOrcaModels() async throws {
+        let http = ScriptedHTTP()
+        let rt = MachineRuntime(machine: "mbp", client: DaemonClient(base: URL(string: "http://mbp:7690")!, token: "t", http: http))
+        let book = AgentModelBook(daemon: { rt }, local: { _ in [] }, schedule: { _, _ in })
+        let flash = AgentModel(id: "opencode-go/deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", efforts: ["low", "high", "max", "default"])
+        http.add(try ScriptedHTTP.Reply(body: JSONEncoder().encode(AgentModels(agent: "opencode", models: [flash], source: "orca"))))
+        book.load("orca:opencode", repo: "/Users/me/Projects/carromator")
+        await book.read("orca:opencode").settled()
+        XCTAssertEqual(http.requests.first?.url?.path, "/v1/runtimes/orca/agents/opencode/models", "an Orca agent reads the route of the runtime")
+        XCTAssertEqual(http.requests.first?.url?.query, "repo=/Users/me/Projects/carromator", "the workspace is one query value")
+        XCTAssertEqual(book.lists["orca:opencode"]?.models, [flash])
+        XCTAssertNil(book.lists["orca:opencode"]?.warning, "orca is a source that lists")
+        let p = AgentProfile(cli: "opencode", model: flash.id)
+        XCTAssertEqual(AgentModelBook.key("orca:opencode", p), "orca:opencode")
+        XCTAssertEqual(AgentModelBook.key("claude-max", AgentProfile(cli: "claude")), "claude", "an OverSire agent reads the list of its CLI")
+        XCTAssertEqual(book.detail(p, agent: "orca:opencode"), "DeepSeek V4.1 Flash")
+        XCTAssertEqual(book.label("orca:opencode", p), "opencode (Orca) · DeepSeek V4.1 Flash")
+        XCTAssertEqual(book.label("orca:opencode", AgentProfile(cli: "opencode")), "opencode (Orca) · Auto")
+        XCTAssertEqual(book.title(flash), "DeepSeek V4.1 Flash (low, high, max, default)", "the title shows the efforts of Orca")
+        XCTAssertEqual(book.title(AgentModel(id: "m", name: "M")), "M")
+        XCTAssertNil(book.warning(p, agent: "orca:opencode"))
+        var other = p
+        other.model = "nope"
+        XCTAssertEqual(book.warning(other, agent: "orca:opencode"), "The sessions machine does not list nope. The start still goes.")
+
+        // An OverSire agent reads the route of its CLI, as before.
+        http.add(try ScriptedHTTP.Reply(body: JSONEncoder().encode(AgentModels(agent: "opencode", models: [], source: "wire"))))
+        book.load("opencode")
+        await book.read("opencode").settled()
+        XCTAssertEqual(http.requests.last?.url?.path, "/v1/agents/opencode/models")
+    }
+
     func testModelBookWarnsWhenTheListIsNotFromTheSessionsMachine() {
         let book = AgentModelBook(daemon: { nil }, local: { _ in [] })
         book.seed(["claude": .init(models: [AgentModel(id: "claude-opus-5-5", name: "Opus 5.5")], warning: nil)])

@@ -12,8 +12,10 @@ struct SessionActions {
         let key = ItemActions.key
         return [
             ActionSpec(id: "session.start", title: "Start session", help: "Starts a coding agent session for the item: `in` tab (the default of the project) opens a pane of the tab of its epic in the main workspace, "
-                            + "`in` workspace opens an own Orca workspace. `root` is the workspace path; without it the saved workspace of the project is used.",
-                       kind: .outward, input: ActionSpec.args(["key": key, "agent": ("string", "The agent CLI, for example claude or codex. Empty: the project default."),
+                            + "`in` workspace opens an own Orca workspace. `root` is the workspace path; without it the saved workspace of the project is used. "
+                            + "`agent` is an OverSire agent, or `orca:<id>` for an agent kind of Orca; `model` is the model of that agent.",
+                       kind: .outward, input: ActionSpec.args(["key": key, "agent": ("string", "The agent: a CLI such as claude, an added agent, or orca:<id> for an agent kind of Orca. Empty: the project default."),
+                                                               "model": ("string", "The model of the agent, for example a model of an Orca agent. Empty: the model of the agent or of the project."),
                                                                "root": ("string", "The Orca workspace path."),
                                                                "in": ("string", "tab or workspace. Empty: the project setting."),
                                                                "machine": ("string", "Another machine of the group. Use order.start for it.")],
@@ -35,11 +37,14 @@ struct SessionActions {
                         PROJECTS_CFG.orca.roots[pk] = root
                         saveConfig()
                     }
-                    d.agentIndex.start(f.item, root: root, agent: a.string("agent").flatMap { $0.isEmpty ? nil : $0 }, place: place) { r in
+                    let model = a.string("model").flatMap { $0.isEmpty ? nil : $0 }
+                    d.agentIndex.start(f.item, root: root, agent: a.string("agent").flatMap { $0.isEmpty ? nil : $0 }, model: model, place: place) { r in
                         switch r {
                         case .success(let l) where l.reused:
                             done(.notAllowed("\(f.item.key) has a live session on \(d.agentIndex.place) already, so no new session started. OverSire shows that session. Stop it to start a new one."))
-                        case .success: done(.ok(summary: "A session for \(f.item.key) starts in \((root as NSString).lastPathComponent)."))
+                        case .success(let l):
+                            // A note of the daemon says why the agent opened in its own tab (OVERSIRE-1077).
+                            done(.ok(summary: "A session for \(f.item.key) starts in \((root as NSString).lastPathComponent)." + (l.note.map { " " + $0 } ?? "")))
                         case .failure(let e): done(.failed(e.message))
                         }
                     }

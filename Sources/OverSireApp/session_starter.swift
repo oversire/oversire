@@ -274,11 +274,15 @@ final class SessionStarter {
         guard let term = terminal() else { throw SessionStartError.noRuntime }
         let cfg = PROJECTS_CFG.runtime
         let agent = r.agent ?? PROJECTS_CFG.defaultAgent(key)
-        let name = NewSessionModel.termName(agent: agent, text: r.text)
+        // An agent kind of Orca starts itself (OVERSIRE-1077): the daemon builds its command.
+        let name = NewSessionModel.termName(agent: OrcaAgentName.id(agent) ?? agent, text: r.text)
         let title = NewSessionModel.title(r.text)
         var launch = cfg.launch(agent, name: name, key: key, title: title)
-        do { launch.command = try cfg.command(for: agent).resolve(name: name, key: key, title: title) } catch {
-            throw SessionStartError.badCommand(String(describing: error))
+        if let m = PROJECTS_CFG.projectModel(key, agent: agent) { launch.model = m }
+        if OrcaAgentName.id(agent) == nil {
+            do { launch.command = try cfg.command(for: agent).resolve(name: name, key: key, title: title) } catch {
+                throw SessionStartError.badCommand(String(describing: error))
+            }
         }
         var host: (any HostFileWriting)?
         if r.intake {

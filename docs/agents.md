@@ -41,6 +41,17 @@ The prices of the accounts come later (OVERSIRE-902). There is no Prices tab yet
 - A row with no secret value on home shows a warning with a text. A color alone never marks it.
 - The editor shows the command that OverSire starts. A secret shows only as a key.
 - Test session runs one short turn with the env of the agent and its account.
+- When Orca does not list a base CLI of an agent, for example `codex`, the row shows "⚠ Orca on <machine> does not list codex." and the link "Show in Orca".
+  The link opens Orca. Turn the agent on in Orca Settings › Agents. When Orca gives no list (Orca is off), the row shows no warning.
+
+### Agents of Orca (OVERSIRE-1077)
+
+- An agent kind that Orca detects on the sessions machine shows under "From Orca" when no agent of OverSire starts it with a model: `opencode (Orca)`, `omp (Orca)`.
+  `claude` stays out: OverSire starts it with a model.
+- The pickers are the session menu, the Agent popup of "Agent sessions" in the project settings and the agent of a runbook step.
+- The name in the app is `orca:<id>`, for example `orca:opencode`. The runtime starts the kind itself, so the start sends no command.
+- The card "Agent sessions" keeps the model of the agent. `oversire project sessions P --agent orca:opencode --model M` sets both.
+- When Orca opens the agent in its own tab, because OverSire cannot give it the model or the effort, the toast of the start says why.
 
 ### Accounts tab
 

@@ -35,6 +35,8 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     private var _leases: [String: Lease] = [:]
     private var _leaseCallers: ((String) -> Bool)?
     private var _models: [String: AgentModels] = [:]
+    private var _runtimeAgents: [String: RuntimeAgentsPage] = [:]
+    private var _runtimeModels: [String: AgentModels] = [:]
     private var _rows: [Event] = []
     private var _links: [String: String] = [:]
     private var _watches: [CIWatch] = []
@@ -130,6 +132,10 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     public var leaseCallers: ((String) -> Bool)? { get { with { _leaseCallers } } set { with { _leaseCallers = newValue } } }
     /// GET /v1/agents/{agent}/models, by agent. A missing agent gives 404.
     public var models: [String: AgentModels] { get { with { _models } } set { with { _models = newValue } } }
+    /// GET /v1/runtimes/{id}/agents (OVERSIRE-1075), by runtime. A missing runtime gives 404.
+    public var runtimeAgents: [String: RuntimeAgentsPage] { get { with { _runtimeAgents } } set { with { _runtimeAgents = newValue } } }
+    /// GET /v1/runtimes/{id}/agents/{agent}/models, by "runtime/agent". A missing pair gives 404.
+    public var runtimeModels: [String: AgentModels] { get { with { _runtimeModels } } set { with { _runtimeModels = newValue } } }
     /// GET /v1/agent-accounts. nil gives 404, like an old home.
     public var agentAccounts: AgentAccountsPage? { get { with { _agentAccounts } } set { with { _agentAccounts = newValue } } }
     /// GET /v1/agents. nil gives 404, like a daemon with no feature agent-defs.
@@ -425,6 +431,9 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
         case (_, let p) where p.count == 3 && p[1] == "leases":
             return try lease(method, p[2], url: url, body: body)
         case ("GET", let p) where p.count == 4 && p[1] == "agents" && p[3] == "models": return try _models[p[2]].map(ok) ?? missing
+        case ("GET", let p) where p.count == 4 && p[1] == "runtimes" && p[3] == "agents": return try _runtimeAgents[p[2]].map(ok) ?? missing
+        case ("GET", let p) where p.count == 6 && p[1] == "runtimes" && p[3] == "agents" && p[5] == "models":
+            return try _runtimeModels[p[2] + "/" + p[4]].map(ok) ?? missing
         case ("GET", ["v1", "hooks", "install"]): return try ok(_hooks)
         case (let m, ["v1", "hooks", "install"]) where m == "POST" || m == "DELETE":
             let d = try body.flatMap { try JSONSerialization.jsonObject(with: $0) as? [String: [String]] } ?? [:]

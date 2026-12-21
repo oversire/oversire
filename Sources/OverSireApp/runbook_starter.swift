@@ -33,10 +33,12 @@ struct RunbookStarter {
     }
 
     /// One agent as a start of the item resolves it. A step patch of a run uses it too.
+    /// An agent kind of Orca starts itself (OVERSIRE-1077), so the spec has no command.
     func spec(_ name: String, key: String, title: String) throws -> AgentLaunchSpec {
         let rt = cfg().runtime
         let project = key.split(separator: "-").dropLast().joined(separator: "-")
         let l = rt.launch(name, name: key, key: key, title: title).withArtifactAccount(cfg().artifactTarget(project)?.raw)
+        if OrcaAgentName.id(name) != nil { return l.spec(command: nil) }
         let command: String
         do { command = try rt.command(for: name).resolve(name: key, key: key, title: title) } catch {
             throw SessionStartError.badCommand(String(describing: error))
