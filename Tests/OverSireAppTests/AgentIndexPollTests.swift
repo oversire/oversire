@@ -175,4 +175,20 @@ final class AgentIndexPollTests: XCTestCase {
         sched.advance(by: 15)
         settle(calls: 5)
     }
+
+    // OVERSIRE-1087: one Plan session is the plan agent of each of its items.
+    func testAPlanSessionOfManyItemsIsThePlanAgentOfEach() {
+        let g = AgentSession(phase: .working, since: t0, card: "w1", paneKey: "w1:1", key: "plan:A-1+A-2")
+        let c = Workspace(id: "w1", repo: "app", path: "/fake/app", name: "Plan · A-1 +1", comment: nil, liveTerminals: 1, lastActivity: t0, agents: [g], kind: .folder)
+        rt.set([c])
+        pollNow()
+        XCTAssertEqual(index.agents.keys.sorted(), ["A-1", "A-2"])
+        XCTAssertEqual(index.agent("a-1"), g)
+        XCTAssertEqual(index.agent("A-2"), g)
+        XCTAssertNil(index.agent("A-3"))
+        // An old done session stays only while its item is open.
+        let old = AgentSession(phase: .done, since: t0.addingTimeInterval(-2 * 86400), card: "w1", paneKey: "w1:1", key: "plan:A-1+A-2")
+        let done = Workspace(id: "w1", repo: "app", path: "/fake/app", name: "Plan · A-1 +1", comment: nil, liveTerminals: 1, lastActivity: t0, agents: [old], kind: .folder)
+        XCTAssertEqual(AgentIndex.index([done], launches: [:], open: { $0 == "A-2" }, now: t0).keys.sorted(), ["A-2"])
+    }
 }

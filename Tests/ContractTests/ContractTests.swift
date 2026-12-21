@@ -414,6 +414,21 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(type, "sequence")
     }
 
+    /// The fixture of a Plan session of many items decodes, and its key matches the key pattern of the contract (OVERSIRE-1087).
+    func testPlanManyKeyMatchesTheContractPattern() throws {
+        let data = try Data(contentsOf: Self.root.appendingPathComponent("fixtures/launch-request/plan-many.json"))
+        let key = try XCTUnwrap(JSONDecoder().decode(LaunchRequest.self, from: data).key)
+        XCTAssertEqual(key, "plan:CAR-165+CAR-166+CAR-167+CAR-168")
+        for (file, type) in [("actions.json", "LaunchRequest"), ("daemon.json", "DaemonSession")] {
+            let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: Self.root.appendingPathComponent("schema/\(file)"))) as? [String: Any])
+            let defs = try XCTUnwrap(obj["$defs"] as? [String: Any])
+            let props = try XCTUnwrap((defs[type] as? [String: Any])?["properties"] as? [String: Any])
+            let pattern = try XCTUnwrap((props["key"] as? [String: Any])?["pattern"] as? String, file)
+            let re = try NSRegularExpression(pattern: "^(?:" + pattern + ")$")
+            XCTAssertNotNil(re.firstMatch(in: key, range: NSRange(key.startIndex..., in: key)), file)
+        }
+    }
+
     func testPlanFixtureLines() throws {
         let url = Self.root.appendingPathComponent("fixtures/suggestion/plan.json")
         let dec = JSONDecoder()

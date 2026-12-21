@@ -686,6 +686,7 @@ final class AgentIndex: NSObject {
     // Item key → the most urgent agent. Agents of closed terminals drop out. An Enhance session is not the agent of its item.
     // An old intake Refine session is the agent of its key only until Refine accepts the item as a work item.
     // A Plan session (plan:<KEY>) is the agent of its item, also after it accepts an intake item.
+    // A Plan session of many items (plan:<KEY>+<KEY>) is the agent of each of its items.
     // A done agent older than a day stays only while its item is open: Session done does not mean the item is done.
     static func index(_ cards: [Workspace], launches: [String: PendingLaunch], links: [String: AgentLink] = [:],
                       open: (String) -> Bool = { _ in false }, tracked: (String) -> Bool = { _ in false }, now: Date) -> [String: AgentSession] {
@@ -707,18 +708,19 @@ final class AgentIndex: NSObject {
             }
             // Enhance and Groom sessions are not the work agent of an item.
             for g in c.agents where g.key?.hasPrefix(EnhanceAgent.keyPrefix) != true && g.key?.hasPrefix(StartKey.groomPrefix) != true {
-                let key: String
+                let plan = StartKey.planItems(g.key)
+                let keys: [String]
                 if let k = StartKey.refineItem(g.key) {
                     if tracked(k) { continue }
-                    key = k
-                } else if let k = StartKey.workItem(g.key) ?? StartKey.planItem(g.key) { key = k }
-                else if named { key = name }
-                else if let k = g.paneKey.flatMap({ byPane[$0] }) { key = k }
+                    keys = [k]
+                } else if let k = StartKey.workItem(g.key) { keys = [k] }
+                else if !plan.isEmpty { keys = plan }
+                else if named { keys = [name] }
+                else if let k = g.paneKey.flatMap({ byPane[$0] }) { keys = [k] }
                 else if let p = g.prompt, let m = browseRE.firstMatch(in: p, range: NSRange(p.startIndex..., in: p)),
-                        let r = Range(m.range(at: 1), in: p) { key = String(p[r]).uppercased() }
+                        let r = Range(m.range(at: 1), in: p) { keys = [String(p[r]).uppercased()] }
                 else { continue }
-                if g.phase == .done && (c.liveTerminals == 0 || (now.timeIntervalSince(g.since) > 86400 && !open(key))) { continue }
-                put(key, g)
+                for key in keys where !(g.phase == .done && (c.liveTerminals == 0 || (now.timeIntervalSince(g.since) > 86400 && !open(key)))) { put(key, g) }
             }
         }
         for (key, l) in launches where out[key] == nil || (out[key]?.phase == .done && l.error == nil && l.card != nil && out[key]?.paneKey != l.paneKey) {
