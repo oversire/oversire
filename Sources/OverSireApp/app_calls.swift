@@ -29,6 +29,7 @@ final class AppCalls: @unchecked Sendable {
         // F-RT runtimes, workspaces and worktrees
         // F-Q queue and planner
         "queue.list", "queue.add", "queue.remove", "queue.move", "queue.pin", "plan.list", "plan.accept", "plan.dismiss",
+        "autopilot.get", "autopilot.preview", "autopilot.set", "autopilot.pause", "autopilot.resume", "autopilot.skip", "autopilot.list", "autopilot.pauseAll", "autopilot.resumeAll",
         // F-PR pull requests
         "pr.list", "pr.get", "pr.approve", "pr.requestChanges", "pr.comment", "pr.merge", "pr.close", "pr.deleteBranch",
         // F-CI CI, verify and test maps
@@ -75,6 +76,8 @@ final class AppCalls: @unchecked Sendable {
         "ci.dispatch", "ci.approve",
         // F-PR pull requests
         "pr.approve", "pr.requestChanges", "pr.comment", "pr.merge", "pr.close", "pr.deleteBranch",
+        // F-Q queue and planner: the confirm and the agent right agentsMay of the project
+        "autopilot.set",
     ]
 
     /// An action with no command, and the reason: UI only, member only, a copy of a command, or not safe without a confirm.
