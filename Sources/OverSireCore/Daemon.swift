@@ -385,9 +385,11 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public var home: MachineName?
     public var device: String?              // set only on a call with a credential
     public var update: DaemonUpdate?
-    public var features: [String]?          // launch-env, agent-secrets, app-calls, mirror, member-calls, mirror-ci, ci, ci-history, ci-redirect, ci-stats, verify, verify-findings, verify-findings-ai, links, cloud-alerts, approvals, keep-going, usage, agent-defs, prices, agent-time, agent-time-tie, cli-clients, usage-limit
+    public var features: [String]?          // launch-env, agent-secrets, app-calls, mirror, member-calls, mirror-ci, ci, ci-history, ci-redirect, ci-stats, verify, verify-findings, verify-findings-ai, links, cloud-alerts, approvals, arbor, keep-going, usage, agent-defs, prices, agent-time, agent-time-tie, cli-clients, usage-limit
     public var listen: Listen
     public var alerts: DaemonAlerts?
+    /// The Arbor hub of this machine. Nil on an old daemon.
+    public var arbor: ArborInfo?
 
     public static let launchEnv = "launch-env"
     public static let agentSecrets = "agent-secrets"
@@ -408,6 +410,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let appOpen = "app-open"
     public static let cloudAlerts = "cloud-alerts"
     public static let approvals = "approvals"
+    public static let arbor = "arbor"
     public static let keepGoing = "keep-going"
     public static let usage = "usage"
     public static let agentDefs = "agent-defs"
@@ -421,7 +424,8 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
 
     public init(machine: MachineName, version: String, contract: Int, roles: [String], runtimes: [ProviderID],
                 harnesses: [HarnessHooks], group: String? = nil, home: MachineName? = nil, device: String? = nil,
-                update: DaemonUpdate? = nil, features: [String]? = nil, listen: Listen, alerts: DaemonAlerts? = nil) {
+                update: DaemonUpdate? = nil, features: [String]? = nil, listen: Listen, alerts: DaemonAlerts? = nil,
+                arbor: ArborInfo? = nil) {
         self.machine = machine
         self.version = version
         self.contract = contract
@@ -435,6 +439,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
         self.features = features
         self.listen = listen
         self.alerts = alerts
+        self.arbor = arbor
     }
 }
 

@@ -114,13 +114,15 @@ public struct ReviewRepo: Codable, Hashable, Sendable, Identifiable {
     public var commits: [ReviewCommit]?
     /// The key of the group that owns the repo, in a folded summary.
     public var item: String?
+    /// The worktree folder of the repo on the machine of the daemon.
+    public var path: String?
 
     /// The same repo name occurs in many parts of a folded summary.
     public var id: String { item.map { "\($0)/\(name)" } ?? name }
 
     public init(name: String, branch: String, base: String, ahead: Int, behind: Int = 0, added: Int = 0, removed: Int = 0, files: Int = 0,
                 dirty: Bool = false, merge: MergeMode = .fastForward, conflictFiles: [String]? = nil, commits: [ReviewCommit]? = nil,
-                item: String? = nil) {
+                item: String? = nil, path: String? = nil) {
         self.name = name
         self.branch = branch
         self.base = base
@@ -134,6 +136,7 @@ public struct ReviewRepo: Codable, Hashable, Sendable, Identifiable {
         self.conflictFiles = conflictFiles
         self.commits = commits
         self.item = item
+        self.path = path
     }
 }
 
