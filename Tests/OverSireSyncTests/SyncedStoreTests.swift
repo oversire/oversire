@@ -154,6 +154,35 @@ final class SyncedStoreTests: XCTestCase {
         XCTAssertEqual(ops.map { "\($0.collection)/\($0.id)" }, ["worktree-bindings/OVERSIRE-402"])
     }
 
+    /// OVERSIRE-1098: the three autopilot collections sync. A put goes to the replica, and a remote op applies to the local store.
+    func testQueueAutopilotCollectionsSync() async throws {
+        let hub = FakeStoreHub()
+        let a = client("a", hub)
+        let at = Date(timeIntervalSince1970: 0), until = Date(timeIntervalSince1970: 3_600)
+        try await a.put(QueueAutopilot(project: "plane/ocral/b1f0c2d4", identifier: "OVERSIRE", mode: .on, updatedAt: at))
+        try await a.put(QueueAutopilotItem(key: "OVERSIRE-1099", project: "plane/ocral/b1f0c2d4", step: .ship, state: .running,
+                                           startedAt: at, updatedAt: at))
+        try await a.put(QueueAutopilotGlobal(pausedUntil: until, spec: "1h", by: "human", updatedAt: at))
+        await a.sync()
+        let ops = await hub.ops()
+        XCTAssertEqual(ops.map { "\($0.collection)/\($0.id)" }.sorted(),
+                       ["queue-autopilot-global/all", "queue-autopilot-items/OVERSIRE-1099", "queue-autopilot/plane/ocral/b1f0c2d4"])
+        XCTAssertEqual(ops.first { $0.collection == QueueAutopilotGlobal.collection }?.record?["id"]?.string, "all", "the record carries its id")
+        let pending = await a.pending
+        XCTAssertEqual(pending, 0)
+
+        // The other Mac reads the three ops.
+        let b = client("b", hub)
+        await b.sync()
+        let mode = try await b.get(QueueAutopilot.self, id: "plane/ocral/b1f0c2d4")?.mode
+        let item = try await b.get(QueueAutopilotItem.self, id: "OVERSIRE-1099")
+        let pause = try await b.get(QueueAutopilotGlobal.self, id: QueueAutopilotGlobal.id)?.pausedUntil(at: Date(timeIntervalSince1970: 60))
+        XCTAssertEqual(mode, .on)
+        XCTAssertEqual(item?.state, .running)
+        XCTAssertEqual(item?.step, .ship)
+        XCTAssertEqual(pause, until)
+    }
+
     func testLocalCollectionsDoNotSync() async throws {
         let hub = FakeStoreHub()
         let a = client("a", hub)

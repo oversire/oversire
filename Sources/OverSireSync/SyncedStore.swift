@@ -14,11 +14,13 @@ public actor SyncedStore: Store {
     /// The time until a held collection goes again.
     public static let holdRetry: TimeInterval = 3600
     /// The collections that sync. Derived state and caches do not. The agents and the agent accounts live on the home
-    /// daemon, and the app reads them through its API (OVERSIRE-937).
+    /// daemon, and the app reads them through its API (OVERSIRE-937). The autopilot records go up and come down,
+    /// so that the switch and the global pause reach the home app from each Mac (OVERSIRE-1098).
     public static let collections: [any StoreRecord.Type] = [
         QueueLane.self, QueueTrigger.self, IgnoredFailure.self, Pin.self, Snooze.self, Note.self, AgentLink.self,
         MemoryEntry.self, AIJob.self, Suggestion.self, ItemAreas.self, PlannerSettings.self, AreaCatalog.self, AreaCandidates.self,
         ChangedPaths.self, AIOutput.self, WorktreeBinding.self,
+        QueueAutopilot.self, QueueAutopilotItem.self, QueueAutopilotGlobal.self,
     ]
     /// The collections that only the hub writes. They come down and never go up.
     public static let hubOnly: [any StoreRecord.Type] = [BillingState.self, WorkOrder.self, RunnerState.self, RunnerSession.self, AreaClaim.self]
