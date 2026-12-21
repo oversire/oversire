@@ -110,14 +110,70 @@ final class ActionCatalogTests: XCTestCase {
         let add = await d.actions.run("queue.add", ActionArgs(.object(["key": .string("sling-1")])))
         XCTAssertEqual(add.summary, "SLING-1 is in the queue of SLING.")
         _ = await d.actions.run("queue.add", ActionArgs(.object(["key": .string("SLING-2")])))
-        _ = await d.actions.run("queue.move", ActionArgs(.object(["key": .string("SLING-2"), "by": .int(-1)])))
+        // OVERSIRE-1091: the lane follows the map, so the queue reads the graph of the project.
+        await MainActor.run { Self.followsTheMap(d) }
+        let refused = await d.actions.run("queue.move", ActionArgs(.object(["key": .string("SLING-2"), "by": .int(-1)])))
+        XCTAssertEqual(refused, .notAllowed("SLING-2 follows the map order. Pin it first: oversire queue pin SLING-2."))
+        _ = await d.actions.run("queue.pin", ActionArgs(.object(["key": .string("SLING-1")])))
+        _ = await d.actions.run("queue.pin", ActionArgs(.object(["key": .string("SLING-2")])))
         let order = await MainActor.run { d.queue.lanes.first?.entries.map(\.key) }
         XCTAssertEqual(order, ["SLING-2", "SLING-1"])
+        let moved = await d.actions.run("queue.move", ActionArgs(.object(["key": .string("SLING-1"), "by": .int(-1)])))
+        XCTAssertEqual(moved, .ok(summary: "SLING-1 is pin 1 of 2 in SLING."))
+        let after = await MainActor.run { d.queue.lanes.first?.entries.map(\.key) }
+        XCTAssertEqual(after, ["SLING-1", "SLING-2"])
+        let stays = await d.actions.run("queue.move", ActionArgs(.object(["key": .string("SLING-1"), "by": .int(-1)])))
+        XCTAssertEqual(stays, .ok(summary: "SLING-1 did not move: it is already at that end of the pins."))
         _ = await d.actions.run("queue.remove", ActionArgs(.object(["key": .string("SLING-2")])))
         let left = await MainActor.run { d.queue.contains("SLING-2") }
         XCTAssertFalse(left)
         let none = await d.actions.run("queue.remove", ActionArgs(.object(["key": .string("SLING-9")])))
         guard case .notAllowed = none else { return XCTFail("\(none)") }
+    }
+
+    /// Gives the queue of the data the graph of its project, as the app does.
+    @MainActor
+    private static func followsTheMap(_ d: TestAppData) {
+        guard let snap = d.projectStore.snapshots.values.first else { return }
+        let g = PlanGraph.build(snap, epics: snap.epics ?? [], relations: [:], signals: PlanSignals(), today: Date(), scope: .project)
+        d.queue.plan = { _ in (g, PlanSchedule.build(g)) }
+    }
+
+    // OVERSIRE-1091
+    func testQueuePinAction() async {
+        actor Outlet: EventOutlet {
+            var rows: [EventDraft] = []
+            func append(_ drafts: [EventDraft]) async { rows += drafts }
+            func link(_ links: [ItemLink]) async {}
+        }
+        let d = seeded()
+        let outlet = Outlet()
+        d.projectStore.events = EventDesk(outlet: outlet)
+        let on = await d.actions.run("queue.pin", ActionArgs(.object(["key": .string("sling-2")]), caller: .cli(agent: "codex s1")))
+        XCTAssertEqual(on, .ok(summary: "SLING-2 is first in the queue of SLING."), "the key is not case-sensitive")
+        let pins = await MainActor.run { d.queue.pins(ref.storeKey) }
+        XCTAssertEqual(pins, ["SLING-2"])
+        let again = await d.actions.run("queue.pin", ActionArgs(.object(["key": .string("SLING-2")])))
+        XCTAssertEqual(again, .ok(summary: "SLING-2 is first in the queue of SLING."))
+        let off = await d.actions.run("queue.pin", ActionArgs(.object(["key": .string("SLING-2"), "off": .bool(true)])))
+        XCTAssertEqual(off, .ok(summary: "SLING-2 is not pinned."))
+        let none = await MainActor.run { d.queue.pins(ref.storeKey) }
+        XCTAssertEqual(none, [])
+        let twice = await d.actions.run("queue.pin", ActionArgs(.object(["key": .string("SLING-2"), "off": .bool(true)])))
+        XCTAssertEqual(twice, .ok(summary: "SLING-2 is not pinned."))
+        let unknown = await d.actions.run("queue.pin", ActionArgs(.object(["key": .string("SLING-9")])))
+        XCTAssertEqual(unknown, .notAllowed("OverSire has no loaded item SLING-9."))
+        let noKey = await d.actions.run("queue.pin", ActionArgs(.object([:])))
+        XCTAssertEqual(noKey, .notAllowed("Give the key of an item, for example OVERSIRE-12."))
+        await d.projectStore.events.settled()
+        let rows = await outlet.rows
+        XCTAssertEqual(rows.map(\.kind), [.queuePinned, .queuePinned], "a pin with no change writes no row")
+        XCTAssertEqual(rows.map { $0.payload?["on"] }, [.bool(true), .bool(false)])
+        XCTAssertEqual(rows.first?.actorType, .agent)
+        XCTAssertEqual(rows.first?.actor, "codex s1")
+        XCTAssertEqual(rows.first?.item, "SLING-2")
+        XCTAssertEqual(rows.first?.project, "sling")
+        XCTAssertEqual(rows.map { EventCatalog.repo.problems($0) }, [[], []])
     }
 
     // OVERSIRE-1092

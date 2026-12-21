@@ -171,6 +171,8 @@ final class WorkQueue {
     /// The area book with a cloud account, else nil.
     var areaBook: () -> ItemAreaBook? = { nil }
     var planner: () -> PlannerBook? = { nil }
+    /// The plan of a lane: its graph and its schedule. The entries follow the map order. Nil: the lane keeps its order.
+    var plan: (QueueLane) -> (graph: PlanGraph, schedule: PlanSchedule)? = { _ in nil }
     /// False when another app owns the automations (AutomationOwner).
     var mayAct: () -> Bool = { true }
     var runs: () -> [RunbookRun] = { RUNBOOKS.open }
@@ -198,6 +200,20 @@ final class WorkQueue {
     func contains(_ key: String) -> Bool { lanes.contains { $0.entries.contains { $0.key == key.uppercased() } } }
     func lane(_ project: String) -> QueueLane? { lanes.first { $0.project == project } }
     func state(_ project: String) -> QueueLaneState? { states[project] }
+    /// The pinned keys of the project, the first first.
+    func pins(_ project: String) -> [String] { lane(project)?.pins ?? [] }
+
+    /// The plan of a lane from the project store: the graph of the project scope and its schedule, with no signals.
+    /// It loads the relations of the plan keys. Nil when the project is not tracked or no relation is read: the lane keeps its order.
+    static func plan(of lane: QueueLane, store: ProjectStore) -> (graph: PlanGraph, schedule: PlanSchedule)? {
+        guard let snap = store.snapshots[lane.project] else { return nil }
+        store.ensurePlan(lane.project)
+        // With no relation read, the order of the map is not known: the lane keeps the priority order.
+        guard store.relations.progress(store.planKeys(lane.project)).loaded > 0 else { return nil }
+        let graph = PlanGraph.build(snap, epics: snap.epics ?? [], relations: store.relations.byKey, signals: PlanSignals(), today: Date(),
+                                    outside: { store.doneState(key: $0) }, scope: .project)
+        return (graph, PlanSchedule.build(graph))
+    }
 
     // The first item of each lane.
     func upNext(store: ProjectStore) -> [QueueEntry] { lanes.compactMap(\.entries.first) }
@@ -216,6 +232,7 @@ final class WorkQueue {
         let at = LaneOrder.insert(item.fields["Priority"], into: lanes[li].entries.map(\.key)) { [store] in store.item(key: $0)?.item.fields["Priority"] }
         lanes[li].entries.insert(QueueEntry(key: key, title: item.title, added: Date(), source: source, runbook: runbook), at: at)
         seen.insert(key)
+        sortLanes()
         save()
     }
 
@@ -229,18 +246,27 @@ final class WorkQueue {
 
     func remove(_ key: String) {
         for i in lanes.indices { lanes[i].entries.removeAll { $0.key == key.uppercased() } }
+        sortLanes()
         save()
     }
 
-    func move(_ key: String, by delta: Int) {
+    /// Moves the key by `delta` places among the pins of its lane. False when the key is not pinned: it then follows the map order.
+    /// True also when a pinned key is already at the end of the pins.
+    @discardableResult
+    func move(_ key: String, by delta: Int) -> Bool {
+        let k = key.uppercased()
         for i in lanes.indices {
-            guard let at = lanes[i].entries.firstIndex(where: { $0.key == key }) else { continue }
+            guard var pins = lanes[i].pins, let at = pins.firstIndex(where: { $0.uppercased() == k }) else { continue }
             let to = at + delta
-            guard lanes[i].entries.indices.contains(to) else { return }
-            lanes[i].entries.swapAt(at, to)
+            guard pins.indices.contains(to) else { return true }
+            let k = pins.remove(at: at)
+            pins.insert(k, at: to)
+            lanes[i].pins = pins
+            sortLanes()
             save()
-            return
+            return true
         }
+        return false
     }
 
     func set(_ c: QueueEntry.Condition, for key: String) {
@@ -250,11 +276,36 @@ final class WorkQueue {
         save()
     }
 
+    /// Sets the pins of the project in this order: an accepted Planner order becomes pins.
     func reorder(_ project: String, keys: [String]) {
         guard let i = lanes.firstIndex(where: { $0.project == project }) else { return }
-        let old = lanes[i].entries
-        lanes[i].entries = keys.compactMap { k in old.first { $0.key == k } } + old.filter { !keys.contains($0.key) }
+        let pins = keys.map { $0.uppercased() }
+        lanes[i].pins = pins.isEmpty ? nil : pins
+        sortLanes()
         save()
+    }
+
+    /// Pins the item of the key to the top of the pins of its project, or unpins it. The lane stays, also with no entry.
+    /// Writes one `queue.pinned` event. False when no tracked project has the key.
+    @discardableResult
+    func pin(_ key: String, on: Bool, by actor: EventActor) -> Bool {
+        let k = key.uppercased()
+        guard let f = store.item(key: k) else { return false }
+        let pk = f.snap.summary.ref.storeKey, id = f.snap.summary.identifier
+        if !lanes.contains(where: { $0.project == pk }) { lanes.append(QueueLane(project: pk, identifier: id)) }
+        let li = lanes.firstIndex { $0.project == pk }!
+        var pins = (lanes[li].pins ?? []).filter { $0.uppercased() != k }
+        if on { pins.insert(k, at: 0) }
+        let old = lanes[li].pins ?? []
+        lanes[li].pins = pins.isEmpty ? nil : pins
+        sortLanes()
+        save()
+        guard old != pins else { return true }
+        let verb = on ? "pin" : "unpin"
+        store.events.action(.queuePinned, item: k, project: id, verb: verb,
+                            on ? "Pinned \(k) first in the queue of \(id)" : "Unpinned \(k) in the queue of \(id)",
+                            payload: ["on": .bool(on)], actorType: actor.type, actor: actor.name, via: actor.via)
+        return true
     }
 
     // The agent of the key holds no slot now.
@@ -308,9 +359,10 @@ final class WorkQueue {
             startWhen: { lane in PROJECTS_CFG.local(lane.identifier).queue?.startWhen })
     }
 
-    // Adds items from Plane triggers, then starts what is due. Call it after each data change.
+    // Adds items from Plane triggers, puts the lanes in the map order, then starts what is due. Call it after each data change.
     func tick(workstreams: WorkstreamIndex) {
         absorbTriggers()
+        sortLanes()
         store.relations.load(lanes.flatMap { $0.entries.map(\.key) })
         guard AGENTS.autoStart, agents.ready != nil, mayAct() else { return }
         let world = world(workstreams: workstreams)
@@ -395,6 +447,25 @@ final class WorkQueue {
 
     // MARK: Store
 
+    /// Puts the entries of each lane in the order of the map (QueueOrder): pins, critical, least slack, most unblocked work.
+    /// An entry outside the map goes by priority. A lane with no plan keeps its order. Saves only a lane that changed.
+    private func sortLanes() {
+        var changed = false
+        for i in lanes.indices where lanes[i].entries.count > 1 {
+            guard let p = plan(lanes[i]) else { continue }
+            let entries = lanes[i].entries
+            let order = QueueOrder.sorted(entries.map(\.key), graph: p.graph, schedule: p.schedule, pins: lanes[i].pins ?? []) { [store] k in
+                LaneOrder.rank(store.item(key: k)?.item.fields["Priority"])
+            }
+            let byKey = Dictionary(entries.map { ($0.key.uppercased(), $0) }, uniquingKeysWith: { a, _ in a })
+            let sorted = order.compactMap { byKey[$0] }
+            guard sorted.map(\.key) != entries.map(\.key) else { continue }
+            lanes[i].entries = sorted
+            changed = true
+        }
+        if changed { save() }
+    }
+
     private func load() {
         lanes = writes.load(QueueLane.self).sorted { $0.identifier < $1.identifier }
         saved = Dictionary(lanes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -405,8 +476,9 @@ final class WorkQueue {
     }
 
     // Writes only the lanes, lane states and trigger keys that changed. Posts a change only when one was written.
+    // A lane with no entry stays when it has a pin or a state.
     private func save() {
-        lanes.removeAll { l in l.entries.isEmpty && states[l.project].map { $0.lastStarted == nil && $0.error == nil } ?? true }
+        lanes.removeAll { l in l.entries.isEmpty && (l.pins ?? []).isEmpty && states[l.project].map { $0.lastStarted == nil && $0.error == nil } ?? true }
         let now = Dictionary(lanes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         states = states.filter { now[$0.key] != nil }
         for (id, lane) in now where saved[id] != lane { writes.put(lane) }

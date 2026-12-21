@@ -33,12 +33,31 @@ struct QueueActions {
                     done(.ok(summary: "\(k) is out of the queue."))
                 }
             },
-            ActionSpec(id: "queue.move", title: "Move in queue", help: "Moves the item up (negative) or down (positive) in its lane.", kind: .change,
+            // OVERSIRE-1091
+            ActionSpec(id: "queue.pin", title: "Pin to the top", help: "Pins the item to the top of the queue of its project, before the map order. The item can be a ready item that is no entry. "
+                        + "`off` true removes the pin.", kind: .change,
+                        input: ActionSpec.args(["key": key, "off": ("boolean", "True: remove the pin.")], required: ["key"])) { a in
+                await link.item(a) { d, f, done in
+                    let k = f.item.key.uppercased()
+                    let on = a.bool("off") != true
+                    d.queue.pin(k, on: on, by: a.caller.actor)
+                    done(.ok(summary: on ? "\(k) is first in the queue of \(f.snap.summary.identifier)." : "\(k) is not pinned."))
+                }
+            },
+            ActionSpec(id: "queue.move", title: "Move in queue", help: "Moves a pinned entry up (negative) or down (positive) among the pins of its lane. "
+                        + "An entry with no pin follows the map order: pin it with queue.pin.", kind: .change,
                        input: ActionSpec.args(["key": key, "by": ("integer", "Steps: -1 is one up, 1 is one down.")], required: ["key", "by"])) { a in
                 await link.run { d, done in
-                    guard let k = a.string("key")?.uppercased(), d.queue.contains(k) else { done(.notAllowed("\(a.string("key") ?? "It") is not in the queue.")); return }
-                    d.queue.move(k, by: a.int("by") ?? 0)
-                    done(.ok(summary: "\(k) moved."))
+                    guard let k = a.string("key")?.uppercased() else { done(.notAllowed("Give the key of an item, for example OVERSIRE-12.")); return }
+                    func place() -> (at: Int, lane: QueueLane)? {
+                        d.queue.lanes.first { $0.pins?.contains(k) == true }.flatMap { l in l.pins?.firstIndex(of: k).map { ($0, l) } }
+                    }
+                    let before = place()
+                    guard d.queue.move(k, by: a.int("by") ?? 0) else {
+                        done(.notAllowed("\(k) follows the map order. Pin it first: oversire queue pin \(k).")); return
+                    }
+                    guard let after = place(), after.at != before?.at else { done(.ok(summary: "\(k) did not move: it is already at that end of the pins.")); return }
+                    done(.ok(summary: "\(k) is pin \(after.at + 1) of \(after.lane.pins?.count ?? 0) in \(after.lane.identifier)."))
                 }
             },
             ActionSpec(id: "queue.start", title: "Start now", help: "Starts the queue entry now, also when no slot is free. `root` sets the Orca workspace of a project that has none.",

@@ -264,6 +264,7 @@ extension Event {
         public static let projectSettingsChanged: Kind = "project.settings_changed"
         public static let queuePicked: Kind = "queue.picked"
         public static let queueHeld: Kind = "queue.held"
+        public static let queuePinned: Kind = "queue.pinned"
         public static let runbookStepStarted: Kind = "runbook.step_started"
         public static let runbookStepEnded: Kind = "runbook.step_ended"
         public static let runbookChanged: Kind = "runbook.changed"

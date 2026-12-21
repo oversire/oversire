@@ -59,17 +59,21 @@ public struct QueueEntry: Codable, Hashable, Sendable {
 }
 
 /// The queue of one project. The first entry starts when a slot is free and its condition holds.
+/// The entries follow the map order (QueueOrder). The pins come first.
 public struct QueueLane: StoreRecord {
     public static let collection = "queue-lanes"
 
     public let project: String          // ProjectRef.storeKey
     public var identifier: String
     public var entries: [QueueEntry]
+    /// Pinned item keys, the first first. Nil when empty, so the old JSON is the same (OVERSIRE-1091).
+    public var pins: [String]?
 
-    public init(project: String, identifier: String, entries: [QueueEntry] = []) {
+    public init(project: String, identifier: String, entries: [QueueEntry] = [], pins: [String]? = nil) {
         self.project = project
         self.identifier = identifier
         self.entries = entries
+        self.pins = pins
     }
 
     public var id: String { project }
