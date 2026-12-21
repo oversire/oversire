@@ -354,6 +354,15 @@ public struct PlanGraph: Equatable, Sendable {
     /// All open nodes that `key` waits on, also through other nodes.
     public func upstream(of key: String) -> Set<String> { Self.reachable(key.uppercased(), blockersMap) }
 
+    /// The key, all open nodes that it waits on and all open nodes that wait on it, also through other nodes, in graph
+    /// order. A key that is not a node gives an empty list.
+    public func chain(of key: String) -> [String] {
+        let k = key.uppercased()
+        guard nodes[k] != nil else { return [] }
+        let linked = upstream(of: k).union(downstream(of: k))
+        return order.filter { $0 == k || linked.contains($0) }
+    }
+
     /// 1 for a node with no open blocker, else 1 + the largest depth of its blockers.
     public func depth(_ key: String) -> Int { depths[key.uppercased()] ?? 1 }
 

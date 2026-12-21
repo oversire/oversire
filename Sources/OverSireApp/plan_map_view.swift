@@ -4,8 +4,9 @@ import OverSireCore
 // ─── Plan › Map ──────────────────────────────────────────────────────────────
 // One graph of the project on a canvas (OVERSIRE-1064). The user zooms and pans. The ruler stays on top and the gutter
 // on the left. Each state has a glyph and each edge kind a line style, so color is never the only signal.
+// The user selects one item or many (OVERSIRE-1085). A bar at the bottom of the canvas shows the selection.
 
-/// The Map segment of the Plan tab: the critical strip, the canvas in a framed box and the legend.
+/// The Map segment of the Plan tab: the critical strip, the canvas in a framed box, the bar of the selection and the legend.
 final class PlanMapPane: NSView, PlanToolbarProviding {
     /// For `--uishots`: the key whose tip stays open.
     static var preset: String?
@@ -20,6 +21,7 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
     private let box = Box(fill: Palette.bg, border: Palette.line, radius: 10)
     /// Nil when no node is critical.
     private var strip: PlanCriticalStrip?
+    private let bar = MapSelectionBar()
     private var tips: PlanTipPresenter!
     private weak var percent: ActionButton?
     private var placed = false
@@ -34,7 +36,6 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
         var target: (key: String?, epic: EpicID?)?
         if let f = controls.focus, f.segment == .map {
             target = (f.key?.uppercased(), f.epic)
-            if let k = f.key { PlanSelection.keys[ident] = k.uppercased() }
             controls.focus = nil
         }
         let layout = PlanMapLayout.build(model.graph, schedule: model.schedule, grouping: controls.grouping)
@@ -56,15 +57,25 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
             strip = PlanCriticalStrip(path: path, days: model.schedule.end, end: model.endText(model.schedule.end) ?? "", onPick: { [weak self] in self?.jump($0) })
         }
 
-        map.selected = PlanSelection.keys[ident].flatMap { geometry.node($0) != nil ? $0 : nil }
-        strip?.selected = map.selected
+        // The selection stays when the pane builds again. With none, the Timeline selects. A jump from another view selects its key.
+        var selection = PlanSelection.many[ident] ?? MapSelection()
+        if selection.isEmpty, let k = PlanSelection.keys[ident] { selection.click(k, extend: false) }
+        if let k = target?.key { selection.click(k, extend: false) }
+        selection.keep(Set(geometry.nodes.map(\.key)))
         map.criticalOnly = controls.criticalOnly
-        map.onSelect = { [weak self] k in self?.select(k) }
+        map.onSelection = { [weak self] s in self?.apply(s) }
         map.onHover = { [weak self] target, rect in self?.hover(target, rect) }
         map.onOpen = { [weak self] k, inTracker in self?.open(k, inTracker: inTracker) }
         map.onTransform = { [weak self] t in self?.transformed(t) }
+        bar.onClear = { [weak self] in self?.apply(MapSelection()) }
 
         box.addSubview(map)
+        // The bar floats at the bottom of the canvas, in the middle.
+        box.addSubview(bar, positioned: .above, relativeTo: nil)
+        NSLayoutConstraint.activate([
+            bar.centerXAnchor.constraint(equalTo: box.centerXAnchor), bar.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -12),
+            bar.widthAnchor.constraint(lessThanOrEqualTo: box.widthAnchor, constant: -24),
+        ])
         let legend = Self.legend()
         var views: [NSView] = [box, legend]
         if let strip { views.insert(strip, at: 0) }
@@ -82,6 +93,7 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
             strip?.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
         ].compactMap { $0 })
         setAccessibilityElement(false)
+        apply(selection)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -164,10 +176,27 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
 
     // MARK: Select, open, hover
 
-    private func select(_ key: String?) {
-        PlanSelection.keys[model.ident] = key
-        map.selected = key
-        strip?.selected = key
+    /// Keeps a new selection of the map: the project store, the strip and the bar.
+    private func apply(_ s: MapSelection) {
+        PlanSelection.many[model.ident] = s
+        PlanSelection.keys[model.ident] = s.anchor
+        map.selection = s
+        strip?.selected = s.keys
+        bar.show(s, ordered: s.ordered(graph: model.graph, schedule: model.schedule), title: barTitle)
+    }
+
+    /// The second text of the bar for one key: the title of the item. An item of another project names its project.
+    private func barTitle(_ key: String) -> String {
+        if model.graph.nodes[key] != nil { return model.title(key) }
+        guard let f = PlanOutsideFacts(key: key, model: model) else { return key }
+        return (f.title.map { $0 + " · " } ?? "") + (f.watched ? "item of \(f.project)" : "\(f.project) · \(f.state)")
+    }
+
+    /// "Select its chain": the blockers and the dependents of the key join the selection.
+    func selectChain(of key: String) {
+        var s = map.selection
+        s.add(model.graph.chain(of: key))
+        apply(s)
     }
 
     /// "432" selects OVERSIRE-432. "SLING-940" selects the node with that key, also in another project.
@@ -194,9 +223,12 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
         return address.flatMap { $0.isEmpty ? nil : URL(string: $0) }
     }
 
+    /// A jump to a key: the Find field, a chip of the strip or a link of a tip. It is a click on the node.
     private func jump(_ key: String) {
         tips.hide()
-        select(key.uppercased())
+        var s = MapSelection()
+        s.click(key, extend: false)
+        apply(s)
         map.focus(key: key)
     }
 
@@ -232,7 +264,63 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
             mark("◌", "waits"), mark("▲", "needs your answer"), mark("▲", "in the corner: waits on another project"),
             NSTextField.text("Double-click opens the item · ⌥ double-click opens the tracker · ⌃scroll or pinch zooms · drag pans",
                              size: 12, color: Palette.dim),
+            NSTextField.text("⇧click, ⌘click or ⇧drag selects more · Esc clears", size: 12, color: Palette.dim),
         ])
+    }
+}
+
+/// The bar of a selection on the Map (OVERSIRE-1085): a panel that floats at the bottom of the canvas. One key shows its
+/// key and its title. Many keys show the count and the keys in map order, at most 6, then "+N".
+/// `actions` gives the buttons of the selection. They come with the menu of OVERSIRE-1086.
+private final class MapSelectionBar: Box {
+    /// The keys in map order, then true when many keys are selected. The buttons of OVERSIRE-1086 are `map-sel-plan` and
+    /// `map-sel-ship` for one key, `map-sel-together` and `map-sel-queue` for many.
+    var actions: ([String], Bool) -> [NSView] = { _, _ in [] }
+    var onClear: () -> Void = {}
+    private let row = NSStackView(h: [], spacing: 8)
+
+    init() {
+        super.init(fill: Palette.raise, border: Palette.line, radius: 10)
+        identifier = NSUserInterfaceItemIdentifier("map-sel-bar")
+        shadow = {
+            let s = NSShadow()
+            s.shadowBlurRadius = 18
+            s.shadowOffset = NSSize(width: 0, height: -6)
+            s.shadowColor = NSColor.black.withAlphaComponent(0.3)
+            return s
+        }()
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            row.topAnchor.constraint(equalTo: topAnchor, constant: 7),
+            row.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -7),
+        ])
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        isHidden = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// An empty selection hides the bar. `ordered` is the selection in map order. `title` names the key of one item.
+    func show(_ s: MapSelection, ordered: [String], title: (String) -> String) {
+        row.clear()
+        isHidden = s.isEmpty
+        setAccessibilityLabel(nil)
+        guard let first = ordered.first else { return }
+        let lead = NSTextField.text(s.isMany ? "\(s.keys.count) selected" : first, size: 12.5, weight: .semibold,
+                                    color: Palette.fg, mono: !s.isMany)
+        lead.setContentCompressionResistancePriority(.required, for: .horizontal)
+        row.addArrangedSubview(lead)
+        let shown = ordered.prefix(6).joined(separator: ", ") + (ordered.count > 6 ? " +\(ordered.count - 6)" : "")
+        let text = NSTextField.text(s.isMany ? shown : title(first), size: 11.5, color: Palette.mut, mono: s.isMany)
+        if !s.isMany { text.widthAnchor.constraint(lessThanOrEqualToConstant: 260).isActive = true }
+        row.addArrangedSubview(text)
+        setAccessibilityLabel(s.isMany ? "\(s.keys.count) selected: \(ordered.joined(separator: ", "))" : "Selected: \(first), \(title(first))")
+        for v in actions(ordered, s.isMany) { row.addArrangedSubview(v) }
+        let clear = IconButton("xmark", label: "Clear the selection", tip: "Clear the selection (Esc)") { [weak self] in self?.onClear() }
+        clear.identifier = NSUserInterfaceItemIdentifier("map-sel-clear")
+        row.addArrangedSubview(clear)
     }
 }
 
@@ -284,9 +372,9 @@ final class PlanCriticalStrip: NSView {
     private(set) var keys: [String] = []
     var onPick: (String) -> Void
     private var chips: [String: StripKey] = [:]
-    /// The selected key on the map. Its chip shows a tint and the accent border.
-    var selected: String? {
-        didSet { for (k, c) in chips { c.on = k == selected } }
+    /// The keys that are selected on the map. Their chips show a tint and the accent border.
+    var selected: Set<String> = [] {
+        didSet { for (k, c) in chips { c.on = selected.contains(k) } }
     }
 
     init(path: [[String]], days: Int, end: String, onPick: @escaping (String) -> Void) {
@@ -392,7 +480,8 @@ final class PlanFindField: NSTextField, NSTextFieldDelegate {
 
 /// The drawn map: a canvas of content points, with a ruler on top and a gutter on the left. The ruler and the gutter
 /// stay in place when the canvas pans. Hover or keyboard focus dims the nodes that are not linked and shows the tip.
-/// A click selects. A double-click opens the item, with ⌥ in the tracker. Return opens the focused node.
+/// A click selects. ⇧ or ⌘ with a click, Space and a ⇧ drag select many items. A double-click opens the item, with ⌥
+/// in the tracker. Return opens the focused node.
 final class PlanMapView: NSView {
     enum Target: Equatable { case node(String) }
 
@@ -406,21 +495,28 @@ final class PlanMapView: NSView {
     var transform: PlanCanvasTransform { didSet { needsDisplay = true } }
     /// True: only the critical nodes and edges draw in full.
     var criticalOnly = false { didSet { if criticalOnly != oldValue { needsDisplay = true } } }
-    var onSelect: (String?) -> Void = { _ in }
+    /// Each new selection of the map, after a click, a key or a rectangle.
+    var onSelection: (MapSelection) -> Void = { _ in }
     /// The target and its rect in view points. Nil when the pointer leaves the target.
     var onHover: (Target?, CGRect) -> Void = { _, _ in }
     /// Opens the key: in the app, or in the tracker when the second value is true (⌥).
     var onOpen: (String, Bool) -> Void = { _, _ in }
     /// Each change of the zoom or the pan.
     var onTransform: (PlanCanvasTransform) -> Void = { _ in }
-    var selected: String? { didSet { if selected != oldValue { needsDisplay = true } } }
+    /// The selected keys. Each draws a ring.
+    var selection = MapSelection() { didSet { if selection != oldValue { needsDisplay = true } } }
     /// The keyboard place. It also dims like a hover.
     var focusKey: String? { didSet { if focusKey != oldValue { needsDisplay = true } } }
+    /// The rectangle of a ⇧ drag, in view points. Nil when no rectangle draws.
+    private(set) var rubberBand: CGRect?
 
     private var hover: Target? { didSet { if hover != oldValue { needsDisplay = true } } }
     private var tracking: NSTrackingArea?
-    /// The last point of a drag on the background. Nil when the drag does not pan.
-    private var drag: NSPoint?
+    /// A drag on the background that pans: the point of the mouse down and the last point of the pointer.
+    /// `clears` is true when a click with no move clears the selection.
+    private var pan: (down: CGPoint, last: CGPoint, clears: Bool)?
+    /// The start point of the rectangle of a ⇧ drag. Nil when the drag does not draw one.
+    private var bandFrom: CGPoint?
     private typealias M = PlanMapModel
 
     /// For `--uishots`: hover the target and show its tip.
@@ -439,7 +535,8 @@ final class PlanMapView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("Dependency map. Arrow keys move between items. Tab goes to the next item. Return opens an item. "
-                              + "Space selects it. Plus and minus zoom. Zero fits the map.")
+                              + "Space adds it to the selection or removes it. Shift click and Shift drag select many items. Escape clears "
+                              + "the selection. Plus and minus zoom. Zero fits the map.")
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -484,11 +581,10 @@ final class PlanMapView: NSView {
 
     func zoomTo(_ k: CGFloat) { zoom(by: k / transform.k) }
 
-    /// Selects the key and brings its node to the middle.
+    /// Brings the node of the key to the middle of the canvas. The keyboard place goes to it.
     func focus(key: String) {
         guard let n = model.node(key) else { return }
         focusKey = n.key
-        selected = n.key
         let v = view(n.frame)
         transform.pan(dx: canvas.midX - v.midX, dy: canvas.midY - v.midY)
         settle()
@@ -532,6 +628,7 @@ final class PlanMapView: NSView {
             drawNodes(chain: chain, emphasis: emphasis)
             NSGraphicsContext.restoreGraphicsState()
             drawMarks()
+            drawBand()
             drawTitles(chain: chain, emphasis: emphasis)
             if model.nodes.isEmpty {
                 let t = text("No open items on the map.", size: 13, color: Palette.mut), s = t.size()
@@ -673,7 +770,7 @@ final class PlanMapView: NSView {
 
     private func drawNode(_ n: Node, alpha: CGFloat) {
         let r = n.frame, hue = plan.epicHue(n.epic)
-        let sel = n.key == selected, hot = hover == .node(n.key)
+        let sel = selection.keys.contains(n.key), hot = hover == .node(n.key)
         let shape = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
         hue.withAlphaComponent(alpha * (n.outside ? 0.12 : 0.24)).setFill()
         shape.fill()
@@ -745,6 +842,21 @@ final class PlanMapView: NSView {
         p.setLineDash([3, 3], count: 2, phase: 0)
         p.lineWidth = 1
         PlanColor.critical.withAlphaComponent(0.6).setStroke()
+        p.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    /// The rectangle of a ⇧ drag: a dashed accent box, in view points.
+    private func drawBand() {
+        guard let r = rubberBand else { return }
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: canvas).addClip()
+        let p = NSBezierPath(rect: r)
+        Palette.acc.withAlphaComponent(0.1).setFill()
+        p.fill()
+        p.setLineDash([4, 3], count: 2, phase: 0)
+        p.lineWidth = 1
+        Palette.acc.setStroke()
         p.stroke()
         NSGraphicsContext.restoreGraphicsState()
     }
@@ -909,26 +1021,65 @@ final class PlanMapView: NSView {
         onHover(nil, .zero)
     }
 
-    /// A click on a node selects it. A double-click opens it, with ⌥ in the tracker. A drag on the rest pans.
+    /// A click on a node selects it. ⇧ or ⌘ with the click adds the node or removes it. A double-click opens the node,
+    /// with ⌥ in the tracker. A drag on the rest pans. ⇧ and a drag on the canvas draws a rectangle that adds the nodes in it.
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)
         let p = convert(event.locationInWindow, from: nil)
-        drag = nil
+        let flags = event.modifierFlags
+        pan = nil
+        endBand()
         guard case .node(let k)? = hit(p) else {
-            drag = p
+            if flags.contains(.shift), canvas.contains(p) { bandFrom = p } else { pan = (p, p, !flags.contains(.command)) }
             return
         }
         focusKey = k
-        onSelect(k)
-        if event.clickCount == 2 { onOpen(k, event.modifierFlags.contains(.option)) }
+        if event.clickCount == 2 { onOpen(k, flags.contains(.option)); return }
+        selection.click(k, extend: flags.contains(.shift) || flags.contains(.command))
+        onSelection(selection)
     }
 
     override func mouseDragged(with event: NSEvent) {
-        guard let last = drag else { return }
         let p = convert(event.locationInWindow, from: nil)
+        if let o = bandFrom {
+            rubberBand = CGRect(x: min(o.x, p.x), y: min(o.y, p.y), width: abs(p.x - o.x), height: abs(p.y - o.y))
+            needsDisplay = true
+            return
+        }
+        guard let last = pan?.last else { return }
         transform.pan(dx: p.x - last.x, dy: p.y - last.y)
-        drag = p
+        pan?.last = p
         settle()
+    }
+
+    /// The end of a ⇧ drag adds each node that the rectangle touches. A click on the canvas with no move clears the
+    /// selection. A pan does not.
+    override func mouseUp(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        defer {
+            pan = nil
+            endBand()
+        }
+        if bandFrom != nil {
+            let c = canvas
+            let inside = model.nodes.filter { view($0.frame).intersection(c).intersects(rubberBand ?? .zero) }.map(\.key)
+            if !inside.isEmpty {
+                selection.add(inside)
+                onSelection(selection)
+            }
+            return
+        }
+        guard let d = pan, d.clears, abs(p.x - d.down.x) + abs(p.y - d.down.y) <= 3 else { return }
+        selection.clear()
+        onSelection(selection)
+    }
+
+    /// Ends the rectangle of a ⇧ drag and draws again.
+    private func endBand() {
+        bandFrom = nil
+        guard rubberBand != nil else { return }
+        rubberBand = nil
+        needsDisplay = true
     }
 
     override func resetCursorRects() {
@@ -942,7 +1093,7 @@ final class PlanMapView: NSView {
     // MARK: Keys
 
     override func becomeFirstResponder() -> Bool {
-        if focusKey == nil || model.node(focusKey!) == nil { focusKey = selected ?? model.order.first }
+        if focusKey == nil || model.node(focusKey!) == nil { focusKey = selection.anchor ?? model.order.first }
         showFocus()
         return true
     }
@@ -966,6 +1117,13 @@ final class PlanMapView: NSView {
         onHover(.node(k), view(n.frame))
     }
 
+    /// A click on a node with no pointer: VoiceOver.
+    private func press(_ key: String) {
+        focusKey = key
+        selection.click(key, extend: false)
+        onSelection(selection)
+    }
+
     override func keyDown(with event: NSEvent) {
         let order = model.order
         let shift = event.modifierFlags.contains(.shift)
@@ -980,13 +1138,19 @@ final class PlanMapView: NSView {
             let j = i.map { $0 + (shift ? -1 : 1) } ?? 0
             if order.indices.contains(j) { move(to: order[j]) }
             else if shift { window?.selectPreviousKeyView(nil) } else { window?.selectNextKeyView(nil) }
-        case 36, 76: if let k = focusKey { onOpen(k, false) }       // Return, Enter
-        case 49: if let k = focusKey { onSelect(k) }                // Space
+        case 36, 76:                                                   // Return, Enter: select only it, then open it
+            if let k = focusKey {
+                selection.click(k, extend: false)
+                onSelection(selection)
+                onOpen(k, false)
+            }
+        case 49: if let k = focusKey { selection.click(k, extend: true); onSelection(selection) }   // Space: add or remove
         case 24, 69: zoom(by: 1.25)                                 // = (+), keypad +
         case 27: zoom(by: 1 / 1.25)                                 // −
         case 29: fit()                                              // 0
         case 53:                                                    // Esc clears the selection and the tip
-            onSelect(nil)
+            selection.clear()
+            onSelection(selection)
             onHover(nil, .zero)
         default: super.keyDown(with: event)
         }
@@ -1018,15 +1182,16 @@ final class PlanMapView: NSView {
 
     // MARK: Accessibility
 
-    /// One group for each lane, one button for each node. The press opens the item. A node that gets the focus comes into view.
+    /// One group for each lane, one button for each node. The press of a button is a click on the node: it selects the
+    /// key. A node that gets the focus comes into view.
     override func accessibilityChildren() -> [Any]? {
         let c = canvas
         var out: [Any] = []
         for (i, l) in model.lanes.enumerated() {
             let laneRect = CGRect(x: 0, y: c.minY + transform.ty + transform.k * l.y, width: bounds.width, height: transform.k * l.height)
             let buttons: [Any] = model.nodes.filter { $0.lane == i }.map { n in
-                MapElement(role: .button, label: n.label, frame: view(n.frame), parent: self,
-                           press: { [weak self] in self?.onOpen(n.key, false) }, focus: { [weak self] in self?.reveal(n.frame) })
+                MapElement(role: .button, label: n.label, frame: view(n.frame), parent: self, selected: selection.keys.contains(n.key),
+                           press: { [weak self] in self?.press(n.key) }, focus: { [weak self] in self?.reveal(n.frame) })
             }
             guard !buttons.isEmpty else { continue }
             out.append(MapElement(role: .group, label: laneText(l).spoken, frame: laneRect, parent: self, children: buttons))
@@ -1039,11 +1204,13 @@ final class PlanMapView: NSView {
 private final class MapElement: NSAccessibilityElement {
     private let press: (() -> Void)?
     private let focus: (() -> Void)?
+    private let selected: Bool
 
     init(role: NSAccessibility.Role, label: String, frame: CGRect, parent: NSView, children: [Any] = [],
-         press: (() -> Void)? = nil, focus: (() -> Void)? = nil) {
+         selected: Bool = false, press: (() -> Void)? = nil, focus: (() -> Void)? = nil) {
         self.press = press
         self.focus = focus
+        self.selected = selected
         super.init()
         setAccessibilityRole(role)
         setAccessibilityLabel(label)
@@ -1051,6 +1218,8 @@ private final class MapElement: NSAccessibilityElement {
         setAccessibilityChildren(children)
         setAccessibilityFrame(parent.window.map { $0.convertToScreen(parent.convert(frame, to: nil)) } ?? frame)
     }
+
+    override func isAccessibilitySelected() -> Bool { selected }
 
     override func accessibilityPerformPress() -> Bool {
         press?()
