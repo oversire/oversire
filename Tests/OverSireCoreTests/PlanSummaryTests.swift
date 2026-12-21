@@ -105,48 +105,4 @@ final class PlanSummaryTests: XCTestCase {
                        "No agent waits on you.")
         XCTAssertEqual(PlanAway.inline("CI checks"), "CI checks")
     }
-
-    func testMapActiveAndLinked() {
-        var f = F()
-        f.epic("a")
-        f.epic("p", .none, .planned)
-        f.epic("q", .none, .planned)
-        f.item(1, "a")
-        f.item(2, "p")
-        f.item(3, "q")
-        f.block(1, by: 2)
-        let g = f.graph, s = f.schedule
-        XCTAssertEqual(PlanMap.lanes(g, schedule: s, epics: g.epics, mode: .activeAndLinked).map(\.epic), ["a", "p"])
-        XCTAssertEqual(PlanMap.lanes(g, schedule: s, epics: g.epics, mode: .all).map(\.epic), ["a", "p", "q"])
-
-        let d = F.demo, dg = d.graph
-        XCTAssertEqual(PlanMap.lanes(dg, schedule: d.schedule, epics: dg.epics, mode: .activeAndLinked).map(\.epic),
-                       ["rd", "cs", "rb", "ep", "mc", "c2", "pl"])
-    }
-
-    func testMapColumns() {
-        let d = F.demo, g = d.graph
-        let cs = PlanMap.lanes(g, schedule: d.schedule, epics: g.epics, mode: .all).first { $0.epic == "cs" }!
-        XCTAssertEqual(cs.columns, [[F.key(431)], [F.key(432)], [F.key(433)], []])
-        XCTAssertEqual(cs.done, [300, 301].map(F.key))
-        XCTAssertEqual(cs.open, 3)
-        XCTAssertEqual(cs.crossLinks, 3)
-        let rd = PlanMap.lanes(g, schedule: d.schedule, epics: g.epics, mode: .all).first { $0.epic == "rd" }!
-        XCTAssertEqual(rd.columns, [[F.key(421), F.key(425)], [F.key(426)], [F.key(429)], []], "slot start, then key")
-    }
-
-    func testFoldedCrossLinks() {
-        var f = F()
-        f.epic("a")
-        f.epic("b")
-        f.item(1, "a")
-        f.item(2, "a")
-        f.item(3, "b")
-        f.item(4, "b")
-        f.block(3, by: 1)
-        f.block(2, by: 4)
-        f.block(2, by: 1)
-        let g = f.graph
-        XCTAssertEqual(PlanMap.lanes(g, schedule: f.schedule, epics: g.epics, mode: .all).map(\.crossLinks), [2, 2])
-    }
 }

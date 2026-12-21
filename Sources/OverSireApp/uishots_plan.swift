@@ -88,16 +88,53 @@ extension UIShots {
         item(451, "ln", backlog, "Linear adapter", days: 4)
         item(452, "ln", backlog, "Linear webhooks", days: 2)
         item(480, "gl", backlog, "GitLab discovery", days: 1)
+        // The Map shows a parent with a sub-item and items with no epic (OVERSIRE-1064). The Timeline has no row for them.
+        func loose(_ n: Int, _ title: String, parent: Int? = nil) {
+            items.append(Item(id: "uishots-plan-\(n)", key: "OVERSIRE-\(n)", title: title, url: "https://plane.example/ocral/browse/OVERSIRE-\(n)",
+                              statusOptionId: todo.id, fields: [:], assignees: [me], labels: [], author: me, updatedBy: me, updatedAt: date(-2), activityAt: date(-2),
+                              commentCount: 0, lastComment: nil, mentionsMe: false, parentId: parent.map { "uishots-plan-\($0)" }))
+        }
+        loose(490, "Docs pass")
+        loose(491, "Release")
+        loose(492, "Release notes", parent: 491)
         projectStore.seed(ProjectSnapshot(summary: snap.summary, statusOptions: opts, items: items, fetchedAt: now, fields: snap.fields,
                                           me: snap.me, meId: snap.meId, index: nil, intake: snap.intake, epics: epics))
 
         let blocks: [Int: [Int]] = [426: [421], 429: [426], 432: [431, 440], 433: [432], 461: [460], 462: [461], 435: [432], 436: [435],
-                                    437: [421], 441: [440], 470: [431], 471: [470], 451: [450], 452: [451]]
+                                    437: [421], 441: [440], 470: [431], 471: [470], 451: [450], 452: [451], 490: [431], 492: [490]]
         let byKey = Dictionary(items.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
         for i in items where !snap.isClosed(i.statusOptionId) {
             let rels = (blocks[Int(i.key.dropFirst(9)) ?? 0] ?? []).compactMap { byKey["OVERSIRE-\($0)"]?.ref(in: ref) }.map { ItemRelation(kind: .blockedBy, item: $0) }
             projectStore.relations.seed(i.key, rels)
         }
+        // One blocker in a watched project and one dependent in a project that is not watched, so the Map has an "Other
+        // projects" lane. The high numbers keep the keys clear of the real items.
+        func outside(_ project: ProjectRef, _ key: String) -> ItemRef {
+            ItemRef(project: project, id: "uishots-" + key.lowercased(), key: key, url: URL(string: "https://plane.example/ocral/browse/\(key)")!)
+        }
+        func add(_ key: String, _ relation: ItemRelation) {
+            projectStore.relations.seed(key, (projectStore.relations.byKey[key] ?? []) + [relation])
+        }
+        let trebi = projectStore.snapshot("TREBI")
+        let trebiRef = trebi?.summary.ref ?? ProjectRef(account: ref.account, id: "uishots-trebi", key: "TREBI")
+        let blocker = outside(trebiRef, "TREBI-917")
+        add("OVERSIRE-433", ItemRelation(kind: .blockedBy, item: blocker))
+        add("OVERSIRE-441", ItemRelation(kind: .blocks, item: outside(ProjectRef(account: ref.account, id: "uishots-sling", key: "SLING"), "SLING-940")))
+        let trebiItem = Item(id: blocker.id, key: blocker.key, title: "Hub schema", url: blocker.url.absoluteString,
+                             statusOptionId: (trebi?.statusOptions ?? opts).first { $0.group == "unstarted" }?.id ?? todo.id, fields: [:], assignees: [], labels: [],
+                             author: me, updatedBy: me, updatedAt: date(-2), activityAt: date(-2), commentCount: 0, lastComment: nil, mentionsMe: false)
+        if let trebi {
+            projectStore.seed(ProjectSnapshot(summary: trebi.summary, statusOptions: trebi.statusOptions, items: trebi.items + [trebiItem], fetchedAt: trebi.fetchedAt,
+                                              fields: trebi.fields, me: trebi.me, meId: trebi.meId, index: trebi.index, intake: trebi.intake, epics: trebi.epics))
+        } else {
+            projectStore.seed(ProjectSnapshot(summary: ProjectSummary(ref: trebiRef, identifier: "TREBI", title: "Trebi", url: "", closed: false),
+                                              statusOptions: opts, items: [trebiItem], fetchedAt: now))
+        }
+        // An open Plan run on 426: the node shows ◇.
+        let planRun = RunbookRun(id: RunbookRunID(rawValue: "rb_uishots_plan"), item: byKey["OVERSIRE-426"]!.ref(in: ref)!, title: "Keyboard review", machine: "mba",
+                                 runtime: "oversire", repo: "/Users/fritz/Projects/oversire-workspace", runbook: Runbook(id: Runbook.planID, name: "Plan", steps: []),
+                                 agents: [:], state: .running, current: "plan", steps: [], started: now.addingTimeInterval(-20 * 60), updated: now)
+        RUNBOOKS.set(RUNBOOKS.open.filter { $0.runbook.id != Runbook.planID } + [planRun])
 
         agentIndex.hold = true
         for (key, agent, card) in [("OVERSIRE-425", AgentName.claude, "uishots-plan-a"), ("OVERSIRE-460", AgentName.codex, "uishots-plan-b")] {

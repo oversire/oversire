@@ -10,6 +10,11 @@ protocol PlanHost: AnyObject {
     func show(plan segment: PlanView.Segment, focus key: String?, epic: EpicID?)
 }
 
+/// A segment view that adds its own controls to the toolbar of the Plan tab.
+protocol PlanToolbarProviding: AnyObject {
+    func toolbarViews() -> [NSView]
+}
+
 enum PlanColor {
     /// Okabe-Ito yellow for the critical path. The light value is darker, for contrast on white.
     static let critical = NSColor(name: nil) { a in
@@ -35,6 +40,8 @@ final class PlanView: NSStackView {
     private weak var host: PlanHost?
     let controls: PlanControls
     private(set) var model: PlanModel
+    /// The vertical hugging of the stack as it was made. The Map segment lowers it, the others get it back.
+    private var baseHugging: NSLayoutConstraint.Priority = .defaultLow
 
     init(_ model: PlanModel, controls: PlanControls, host: PlanHost) {
         self.model = model
@@ -45,6 +52,7 @@ final class PlanView: NSStackView {
         alignment = .leading
         spacing = 14
         translatesAutoresizingMaskIntoConstraints = false
+        baseHugging = huggingPriority(for: .vertical)
         rebuild()
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -56,8 +64,12 @@ final class PlanView: NSStackView {
 
     private func rebuild() {
         clear()
-        addFull(toolbar())
-        addFull(segmentView(for: controls.segment))
+        // The Map takes the free height of the page, so the canvas is as tall as the window.
+        setHuggingPriority(controls.segment == .map ? .init(1) : baseHugging, for: .vertical)
+        // The segment comes first, so the toolbar can add the controls of the segment.
+        let segment = segmentView(for: controls.segment)
+        addFull(toolbar(extra: (segment as? PlanToolbarProviding)?.toolbarViews() ?? []))
+        addFull(segment)
     }
 
     func segmentView(for segment: Segment) -> NSView {
@@ -69,12 +81,13 @@ final class PlanView: NSStackView {
         }
     }
 
-    private func toolbar() -> NSView {
+    /// `extra` holds the controls of the Map segment. The Timeline keeps its own controls here.
+    private func toolbar(extra: [NSView]) -> NSView {
         let c = controls
         var views: [NSView] = [Segmented(Segment.allCases.map(\.title), selected: Segment.allCases.firstIndex(of: c.segment) ?? 0, label: "Plan view") { [weak self] i in
             self?.host?.show(plan: Segment.allCases[i], focus: nil, epic: nil)
         }]
-        if c.segment != .summary {
+        if c.segment == .timeline {
             views.append(Segmented(["All epics", "Active and linked"], selected: c.mode == .all ? 0 : 1, label: "Epics to show") { [weak self] i in
                 c.mode = i == 0 ? .all : .activeAndLinked
                 self?.host?.planChanged()
@@ -90,6 +103,7 @@ final class PlanView: NSStackView {
             }
             views.append(fold)
         }
+        if c.segment == .map { views += extra }
         if c.segment == .timeline {
             views.append(Segmented(["Days", "Weeks"], selected: c.zoom == .days ? 0 : 1, label: "Zoom") { [weak self] i in
                 c.zoom = i == 0 ? .days : .weeks

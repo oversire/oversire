@@ -18,7 +18,7 @@ final class PlanControls {
         didSet { if !UIShots.shooting { UserDefaults.standard.set(segment.rawValue, forKey: Self.segmentKey) } }
     }
     var folded: Set<EpicID> = []
-    var mode: PlanMapMode = .all
+    var mode: PlanTimelineMode = .all
     var critical = true
     var grouping: PlanMapGrouping = .epicLanes
     var criticalOnly = false
