@@ -430,4 +430,34 @@ final class ProjectActionsTests: XCTestCase {
         XCTAssertEqual(back.summary, "FAKE sessions open as tabs: one tab for each epic. Code goes to .wt/{key}.", "the key is not case-sensitive")
         XCTAssertEqual(PROJECTS_CFG.local("FAKE").sessionsIn, .tab)
     }
+
+    // OVERSIRE-1077: the agent of the sessions and its model.
+    func testSetSessionsSetsAgentAndModel() async throws {
+        let saved = PROJECTS_CFG, savedOrca = OrcaAgentBook.shared.agents()
+        defer { PROJECTS_CFG = saved; OrcaAgentBook.shared.seed(savedOrca) }
+        OrcaAgentBook.shared.seed([RuntimeAgent(id: "opencode", name: "OpenCode")])
+        let rig = try await EpicRig()
+        let tab = JSONValue.object(["project": .string("FAKE"), "openIn": .string("tab"), "group": .string(".wt/{key}"),
+                                    "agent": .string("orca:opencode"), "model": .string("opencode-go/deepseek-v4.1-flash")])
+        let r = await sessions(rig, "project.setSessions", ["project": .string("FAKE"), "agent": .string("orca:opencode"), "model": .string("opencode-go/deepseek-v4.1-flash")])
+        XCTAssertEqual(r, .ok(summary: "FAKE sessions open as tabs: one tab for each epic. Code goes to .wt/{key}. Sessions use orca:opencode with model opencode-go/deepseek-v4.1-flash.", data: tab))
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").agent, "orca:opencode")
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").agentModel, "opencode-go/deepseek-v4.1-flash")
+        let row = await rig.row(.projectSettingsChanged)
+        XCTAssertEqual(row?.payload?["fields"], .array([.string("agent"), .string("agentModel")]))
+
+        // The read gives both. An agent that is not there changes nothing.
+        let read = await sessions(rig, "project.sessions", ["project": .string("FAKE")])
+        XCTAssertEqual(read, .ok(summary: "FAKE sessions open as tabs: one tab for each epic. Code goes to .wt/{key}. Sessions use orca:opencode with model opencode-go/deepseek-v4.1-flash.", data: tab))
+        let bad = await sessions(rig, "project.setSessions", ["project": .string("FAKE"), "agent": .string("orca:nope")])
+        XCTAssertEqual(bad, .notAllowed("There is no agent orca:nope. The agents: \(ProjectActions.agentNames().joined(separator: ", "))."))
+        XCTAssertTrue(ProjectActions.agentNames().suffix(1) == ["orca:opencode"], "the Orca agents come after the Start menu")
+
+        // An empty value clears a setting. A blank is empty.
+        let cleared = await sessions(rig, "project.setSessions", ["project": .string("FAKE"), "agent": .string("  "), "model": .string("")])
+        guard case .ok = cleared else { return XCTFail("\(cleared)") }
+        XCTAssertNil(PROJECTS_CFG.local("FAKE").agent)
+        XCTAssertNil(PROJECTS_CFG.local("FAKE").agentModel)
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").sessionsIn, .tab, "the other settings stay")
+    }
 }

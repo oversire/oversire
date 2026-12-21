@@ -159,6 +159,29 @@ final class RunbookRunTests: XCTestCase {
         XCTAssertNil(noSnap.place, "a start that knows no snapshot opens as before")
     }
 
+    // MARK: Orca agents (OVERSIRE-1077)
+
+    func testOrcaAgentStepIsValid() throws {
+        let savedOrca = OrcaAgentBook.shared.agents()
+        defer { OrcaAgentBook.shared.seed(savedOrca) }
+        OrcaAgentBook.shared.seed([RuntimeAgent(id: "opencode", name: "OpenCode"), RuntimeAgent(id: "omp", name: "Oh My Pi")])
+        let cfg = config()
+        let names = cfg.runtime.runbookAgents
+        XCTAssertTrue(names.contains("orca:opencode") && names.contains("orca:omp") && names.contains("claude-max"), "the Orca agents are names that a step can take")
+        var book = try XCTUnwrap(cfg.runtime.runbook("ship"))
+        book.steps[0].agent = "orca:opencode"
+        XCTAssertEqual(book.validate(agents: names), [], "a step with an Orca agent is valid")
+        let s = try starter(nil, cfg: cfg).request(book, item: item, in: summary)
+        let spec = try XCTUnwrap(s.agents["orca:opencode"])
+        XCTAssertEqual([spec.cli, spec.profile, spec.runtimeAgent].map { "\($0 ?? "nil")" }, ["opencode", "orca:opencode", "opencode"])
+        XCTAssertNil(spec.command, "the kind starts itself, so the spec has no command")
+        XCTAssertNil(spec.env)
+        XCTAssertNil(spec.model, "no model of the project")
+        // With no list from Orca, the step names an agent that is not there.
+        OrcaAgentBook.shared.seed(nil)
+        XCTAssertEqual(book.validate(agents: cfg.runtime.runbookAgents).map(\.text), ["Implement: there is no agent orca:opencode."])
+    }
+
     func testPlanInATabHasNoWorkDir() throws {
         let cfg = config()
         let snap = snapshot()

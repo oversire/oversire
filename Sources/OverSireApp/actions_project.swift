@@ -282,11 +282,12 @@ struct ProjectActions {
                     done(.ok(summary: r.line, data: data))
                 }
             },
-            // OVERSIRE-1073
+            // OVERSIRE-1073, OVERSIRE-1077
             ActionSpec(id: "project.sessions", title: "Sessions open in",
-                        help: "Gives where the sessions of a project open. `openIn` tab: each session is a pane of the tab of its epic, else of its parent item, "
-                            + "else of the item, in the main workspace `root`; the code goes to the group `group`. workspace: an own Orca workspace for each item. "
-                            + "Give `project`, or `key` and `dirs` (folders) to find the project. Returns {project, openIn, root, group}.",
+                        help: "Gives where the sessions of a project open, and with which agent and model. `openIn` tab: each session is a pane of the tab of its epic, "
+                            + "else of its parent item, else of the item, in the main workspace `root`; the code goes to the group `group`. workspace: an own Orca workspace for each item. "
+                            + "`agent` is the agent of the sessions, or null for the default agent of the app; `model` is its model, or null for the default of the agent. "
+                            + "Give `project`, or `key` and `dirs` (folders) to find the project. Returns {project, openIn, root, group, agent, model}.",
                         kind: .read,
                         input: ActionSpec.args(["project": ("string", "The project identifier. Optional."), "key": ("string", "An item key, for example OVERSIRE-12."),
                                                 "dirs": ("array", "Folders of the caller. The workspace folder that holds one of them picks the project.")])) { a in
@@ -300,17 +301,36 @@ struct ProjectActions {
                 }
             },
             ActionSpec(id: "project.setSessions", title: "Set where sessions open",
-                        help: "Changes where the sessions of a project open: tab (a pane of a tab of the main workspace) or workspace (an own Orca workspace for each item). "
-                            + "Returns the setting, as project.sessions does.",
+                        help: "Changes the sessions of a project: `openIn` tab (a pane of a tab of the main workspace) or workspace (an own Orca workspace for each item); "
+                            + "`agent` (an agent name, or `orca:<id>` for an agent kind of Orca; empty: the default agent of the app); "
+                            + "`model` (the model of that agent; empty: the default of the agent). A missing arg stays. Returns the setting, as project.sessions does.",
                         kind: .change,
-                        input: ActionSpec.args(["project": EpicActions.project, "openIn": ("string", "tab or workspace.")], required: ["project"])) { a in
+                        input: ActionSpec.args(["project": EpicActions.project, "openIn": ("string", "tab or workspace."),
+                                                "agent": ("string", "The agent of the sessions: an agent name, or orca:<id> for an agent kind of Orca. Empty: the default agent of the app."),
+                                                "model": ("string", "The model of that agent. Empty: the default of the agent.")], required: ["project"])) { a in
                 await link.run { d, done in
                     guard let p = d.projectStore.snapshot(a.string("project") ?? "")?.summary else {
                         done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
                     }
-                    guard let raw = a.string("openIn"), !raw.isEmpty else { done(.notAllowed("Give a change.")); return }
-                    guard let place = SessionPlace(rawValue: raw.lowercased()) else { done(.failed("openIn is tab or workspace.")); return }
-                    try? SessionsChange(openIn: place).save(project: p, events: d.projectStore.events, actor: a.caller.actor)
+                    guard ["openIn", "agent", "model"].contains(where: { a[$0] != nil }) else { done(.notAllowed("Give a change.")); return }
+                    var change = SessionsChange()
+                    if let raw = a.string("openIn") {
+                        guard let place = SessionPlace(rawValue: raw.lowercased()) else { done(.failed("openIn is tab or workspace.")); return }
+                        change.openIn = place
+                    }
+                    if let raw = a.string("agent") {
+                        let name = raw.trimmingCharacters(in: .whitespaces)
+                        if !name.isEmpty {
+                            let agents = ProjectActions.agentNames()
+                            guard agents.contains(name) else { done(.notAllowed("There is no agent \(name). The agents: \(agents.joined(separator: ", ")).")); return }
+                        }
+                        change.agent = .some(name.isEmpty ? nil : name)
+                    }
+                    if let raw = a.string("model") {
+                        let m = raw.trimmingCharacters(in: .whitespaces)
+                        change.model = .some(m.isEmpty ? nil : m)
+                    }
+                    try? change.save(project: p, events: d.projectStore.events, actor: a.caller.actor)
                     ProjectActions.sessionsAnswer(p, done)
                 }
             },
@@ -369,7 +389,7 @@ struct ProjectActions {
                         if name.isEmpty {
                             set("agent", \.agent, nil)
                         } else {
-                            let agents = PROJECTS_CFG.runtime.startAgents
+                            let agents = ProjectActions.agentNames()
                             guard agents.contains(name) else { done(.notAllowed("There is no agent \(name). The agents: \(agents.joined(separator: ", ")).")); return }
                             set("agent", \.agent, name)
                         }
@@ -441,6 +461,12 @@ struct ProjectActions {
                 }
             },
         ]
+    }
+
+    /// The agents that `project.setRunbooks` and `project.setSessions` take for `agent`: the Start menu, then the Orca agents (OVERSIRE-1077).
+    static func agentNames() -> [String] {
+        let menu = PROJECTS_CFG.runtime.startAgents
+        return menu + PROJECTS_CFG.runtime.runbookAgents.subtracting(menu).sorted()
     }
 
     /// Reads the answer of project.review or project.setReview. It ignores landMerges.

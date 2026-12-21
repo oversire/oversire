@@ -96,8 +96,10 @@ extension Runbook {
 }
 
 extension RuntimeConfig {
-    /// The names that a runbook step can name: the agents of the Start menu.
-    var runbookAgents: Set<String> { Set(startAgents) }
+    /// The names that a runbook step can name: the agents of the Start menu, and the Orca agents that show under "From Orca" (OVERSIRE-1077).
+    var runbookAgents: Set<String> {
+        Set(startAgents).union(OrcaAgentBook.shared.pickable(config: self).map { OrcaAgentName.name($0.id) })
+    }
 
     var defaultRunbooks: [Runbook] { Runbook.defaults(agents: runbookAgents, base: agent) }
 

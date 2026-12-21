@@ -16,6 +16,8 @@ struct AgentsEnv {
     /// The prices of home. nil: home keeps none.
     var prices: () -> PricesPage? = { MainActor.assumeIsolated { PRICES.page } }
     var open: (Route) -> Void = { _ in }
+    /// Opens Orca on this Mac, for the warning of an agent that Orca does not list (OVERSIRE-1077). nil: Orca is not on this Mac.
+    var orca: (() -> Void)? = nil
 }
 
 /// The edit in progress. A page build keeps it: the editor reads it again.
@@ -185,6 +187,17 @@ final class AgentsSection: NSStackView {
         if let s = r.spelling { name.addArrangedSubview(NSTextField.text("⚠ spelling? \(s)", size: 11, color: Palette.warn)) }
         if r.shadowed { name.addArrangedSubview(NSTextField.text("hidden by a local agent", size: 11, color: Palette.dim)) }
         if r.scope == .local { name.addArrangedSubview(NSTextField.text("this Mac only", size: 11, color: Palette.dim)) }
+        if r.orcaMissing {
+            // The mark, the text and the link tell the warning: the color is not the only signal.
+            var views: [NSView] = [NSTextField.text("⚠ " + r.orcaLine, size: 11, color: Palette.warn, lines: 3)]
+            if let open = env.orca {
+                let show = ActionButton("Show in Orca", style: .link, open)
+                show.toolTip = "Orca lists an agent only when it is on in Orca Settings › Agents. Turn it on there."
+                show.setAccessibilityLabel("Show in Orca: " + r.orcaLine)
+                views.append(show)
+            }
+            name.addArrangedSubview(NSStackView(h: views, spacing: 6, align: .top))
+        }
         name.setContentHuggingPriority(.init(1), for: .horizontal)
         let edit = ActionButton(r.afterImport ? "" : "Edit", style: .link) { [weak self] in self?.edit(r, existing) }
         edit.setAccessibilityLabel("Edit \(r.name)")
@@ -400,7 +413,7 @@ final class AgentEditor: NSStackView {
             }
         }
         let list = draft.def.cli.flatMap { AgentModelBook.shared.lists[$0] }
-        for m in list?.models ?? [] where !ids.contains(m.id) { ids.append(m.id); titles.append(m.name ?? m.id) }
+        for m in list?.models ?? [] where !ids.contains(m.id) { ids.append(m.id); titles.append(AgentModelBook.shared.title(m)) }
         if let cur = d.model, !ids.contains(cur) { ids.append(cur); titles.append(cur) }
         if list == nil, d.cli != nil { ids.append(""); titles.append("Loading the models…") }
         titles.append("Other model id…")

@@ -364,12 +364,17 @@ final class AgentIndex: NSObject {
     var snapOf: ((Item) -> ProjectSnapshot?)?
     /// A daemon with no feature launch-tabs: the session opens in an own workspace, and the user gets a note.
     var noteNoTabs: (String) -> Void = SessionTab.noTabsNote
+    /// A note of the daemon on a start (OVERSIRE-1077): for example why an Orca agent opened in its own tab.
+    var noteLaunch: (String) -> Void = SessionTab.launchNote
 
     /// Opens a session for the item, then sends the prompt. In a tab (OVERSIRE-1073) the session is a pane of the tab of its epic,
     /// else of its parent item, else of the item, and it starts in the group of the item on the branch of the binding.
     /// `place` nil takes the setting of the project. An own workspace opens when the setting says so, or when no loaded project has the item.
-    func start(_ item: Item, root: String, agent: String? = nil, place: SessionPlace? = nil, done: @escaping (Result<Launch, ProviderError>) -> Void) {
-        let (agent, prompt) = PROJECTS_CFG.launch(for: item, agent: agent, group: groupOf?(item))
+    /// `model` starts this one time with another model. A note of the launch goes to the user.
+    func start(_ item: Item, root: String, agent: String? = nil, model: String? = nil, place: SessionPlace? = nil, done: @escaping (Result<Launch, ProviderError>) -> Void) {
+        var (agent, prompt) = PROJECTS_CFG.launch(for: item, agent: agent, group: groupOf?(item))
+        if let model, !model.isEmpty { agent.model = model }
+        let done = noted(done)
         let snap = snapOf?(item)
         guard let snap, (place ?? PROJECTS_CFG.sessionPlace(snap.summary.identifier)) == .tab else {
             launch(key: item.key, note: item.url, root: root, agent: agent, prompt: prompt, startKey: StartKey.work(item.key), done: done)
@@ -379,6 +384,14 @@ final class AgentIndex: NSObject {
         launch(key: item.key, note: item.url, root: root, agent: agent, prompt: prompt, title: SessionTab.paneTitle(item.key, agent: agent),
                startKey: StartKey.work(item.key), tab: SessionTab.of(item, in: snap), workDir: PROJECTS_CFG.workDir(root: root, binding: binding, key: item.key),
                branch: (binding?.branch).flatMap { $0.isEmpty ? nil : $0 }, done: done)
+    }
+
+    /// The completion of a start: a note of the launch goes to the user after `done`, so that the note is the last toast.
+    private func noted(_ done: @escaping (Result<Launch, ProviderError>) -> Void) -> (Result<Launch, ProviderError>) -> Void {
+        { [weak self] r in
+            done(r)
+            if case .success(let l) = r, let note = l.note { self?.noteLaunch(note) }
+        }
     }
 
     /// Opens a session that the key tracks. `inPlace`: a new terminal in the folder `root`, no worktree.

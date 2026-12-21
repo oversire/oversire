@@ -185,6 +185,26 @@ final class SessionStarterTests: XCTestCase {
         XCTAssertEqual(term.agents, [.claude])
     }
 
+    // OVERSIRE-1077: an agent kind of Orca sends no command. The daemon builds it, with the model of the project.
+    func testOrcaAgentStartSendsRuntimeAgentAndNoCommand() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        var l = ProjectLocalSettings()
+        l.agent = "orca:opencode"
+        l.agentModel = "opencode-go/deepseek-v4.1-flash"
+        PROJECTS_CFG.setLocal("FAKE", l)
+        _ = try await start(request("Fix the sync", intake: false))
+        XCTAssertEqual(term.launches, [AgentLaunch(profile: "orca:opencode", cli: "opencode", model: "opencode-go/deepseek-v4.1-flash", runtimeAgent: "opencode")])
+        XCTAssertEqual(term.opened[0].command, "", "the kind starts itself")
+        XCTAssertEqual(term.agents, [AgentName(rawValue: "opencode")])
+        XCTAssertEqual(term.opened[0].title, "opencode-fix-the-sync", "the title names the kind, not the name of the app")
+        // A pick for one start takes the model of its profile.
+        var r = request("Fix the sync", intake: false)
+        r.agent = "orca:omp"
+        _ = try await start(r)
+        XCTAssertEqual(term.launches.last, AgentLaunch(profile: "orca:omp", cli: "omp", runtimeAgent: "omp"))
+    }
+
     func testDirectWithNoFilesSendsTheText() async throws {
         let (r, _) = try await start(request("Explain {paths} here\n\nplease", intake: false))
         XCTAssertEqual(term.opened[0].prompt, "Explain {paths} here\n\nplease")

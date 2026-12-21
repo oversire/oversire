@@ -445,8 +445,15 @@ struct ProjectsConfig: Codable {
         var r = runtime
         if let p = l.prompt, !p.isEmpty { r.prompt = p }
         let a = agent ?? defaultAgent(item.key)
-        let start = r.launch(a, name: item.key, key: item.key, title: item.title).withArtifactAccount(artifactTarget(project)?.raw)
+        var start = r.launch(a, name: item.key, key: item.key, title: item.title).withArtifactAccount(artifactTarget(project)?.raw)
+        if let m = projectModel(project, agent: a) { start.model = m }
         return (start, SessionPrompt.withSubItemsRule(r.prompt(for: item, group: group)))
+    }
+
+    /// The model of the project for its agent (OVERSIRE-1077): nil when the project has none, or when the start names another agent.
+    func projectModel(_ key: String, agent: String) -> String? {
+        guard agent == defaultAgent(key), let m = local(key).agentModel, !m.isEmpty else { return nil }
+        return m
     }
 
     /// The agent of the project of a key ("ENG-4" or "ENG"), else the default agent.
@@ -628,6 +635,8 @@ struct ProjectLocalSettings: Codable, Equatable {
     var branchTemplate: String?       // {key}, {KEY}, {slug}, {title}
     /// The agent of one session of the project. Nil: the default agent of the app.
     var agent: String?
+    /// The model of that agent (OVERSIRE-1077), for example a model of an Orca agent. Nil: the model of the agent.
+    var agentModel: String?
     var prompt: String?
     /// "Ship with": the runbook that ships an item. Nil: the runbook Ship, then the first runbook.
     var runbook: String?
@@ -662,6 +671,7 @@ struct ProjectLocalSettings: Codable, Equatable {
         orcaRoot = try c.decodeIfPresent(String.self, forKey: .orcaRoot)
         branchTemplate = try c.decodeIfPresent(String.self, forKey: .branchTemplate)
         agent = try c.decodeIfPresent(String.self, forKey: .agent)
+        agentModel = try c.decodeIfPresent(String.self, forKey: .agentModel)
         prompt = try c.decodeIfPresent(String.self, forKey: .prompt)
         runbook = try c.decodeIfPresent(String.self, forKey: .runbook)
         planRunbook = try c.decodeIfPresent(String.self, forKey: .planRunbook)
@@ -847,6 +857,9 @@ struct AgentLaunch: Equatable {
     var runsOn: [String]?   // nil: any machine
     var definedAccount: String?   // the AgentAccountDef id; home adds its env at the start
     var mode: String?
+    /// An agent kind of the runtime (OVERSIRE-1077), for example opencode in Orca. The runtime starts the kind itself, so the
+    /// launch has no command, no env and no account. `cli` holds the same id.
+    var runtimeAgent: String?
 
     /// Only the terminal runtime can start an agent with no base CLI.
     var terminalOnly: Bool { RuntimeConfig.baseCLI(cli) == nil }
@@ -864,7 +877,8 @@ struct AgentLaunch: Equatable {
     /// The runbook form of the start. `command` is the resolved command of the step.
     func spec(command: String?) -> AgentLaunchSpec {
         AgentLaunchSpec(cli: cli, command: command, model: model, effort: effort, profile: profile,
-                        definedAccount: definedAccount, mode: mode, env: env.isEmpty ? nil : env, envSecrets: envSecrets.isEmpty ? nil : envSecrets)
+                        definedAccount: definedAccount, mode: mode, env: env.isEmpty ? nil : env, envSecrets: envSecrets.isEmpty ? nil : envSecrets,
+                        runtimeAgent: runtimeAgent)
     }
 
     /// The same start with the Claude account of the artifact target of the project (OVERSIRE-701).
@@ -889,6 +903,7 @@ extension LaunchRequest {
         model = l.model
         effort = l.effort
         profile = l.profile
+        runtimeAgent = l.runtimeAgent
         if let c = l.command { command = c }
         applyEnv(l)
     }
@@ -987,8 +1002,10 @@ struct RuntimeConfig: Codable, Equatable {
     /// A built-in CLI is its own agent with Auto values. An agent from before OVERSIRE-317 has no profile:
     /// the first word of its command gives the base CLI. The first edit saves the profile.
     /// A local entry wins over a shared agent of the same name.
+    /// An agent kind of Orca (`orca:<id>`, OVERSIRE-1077) has the kind as its base CLI.
     func profile(_ agent: String) -> AgentProfile {
         if let p = profiles[agent] { return p }
+        if let id = OrcaAgentName.id(agent) { return AgentProfile(cli: id) }
         if let d = sharedDef(agent) { return AgentProfile(cli: d.cli, model: d.model ?? "", effort: d.effort ?? "") }
         return AgentProfile(cli: Self.baseCLI(agent) ?? Self.baseCLI(command(for: agent).program))
     }
@@ -1054,6 +1071,7 @@ struct RuntimeConfig: Codable, Equatable {
     /// The agent with its resolved command and env. A bad template gives a nil command, as before.
     /// `device` is the secret scope of an agent of this Mac only.
     func launch(_ agent: String, name: String, key: String, title: String, device: String = AppEnvironment.appDevice) -> AgentLaunch {
+        if let id = OrcaAgentName.id(agent) { return Self.orcaLaunch(id, model: profile(agent).model) }
         let p = profile(agent)
         let c = command(for: agent)
         let shared = sharedDef(agent)
@@ -1065,6 +1083,12 @@ struct RuntimeConfig: Codable, Equatable {
                            command: try? c.resolve(name: name, key: key, title: title),
                            env: e.env, envSecrets: e.secrets, runsOn: shared?.runsOn ?? runsOn[agent],
                            definedAccount: shared?.account, mode: shared?.mode?.rawValue)
+    }
+
+    /// The start of an agent kind of Orca (OVERSIRE-1077): Orca starts the kind itself with the model, so the launch has no
+    /// command, no env and no account.
+    static func orcaLaunch(_ id: String, model: String) -> AgentLaunch {
+        AgentLaunch(profile: OrcaAgentName.name(id), cli: id, model: model.isEmpty ? nil : model, runtimeAgent: id)
     }
 
     func command(for agent: String) -> LaunchCommand {
@@ -1112,6 +1136,17 @@ struct RuntimeConfig: Codable, Equatable {
         let names = Array(commands.keys) + Array(profiles.keys) + Array(Self.shared.defs.keys) + [agent]
         for k in names.sorted() where k != Self.intakeKey && !out.contains(k) { out.append(k) }
         return out
+    }
+
+    /// The agents that the user added or that home shares (OVERSIRE-1077): the agents with no built-in CLI of the same name.
+    var addedAgents: Set<String> { Set(agents).subtracting(Self.baseCLIs) }
+
+    /// True when an agent of OverSire starts the name with a model (OVERSIRE-1077): an agent that the user added, or a built-in CLI
+    /// with a model flag. The agent kind of Orca with the same name adds nothing, so the pickers do not list it under "From Orca".
+    /// opencode stays there: its CLI has no model flag, so only Orca gives it a model.
+    static func startsWithModel(_ name: String, added: Set<String>) -> Bool {
+        if added.contains(name) { return true }
+        return baseCLIs.contains(name) && AgentProfile(cli: name, model: "m").flags(for: LaunchCommand(name)).contains { AgentProfile.modelFlags.contains($0) }
     }
 
     // A hand-edited bad template falls back to the default.

@@ -165,6 +165,7 @@ final class ProjectSettingsPage: Page {
     private var homeReview: (project: String, state: HomeReview)?
     var testsView: TestMapsView?
     private var testsObserver: Any?
+    private var sessionsObservers: [Any] = []
 
     private var key: String { if case .projectSettings(let k, _) = route { return k }; return "" }
     private var section: ProjectSettingsSection { if case .projectSettings(_, let s) = route { return s }; return .appearance }
@@ -189,11 +190,19 @@ final class ProjectSettingsPage: Page {
             guard let self, self.section == .tests, !self.isEditing else { return }
             self.reload()
         }
+        // The Model popup fills when the models of the agent come (OVERSIRE-1077).
+        for name in [AgentModelBook.changed, OrcaAgentBook.changed] {
+            sessionsObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.section == .sessions, !self.isEditing else { return }
+                self.reload()
+            })
+        }
     }
 
     deinit {
         iconObserver.map(NotificationCenter.default.removeObserver)
         testsObserver.map(NotificationCenter.default.removeObserver)
+        sessionsObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     // Opening the Review section reads the home again.
@@ -466,14 +475,20 @@ final class ProjectSettingsPage: Page {
         reload()
     }
 
-    /// The "Sessions open in" popup. The change writes the event row, as `oversire project sessions --open-in` does.
-    private func setSessions(_ p: ProjectSummary, _ place: SessionPlace) {
+    /// A change of the card "Agent sessions". It writes the event row, as `oversire project sessions` does.
+    private func saveSessions(_ change: SessionsChange) {
+        guard let p = project else { return }
         do {
-            try SessionsChange(openIn: place).save(project: p, events: data.projectStore.events, actor: .user)
+            try change.save(project: p, events: data.projectStore.events, actor: .user)
         } catch {
             note = (.bad, "Could not save the setting: \(error.localizedDescription)")
         }
         reload()
+    }
+
+    /// The "Sessions open in" popup.
+    private func setSessions(_ p: ProjectSummary, _ place: SessionPlace) {
+        saveSessions(SessionsChange(openIn: place))
     }
 
     // MARK: Vision and memory
@@ -597,14 +612,28 @@ final class ProjectSettingsPage: Page {
         reload()
     }
 
+    /// The agent of the project: the agents of OverSire, then the agent kinds of Orca under their label (OVERSIRE-1077).
+    private var sessionAgents: [String] {
+        let r = PROJECTS_CFG.runtime
+        OrcaAgentBook.shared.refresh()
+        var agents = r.agents + OrcaAgentBook.shared.pickable(config: r).map { OrcaAgentName.name($0.id) }
+        if let a = local.agent, !agents.contains(a) { agents.append(a) }
+        return agents
+    }
+
     private func sessions(_ body: NSStackView) {
         let l = local
         let c = card("Agent sessions", local: true)
-        let agents = PROJECTS_CFG.runtime.agents + (l.agent.map { PROJECTS_CFG.runtime.agents.contains($0) ? [] : [$0] } ?? [])
-        let titles = ["App default (\(PROJECTS_CFG.runtime.agent))"] + agents
+        let agents = sessionAgents
+        let titles = ["App default (\(PROJECTS_CFG.runtime.agent))"] + agents.map { OrcaAgentName.id($0).map(OrcaAgentName.label) ?? $0 }
         c.add(field("Agent", PopUp(titles, selected: l.agent.flatMap { agents.firstIndex(of: $0) }.map { $0 + 1 } ?? 0, label: "Agent") { [weak self] i in
-            self?.editLocal { $0.agent = i == 0 ? nil : agents[i - 1] }
-        }, help: "The agent CLI that the runtime starts for this project. The app default and the start command of each agent are in Settings › Agents."))
+            // Another agent starts with the default model.
+            self?.saveSessions(SessionsChange(agent: .some(i == 0 ? nil : agents[i - 1]), model: .some(nil)))
+        }, help: "The agent that the runtime starts for this project. An agent of Orca starts through Orca and takes the model below. "
+                     + "The app default and the start command of each OverSire agent are in Settings › Agents."))
+        c.add(field("Model", modelPopup(l.agent ?? PROJECTS_CFG.runtime.agent), help: l.agent.flatMap(OrcaAgentName.id) != nil
+                    ? "The model that Orca gives the agent. Default: Orca picks the model of the agent."
+                    : "The model of the agent for this project. Default: the model of the agent in Settings › Agents."))
         c.add(SwitchRow("Use the app default prompt", note: PROJECTS_CFG.runtime.prompt, on: l.prompt == nil) { [weak self] on in
             guard let self else { return }
             self.editLocal { $0.prompt = on ? nil : PROJECTS_CFG.runtime.prompt }
@@ -616,6 +645,28 @@ final class ProjectSettingsPage: Page {
             }, help: "Placeholders: {url}, {group}, {key}, {title}."))
         }
         body.addFull(c)
+    }
+
+    /// The Model popup of "Agent sessions" (OVERSIRE-1077): the default first, then the models of the agent. An agent kind of Orca lists
+    /// the models that Orca sees, with their efforts. The models of an Orca agent can differ by workspace, so the read names the workspace of the project.
+    private func modelPopup(_ agent: String) -> PopUp {
+        let book = AgentModelBook.shared
+        let orca = OrcaAgentName.id(agent) != nil
+        let key = AgentModelBook.key(agent, PROJECTS_CFG.runtime.profile(agent))
+        if let key { book.load(key, repo: orca ? project.flatMap { PROJECTS_CFG.orcaRoot($0) } : nil) }
+        let list = key.flatMap { book.lists[$0] }
+        var ids = [""]
+        var titles = [orca ? "Orca default" : "Agent default"]
+        for m in list?.models ?? [] where m.id != "default" && !ids.contains(m.id) {
+            ids.append(m.id)
+            titles.append(book.title(m))
+        }
+        if let cur = local.agentModel, !ids.contains(cur) { ids.append(cur); titles.append(cur) }
+        if list == nil, key != nil { ids.append(""); titles.append("Loading the models…") }
+        let sel = local.agentModel.flatMap { ids.firstIndex(of: $0) } ?? 0
+        let popup = PopUp(titles, selected: sel, label: "Model") { [weak self] i in self?.saveSessions(SessionsChange(model: .some(ids[i].isEmpty ? nil : ids[i]))) }
+        popup.isEnabled = key != nil
+        return popup
     }
 
     private func review(_ body: NSStackView) {

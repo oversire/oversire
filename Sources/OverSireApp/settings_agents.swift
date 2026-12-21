@@ -6,8 +6,11 @@ import RuntimeDaemon
 // Settings › Agents › Agents: the default agent, the table of agents, the env for all agents and the prompts (OVERSIRE-888).
 extension SettingsPage {
     var agentsEnv: AgentsEnv {
-        AgentsEnv(catalog: data.agentCatalog, secrets: data.agentSecrets, places: data.agentPlaces, keys: AgentKeyCache.keys,
-                  window: { [weak self] in self?.view.window }, open: { [weak self] in self?.go($0) })
+        // "Show in Orca" needs Orca on this Mac.
+        let local = data.agentIndex.canReveal
+        return AgentsEnv(catalog: data.agentCatalog, secrets: data.agentSecrets, places: data.agentPlaces, keys: AgentKeyCache.keys,
+                         window: { [weak self] in self?.view.window }, open: { [weak self] in self?.go($0) },
+                         orca: local ? { NSWorkspace.shared.open(URL(fileURLWithPath: "/Applications/Orca.app")) } : nil)
     }
 
     func agentsTab(_ b: NSStackView) {
@@ -15,16 +18,20 @@ extension SettingsPage {
         AgentKeyCache.load(data.agentSecrets)
         ImportScan.shared.scanIfDue(env.calls)
         homeDefsWatch(b)
+        // The warnings of the table follow the agent kinds that Orca lists (OVERSIRE-1077).
+        b.addArrangedSubview(AlertsWatch(OrcaAgentBook.changed) { [weak self] in self?.reloadWhenIdle() })
         orcaStatus(b)
         if !ImportScan.shared.pending.isEmpty, !ImportScan.shared.failed {
             b.addFull(ImportBanner(plan: ImportScan.shared.pending, env: env))
         }
         newSessions(b)
         let r = PROJECTS_CFG.runtime
+        // The agent kinds of Orca (OVERSIRE-1077) tell which base CLIs Orca does not list.
+        OrcaAgentBook.shared.refresh()
         let input = AgentsTableModel.Input(agents: data.agentCatalog.agents, accounts: data.agentCatalog.accounts.accounts, defaultAgent: r.agent,
                                            intakeAgent: r.intakeAgent, runbooks: r.runbooks, machine: data.agentPlaces.this,
                                            modelNames: modelNames, plan: ImportScan.shared.plan, keys: AgentKeyCache.keys,
-                                           prices: PRICES.page)
+                                           prices: PRICES.page, orcaAgents: OrcaAgentBook.shared.agents(), orcaMachine: OrcaAgentBook.shared.machine)
         let table = AgentsSection(env: env, input: input)
         table.identifier = SettingsAnchor.agentsList.id
         b.addFull(table)

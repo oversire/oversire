@@ -397,6 +397,68 @@ final class ProjectSettingsPageTests: XCTestCase {
         ((v as? NSSegmentedControl).map { [$0] } ?? []) + v.subviews.flatMap(segmented)
     }
 
+    // OVERSIRE-1077
+    private func sessionsPage() -> ProjectSettingsPage {
+        let data = TestAppData(trackers: NoTrackers())
+        let summary = ProjectSummary(ref: ref, identifier: "SLING", title: "Sling", url: "", closed: false)
+        data.projectStore.seed(ProjectSnapshot(summary: summary, statusOptions: [], items: [], fetchedAt: Date()))
+        data.projectStore.track([summary], live: [])
+        return ProjectSettingsPage(.projectSettings("SLING", .sessions), data: data, router: Router())
+    }
+
+    @MainActor
+    func testModelPopupFollowsTheAgent() async throws {
+        let saved = PROJECTS_CFG, savedOrca = OrcaAgentBook.shared.agents()
+        defer {
+            PROJECTS_CFG = saved
+            OrcaAgentBook.shared.seed(savedOrca)
+            AgentModelBook.shared.seed([:])
+        }
+        var l = ProjectLocalSettings()
+        l.agent = "orca:opencode"
+        PROJECTS_CFG.setLocal("SLING", ProjectLocalSettings())
+        OrcaAgentBook.shared.seed([RuntimeAgent(id: "claude", name: "Claude Code"), RuntimeAgent(id: "opencode", name: "OpenCode"), RuntimeAgent(id: "omp", name: "Oh My Pi")])
+        AgentModelBook.shared.seed([
+            "orca:opencode": .init(models: [AgentModel(id: "opencode-go/deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", efforts: ["low", "high", "max", "default"]),
+                                            AgentModel(id: "opencode-go/claude-sonnet-5-5", name: "Claude Sonnet 5.5")], warning: nil),
+            "claude": .init(models: [AgentModel(id: "claude-opus-5-5", name: "Opus 5.5")], warning: nil),
+        ])
+        let page = sessionsPage()
+        // The page builds on the first read of its view: the setting of the project comes first.
+        PROJECTS_CFG.setLocal("SLING", l)
+        _ = page.view
+        func popup(_ label: String) throws -> PopUp { try XCTUnwrap(popups(page.view).first { $0.accessibilityLabel() == label }) }
+        let agent = try popup("Agent")
+        XCTAssertEqual(agent.titleOfSelectedItem, "opencode (Orca)")
+        XCTAssertTrue(agent.itemTitles.contains("omp (Orca)"), "\(agent.itemTitles)")
+        XCTAssertFalse(agent.itemTitles.contains("claude (Orca)"), "claude is an agent of OverSire that takes a model: the kind stays out")
+        XCTAssertTrue(agent.itemTitles.contains("claude") && agent.itemTitles.contains("App default (claude)"), "the agents of OverSire stay")
+        let model = try popup("Model")
+        XCTAssertEqual(model.itemTitles, ["Orca default", "DeepSeek V4.1 Flash (low, high, max, default)", "Claude Sonnet 5.5"], "the default is first, then the models of the agent with their efforts")
+        XCTAssertEqual(model.indexOfSelectedItem, 0)
+        XCTAssertTrue(model.isEnabled, "a pop-up button takes the keyboard")
+        XCTAssertTrue(texts(page.view).contains { $0.hasPrefix("The model that Orca gives the agent.") }, "the help names Orca")
+
+        // A pick keeps the model of the project.
+        model.selectItem(at: 1)
+        model.sendAction(model.action, to: model.target)
+        let stored = await Wait.until(timeout: .seconds(3)) { await MainActor.run { PROJECTS_CFG.local("SLING").agentModel == "opencode-go/deepseek-v4.1-flash" } }
+        XCTAssertTrue(stored, "the popup saves the model")
+        XCTAssertEqual(try popup("Model").indexOfSelectedItem, 1)
+
+        // Another agent: the popup follows it, and the model goes back to the default.
+        let claude = try XCTUnwrap(agent.itemTitles.firstIndex(of: "claude"))
+        agent.selectItem(at: claude)
+        agent.sendAction(agent.action, to: agent.target)
+        let followed = await Wait.until(timeout: .seconds(3)) { await MainActor.run { PROJECTS_CFG.local("SLING").agent == "claude" && PROJECTS_CFG.local("SLING").agentModel == nil } }
+        XCTAssertTrue(followed, "the agent popup saves the agent and clears the model")
+        XCTAssertEqual(try popup("Agent").titleOfSelectedItem, "claude")
+        let after = try popup("Model")
+        XCTAssertEqual(after.itemTitles, ["Agent default", "Opus 5.5"], "the models of the new agent, with the default of the agent first")
+        XCTAssertEqual(after.indexOfSelectedItem, 0)
+        XCTAssertTrue(texts(page.view).contains { $0.hasPrefix("The model of the agent for this project.") }, "the help follows the agent")
+    }
+
     // OVERSIRE-1073
     private func popups(_ v: NSView) -> [PopUp] { ((v as? PopUp).map { [$0] } ?? []) + v.subviews.flatMap(popups) }
 
