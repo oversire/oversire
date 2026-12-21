@@ -37,8 +37,11 @@ extension SettingsPage {
         // The slots and the start rule are on Plan › Queue of each project (OVERSIRE-1094). Work › Queues lists the projects.
         let queues = ActionButton("Open Work › Queues") { [weak self] in self?.go(.work(.lanes)) }
         queues.setAccessibilityLabel("Open Work › Queues, the list of the project queues")
+        let autopilot = NSStackView(v: [NSTextField.text("Autopilot is a switch of each project, in the project header. Pause all is on the Work page.",
+                                                         size: 12, color: Palette.mut, lines: 2)], spacing: 4)
+        autopilot.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
         b.addFull(section(.queue, [
-            SwitchRow("Auto start", note: "Start the next item when a slot is free and its condition holds.", on: AGENTS.autoStart) { AGENTS.autoStart = $0 },
+            autopilot,
             FieldRow("Project queues", note: "The slots and the start rule of each project are in its Queue settings, on Plan › Queue.", queues),
             FieldRow("AI checks on quiet sessions", note: "Ask me shows a card. Auto acts at once.",
                      Segmented(modes.map(\.label), selected: modes.firstIndex(of: AGENTS.aiMode) ?? 1, label: "AI checks") { AGENTS.aiMode = modes[$0]; settingsChanged() }),

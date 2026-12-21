@@ -243,15 +243,12 @@ final class WorkQueueTests: XCTestCase {
     }
 
     @MainActor
-    func testSortWorksWithAutoStartOff() {
-        let saved = AGENTS
-        AGENTS.autoStart = false
-        defer { AGENTS = saved }
+    func testSortAndNoStart() {
         let r = mapRig()
         for n in 1...3 { r.d.queue.add(key: "OVERSIRE-\(n)") }
         r.d.queue.tick(workstreams: WorkstreamIndex())
-        XCTAssertEqual(r.d.queue.lanes.first?.entries.map(\.key), Self.mapOrder, "tick sorts before the auto start switch")
-        XCTAssertNil(r.d.queue.state(r.project)?.error, "nothing starts with auto start off")
+        XCTAssertEqual(r.d.queue.lanes.first?.entries.map(\.key), Self.mapOrder, "tick sorts the lane")
+        XCTAssertNil(r.d.queue.state(r.project)?.error, "nothing starts: Start now and autopilot start the entries")
     }
 
     // OVERSIRE-1099: the global auto start is gone. Start now and autopilot (QueuePilot) start the entries.

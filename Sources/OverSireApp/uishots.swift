@@ -109,6 +109,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     var assistant: AssistantController? { assistantOff ? nil : shotAssistant }
     let relay = LiveSync(secrets: SecretStore(service: "com.oversire.app.cloud"), cursors: CursorStore(url: nil))
     private let dir: String
+    /// The output folder, for a scene in another file.
+    var outDir: String { dir }
     struct FixturePR: Decodable { let repo: String; let mine: Bool; let pr: ChangeRequest }
 
     private let paths: [String]
@@ -231,7 +233,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     static let clientScenes = ["client-waiting", "client-live", "client-needs-update", "client-glance-waiting", "client-glance-live", "machines-client", "machines-client-waiting",
                                "client-offline", "client-app-closed", "client-no-source", "client-moving", "client-glance-offline", "machines-client-offline"]
 
-    // OVERSIRE_UISHOTS_AUTO=away, away-closed or paused: the Queue page tells that auto start runs on mbp, the home,
+    // OVERSIRE_UISHOTS_AUTO=away, away-closed or paused: the Queue page tells that autopilot runs on mbp, the home,
     // waits for OverSire on mbp, or waits for the home daemon.
     static let autoRole: AutomationRole? = {
         switch ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_AUTO"] {
@@ -1346,12 +1348,14 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             }
             w.sidebar.live.set(LiveLineModel(state: state, lastBurst: state == .live ? Date() : nil, pollEvery: POLL_NORMAL,
                                              liveFeeds: UIShots.bigtimer == nil ? 0 : self.relay.liveFeedCount))
-        } else if p == "popover" || p == "popover:offline" {
+        } else if p == "popover" || p == "popover:offline" || p == "popover:autopilot" || p == "popover:all-paused" {
             // popover:offline: the footer of a Mac with no network path (OVERSIRE-431).
+            // popover:autopilot and popover:all-paused: the footer with the autopilot line, from a pilot seeded in memory (OVERSIRE-1101).
             if p == "popover:offline" { NetworkPath.shared.update(satisfied: false) } else if NetworkPath.shared.offlineSince != nil {
                 NetworkPath.shared.update(satisfied: true)
             }
-            self.glance = self.popoverSample()
+            let line = p == "popover:autopilot" || p == "popover:all-paused" ? self.popoverAutopilotLine(allPaused: p == "popover:all-paused") : nil
+            self.glance = self.popoverSample(autopilot: line)
         } else if p == "newitem" {
             // newitem: the New item sheet with the Worktree row (OVERSIRE-586).
             self.glance = self.newItemSample()
@@ -1424,8 +1428,22 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.epicListState(p, in: w)
         } else if p.hasPrefix("project-plan") {
             // project-plan-queue and project-plan-queue-settings: the Queue of the Plan tab (uishots_plan_queue.swift).
-            defer { if p.hasPrefix("project-plan-queue") { self.planQueueScene(p, in: w) } }
+            // A scene with "autopilot" in its name seeds the pilot first (OVERSIRE-1101, uishots_plan.swift).
+            if p.contains("-autopilot") { self.autopilotScene(p) }
             self.planState(p, in: w)
+            if p.hasPrefix("project-plan-queue") { self.planQueueScene(p, in: w) }
+            if p.contains("-autopilot") { self.autopilotQueueScene(p, theme: theme, in: w) }
+        } else if p == "work-pause-all" || p == "work-all-paused" {
+            // work-pause-all and work-all-paused: the header of Work › Items with "Pause all ▾", or the global pause.
+            self.workAutopilotScene(p, in: w)
+        } else if p == "project-settings-autopilot" {
+            // project-settings-autopilot: Settings › Projects › OVERSIRE, the card "Autopilot".
+            self.projectSettingsAutopilotScene(in: w)
+        } else if p == "autopilot-confirm" {
+            // autopilot-confirm: the sheet that asks you to turn autopilot on for an agent, over Plan › Queue.
+            self.planQueueScene("project-plan-queue", in: w)
+            self.planState("project-plan-queue", in: w)
+            self.autopilotConfirmScene(in: w)
         } else if p.hasPrefix("projectreview:") {
             // projectreview:pr or local: Project settings › Review, with the setting seeded in memory.
             // projectreview:client and client-offline: a client of mbp. The home answers, or does not.
@@ -1490,7 +1508,9 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.restoreStrongAgent()
             if let c = Self.beforeStart { PROJECTS_CFG = c; Self.beforeStart = nil }
         }
-        if p.hasPrefix("close-guard:") || p == "machines-mode-confirm", let s = w.window?.attachedSheet { w.window?.endSheet(s) }
+        if p.hasPrefix("close-guard:") || p == "machines-mode-confirm" || p == "autopilot-confirm", let s = w.window?.attachedSheet { w.window?.endSheet(s) }
+        // The scenes of autopilot seed the pilot in memory (OVERSIRE-1101). The next scene starts with no switch on.
+        if UIShots.autopilotScenes.contains(p) || p.contains("-autopilot") { self.endAutopilotScene() }
         if p.hasPrefix("insights/findings/\(UIShots.progressID)") { RUNBOOKS.set([]) }
         if p == "press:Ignore…", let page = w.page { page.presentedViewControllers?.forEach { page.dismiss($0) } }
         if p.hasPrefix("artifact-viewer") { self.glance?.close(); self.glance = nil }
@@ -1846,9 +1866,11 @@ extension UIShots {
         return g
     }
 
-    private func popoverSample() -> NSWindow {
-        let f = Footer(POP_W, updated: Date(), problems: openProblems)
+    /// The footer of the popover in a plain window, with the problem line and the autopilot line when there is one.
+    private func popoverSample(autopilot: AutopilotPauseAll.Line? = nil) -> NSWindow {
+        let f = Footer(POP_W, updated: Date(), problems: openProblems, autopilot: autopilot)
         let g = NSWindow(contentRect: NSRect(x: 1360, y: 200, width: POP_W, height: f.frame.height), styleMask: [.borderless], backing: .buffered, defer: false)
+        g.appearance = NSApp.appearance
         g.contentView = f
         g.orderFrontRegardless()
         return g

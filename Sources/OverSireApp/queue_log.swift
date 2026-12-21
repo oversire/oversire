@@ -14,8 +14,8 @@ extension MachineRuntime: QueueEventReader {}
 /// and a short log. It reads the home daemon, else the local one. An event frame adds its row to the project of the row,
 /// with no new read. Use it on the main thread.
 final class QueueLogBook {
-    /// `queue.pinned` comes with OVERSIRE-1091.
-    static let kinds = ["queue.picked", "queue.held", "queue.pinned", "item.shipped", "pr.merged"]
+    /// `queue.pinned` comes with OVERSIRE-1091. The `autopilot.*` rows come with OVERSIRE-1101.
+    static let kinds = ["queue.picked", "queue.held", "queue.pinned", "item.shipped", "pr.merged", "autopilot.*"]
     static let pageSize = 1000
     static let maxPages = 5
 
@@ -74,9 +74,12 @@ final class QueueLogBook {
     func seed(_ project: String, _ rows: [Event]) { read(project.uppercased()).seed(Read(value: Self.newest(rows))) }
 
     /// A row of an event frame. It goes into the book of its project when that book has its rows.
+    /// An `autopilot.*_all` row has no project: it goes into each book (OVERSIRE-1101).
     func received(_ e: Event) {
-        guard let p = e.project?.uppercased(), let r = projects[p], r.value != nil else { return }
-        r.update { $0 = Self.keep(ItemJournal.merge($0, [e]), project: p, since: Self.day(now())) }
+        let all = e.project == nil && e.kind.rawValue.hasPrefix("autopilot.")
+        for (p, r) in projects where r.value != nil && (all || e.project?.uppercased() == p) {
+            r.update { $0 = Self.keep(ItemJournal.merge($0, [e]), project: p, since: Self.day(now())) }
+        }
     }
 
     private func read(_ p: String) -> PartReader<[Event]> {
@@ -109,10 +112,19 @@ final class QueueLogBook {
     }
 
     /// The rows of the kinds from `since` that have the project, newest first. The daemon filters too, but an old daemon
-    /// ignores `project` and `since`.
+    /// ignores `project` and `since`. An `autopilot.*` row with no project is about all projects: each project keeps it.
     static func keep(_ rows: [Event], project: String, since: Date) -> [Event] {
         let p = project.uppercased()
-        return newest(rows.filter { $0.at >= since && $0.project?.uppercased() == p && kinds.contains($0.kind.rawValue) })
+        func mine(_ e: Event) -> Bool {
+            guard reads(e.kind.rawValue) else { return false }
+            return e.project?.uppercased() == p || (e.project == nil && e.kind.rawValue.hasPrefix("autopilot."))
+        }
+        return newest(rows.filter { $0.at >= since && mine($0) })
+    }
+
+    /// True for a kind of the list. A kind that ends with `*` reads each kind with that start.
+    static func reads(_ kind: String) -> Bool {
+        kinds.contains { $0 == kind || $0.hasSuffix("*") && kind.hasPrefix(String($0.dropLast())) }
     }
 
     private static func newest(_ rows: [Event]) -> [Event] { rows.sorted { ($0.at, $0.id) > ($1.at, $1.id) } }

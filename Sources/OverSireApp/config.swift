@@ -115,8 +115,8 @@ struct AgentPRRights: Codable, Equatable {
 }
 
 // The queue, the AI checks of agents, the intake agent and the write-back to Plane.
+// Autopilot is a switch of each project (QueuePilot), not a field here (OVERSIRE-1101). An old `autoStart` key is ignored.
 struct AgentsConfig: Codable, Equatable {
-    var autoStart = true                // the queue starts the next item when its condition holds
     var slots: [String: Int] = [:]      // project ref key → agents at the same time
     var startLabel = "agent"            // a Plane label that adds the item to the queue
     var botUser = ""                    // a Plane assignee that adds the item to the queue
@@ -139,7 +139,6 @@ struct AgentsConfig: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        autoStart = try c.decodeIfPresent(Bool.self, forKey: .autoStart) ?? true
         slots = try c.decodeIfPresent([String: Int].self, forKey: .slots) ?? [:]
         startLabel = try c.decodeIfPresent(String.self, forKey: .startLabel) ?? "agent"
         botUser = try c.decodeIfPresent(String.self, forKey: .botUser) ?? ""

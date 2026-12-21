@@ -180,7 +180,7 @@ final class ProjectSettingsPage: Page {
     private var local: ProjectLocalSettings { PROJECTS_CFG.local(key) }
 
     override var fillsHeight: Bool { project != nil }
-    override var watches: DataDomains { [.config, .projects] }
+    override var watches: DataDomains { [.config, .projects, .queue] }
     override var shownProjects: Set<String>? { project.map { [$0.ref.storeKey] } }
     override var isEditing: Bool { super.isEditing || !draft.isEmpty || visionDraft != nil || testsView?.isEditing == true }
     override var hasDraft: Bool { testsView?.isEditing == true }
@@ -661,19 +661,41 @@ final class ProjectSettingsPage: Page {
         }, help: "Plan it first: the item goes through Plan with before Ship with. Hold it: the item waits until you plan it."))
         c.add(NSTextField.text("A new project starts with Plan and Ship.", size: 11, color: Palette.dim))
         body.addFull(c)
+        if let p = project { body.addFull(autopilot(p)) }
+        body.addFull(agentSessions())
+    }
 
+    /// The card "Autopilot" (OVERSIRE-1101): the switch of the project, the same as in its header, and whether agents may
+    /// turn it on with no question.
+    private func autopilot(_ p: ProjectSummary) -> Card {
+        let c = card("Autopilot", local: true)
+        let sw = AutopilotSwitch.controls(data, p, window: { [weak self] in self?.view.window })
+        c.add(field("Switch", sw, help: "The same switch as the project header. Pause it there for some hours or a day. "
+            + "On: OverSire plans, ships, merges on this Mac and sets Done, in the slots of the project. It never pushes."))
+        c.add(SwitchRow("Let agents turn on autopilot", note: "With no question. Off: the app asks you each time an agent turns it on.",
+                        on: data.pilot.setting(p.ref.storeKey)?.agentsMay == true, saves: false) { [weak self] on in
+            guard let self else { return }
+            // The pilot writes the synced record and the event row, as the autopilot actions do.
+            self.data.pilot.setAgentsMay(on, project: p, by: .user)
+            self.reload()
+        })
+        return c
+    }
+
+    /// The card "Agent sessions" holds the prompt rows.
+    private func agentSessions() -> Card {
         let s = card("Agent sessions", local: true)
-        s.add(SwitchRow("Use the app default prompt", note: PROJECTS_CFG.runtime.prompt, on: l.prompt == nil) { [weak self] on in
+        s.add(SwitchRow("Use the app default prompt", note: PROJECTS_CFG.runtime.prompt, on: local.prompt == nil) { [weak self] on in
             guard let self else { return }
             self.editLocal { $0.prompt = on ? nil : PROJECTS_CFG.runtime.prompt }
         })
-        if let prompt = l.prompt {
+        if let prompt = local.prompt {
             s.add(field("Prompt", TextInput(prompt, label: "Prompt template", mono: true, lines: 3) { [weak self] v in
                 guard let self, v != self.local.prompt else { return }
                 self.editLocal { $0.prompt = v }
             }, help: "Placeholders: {url}, {group}, {key}, {title}."))
         }
-        body.addFull(s)
+        return s
     }
 
     /// A pick of the Work card goes through project.setRunbooks (OVERSIRE-1079), so Undo on the Runbooks page and the event row apply.

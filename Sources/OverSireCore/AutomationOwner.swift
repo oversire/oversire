@@ -1,7 +1,7 @@
 import Foundation
 
 // ─── Automation owner ────────────────────────────────────────────────────────
-// One app of the group runs the automatic actions: auto start, Enhance, cleanup, Plane write-back and the AI jobs.
+// One app of the group runs the automatic actions: autopilot, Enhance, cleanup, Plane write-back and the AI jobs.
 // The home daemon gives the automations lease (OVERSIRE-319). Only the app on the home Mac asks for it (OVERSIRE-1023).
 // Each other app reads who has the lease. With no group, the app owns them.
 

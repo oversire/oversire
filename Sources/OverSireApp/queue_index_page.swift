@@ -24,18 +24,18 @@ final class QueueIndexPage: Page {
 
     override var watches: DataDomains { [.queue, .agents, .projects, .relations, .questions, .runbooks, .config, .planner, .connection] }
 
-    /// Why auto start does not run on this Mac (OVERSIRE-412). nil: it runs here.
+    /// Why autopilot does not run on this Mac (OVERSIRE-412). nil: it runs here.
     /// device: the id of this app. Only the app on the home Mac holds the lease (OVERSIRE-1023), so the note does not read it.
-    static func autoStartNote(_ r: AutomationRole?, device: String) -> (title: String, body: String, action: String?)? {
+    static func autopilotNote(_ r: AutomationRole?, device: String) -> (title: String, body: String, action: String?)? {
         switch r {
         case .away(let h, .some)?:
-            return ("Auto start runs on \(h), the home.", "The app on the home runs the automations. This Mac shows the results.", nil)
+            return ("Autopilot runs on \(h), the home.", "The app on the home runs the automations. This Mac shows the results.", nil)
         case .away(let h, nil)?:
             // Before the first read, the home has no name.
-            return ("Auto start waits for OverSire on \(h.isEmpty ? "the home Mac" : h).",
+            return ("Autopilot waits for OverSire on \(h.isEmpty ? "the home Mac" : h).",
                     "OverSire is closed on \(h.isEmpty ? "the home Mac" : h), the home. The automations run again when it is open there.", nil)
         case .paused(let h)?:
-            return ("Auto start waits for \(h.isEmpty ? "the home Mac" : h).",
+            return ("Autopilot waits for \(h.isEmpty ? "the home Mac" : h).",
                     "The home Mac gives the automations to one Mac. It is offline now.", "Retry")
         default:
             return nil
@@ -60,15 +60,16 @@ final class QueueIndexPage: Page {
 
     override func sections() -> [PageSection]? {
         let queues = Self.queues(data, controls: plan)
-        let auto = AGENTS.autoStart
-        var top = [PageRow("header", queues.count, auto) { [weak self] in
+        // The note shows when a project has autopilot on.
+        let on = data.pilot.overview(here: nil).projects.contains { $0.state != .off }
+        var top = [PageRow("header", queues.count, on) { [weak self] in
             let settings = ActionButton("Queue settings") { self?.go(.settings(.agents, tab: .queue)) }
-            settings.toolTip = "Auto start, AI checks and how items join the queue"
+            settings.toolTip = "AI checks and how items join the queue. Autopilot is a switch of each project."
             return PageHeader("Queues", caption: "One queue for each project. The map gives the order. A row opens Plan › Queue.", actions: [settings])
         }] + DaemonBanner.rows()
-        // Why auto start does not run on this Mac.
+        // Why autopilot does not run on this Mac.
         let owner = MachinesController.shared.owner()
-        if auto, let note = Self.autoStartNote(UIShots.autoRole ?? owner?.role, device: owner?.device ?? AppEnvironment.appDevice) {
+        if on, let note = Self.autopilotNote(UIShots.autoRole ?? owner?.role, device: owner?.device ?? AppEnvironment.appDevice) {
             top.append(PageRow("auto", note.title, note.action) {
                 guard let verb = note.action else { return Banner(.info, title: note.title, body: note.body, actions: []) }
                 let c = MachinesController.shared

@@ -67,6 +67,8 @@ class TabVC: NSViewController {
     private var observation: ChangeBus.Observation?
     private var builtAt = Date.distantPast
     private var builtError: String?
+    /// The autopilot line of the footer (OVERSIRE-1101). Nil: no line.
+    private var autopilotLine: AutopilotPauseAll.Line?
     /// The content builds of this panel. The tests read it.
     private(set) var builds = 0
 
@@ -107,7 +109,8 @@ class TabVC: NSViewController {
         if showsSubBar { container.addSubview(subBar(w)) }
 
         // ── Footer (fixed at bottom) ──
-        let footer = Footer(w, updated: updated, problems: (NSApp.delegate as? AppData)?.openProblems ?? [])
+        autopilotLine = Self.currentAutopilotLine()
+        let footer = Footer(w, updated: updated, problems: (NSApp.delegate as? AppData)?.openProblems ?? [], autopilot: autopilotLine)
 
         // ── Scroll content ──
         let scrollH = POP_MAX_H - chrome - footer.frame.height
@@ -176,9 +179,28 @@ class TabVC: NSViewController {
     /// One coalesced change of the bus.
     func receive(_ c: DataChange) {
         if isViewLoaded, c.touches([.limits], repos: nil, projects: nil, items: nil) { updateTabLabels() }
+        if isViewLoaded, c.touches([.queue], repos: nil, projects: nil, items: nil) { syncAutopilotLine() }
         let repos = selectedTab == .actions ? selectedRepo.map { Set([$0]) } : nil
         guard isViewLoaded, c.touches(watches, repos: repos, projects: nil, items: nil) else { return }
         refresh()
+    }
+
+    /// The global state of autopilot as one line. Nil: no project is on and no global pause holds.
+    private static func currentAutopilotLine() -> AutopilotPauseAll.Line? {
+        (NSApp.delegate as? AppData).flatMap { AutopilotPauseAll.line($0.pilot, now: Date(), calendar: $0.pilot.calendar) }
+    }
+
+    /// The footer builds again when the autopilot line changed. Its height can change, so the scroll area moves.
+    private func syncAutopilotLine() {
+        let line = Self.currentAutopilotLine()
+        guard line != autopilotLine else { return }
+        autopilotLine = line
+        guard isViewLoaded else { return }
+        let footer = Footer(POP_W, updated: updated, problems: (NSApp.delegate as? AppData)?.openProblems ?? [], autopilot: line)
+        footerView.removeFromSuperview()
+        view.addSubview(footer)
+        footerView = footer
+        relayout()
     }
 
     private func refresh() {

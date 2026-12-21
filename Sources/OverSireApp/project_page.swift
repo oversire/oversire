@@ -233,6 +233,15 @@ final class ProjectPage: Page, PlanHost {
 
     static func foldKey(_ ident: String) -> String { "projectFoldedEpics.\(ident)" }
 
+    /// The autopilot state of the header row: the phase, the slots and the minute of the end of the pause.
+    static func pilotKey(_ pilot: QueuePilot, _ p: ProjectSummary, slots: Int) -> String {
+        switch pilot.phase(p.ref.storeKey) {
+        case .on: return "on|\(slots)"
+        case .off: return "off|\(slots)"
+        case .paused(let until, let all): return "paused|\(all)|\(Int(until.timeIntervalSince1970 / 60))|\(slots)"
+        }
+    }
+
     /// All ids folded give none folded. Else all ids are folded.
     static func toggleAll(_ ids: [String], folded: Set<String>) -> Set<String> {
         !ids.isEmpty && folded.isSuperset(of: ids) ? [] : Set(ids)
@@ -321,7 +330,9 @@ final class ProjectPage: Page, PlanHost {
         let hasEpics = snap.epics != nil
         let byEpic = Self.groupsByEpic(snap: snap, board: board, preferred: groupByEpic)
         let shown = tab
-        let header = PageRow("header", snap.summary.title, snap.summary.url, open, intake, shown, hasEpics, groupByEpic) { [weak self] in
+        // The header builds again when the autopilot state changes (OVERSIRE-1101).
+        let pilotKey = Self.pilotKey(data.pilot, snap.summary, slots: AGENTS.slots(snap.summary.ref.storeKey))
+        let header = PageRow("header", snap.summary.title, snap.summary.url, open, intake, shown, hasEpics, groupByEpic, pilotKey) { [weak self] in
             var actions: [NSView] = []
             if intake > 0 {
                 actions.append(ActionButton("\(intake) intake", symbol: "tray.and.arrow.down") { self?.go(.intake(key)) })
@@ -332,6 +343,7 @@ final class ProjectPage: Page, PlanHost {
                 group.setAccessibilityLabel("Group by")
                 actions.append(group)
             }
+            if let data = self?.data { actions.append(AutopilotSwitch.controls(data, snap.summary, window: { [weak self] in self?.view.window })) }
             let seg = NSSegmentedControl(labels: ProjectTab.allCases.map(\.title), trackingMode: .selectOne, target: self, action: #selector(ProjectPage.layoutChanged(_:)))
             seg.selectedSegment = ProjectTab.allCases.firstIndex(of: shown) ?? 0
             seg.setAccessibilityLabel("Project view")
@@ -351,8 +363,10 @@ final class ProjectPage: Page, PlanHost {
             gear.toolTip = "Project settings (⌘,)"
             gear.setAccessibilityLabel("Project settings")
             actions.append(gear)
-            return PageHeader(snap.summary.title, updated: { [weak store] in store?.snapshot(ident)?.fetchedAt },
-                              caption: { "\(open) open · updated \($0)" }, actions: actions)
+            // The caption gives way first when the header is tight: then the autopilot state, and the title stays whole.
+            let caption = RelativeTimeLabel({ [weak store] in store?.snapshot(ident)?.fetchedAt }, size: 12, lines: 2, format: { "\(open) open · updated \($0)" })
+            caption.setContentCompressionResistancePriority(.init(240), for: .horizontal)
+            return PageHeader(snap.summary.title, captionView: caption, actions: actions)
         }
         let flags = [onlyMine, onlyAgent, onlyFailing, showSubItems, showDone]
         let epicIds = byEpic ? shownEpicGroups(snap, items).map(\.group.id) : []

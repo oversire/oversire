@@ -4,7 +4,7 @@ When you use OverSire on two or more Macs of one group, only one app runs the au
 
 ## What is an automatic action
 
-- **Auto start** of the queue (Settings › Agents).
+- **Autopilot**: the queue of each project with the switch on (the project header). The old global **Auto start** is gone (OVERSIRE-1101).
 - **Enhance vague items**: the auto start of Enhance on a new intake item.
 - **Cleanup**: the automatic removal of done worktrees.
 - **Plane write-back**: the status, the session comment and the PR links that OverSire writes to Plane.
@@ -56,7 +56,7 @@ The app on the home Mac cannot be a client. Its Mode row is off and says why.
 
 Only the app on the home Mac shows **Make home** in the row menu of a machine. A confirm tells that the store and the automations move. It also gives the command `oversire group home <machine>` for a terminal on any Mac.
 
-When **Auto start** is on and the app on the home runs the automations, the Queue page tells it: **Auto start runs on mbp, the home.** When the app on the home is closed, it tells **Auto start waits for OverSire on mbp.** When the home daemon is offline, it tells **Auto start waits for devbox.** with **Retry**.
+When a project has **Autopilot** on and the app on the home runs the automations, Work › Queues tells it: **Autopilot runs on mbp, the home.** When the app on the home is closed, it tells **Autopilot waits for OverSire on mbp.** When the home daemon is offline, it tells **Autopilot waits for devbox.** with **Retry**.
 
 Before the first read of the group, the automations also wait. A Mac with no group (one machine) is always the owner.
 

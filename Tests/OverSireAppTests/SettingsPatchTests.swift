@@ -33,22 +33,22 @@ final class SettingsPatchTests: XCTestCase {
         let old = homeSettings(from: currentConfig())
         var c = currentConfig()
         var a = c.agents ?? AgentsConfig()
-        a.autoStart.toggle()
+        a.enhanceVague.toggle()
         c.agents = a
         return (old, homeSettings(from: c).value(.agents))
     }
 
     func testAppliesAndWritesEvent() async {
         let (old, value) = toggled()
-        let want = !AGENTS.autoStart
+        let want = !AGENTS.enhanceVague
         let r = await spec().perform(patch("agents", value: value, base: old.hashes["agents"] ?? ""))
         guard case .ok = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(AGENTS.autoStart, want)
+        XCTAssertEqual(AGENTS.enhanceVague, want)
         for _ in 0..<200 where await outlet.rows.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
         let rows = await outlet.rows
         XCTAssertEqual(rows.count, 1)
         XCTAssertEqual(rows[0].kind, .settingsChanged)
-        XCTAssertEqual(rows[0].payload, ["section": .string("agents"), "keys": .array([.string("autoStart")]), "from": .string("mba")])
+        XCTAssertEqual(rows[0].payload, ["section": .string("agents"), "keys": .array([.string("enhanceVague")]), "from": .string("mba")])
         XCTAssertEqual(rows[0].via, "app@mba")
         XCTAssertEqual(rows[0].summary, "Agents settings changed from mba")
     }
@@ -90,7 +90,7 @@ final class SettingsPatchTests: XCTestCase {
 
     func testRefusesAValueThatDoesNotDecode() async {
         let old = homeSettings(from: currentConfig())
-        let r = await spec().perform(patch("agents", value: .object(["autoStart": .string("yes")]), base: old.hashes["agents"] ?? ""))
+        let r = await spec().perform(patch("agents", value: .object(["enhanceVague": .string("yes")]), base: old.hashes["agents"] ?? ""))
         guard case .notAllowed = r else { return XCTFail("\(r)") }
     }
 

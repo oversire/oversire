@@ -834,8 +834,11 @@ private func selfTestCIAssist() {
         let facts = CIAssist.digestFacts(runs: [("o/r", hist), ("o/old", [run(9, "z", "failure", "2026-09-01T10:00:00Z")])], agents: [], queued: 2, intake: 0, now: now)
         let oldAI = try? JSONDecoder().decode(AIConfig.self, from: Data(#"{"enabled":true,"model":"m","tidy":false}"#.utf8))
         check(oldAI?.enabled == true && oldAI?.tidy == false && oldAI?.flaky == true && oldAI?.digest == false && oldAI?.digestHour == 8, "old AI config decodes with the new defaults")
-        let oldAgents = try? JSONDecoder().decode(AgentsConfig.self, from: Data(#"{"autoStart":false}"#.utf8))
-        check(oldAgents?.autoStart == false && oldAgents?.writeBack.enabled == true && oldAgents?.aiMode == .ask, "old agents config decodes")
+        // An old config still has the key of the global auto start (OVERSIRE-1101). It decodes, and the key does not come back.
+        let oldAgents = try? JSONDecoder().decode(AgentsConfig.self, from: Data(#"{"autoStart":false,"slots":{"p":2}}"#.utf8))
+        let agentsAgain = oldAgents.flatMap { try? JSONEncoder().encode($0) }.map { String(decoding: $0, as: UTF8.self) } ?? ""
+        check(oldAgents != nil && oldAgents?.writeBack.enabled == true && oldAgents?.aiMode == .ask && oldAgents?.slots == ["p": 2]
+              && !agentsAgain.contains("autoStart"), "old agents config decodes, and autoStart is not written again")
         check((try? JSONDecoder().decode(GeneralConfig.self, from: Data("{}".utf8)))?.theme == .dark, "empty general config is dark")
         check(facts == ["6 runs in the last 24 h: 3 passed, 3 failed.", "Failures: r 3.", "2 items wait in the queue."], "digest facts \(facts)")
     }

@@ -100,4 +100,22 @@ final class QueueLogBookTests: XCTestCase {
         XCTAssertEqual(events.since, [startOfDay(t0), startOfDay(t0.addingTimeInterval(2 * day))], "the new read starts at the new day")
         XCTAssertEqual(b.rows("CAR")?.map(\.id), [], "the row is from an old day now")
     }
+
+    /// OVERSIRE-1101: the log of the Queue page has the `autopilot.*` rows. An `autopilot.*_all` row has no project: each project keeps it.
+    func testAnAutopilotAllRowShowsInEachProject() async {
+        let all = Event(seq: 2, seenAt: t0, draft: EventDraft(id: "all", at: t0, kind: .autopilotPausedAll, item: nil, project: nil, actorType: .human,
+                                                              actor: "fritz", via: "app@mbp", summary: "All projects paused until Mon 09:00"))
+        let kept = QueueLogBook.keep([row("a", project: "car", minutes: 0), all, row("other", project: "SLING", minutes: 1, kind: .autopilotPaused)], project: "CAR", since: startOfDay(t0))
+        XCTAssertEqual(Set(kept.map(\.id)), ["a", "all"], "the rows of the project and the rows of all projects")
+        XCTAssertTrue(QueueLogBook.kinds.contains("autopilot.*"))
+
+        let events = FakeQueueEvents([row("a", project: "CAR", minutes: 0)])
+        let b = book(events)
+        b.load("CAR")
+        await b.settled("CAR")
+        NotificationCenter.default.post(name: EventDesk.received, object: all)
+        let added = await Wait.until(timeout: .seconds(1)) { b.rows("CAR")?.count == 2 }
+        XCTAssertTrue(added, "a frame of all projects adds its row to the book")
+        XCTAssertNil(b.rows("SLING"), "a frame makes no book")
+    }
 }

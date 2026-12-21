@@ -110,7 +110,8 @@ final class PlanQueuePane: NSStackView {
         return PlanQueueModel.build(plan: model, lane: lane, running: running,
                                     runs: Dictionary(RUNBOOKS.open.map { ($0.item.key.uppercased(), $0) }, uniquingKeysWith: { a, _ in a }),
                                     human: Self.started(model.graph), slots: AGENTS.slots(storeKey), questions: model.signals.input, rows: data.queueLog.rows(model.ident) ?? [],
-                                    runbookName: { PROJECTS_CFG.runtime.runbook($0)?.name }, now: Date(), pick: pick, sessions: sessions, pins: pins)
+                                    runbookName: { PROJECTS_CFG.runtime.runbook($0)?.name }, now: Date(), pick: pick, sessions: sessions, pins: pins,
+                                    status: data.pilot.status(model.snap.summary))
     }
 
     /// The items of the plan with a started state. The model keeps those that have no agent.
@@ -298,37 +299,66 @@ final class PlanQueuePane: NSStackView {
     }
 
     /// "● 1 of 3 slots busy · ◉ 2 merged today · ▲ 1 needs you · Forecast ends ◆ Dec 28".
+    /// A pause or the off state replaces the counts with what it means for the new starts (OVERSIRE-1101).
     private func strip() -> NSView {
-        let q = queue
-        func part(_ views: [NSView], _ label: String) -> NSView {
+        let q = queue, ap = q.autopilot
+        /// `gives`: the part wraps when the strip is tight. The other parts keep their text.
+        func part(_ views: [NSView], _ label: String, gives: Bool = false) -> NSView {
             let v = NSStackView(h: views, spacing: 6)
             v.setAccessibilityElement(true)
             v.setAccessibilityRole(.staticText)
             v.setAccessibilityLabel(label)
+            // A stack view sizes its content by the priorities of its text fields, not by its own.
+            if !gives { for case let t as NSTextField in views { t.setContentCompressionResistancePriority(.required, for: .horizontal) } }
             return v
         }
         let slots = NSStackView(h: [part([Self.mark("●", Palette.run), NSTextField.text("\(q.busy) of \(q.slots) slot\(q.slots == 1 ? "" : "s") busy", size: 12.5)],
                                          "\(q.busy) of \(q.slots) slots busy"),
                                        SlotMeter(busy: q.busy, slots: q.slots)], spacing: 8)
-        var parts: [NSView] = [slots,
-                               part([Self.mark("◉", Palette.ok), NSTextField.text("\(q.merged.count) merged today", size: 12.5)], "\(q.merged.count) merged today"),
-                               part([Self.mark("▲", Palette.warn), NSTextField.text("\(q.needs.count) need\(q.needs.count == 1 ? "s" : "") you", size: 12.5)],
-                                    "\(q.needs.count) need you")]
+        let merged = part([Self.mark("◉", Palette.ok), NSTextField.text("\(q.merged.count) merged today", size: 12.5)], "\(q.merged.count) merged today")
+        let needs = part([Self.mark("▲", Palette.warn), NSTextField.text("\(q.needs.count) need\(q.needs.count == 1 ? "s" : "") you", size: 12.5)],
+                         "\(q.needs.count) need you")
+        var forecast: [NSView] = []
         if q.end > 0 {
             let date = model.date(q.end - 1)
-            parts.append(part([NSTextField.text("Forecast ends", size: 12.5), Self.mark("◆", PlanColor.critical), NSTextField.text(date, size: 12.5)],
-                              "Forecast ends \(date)"))
+            forecast = [part([NSTextField.text("Forecast ends", size: 12.5), Self.mark("◆", PlanColor.critical), NSTextField.text(date, size: 12.5)],
+                             "Forecast ends \(date)")]
         }
-        let box = Box(fill: Palette.panel, border: Palette.line, radius: 10)
+        var parts: [NSView] = []
+        if let ap {
+            let tone = ap.on ? Palette.ok : ap.paused ? Palette.warn : Palette.fg
+            let lead = ap.lead(now: Date(), calendar: .current)
+            parts.append(part([Self.mark(String(lead.prefix(1)), tone), NSTextField.text(String(lead.dropFirst(2)), size: 12.5, weight: .semibold, color: tone)], lead))
+            let body = ap.body(running: q.busy)
+            if !body.isEmpty { parts.append(part([NSTextField.text(body, size: 12.5, color: Palette.mut, lines: 2)], body, gives: true)) }
+        }
+        if ap?.paused == true {
+            parts += [Spacer(), merged, needs]
+            if ap?.state == .allPaused { parts.append(resumeAll()) }
+        } else if ap?.state == .off {
+            parts += [Spacer(), merged]
+        } else {
+            parts += [slots, merged, needs, Spacer()] + forecast
+        }
+        let box = Box(fill: ap?.paused == true ? Palette.warn.withAlphaComponent(0.1) : ap?.on == true ? Palette.ok.withAlphaComponent(0.1) : Palette.panel,
+                      border: ap?.paused == true ? Palette.warn.withAlphaComponent(0.5) : ap?.on == true ? Palette.ok.withAlphaComponent(0.5) : Palette.line, radius: 10)
         let row = NSStackView(h: parts, spacing: 18)
         box.addSubview(row)
         NSLayoutConstraint.activate([
             row.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 14),
-            row.trailingAnchor.constraint(lessThanOrEqualTo: box.trailingAnchor, constant: -14),
+            row.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -14),
             row.topAnchor.constraint(equalTo: box.topAnchor, constant: 9),
             row.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -9),
         ])
         return box
+    }
+
+    /// Ends the global pause from the strip of the project.
+    private func resumeAll() -> NSView {
+        let b = ActionButton("Resume all")
+        b.onClick = { [weak self, weak b] in self?.host?.data.actions.click("autopilot.resumeAll", in: b?.window, asked: true) }
+        b.setAccessibilityLabel("Resume autopilot in all projects")
+        return b
     }
 
     private func leftCard(_ c: Card) {
@@ -361,9 +391,12 @@ final class PlanQueuePane: NSStackView {
 
     private func rightCard(_ c: Card) {
         let q = queue
-        c.add(caption("Needs you", q.needs.count))
+        let stops = q.autopilot?.stops ?? []
+        c.add(caption("Needs you", q.needs.count + stops.count))
         for n in q.needs { c.add(needsRow(n)) }
-        if q.needs.isEmpty { c.add(note("No question waits for you.")) }
+        for s in stops { c.add(stopRow(s)) }
+        for l in q.autopilot?.limited ?? [] { c.add(limitedLine(l)) }
+        if q.needs.isEmpty, stops.isEmpty { c.add(note("No question waits for you.")) }
         c.add(Self.line())
         c.add(caption("Merged today", q.merged.count))
         for m in q.merged { c.add(mergedRow(m)) }
@@ -382,13 +415,14 @@ final class PlanQueuePane: NSStackView {
         let key = NSTextField.text(r.key, size: 12, color: Palette.dim, mono: true)
         key.setContentCompressionResistancePriority(.required, for: .horizontal)
         let title = Self.growing(r.title)
-        let bar: NSView? = RUNBOOKS.run(for: r.key).flatMap { $0.state.isOpen ? RunStepBar($0) : nil }
+        let run = RUNBOOKS.run(for: r.key)
+        let bar: NSView? = run.flatMap { $0.state.isOpen ? RunStepBar($0) : nil }
         let state = r.inSlot ? model.state(r.key) : ("you · not in a slot", Palette.mut)
         // The lead mark is the ● of the state text.
         var stateText = state.0
         if stateText.hasPrefix("● ") { stateText.removeFirst(2) }
         let status: NSView = bar ?? NSTextField.text(stateText, size: 12, color: state.1)
-        var views: [NSView] = [Self.mark("●", r.inSlot ? Palette.run : Palette.mut), key, epicTag(r.epic), title, status] + areaChips(r.key)
+        var views: [NSView] = [Self.mark("●", r.byAutopilot ? Palette.ok : r.inSlot ? Palette.run : Palette.mut), key, epicTag(r.epic), title, status] + areaChips(r.key)
         // A running item whose claim could not grow.
         if let claim = claimText(r.key) { views.append(Chiplet(claim, color: Palette.warn)) }
         if let g = r.group {
@@ -426,8 +460,8 @@ final class PlanQueuePane: NSStackView {
     }
 
     /// An Up next row. The first line: number, key, epic tag and title. The second line: the why tag, the run tag, then
-    /// "queued" and "Starts next" when they hold, and the code areas with a clash (cloud). ⤒ and Start show over the trailing
-    /// edge on hover or focus.
+    /// "queued", the mark of row 1 and the code areas with a clash (cloud). The pin, or Start when autopilot is off, shows
+    /// over the trailing edge on hover or focus.
     private func nextRow(_ n: PlanQueueModel.Next) -> NSView {
         let num = NSTextField.text("\(n.number)", size: 12, weight: .semibold, color: Palette.dim, mono: true)
         num.alignment = .right
@@ -436,7 +470,11 @@ final class PlanQueuePane: NSStackView {
         key.setContentCompressionResistancePriority(.required, for: .horizontal)
         var tags: [NSView] = [Chiplet(n.why.tag.text, color: n.why.tag.color), Chiplet(n.run, color: Palette.mut)]
         if n.queued { tags.append(Chiplet("queued", symbol: "list.bullet", color: Palette.acc)) }
-        if n.isNext { tags.append(Chiplet("Starts next", symbol: "checkmark", color: Palette.ok)) }
+        if n.isNext, queue.autopilot == nil { tags.append(Chiplet("Starts next", symbol: "checkmark", color: Palette.ok)) }
+        // The mark of row 1 while autopilot is on or paused (OVERSIRE-1101).
+        if let mark = n.mark {
+            tags.append(mark == .next ? NSTextField.text("next", size: 11.5, weight: .semibold) : NSTextField.text("after the pause", size: 11.5, color: Palette.mut))
+        }
         tags += areaChips(n.key)
         let head = NSStackView(h: [num, key, epicTag(n.epic), Self.growing(n.title)], spacing: 10)
         let line = NSStackView(h: tags, spacing: 6)
@@ -447,10 +485,12 @@ final class PlanQueuePane: NSStackView {
         content.addFull(line)
         let clash = clashes[n.key].map { "same area as \($0.other)" }
         let parts = ["Number \(n.number): \(n.key), \(n.title), \(n.why.tag.text), \(n.run)", n.queued ? "queued" : nil, n.isNext ? "starts next" : nil,
-                     clash, areaLabel(n.key)]
+                     n.mark == .next ? "next" : nil, n.mark == .afterPause ? "after the pause" : nil, clash, areaLabel(n.key)]
         let row = Row([content], height: 0, inset: 14, label: parts.compactMap { $0 }.joined(separator: ", ")) { [weak self] in self?.host?.go(.item(n.key, .overview)) }
         row.stack.distribution = .fill
-        row.hoverViews = [pinButton(n), startButton(n)]
+        // Off: Start in place of the pin. On or paused: the pin, and row 1 shows that it is next.
+        row.hoverViews = queue.autopilot?.pins == false ? [startButton(n)] : [pinButton(n)]
+        if n.mark == .next { row.restFill = Palette.acc.withAlphaComponent(0.1) }
         return row
     }
 
@@ -535,6 +575,7 @@ final class PlanQueuePane: NSStackView {
     }
 
     /// A question that waits for you. "Answer" opens the session page. "Open tab" shows the session in its runtime.
+    /// Its slot is free while it waits. "Skip item" comes when autopilot follows the item.
     private func needsRow(_ n: PlanQueueModel.Needs) -> NSView {
         var head: [NSView] = [Self.mark("▲", Palette.warn), NSTextField.text(n.key, size: 12, color: Palette.dim, mono: true)]
         if !n.step.isEmpty { head.append(NSTextField.text(n.step, size: 12, color: Palette.dim)) }
@@ -543,11 +584,13 @@ final class PlanQueuePane: NSStackView {
         let open: NSView? = host?.data.agentIndex.canReveal == true ? ActionButton("Open tab", symbol: "terminal", action: "session.reveal", ["key": .string(n.key)]) : nil
         var buttons: [NSView] = [answer]
         if let open { buttons.append(open) }
+        if n.skip { buttons.append(skipButton(n.key)) }
         // Each line fills the width of the card, so the question wraps.
         let content = NSStackView(v: [], spacing: 5)
         content.setHuggingPriority(.init(1), for: .horizontal)
         content.addFull(NSStackView(h: head, spacing: 6))
         content.addFull(NSTextField.text(n.question, size: 12.5, lines: 3))
+        content.addFull(NSTextField.text("The slot is free while it waits.", size: 12, color: Palette.dim))
         content.addFull(NSStackView(h: buttons, spacing: 10))
         let row = Row([content], height: 0, inset: 12, label: "\(n.key) needs you: \(n.question)") { [weak self] in self?.host?.go(.item(n.key, .session)) }
         row.stack.distribution = .fill
@@ -555,14 +598,59 @@ final class PlanQueuePane: NSStackView {
         return row
     }
 
+    /// An item that autopilot stopped (OVERSIRE-1101): the glyph and the word of the reason, the step, the note, then
+    /// "Open item" and "Skip item". Its slot is free.
+    private func stopRow(_ s: PlanQueueModel.Autopilot.Stop) -> NSView {
+        let m = PlanQueueModel.Autopilot.Stop.mark(s.reason)
+        var head: [NSView] = [Self.mark(m.glyph, m.color), NSTextField.text(s.key, size: 12, color: Palette.dim, mono: true),
+                              NSTextField.text(m.word, size: 12, weight: .semibold, color: m.color)]
+        if !s.step.isEmpty { head.append(NSTextField.text(s.step, size: 12, color: Palette.dim)) }
+        let open = ActionButton("Open item", style: .link) { [weak self] in self?.host?.go(.item(s.key, .overview)) }
+        open.setAccessibilityLabel("Open item \(s.key)")
+        let content = NSStackView(v: [], spacing: 5)
+        content.setHuggingPriority(.init(1), for: .horizontal)
+        content.addFull(NSStackView(h: head, spacing: 6))
+        if let note = s.note { content.addFull(NSTextField.text(note, size: 12.5, lines: 3)) }
+        content.addFull(NSStackView(h: [open, skipButton(s.key)], spacing: 10))
+        let row = Row([content], height: 0, inset: 12, label: "\(s.key) needs you: \(m.word)" + (s.note.map { ", \($0)" } ?? "")) { [weak self] in
+            self?.host?.go(.item(s.key, .overview))
+        }
+        row.stack.distribution = .fill
+        row.restFill = Palette.raise; row.restBorder = m.color.withAlphaComponent(0.4); row.radius = 8
+        return row
+    }
+
+    /// "Skip item": autopilot no longer follows the item, until the next turn on.
+    private func skipButton(_ key: String) -> ActionButton {
+        let b = ActionButton("Skip item")
+        b.onClick = { [weak self, weak b] in
+            self?.host?.data.actions.click("autopilot.skip", ["key": .string(key)], in: b?.window, asked: true)
+        }
+        b.setAccessibilityLabel("Skip item \(key)")
+        return b
+    }
+
+    /// An agent at its account limit: "■ claude-max is at its limit until 14:00. No new Ship starts until then."
+    private func limitedLine(_ l: PlanQueueModel.Autopilot.Limited) -> NSView {
+        let text = l.text(now: Date(), calendar: .current)
+        let row = NSStackView(h: [Self.mark("■", Palette.limit), NSTextField.text(text, size: 12, color: Palette.mut, lines: 3)], spacing: 6)
+        row.edgeInsets = NSEdgeInsets(top: 4, left: 12, bottom: 4, right: 12)
+        row.setAccessibilityElement(true)
+        row.setAccessibilityRole(.staticText)
+        row.setAccessibilityLabel(text)
+        return row
+    }
+
     /// An item that shipped or merged today: ◉, or ◆ when it unblocks the critical path, key, title and the time.
+    /// For a merge of autopilot, the row says "plan + code" or "code".
     private func mergedRow(_ m: PlanQueueModel.Merged) -> NSView {
         let time = clockFmt.string(from: m.at)
         let clock = NSTextField.text(time, size: 11.5, color: Palette.dim, mono: true)
         clock.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let what: NSView? = m.what.map { NSTextField.text($0, size: 11.5, color: Palette.dim) }
         let views: [NSView?] = [Self.mark(m.critical ? "◆" : "◉", m.critical ? PlanColor.critical : Palette.ok),
-                                m.key.isEmpty ? nil : NSTextField.text(m.key, size: 12, color: Palette.dim, mono: true), Self.growing(m.text), clock]
-        let label = "\(m.key) \(m.text), \(time)" + (m.critical ? ", unblocks the critical path" : "")
+                                m.key.isEmpty ? nil : NSTextField.text(m.key, size: 12, color: Palette.dim, mono: true), Self.growing(m.text), what, clock]
+        let label = "\(m.key) \(m.text)" + (m.what.map { ", \($0)" } ?? "") + ", \(time)" + (m.critical ? ", unblocks the critical path" : "")
         let row = Row(views.compactMap { $0 }, height: 30, inset: 12, label: label) { [weak self] in
             guard !m.key.isEmpty else { return }
             self?.host?.go(.item(m.key, .overview))
