@@ -103,7 +103,7 @@ A round goes to the session of the key:
 
 A second batch waits behind the first. When a delivery fails, the round shows the error, and the comments stay with the round. A round also repeats each comment of an earlier round that went to the agent and has no answer, for example when the session ended in the round.
 
-The code session has the start key `work:<KEY>`. The plan session has the start key `plan:<KEY>`. Thus plan comments go to the Plan session and code comments go to the work session.
+The code session has the start key `work:<KEY>`. The plan session has the start key `plan:<KEY>`. Thus plan comments go to the Plan session and code comments go to the work session. One Plan session of many items has the start key `plan:<KEY>+<KEY>`: the plan comments of each item go to it (OVERSIRE-1087).
 
 **Post to tracker** in the Submit sheet also posts the round as a comment on the item.
 

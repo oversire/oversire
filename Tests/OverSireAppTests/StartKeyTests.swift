@@ -123,4 +123,33 @@ final class StartKeyTests: XCTestCase {
                           liveTerminals: 1, lastActivity: Date(), agents: [g], kind: .folder)
         XCTAssertTrue(AgentIndex.index([c], launches: [:], now: Date()).isEmpty)
     }
+
+    // OVERSIRE-1087: one Plan session owns the plan reviews of many items.
+    func testPlanOfManyKeysJoinsInOrder() {
+        XCTAssertEqual(StartKey.manySeparator, "+")
+        XCTAssertEqual(StartKey.plan(["car-165", "CAR-166", "car-167"]), "plan:CAR-165+CAR-166+CAR-167")
+        XCTAssertEqual(StartKey.plan(["car-166", "car-165"]), "plan:CAR-166+CAR-165", "the given order stays")
+    }
+
+    func testPlanOfOneKeyIsTheOldKey() {
+        XCTAssertEqual(StartKey.plan(["car-165"]), StartKey.plan("car-165"))
+        XCTAssertEqual(StartKey.plan(["car-165"]), "plan:CAR-165")
+    }
+
+    func testPlanItemsSplitsAndDropsEmptyParts() {
+        XCTAssertEqual(StartKey.planItems("plan:CAR-165+CAR-166"), ["CAR-165", "CAR-166"])
+        XCTAssertEqual(StartKey.planItems("plan:A-1++A-2"), ["A-1", "A-2"])
+        XCTAssertEqual(StartKey.planItems("plan:CAR-165"), ["CAR-165"])
+        XCTAssertEqual(StartKey.planItems("plan:"), [])
+        XCTAssertEqual(StartKey.planItems("refine:CAR-165+CAR-166"), [], "only a plan key has many items")
+        XCTAssertEqual(StartKey.planItems(""), [])
+        XCTAssertEqual(StartKey.planItems(nil), [])
+    }
+
+    func testPlanItemOfManyGivesTheFirst() {
+        XCTAssertEqual(StartKey.planItem("plan:CAR-165+CAR-166"), "CAR-165")
+        XCTAssertEqual(StartKey.planItem("plan:CAR-165"), "CAR-165")
+        XCTAssertNil(StartKey.planItem("plan:"))
+        XCTAssertNil(StartKey.planItem("work:CAR-165+CAR-166"))
+    }
 }
