@@ -411,6 +411,15 @@ struct ProjectsConfig: Codable {
 
     mutating func setLocal(_ key: String, _ s: ProjectLocalSettings) { settings[key.uppercased()] = s }
 
+    /// Where the sessions of a project open (OVERSIRE-1073). Tab is the default.
+    func sessionPlace(_ key: String) -> SessionPlace { local(key).sessionsIn }
+
+    /// The folder where the agent of an item starts in a tab: the bound group of the item, else `.wt/<key>` under the root.
+    func workDir(root: String, binding: WorktreeBinding?, key: String) -> String {
+        guard let binding else { return (root as NSString).appendingPathComponent(WorktreeBinding.defaultGroup(key)) }
+        return binding.group.hasPrefix("/") ? binding.dir : (root as NSString).appendingPathComponent(binding.group)
+    }
+
     // The notification settings of a project. Nil when the project is muted.
     func notifications(for key: String) -> ProjectNotificationSettings? {
         let l = local(key)
@@ -626,6 +635,8 @@ struct ProjectLocalSettings: Codable, Equatable {
     var planRunbook: String?
     /// What happens to an item with no spec. Nil: plan it first.
     var noSpec: NoSpecRule?
+    /// Where the sessions of the project open (OVERSIRE-1073): a pane of a tab in the main workspace, or an own Orca workspace.
+    var sessionsIn = SessionPlace.tab
     var notifications: ProjectNotificationSettings?   // nil uses the app default
     var categories: [String: StatusCategory] = [:]   // status id → category
     var hidden = false
@@ -655,6 +666,7 @@ struct ProjectLocalSettings: Codable, Equatable {
         runbook = try c.decodeIfPresent(String.self, forKey: .runbook)
         planRunbook = try c.decodeIfPresent(String.self, forKey: .planRunbook)
         noSpec = try c.decodeIfPresent(NoSpecRule.self, forKey: .noSpec)
+        sessionsIn = (try? c.decodeIfPresent(SessionPlace.self, forKey: .sessionsIn)) ?? .tab
         // Before OVERSIRE-1079 a project had one default. A user who set Plan (or Plan only) gets Plan to plan and Ship to ship.
         if planRunbook == nil, let old = runbook, ["plan", "plan-only"].contains(old) {
             planRunbook = old

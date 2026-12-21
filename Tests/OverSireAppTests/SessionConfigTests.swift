@@ -1,3 +1,4 @@
+import OverSireCore
 import XCTest
 @testable import OverSireApp
 
@@ -35,5 +36,21 @@ final class SessionConfigTests: XCTestCase {
         r.sessionIntakePrompt = "a {key}"
         r.sessionFilesPrompt = "b {paths}"
         XCTAssertEqual(try JSONDecoder().decode(RuntimeConfig.self, from: JSONEncoder().encode(r)), r)
+    }
+
+    // OVERSIRE-1073
+    func testSessionsInDefaultsToTab() throws {
+        func decode(_ json: String) throws -> ProjectLocalSettings { try JSONDecoder().decode(ProjectLocalSettings.self, from: Data(json.utf8)) }
+        XCTAssertEqual(try decode(#"{"muted":true}"#).sessionsIn, .tab, "a config with no key opens the sessions in tabs")
+        XCTAssertEqual(try decode(#"{"sessionsIn":"workspace"}"#).sessionsIn, .workspace)
+        XCTAssertEqual(try decode(#"{"sessionsIn":"card"}"#).sessionsIn, .tab, "a value that is not known gives the default")
+        var c = ProjectsConfig()
+        var own = ProjectLocalSettings()
+        own.sessionsIn = .workspace
+        c.setLocal("SLING", own)
+        let back = try JSONDecoder().decode(ProjectsConfig.self, from: JSONEncoder().encode(c))
+        XCTAssertEqual(back.local("sling").sessionsIn, .workspace)
+        XCTAssertEqual(back.sessionPlace("SLING"), .workspace)
+        XCTAssertEqual(back.sessionPlace("OTHER"), .tab)
     }
 }

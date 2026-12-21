@@ -409,7 +409,17 @@ final class ProjectSettingsPage: Page {
         }
         let choose = ActionButton("Choose…") { [weak self] in self?.chooseRoot() }
         let md = Self.agentRulesState(PROJECTS_CFG.orcaRoot(p), remote: data.agentIndex.remote)
-        c2.add(field("Orca workspace", NSStackView(h: [root, choose], spacing: 6), help: "The folder that Orca opens for new sessions of this project." + (md.map { " Root agent rules: \($0)." } ?? "")))
+        c2.add(field("Orca workspace", NSStackView(h: [root, choose], spacing: 6),
+                     help: "The main workspace of the project. Sessions open as tabs here." + (md.map { " Root agent rules: \($0)." } ?? "")))
+        let places: [(SessionPlace, String)] = [(.tab, "Tab in the main workspace"), (.workspace, "Own Orca workspace")]
+        c2.add(field("Sessions open in",
+                     PopUp(places.map(\.1), selected: places.firstIndex { $0.0 == l.sessionsIn } ?? 0, label: "Sessions open in") { [weak self] i in
+                         self?.setSessions(p, places[i].0)
+                     },
+                     help: l.sessionsIn == .tab
+                         ? "Tab: one tab for each epic in this workspace, one pane for each session. The code goes to the group .wt/{key}. "
+                             + "Orca can show the .wt worktrees of nested repos as cards; `orca repo set --external-worktree-visibility hide` hides them."
+                         : "Own Orca workspace: each session gets its own Orca card, as before. The code goes to the group .wt/{key}."))
         let sample = data.projectStore.snapshot(key)?.items.first
         let branch = TextInput(l.branchTemplate ?? "", placeholder: ProjectLocalSettings.defaultBranch, label: "Branch name", mono: true) { [weak self] v in
             guard let self, v != (self.local.branchTemplate ?? "") else { return }
@@ -453,6 +463,16 @@ final class ProjectSettingsPage: Page {
         guard panel.runModal() == .OK, let url = panel.url, let p = project else { return }
         PROJECTS_CFG.setOrcaRoot(p, url.path)
         saveConfig()
+        reload()
+    }
+
+    /// The "Sessions open in" popup. The change writes the event row, as `oversire project sessions --open-in` does.
+    private func setSessions(_ p: ProjectSummary, _ place: SessionPlace) {
+        do {
+            try SessionsChange(openIn: place).save(project: p, events: data.projectStore.events, actor: .user)
+        } catch {
+            note = (.bad, "Could not save the setting: \(error.localizedDescription)")
+        }
         reload()
     }
 

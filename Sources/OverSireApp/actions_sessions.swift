@@ -11,13 +11,21 @@ struct SessionActions {
         let link = link
         let key = ItemActions.key
         return [
-            ActionSpec(id: "session.start", title: "Start session", help: "Starts a coding agent session for the item in an Orca workspace. `root` is the workspace path; without it the saved workspace of the project is used.",
+            ActionSpec(id: "session.start", title: "Start session", help: "Starts a coding agent session for the item: `in` tab (the default of the project) opens a pane of the tab of its epic in the main workspace, "
+                            + "`in` workspace opens an own Orca workspace. `root` is the workspace path; without it the saved workspace of the project is used.",
                        kind: .outward, input: ActionSpec.args(["key": key, "agent": ("string", "The agent CLI, for example claude or codex. Empty: the project default."),
-                                                               "root": ("string", "The Orca workspace path."), "machine": ("string", "Another machine of the group. Use order.start for it.")],
+                                                               "root": ("string", "The Orca workspace path."),
+                                                               "in": ("string", "tab or workspace. Empty: the project setting."),
+                                                               "machine": ("string", "Another machine of the group. Use order.start for it.")],
                                                               required: ["key"]), capability: .sessionInput) { a in
                 await link.item(a) { d, f, done in
                     if let m = a.string("machine"), !m.isEmpty, m != Host.current().localizedName {
                         done(.notAllowed("session.start runs on this Mac. Use order.start for \(m).")); return
+                    }
+                    let place: SessionPlace?
+                    switch SessionTab.place(a.string("in")) {
+                    case .success(let v): place = v
+                    case .failure(let e): done(.failed(e.message)); return
                     }
                     let pk = f.snap.summary.ref.storeKey
                     guard let root = a.string("root").flatMap({ $0.isEmpty ? nil : $0 }) ?? PROJECTS_CFG.orca.roots[pk].flatMap({ $0.isEmpty ? nil : $0 }) else {
@@ -27,7 +35,7 @@ struct SessionActions {
                         PROJECTS_CFG.orca.roots[pk] = root
                         saveConfig()
                     }
-                    d.agentIndex.start(f.item, root: root, agent: a.string("agent").flatMap { $0.isEmpty ? nil : $0 }) { r in
+                    d.agentIndex.start(f.item, root: root, agent: a.string("agent").flatMap { $0.isEmpty ? nil : $0 }, place: place) { r in
                         switch r {
                         case .success(let l) where l.reused:
                             done(.notAllowed("\(f.item.key) has a live session on \(d.agentIndex.place) already, so no new session started. OverSire shows that session. Stop it to start a new one."))

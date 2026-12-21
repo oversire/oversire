@@ -48,6 +48,16 @@ final class AppCallsTests: XCTestCase {
         }
     }
 
+    // OVERSIRE-1073
+    func testProjectSessionsAllowed() {
+        for id in ["project.sessions", "project.setSessions"] {
+            XCTAssertTrue(AppCalls.allowed.contains(id), id)
+            XCTAssertFalse(AppCalls.humanOnly.contains(id), id)
+            XCTAssertFalse(AppCalls.guarded.contains(id), id)
+            XCTAssertNil(AppCalls.excluded[id], id)
+        }
+    }
+
     // OVERSIRE-667
     func testHumanOnlyRefusesAgent() async {
         let posted = Posted()

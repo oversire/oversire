@@ -359,17 +359,34 @@ final class AgentIndex: NSObject {
 
     /// The bound group folder of an item. The binder binds the default when the item has none.
     var groupOf: ((Item) -> String?)?
+    /// The bound group and branch of an item, and the snapshot of its project. They tell the tab and the folder of a start in a tab.
+    var bindingOf: ((Item) -> WorktreeBinding?)?
+    var snapOf: ((Item) -> ProjectSnapshot?)?
+    /// A daemon with no feature launch-tabs: the session opens in an own workspace, and the user gets a note.
+    var noteNoTabs: (String) -> Void = SessionTab.noTabsNote
 
-    // Opens a Claude session for the item in its Orca workspace, then sends the prompt.
-    func start(_ item: Item, root: String, agent: String? = nil, done: @escaping (Result<Launch, ProviderError>) -> Void) {
+    /// Opens a session for the item, then sends the prompt. In a tab (OVERSIRE-1073) the session is a pane of the tab of its epic,
+    /// else of its parent item, else of the item, and it starts in the group of the item on the branch of the binding.
+    /// `place` nil takes the setting of the project. An own workspace opens when the setting says so, or when no loaded project has the item.
+    func start(_ item: Item, root: String, agent: String? = nil, place: SessionPlace? = nil, done: @escaping (Result<Launch, ProviderError>) -> Void) {
         let (agent, prompt) = PROJECTS_CFG.launch(for: item, agent: agent, group: groupOf?(item))
-        launch(key: item.key, note: item.url, root: root, agent: agent, prompt: prompt, startKey: StartKey.work(item.key), done: done)
+        let snap = snapOf?(item)
+        guard let snap, (place ?? PROJECTS_CFG.sessionPlace(snap.summary.identifier)) == .tab else {
+            launch(key: item.key, note: item.url, root: root, agent: agent, prompt: prompt, startKey: StartKey.work(item.key), done: done)
+            return
+        }
+        let binding = bindingOf?(item)
+        launch(key: item.key, note: item.url, root: root, agent: agent, prompt: prompt, title: SessionTab.paneTitle(item.key, agent: agent),
+               startKey: StartKey.work(item.key), tab: SessionTab.of(item, in: snap), workDir: PROJECTS_CFG.workDir(root: root, binding: binding, key: item.key),
+               branch: (binding?.branch).flatMap { $0.isEmpty ? nil : $0 }, done: done)
     }
 
     /// Opens a session that the key tracks. `inPlace`: a new terminal in the folder `root`, no worktree.
     /// `startKey`: the daemon gives the live session of this key back in place of a new one.
+    /// `tab`: the session is a pane of that tab of the main workspace, and it starts in `workDir` on `branch`.
     func launch(key: String, note: String?, root: String, agent: AgentLaunch, prompt: String, title: String? = nil,
-                inPlace: Bool = false, startKey: String? = nil, done: @escaping (Result<Launch, ProviderError>) -> Void) {
+                inPlace: Bool = false, startKey: String? = nil, tab: LaunchTab? = nil, workDir: String? = nil, branch: String? = nil,
+                done: @escaping (Result<Launch, ProviderError>) -> Void) {
         let name = key
         let key = key.uppercased()
         guard let rt = runtime() else { done(.failure(.unsupported(.sessionInput))); return }
@@ -383,8 +400,8 @@ final class AgentIndex: NSObject {
                                    profile: agent.profile, model: agent.model, effort: agent.effort)
         publish()
         Task { [weak self] in
-            var req = LaunchRequest(repo: root, name: name, note: note, agent: AgentName(rawValue: agent.cli), prompt: prompt,
-                                    title: title, inPlace: inPlace ? true : nil, key: startKey)
+            var req = LaunchRequest(repo: root, name: name, note: note, branch: branch, agent: AgentName(rawValue: agent.cli), prompt: prompt,
+                                    title: title, inPlace: inPlace ? true : nil, key: startKey, tab: tab, workDir: workDir)
             req.apply(agent)
             let r = await Result(awaiting: { try await rt.launch(req) })
             DispatchQueue.main.async {
@@ -395,6 +412,11 @@ final class AgentIndex: NSObject {
                     let link = AgentLink(key: key, workspace: WorkspaceRef(account: rt.account, id: l.card), pane: l.paneKey, at: self.now())
                     self.links[key] = link
                     self.writes?.put(link)
+                case .failure(.vendor(MachineRuntime.noLaunchTabs, _)) where tab != nil:
+                    // An old daemon: the session opens in an own workspace, and the user gets a note.
+                    self.noteNoTabs(rt.account.id)
+                    self.launch(key: name, note: note, root: root, agent: agent, prompt: prompt, title: title, inPlace: inPlace, startKey: startKey, done: done)
+                    return
                 case .failure(.vendor(MachineRuntime.noLaunchEnv, _)) where agent.hasEnv && agent.envSecrets.isEmpty:
                     self.confirmNoEnv(rt.account.id) { yes in
                         guard yes else {

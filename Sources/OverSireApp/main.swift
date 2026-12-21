@@ -112,6 +112,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         a.open = { [weak self] k in self.map { $0.projectStore.item(key: k) != nil && !$0.projectStore.isDone(key: k) } ?? false }
         a.tracked = { [weak self] k in self?.projectStore.item(key: k) != nil }
         a.groupOf = { [weak self] i in self?.binder.ensure(i, source: .session, actor: .user)?.group }
+        a.bindingOf = { [weak self] i in self?.binder.ensure(i, source: .session, actor: .user) }
+        a.snapOf = { [weak self] i in self?.projectStore.item(key: i.key)?.snap }
         return a
     }()
     lazy var machineHub: MachineHub = {

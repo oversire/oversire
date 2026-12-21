@@ -282,6 +282,38 @@ struct ProjectActions {
                     done(.ok(summary: r.line, data: data))
                 }
             },
+            // OVERSIRE-1073
+            ActionSpec(id: "project.sessions", title: "Sessions open in",
+                        help: "Gives where the sessions of a project open. `openIn` tab: each session is a pane of the tab of its epic, else of its parent item, "
+                            + "else of the item, in the main workspace `root`; the code goes to the group `group`. workspace: an own Orca workspace for each item. "
+                            + "Give `project`, or `key` and `dirs` (folders) to find the project. Returns {project, openIn, root, group}.",
+                        kind: .read,
+                        input: ActionSpec.args(["project": ("string", "The project identifier. Optional."), "key": ("string", "An item key, for example OVERSIRE-12."),
+                                                "dirs": ("array", "Folders of the caller. The workspace folder that holds one of them picks the project.")])) { a in
+                await link.run { d, done in
+                    guard let p = ProjectMatch.forReview(project: a.string("project"), key: a.string("key"), dirs: a.list("dirs"), config: PROJECTS_CFG,
+                                                         projects: d.projectStore.tracked) else {
+                        let at = a.string("project") ?? a.list("dirs").first ?? a.string("key") ?? "here"
+                        done(.failed("No project matches \(at). Pass --project.")); return
+                    }
+                    ProjectActions.sessionsAnswer(p, done)
+                }
+            },
+            ActionSpec(id: "project.setSessions", title: "Set where sessions open",
+                        help: "Changes where the sessions of a project open: tab (a pane of a tab of the main workspace) or workspace (an own Orca workspace for each item). "
+                            + "Returns the setting, as project.sessions does.",
+                        kind: .change,
+                        input: ActionSpec.args(["project": EpicActions.project, "openIn": ("string", "tab or workspace.")], required: ["project"])) { a in
+                await link.run { d, done in
+                    guard let p = d.projectStore.snapshot(a.string("project") ?? "")?.summary else {
+                        done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
+                    }
+                    guard let raw = a.string("openIn"), !raw.isEmpty else { done(.notAllowed("Give a change.")); return }
+                    guard let place = SessionPlace(rawValue: raw.lowercased()) else { done(.failed("openIn is tab or workspace.")); return }
+                    try? SessionsChange(openIn: place).save(project: p, events: d.projectStore.events, actor: a.caller.actor)
+                    ProjectActions.sessionsAnswer(p, done)
+                }
+            },
             // OVERSIRE-1079
             ActionSpec(id: "project.runbooks", title: "Project runbooks",
                         help: "Gives the runbooks of a project: `plan` and `ship` (the runbooks that plan and ship an item), `noSpec` (plan: an item with no spec is planned "

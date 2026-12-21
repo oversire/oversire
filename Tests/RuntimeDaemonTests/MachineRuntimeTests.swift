@@ -594,6 +594,61 @@ final class MachineRuntimeTests: XCTestCase {
         XCTAssertEqual(runs.map(\.state), [.running, .stopped])
     }
 
+    // MARK: Tabs (OVERSIRE-1073)
+
+    func testLaunchWithTabNeedsTheFeature() async throws {
+        let d = FakeDaemon()
+        let rt = local(d)
+        let tab = LaunchTab(key: "item:TOWERTAIL-2", title: "TOWERTAIL-2")
+        let inTab = LaunchRequest(repo: repo, name: "TOWERTAIL-2", agent: .claude, prompt: "work", key: "work:TOWERTAIL-2", tab: tab, workDir: repo + "/.wt/towertail-2")
+        for r in [inTab, LaunchRequest(repo: repo, name: "TOWERTAIL-3", agent: .claude, prompt: "work", workDir: repo + "/.wt/towertail-3")] {
+            do {
+                _ = try await rt.launch(r)
+                XCTFail("no error")
+            } catch ProviderError.vendor(let code, let message) {
+                XCTAssertEqual(code, MachineRuntime.noLaunchTabs)
+                XCTAssertEqual(message, "Update oversire on mba to open sessions as tabs.")
+            }
+        }
+        XCTAssertTrue(d.runtime.orders.isEmpty, "an old daemon gets no order with a tab or a work dir")
+        // A request with neither goes to an old daemon as before.
+        _ = try await rt.launch(LaunchRequest(repo: repo, name: "TOWERTAIL-4", agent: .claude, prompt: "work", key: "work:TOWERTAIL-4"))
+        XCTAssertEqual(d.runtime.orders.count, 1)
+        var info = d.info
+        info.features = [DaemonInfo.launchTabs]
+        d.info = info
+        let l = try await rt.launch(inTab)
+        XCTAssertEqual(l.card, "r-2::" + repo, "the pane is in the main workspace")
+        XCTAssertEqual(d.sessions.first { $0.key == "work:TOWERTAIL-2" }?.cwd, inTab.workDir)
+    }
+
+    func testStartRunbookWithTabNeedsTheFeature() async throws {
+        let d = FakeDaemon()
+        let rt = local(d)
+        let s = try contract(RunbookStart.self, "runbook-start", "tab")
+        do {
+            _ = try await rt.startRunbook(s)
+            XCTFail("no error")
+        } catch ProviderError.vendor(let code, _) {
+            XCTAssertEqual(code, MachineRuntime.noLaunchTabs)
+        }
+        XCTAssertTrue(d.runbooks.all.isEmpty, "an old daemon gets no run in a tab")
+        var own = s
+        own.place = .workspace
+        own.tab = nil
+        own.workDir = nil
+        _ = try await rt.startRunbook(own)
+        XCTAssertEqual(d.runbooks.all.count, 1, "a run in an own workspace goes to an old daemon")
+        let d2 = FakeDaemon()
+        var info = d2.info
+        info.features = [DaemonInfo.launchTabs]
+        d2.info = info
+        let run = try await local(d2).startRunbook(s)
+        XCTAssertEqual(run.place, .tab)
+        XCTAssertEqual(run.tab, s.tab)
+        XCTAssertEqual(run.workDir, s.workDir)
+    }
+
     private final class Frames: @unchecked Sendable {
         private let lock = NSLock()
         private var list: [String] = []
