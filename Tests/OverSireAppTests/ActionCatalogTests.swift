@@ -48,7 +48,7 @@ final class ActionCatalogTests: XCTestCase {
 
     func testKinds() {
         let kind = Dictionary(uniqueKeysWithValues: TestAppData().actions.all.map { ($0.id, $0.kind) })
-        for id in ["session.start", "session.send", "pr.approve", "pr.merge", "pr.deleteBranch", "worktree.remove", "intake.delete",
+        for id in ["session.start", "session.plan", "session.send", "pr.approve", "pr.merge", "pr.deleteBranch", "worktree.remove", "intake.delete",
                    "item.closeSubItems", "queue.start"] {
             XCTAssertEqual(kind[id], .outward, id)
         }
@@ -428,6 +428,55 @@ final class ActionCatalogTests: XCTestCase {
             let r = await d.actions.run(id, ActionArgs(.object(args)))
             XCTAssertEqual(r, .notAllowed(want), id)
         }
+    }
+
+    // OVERSIRE-1088: Plan N together is one interactive session. The keys are not case-sensitive, and they belong to one project.
+    func testSessionPlanActionStarts() async throws {
+        let d = seeded()
+        let rt = FakeRuntime()
+        let saved = PROJECTS_CFG
+        PROJECTS_CFG = ProjectsConfig()
+        defer { PROJECTS_CFG = saved }
+        await MainActor.run {
+            d.agentIndex.runtime = { rt }
+            d.agentIndex.hold = true
+            PROJECTS_CFG.orca.roots[ref.storeKey] = "/src/sling"
+        }
+        let args = ActionArgs(.object(["keys": .array([.string("sling-1"), .string("SLING-2")]), "why": .string("They ship together.")]))
+        let r = await d.actions.run("session.plan", args)
+        XCTAssertEqual(r, .ok(summary: "One Plan session for SLING-1 and SLING-2 starts in sling."), "the keys are not case-sensitive")
+        let sent = try XCTUnwrap(rt.launches.first)
+        XCTAssertEqual(rt.launches.count, 1)
+        XCTAssertEqual(sent.key, "plan:SLING-1+SLING-2")
+        XCTAssertEqual(sent.title, "Plan · SLING-1 +1")
+        XCTAssertEqual(sent.tab?.key, "plan:SLING-1+SLING-2", "no shared epic: an own tab")
+        XCTAssertEqual(sent.repo, "/src/sling")
+        XCTAssertTrue(sent.prompt.contains("Plan SLING-1 and SLING-2 together, in this order. They ship together. Do not write code."), sent.prompt)
+        let spec = try XCTUnwrap(d.actions.spec("session.plan"))
+        XCTAssertEqual(spec.kind, .outward)
+        XCTAssertEqual(spec.input["required"], .array([.string("keys")]))
+        XCTAssertEqual(spec.input["properties"]?["keys"]?["type"], .string("array"))
+        XCTAssertTrue(AppCalls.humanOnly.contains("session.plan"), "a human starts a session")
+    }
+
+    func testSessionPlanActionRefusesKeysOfTwoProjects() async {
+        let d = seeded()
+        let car = ProjectRef(account: ref.account, id: "p2", key: "CAR")
+        let other = Item(id: "c1", key: "CAR-1", title: "Adapter", url: "", statusOptionId: nil, fields: [:], assignees: [], labels: [],
+                         author: nil, updatedBy: nil, updatedAt: Date(), activityAt: Date(), commentCount: 0, lastComment: nil, mentionsMe: false)
+        d.projectStore.seed(ProjectSnapshot(summary: ProjectSummary(ref: car, identifier: "CAR", title: "Carromator", url: "", closed: false),
+                                            statusOptions: [], items: [other], fetchedAt: Date()))
+        let plan: ([String]) -> ActionArgs = { ActionArgs(.object(["keys": .array($0.map(JSONValue.string))])) }
+        let two = await d.actions.run("session.plan", plan(["SLING-1", "car-1"]))
+        XCTAssertEqual(two, .notAllowed("CAR-1 is not an item of the same project."))
+        let many = await d.actions.run("session.plan", plan((1...21).map { "SLING-\($0)" }))
+        XCTAssertEqual(many, .notAllowed("Plan together takes at most 20 items. Give fewer keys."))
+        let unknown = await d.actions.run("session.plan", plan(["SLING-9"]))
+        XCTAssertEqual(unknown, .notAllowed("OverSire has no loaded item SLING-9."))
+        let none = await d.actions.run("session.plan", ActionArgs(.object([:])))
+        XCTAssertEqual(none, .notAllowed("Give at least one item key."))
+        XCTAssertTrue(d.actions.palette(.item("SLING-1", .overview), data: d).filter { $0.0.id == "session.plan" }.isEmpty,
+                      "the item page cannot give the keys")
     }
 
     // MARK: Epics

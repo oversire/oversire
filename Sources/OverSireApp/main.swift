@@ -702,6 +702,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         queue.plan = { [unowned self] in WorkQueue.plan(of: $0, store: self.projectStore) }
         QueueMany.installMenuHandlers(actions: { [unowned self] in self.actions }, runbook: { PROJECTS_CFG.runbook(for: $0.identifier, use: .ship) })
         wirePilot()
+        PlanTogetherStarter.installMenuHandler { [weak self] in self.map { PlanTogetherStarter($0.agentIndex, store: $0.projectStore) } }
         // A loaded blocker can free or hold a queue entry.
         NotificationCenter.default.addObserver(forName: RelationCache.changed, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }

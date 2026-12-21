@@ -49,7 +49,7 @@ final class AppCalls: @unchecked Sendable {
     /// Run from the CLI only when no agent runs the call (`call.agent == nil`).
     static let humanOnly: Set<String> = [
         // F-SES sessions and questions
-        "session.start", "session.send",
+        "session.start", "session.plan", "session.send",
         // F-RB runbooks
         "runbook.delete","runbook.start", "runbook.stop",
         // F-RT runtimes, workspaces and worktrees

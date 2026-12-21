@@ -11,6 +11,7 @@ import OverSireCore
 
 extension UIShots {
     func planMapScene(_ scene: String, in w: AppWindow) {
+        if scene.hasSuffix("-plan") { planTogetherScene(scene, in: w); return }
         DispatchQueue.main.async {
             guard let page = w.page as? ProjectPage else { print("UISHOTS no project page"); return }
             let graph = scene.hasSuffix("-graph")

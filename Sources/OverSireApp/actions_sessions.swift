@@ -50,6 +50,32 @@ struct SessionActions {
                     }
                 }
             },
+            ActionSpec(id: "session.plan", title: "Plan items together",
+                       help: "Starts one Plan session for many items of one project, in the given order (at most 20). "
+                             + "The agent of step 1 of the Plan runbook of the project plans each item, and each plan comes to Work › Review.",
+                       kind: .outward, input: ActionSpec.args(["keys": ("array", "The item keys, 1 to 20, in the order of the plan. They belong to one project."),
+                                                               "why": ("string", "One sentence in the prompt, for example why the items are one chain.")],
+                                                              required: ["keys"]), capability: .sessionInput) { a in
+                await link.run { d, done in
+                    let keys = a.list("keys")
+                    guard let first = keys.first, let f = d.projectStore.item(key: first) else {
+                        done(.notAllowed(keys.isEmpty ? PlanTogetherError.empty.message : "OverSire has no loaded item \(keys[0]).")); return
+                    }
+                    let starter = PlanTogetherStarter(d.agentIndex, store: d.projectStore)
+                    let r: PlanTogetherRequest
+                    do { r = try starter.request(keys: keys, in: f.snap, why: a.string("why")) } catch {
+                        done(.notAllowed((error as? PlanTogetherError)?.message ?? error.localizedDescription)); return
+                    }
+                    starter.start(r, by: a.caller.actor) { res in
+                        switch res {
+                        // A note of the daemon says why an agent of Orca opened in its own tab (OVERSIRE-1077).
+                        case .success(let l):
+                            done(.ok(summary: "One Plan session for \(r.keyList) starts in \((r.root as NSString).lastPathComponent)." + (l.note.map { " " + $0 } ?? "")))
+                        case .failure(let e): done(.notAllowed(e.message))
+                        }
+                    }
+                }
+            },
             ActionSpec(id: "session.send", title: "Send to session", help: "Types the text into the agent terminal of the item and presses Return.", kind: .outward,
                        input: ActionSpec.args(["key": key, "text": ("string", "The text.")], required: ["key", "text"]), capability: .sessionInput) { a in
                 await link.item(a) { d, f, done in

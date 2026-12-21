@@ -37,6 +37,15 @@ The Plan button of an item or an intake item starts the same plan as a talk: one
 
 Ship on an item in Backlog or Triage asks **Plan first, or ship as is?** Plan first opens the Plan session. Ship as is starts Ship. A start at a later step does not ask.
 
+### Plan many items together
+
+A chain of items that share decisions gets one plan (OVERSIRE-1088). On the Map, select the items and choose **Plan N together** in the right-click menu. A human can also run `oversire session plan CAR-165 CAR-166 CAR-167 CAR-168 --why "<one sentence>"`.
+
+- It is one interactive session, not a runbook run. The agent of step 1 of the Plan runbook of the project plans each item, in the order that you give. It takes at most 20 items of one project.
+- The session is the pane "Plan · CAR-165 +3" in the tab of the epic of the items. With no shared epic, it opens in its own tab of that name. A toast says where, with **Open**.
+- The agent writes one plan file for each item, edits each item, and hands off each plan with `oversire review ready`. Each plan comes to Work › Review on its own. A plan comment goes back to this session.
+- An item with a live session stays out. Stop that session first.
+
 ### The move from Full
 
 A config from before OVERSIRE-373 has Full, Small and Plan only. The first start moves them:
