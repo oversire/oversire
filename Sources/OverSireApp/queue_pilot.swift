@@ -74,7 +74,8 @@ final class QueuePilot {
     private let reviews: ReviewBook
     private let agents: AgentIndex
     private let events: EventDesk
-    private let now: () -> Date
+    /// The clock of the pilot. The tests set a fixed clock, as the actions do.
+    var now: () -> Date
     private var observers: [NSObjectProtocol] = []
 
     /// The switch of each project, by store key.

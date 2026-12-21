@@ -66,6 +66,7 @@ final class AutopilotActionsTests: XCTestCase {
         PROJECTS_CFG.setOrcaRoot(car, "/Users/fritz/Projects/carromator")
         timers = ManualTimers()
         let pilot = d.pilot
+        pilot.now = { [clock] in clock.now }
         pilot.after = { [timers] in timers!.after($0, $1, $2) }
         pilot.order = { _ in [] }
         pilot.limits = { [] }
