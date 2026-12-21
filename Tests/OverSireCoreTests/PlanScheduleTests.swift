@@ -62,6 +62,16 @@ final class PlanScheduleTests: XCTestCase {
         XCTAssertTrue(t.criticalEdge(from: "A-1", to: "A-2"))
     }
 
+    func testCriticalPathGroupsByStart() {
+        let f = F.demo
+        XCTAssertEqual(f.schedule.criticalPath(in: f.graph), [[431, 440], [432], [435], [436]].map { $0.map(F.key) },
+                       "the groups in start order; 431 and 440 start on day 0, in key order")
+        var d = F()
+        d.epic("e")
+        d.item(1, "e", F.done)
+        XCTAssertEqual(d.schedule.criticalPath(in: d.graph), [], "no node is open")
+    }
+
     func testForecastLateBy() {
         var f = F()
         f.epic("e", due: 14)

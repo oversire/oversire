@@ -1895,12 +1895,12 @@ final class ProjectStore {
         }
     }
 
-    /// The keys whose relations the plan needs: open members of open epics of the project, in epic order.
-    /// Only loaded items count: an item that is only in the index has no ref.
+    /// The keys whose relations the plan reads (`PlanGraph.scopeKeys`): the open items with an epic and the parents that fold
+    /// into their leaves, in epic order, then the items with no epic. Only loaded items count: an item that is only in the
+    /// index has no ref.
     func planKeys(_ project: String) -> [String] {
         guard let snap = snapshots[project] else { return [] }
-        let open = snap.sorted(snap.items.filter { $0.epicId != nil && !snap.isClosed($0.statusOptionId) })
-        return snap.epicGroups(open).filter { $0.epic.map { !$0.state.isClosed } ?? false }.flatMap { $0.items.map(\.key) }
+        return PlanGraph.scopeKeys(snap, epics: snap.epics ?? [])
     }
 
     /// Shows the disk relations of the plan keys, then loads the missing and stale keys.

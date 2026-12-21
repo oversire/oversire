@@ -20,6 +20,7 @@ struct PlanFixture {
     var relations: [String: [ItemRelation]] = [:]
     var signals = PlanSignals()
     var outside: (String) -> Bool? = { _ in nil }
+    var scope: PlanScope = .openEpics
     var index: [ItemStub]? = nil
 
     static func key(_ n: Int) -> String { "OVERSIRE-\(n)" }
@@ -35,9 +36,9 @@ struct PlanFixture {
         ItemRef(project: project, id: key, key: key, url: URL(string: "https://plane/\(key)")!)
     }
 
-    /// `start` and `days` set the Start and Due fields.
+    /// `start` and `days` set the Start and Due fields. `parent` is the key of the parent item. `estimate` sets Estimate.
     mutating func item(_ n: Int, _ epic: String?, _ status: StatusOption = todo, _ title: String? = nil, start: PlanDay? = nil,
-                       days: Int? = nil, updatedAt: Date = PlanFixture.today) {
+                       days: Int? = nil, updatedAt: Date = PlanFixture.today, parent: String? = nil, estimate: String? = nil) {
         var fields: [String: String] = [:]
         if let days {
             let s = start ?? 0
@@ -46,10 +47,11 @@ struct PlanFixture {
         } else if let start {
             fields["Start"] = Self.ymd(start)
         }
+        if let estimate { fields[Item.estimateField] = estimate }
         items.append(Item(id: Self.key(n), key: Self.key(n), title: title ?? "Item \(n)", url: "", statusOptionId: status.id,
                           fields: fields, assignees: [], labels: [], author: nil, updatedBy: nil, updatedAt: updatedAt,
                           activityAt: updatedAt, commentCount: 0, lastComment: nil, mentionsMe: false,
-                          epicId: epic.map(EpicID.init(rawValue:))))
+                          parentId: parent, epicId: epic.map(EpicID.init(rawValue:))))
     }
 
     mutating func epic(_ id: String, _ title: String? = nil, _ state: EpicState = .active, start: PlanDay? = nil, due: PlanDay? = nil) {
@@ -69,7 +71,7 @@ struct PlanFixture {
 
     var graph: PlanGraph {
         PlanGraph.build(snap, epics: epics, relations: relations, signals: signals, today: Self.today, calendar: Self.calendar,
-                        outside: outside)
+                        outside: outside, scope: scope)
     }
 
     var schedule: PlanSchedule { PlanSchedule.build(graph) }
