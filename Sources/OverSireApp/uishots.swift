@@ -1456,6 +1456,9 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             UIShots.machines(p, in: w)
         } else if p.hasPrefix("artifact-viewer") {
             self.artifactViewerScene(saved: p.hasSuffix("-saved"))
+        } else if p == "settings/runbooks" {
+            // The sample route shows the default runbooks, whatever the scene before changed.
+            self.runbooksState("list", in: w)
         } else if let r = Route(path: p) {
             w.router.go(r)
         } else {
@@ -2640,11 +2643,21 @@ extension UIShots {
         ])
     }
 
-    /// runbooks:<state>: list, open (the Implement step), problem (two problems on the check line) or assistant (an assistant change).
-    /// Each state starts from the default runbooks.
+    /// The agent claude-max of the config, while the fix state hides it.
+    private static var hiddenStrong: (command: String?, profile: AgentProfile?, def: AgentDef?)?
+
+    /// runbooks:<state>: list, open (the Implement step), problem (an error and a warning on the check line), fix (unknown agent
+    /// names with Fix buttons) or assistant (an assistant change). Each state starts from the default runbooks.
     func runbooksState(_ state: String, in w: AppWindow) {
+        if let kept = Self.hiddenStrong, state != "fix" {
+            PROJECTS_CFG.runtime.commands[Runbook.strongAgent] = kept.command
+            PROJECTS_CFG.runtime.profiles[Runbook.strongAgent] = kept.profile
+            RuntimeConfig.shared.defs[Runbook.strongAgent] = kept.def
+            Self.hiddenStrong = nil
+        }
         PROJECTS_CFG.runtime.runbooks = PROJECTS_CFG.runtime.defaultRunbooks
         let e = SettingsPage.runbookEditor
+        e.orcaAgents = { nil }
         e.select(Runbook.shipID)
         switch state {
         case "list":
@@ -2652,18 +2665,35 @@ extension UIShots {
         case "open":
             e.open = "implement"
         case "problem":
+            // An agent that does not exist (a warning) and a fix step before its review (an error).
             e.open = "review"
-            RUNBOOK_UNDO.change("Change Ship") { c in
-                guard let i = c.runtime.runbooks.firstIndex(where: { $0.id == Runbook.shipID }) else { return }
+            var c = PROJECTS_CFG
+            if let i = c.runtime.runbooks.firstIndex(where: { $0.id == Runbook.shipID }) {
                 c.runtime.runbooks[i].steps[0].agent = "gpt-max"
                 c.runtime.runbooks[i].steps[1].review?.fix = "plan-fixes"
             }
+            PROJECTS_CFG = c
+        case "fix":
+            // No claude-max agent: Plan step 1 and Ship steps 3 and 4 run the default agent. Ship step 1 has a typo.
+            var c = PROJECTS_CFG
+            Self.hiddenStrong = (c.runtime.commands[Runbook.strongAgent], c.runtime.profiles[Runbook.strongAgent], RuntimeConfig.shared.defs[Runbook.strongAgent])
+            c.runtime.remove(Runbook.strongAgent)
+            RuntimeConfig.shared.defs[Runbook.strongAgent] = nil
+            if let i = c.runtime.runbooks.firstIndex(where: { $0.id == Runbook.planID }) { c.runtime.runbooks[i].steps[0].agent = Runbook.strongAgent }
+            if let i = c.runtime.runbooks.firstIndex(where: { $0.id == Runbook.shipID }) {
+                c.runtime.runbooks[i].steps.insert(RunbookStep(id: "tests", name: "Write Tests", agent: "codex", prompt: Runbook.Prompt.implement), at: 1)
+                c.runtime.runbooks[i].steps[0].agent = "clause-sonnet"
+                c.runtime.runbooks[i].steps[2].agent = Runbook.strongAgent
+                c.runtime.runbooks[i].steps[3].agent = Runbook.strongAgent
+            }
+            PROJECTS_CFG = c
+            e.orcaAgents = { ["claude", "opencode", "omp"] }
         case "assistant":
             break
         default:
             print("UISHOTS bad runbooks state \(state)")
         }
-        w.router.go(.settings(.agents, tab: .runbooks))
+        w.router.go(.settings(.runbooks))
         bus.post(.config())
         w.gate.flushNow()
         guard state == "assistant" else { w.hideAssistant(); return }

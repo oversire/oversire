@@ -60,7 +60,6 @@ final class SettingsRouteTests: XCTestCase {
         XCTAssertEqual(open("oversire://settings/agents#planner"), .settings(.agents, anchor: "planner"), "the page picks the tab of the anchor")
         XCTAssertEqual(open("oversire://settings/agents/queue"), .settings(.agents, tab: .queue))
         XCTAssertEqual(open("oversire://settings/agents/accounts/limits"), .settings(.agents, tab: .accounts, anchor: "limits"))
-        XCTAssertEqual(open("oversire://settings/agents/runbooks"), .settings(.agents, tab: .runbooks))
         XCTAssertEqual(open("oversire://settings/agents/approvals"), .settings(.agents, tab: .approvals))
         XCTAssertEqual(open("oversire://settings/agents/approvals/keep-going"), .settings(.agents, tab: .approvals, anchor: "keep-going"))
         XCTAssertEqual(open("oversire://settings/projects/runbooks"), .settings(.projects, anchor: "runbooks"), "a tab of another page is an anchor")
@@ -90,11 +89,33 @@ final class SettingsRouteTests: XCTestCase {
     }
 
     func testAgentsTabs() {
-        XCTAssertEqual(Route.SettingsTab.of(.agents).map(\.rawValue).sorted(), ["accounts", "approvals", "prices", "queue", "runbooks"])
+        XCTAssertEqual(Route.SettingsTab.of(.agents).map(\.rawValue).sorted(), ["accounts", "approvals", "prices", "queue"])
         XCTAssertEqual(Route.SettingsPage.agents.title, "Agents")
         XCTAssertEqual(Route.SettingsTab.accounts.title, "Accounts")
         XCTAssertEqual(Route.SettingsTab.queue.title, "Queue")
         XCTAssertEqual(Route.settings(.agents, tab: .queue).path, "settings/agents/queue")
+    }
+
+    // OVERSIRE-1081: Runbooks is a page of its own, after Agents.
+
+    func testRunbooksIsAPage() {
+        let page = Route.SettingsPage.runbooks
+        XCTAssertEqual(page.title, "Runbooks")
+        XCTAssertEqual(page.symbol, "list.number")
+        XCTAssertEqual(Route.SettingsPage.allCases.firstIndex(of: .runbooks), Route.SettingsPage.allCases.firstIndex(of: .agents).map { $0 + 1 }, "after Agents")
+        XCTAssertEqual(open("oversire://settings/runbooks"), .settings(page))
+        XCTAssertEqual(open("oversire://settings/runbooks/runbooks"), .settings(page, anchor: "runbooks"), "runbooks is no tab, so it is an anchor")
+        XCTAssertEqual(Route(path: Route.settings(page).path), .settings(page))
+        XCTAssertEqual(Route(url: Route.settings(page).url), .settings(page))
+        XCTAssertTrue(Route.samples.contains(.settings(page)))
+    }
+
+    func testOldRunbooksLinkOpensThePage() {
+        XCTAssertEqual(open("oversire://settings/agents/runbooks"), .settings(.runbooks))
+        XCTAssertEqual(open("oversire://settings/agents/runbooks#runbooks"), .settings(.runbooks, anchor: "runbooks"))
+        XCTAssertEqual(open("oversire://settings/agents/runbooks/runbooks"), .settings(.runbooks, anchor: "runbooks"))
+        XCTAssertEqual(Target(path: "settings/agents#runbooks"), Target(.settings(.runbooks)), "the page is the section, so the old anchor goes")
+        XCTAssertEqual(Target(url: URL(string: "oversire://settings/agents/runbooks")!), Target(.settings(.runbooks)))
     }
 
     func testQueueRedirect() {

@@ -114,7 +114,7 @@ final class RunbookEditorTests: XCTestCase {
 
     func testDeleteClearsTheProjectDefault() {
         PROJECTS_CFG.setRunbook("small", for: "SLING")
-        XCTAssertEqual(e.users(PROJECTS_CFG.runtime.runbook("small")!, of: ["SLING"]), ["SLING"])
+        XCTAssertEqual(e.uses(PROJECTS_CFG.runtime.runbook("small")!, of: ["SLING"]), [RunbookUse(project: "SLING", role: .ship)])
         e.delete("small")
         XCTAssertNil(PROJECTS_CFG.local("SLING").runbook)
         XCTAssertEqual(PROJECTS_CFG.runbook(for: "SLING")?.id, "full")
@@ -170,11 +170,12 @@ final class RunbookEditorTests: XCTestCase {
 
     func testTheAssistantSeesTheRunbook() {
         e.open = "implement"
-        let c = e.context(route: .settings(.agents, tab: .runbooks), projects: ["SLING"])
-        XCTAssertEqual(c.route, "settings/agents/runbooks")
+        let c = e.context(route: .settings(.runbooks), projects: ["SLING"])
+        XCTAssertEqual(c.route, "settings/runbooks")
+        XCTAssertEqual(c.title, "Settings › Runbooks")
         XCTAssertEqual(c.selection, ["runbook:full", "step:implement"])
-        XCTAssertEqual(c.rows.first?.text, "Full · 6 steps · default of SLING")
-        XCTAssertEqual(c.rows.first { $0.id == "step:implement" }?.text, "4. Implement · agent claude · pause before")
+        XCTAssertEqual(c.rows.first?.text, "Full · 6 steps · used by SLING (to ship)")
+        XCTAssertEqual(c.rows.first { $0.id == "step:implement" }?.text, "4. Implement · agent claude · model default · pause before")
         XCTAssertEqual(c.rows.last?.id, "check")
     }
 
@@ -183,5 +184,73 @@ final class RunbookEditorTests: XCTestCase {
         XCTAssertEqual(v.identifier, SettingsAnchor.runbooks.id)
         PROJECTS_CFG.runtime.runbooks = []
         _ = RunbookEditorView(editor: e, projects: [], refusal: { _ in nil }, ask: {})
+    }
+
+    // OVERSIRE-1081: the Runbooks page shows who uses a runbook, the model of each step, and a Fix button for each fix.
+
+    func testUsedByListsPlanAndShipProjects() {
+        PROJECTS_CFG.setRunbook("plan-only", for: "CAR", use: .plan)
+        PROJECTS_CFG.setRunbook("small", for: "CAR")
+        let plan = PROJECTS_CFG.runtime.runbook("plan-only")!, ship = PROJECTS_CFG.runtime.runbook("small")!, full = PROJECTS_CFG.runtime.runbook("full")!
+        XCTAssertEqual(e.uses(plan, of: ["car", "SLING"]), [RunbookUse(project: "CAR", role: .plan)], "SLING has no Plan with, so it does not use Plan only")
+        XCTAssertEqual(e.usedBy(plan, of: ["CAR"]), "CAR (to plan)")
+        XCTAssertEqual(e.usedBy(ship, of: ["car", "SLING"]), "CAR (to ship)", "SLING has no Ship with, so it ships with Full")
+        XCTAssertEqual(e.usedBy(full, of: ["trebi", "SLING", "sling"]), "SLING (to ship) · TREBI (to ship)")
+        XCTAssertEqual(e.usedBy(full, of: ["CAR"]), "No project yet", "CAR names Small to ship")
+    }
+
+    func testUsedByOfFixIsFindings() {
+        let fix = PROJECTS_CFG.runtime.defaultRunbooks.first { $0.id == Runbook.fixID }!
+        XCTAssertEqual(e.usedBy(fix, of: ["CAR"]), "Insights › Findings")
+        PROJECTS_CFG.setRunbook(fix.id, for: "CAR")
+        PROJECTS_CFG.runtime.runbooks.append(fix)
+        XCTAssertEqual(e.usedBy(fix, of: ["CAR"]), "Insights › Findings · CAR (to ship)")
+    }
+
+    func testModelTextShowsModelEffortAndTheFallback() {
+        PROJECTS_CFG.runtime.profiles["claude-max"] = AgentProfile(cli: "claude", model: "sonnet", effort: "medium")
+        func step(_ agent: String) -> RunbookStep { RunbookStep(id: "s", name: "S", agent: agent, prompt: "{done}") }
+        XCTAssertEqual(e.modelText(step("claude-max")), "sonnet · medium")
+        XCTAssertEqual(e.modelText(step("claude")), "default", "no model: the default of the CLI")
+        XCTAssertEqual(e.modelText(step("clause-sonnet")), "→ claude · default", "an unknown agent runs the default agent")
+    }
+
+    func testEditorViewShowsAFixButtonForEachFix() throws {
+        PROJECTS_CFG.runtime.runbooks = PROJECTS_CFG.runtime.defaultRunbooks
+        PROJECTS_CFG.runtime.remove("claude-max")
+        e.select("plan")
+        XCTAssertEqual(e.problems.map(\.step), ["plan", "plan-fixes"])
+        var picks: [Int] = []
+        let v = RunbookEditorView(editor: e, projects: [], refusal: { _ in nil }, ask: {}, fix: { p, i in
+            picks.append(i)
+            XCTAssertEqual(p.step, "plan")
+        })
+        let make = try XCTUnwrap(v.descendant { $0.identifier?.rawValue == "rb-fix-plan-0" } as? ActionButton)
+        XCTAssertEqual(make.title, "Make claude-max (opus · max)")
+        XCTAssertEqual((v.descendant { $0.identifier?.rawValue == "rb-fix-plan-1" } as? ActionButton)?.title, "Use claude")
+        XCTAssertNil(v.descendant { $0.identifier?.rawValue == "rb-fix-plan-2" })
+        make.onClick?()
+        XCTAssertEqual(picks, [0])
+        XCTAssertEqual(e.modelText(PROJECTS_CFG.runtime.runbook("plan")!.steps[0]), "→ claude · default")
+    }
+
+    func testTheCheckLineTellsWarningFromError() throws {
+        PROJECTS_CFG.runtime.runbooks = PROJECTS_CFG.runtime.defaultRunbooks
+        PROJECTS_CFG.runtime.remove("claude-max")
+        PROJECTS_CFG.runtime.runbooks[0].steps[1].prompt = "Review the plan of {key}."
+        e.select("plan")
+        XCTAssertEqual(e.problems.map(\.level), [.warning, .error, .warning])
+        let v = RunbookEditorView(editor: e, projects: [], refusal: { _ in nil }, ask: {})
+        func line(_ level: String) -> Row? { v.descendant { ($0.accessibilityLabel() ?? "").hasPrefix(level) } as? Row }
+        let warning = try XCTUnwrap(line("Warning:"), "a warning starts with Warning:")
+        let problem = try XCTUnwrap(line("Problem:"), "an error starts with Problem:")
+        XCTAssertTrue(warning.accessibilityLabel()?.contains("there is no agent claude-max. The step runs claude, the default.") ?? false)
+        XCTAssertEqual(problem.accessibilityLabel(), "Problem: Review Plan: the prompt has no {done}.")
+        XCTAssertNotNil(v.descendant { $0.identifier?.rawValue == "rb-fix-plan-0" }, "the warning has its fixes")
+        XCTAssertNil(v.descendant { $0.identifier?.rawValue == "rb-fix-review-plan-0" }, "an error has no fix")
+        let check = e.context(route: .settings(.runbooks), projects: []).rows.last?.text
+        XCTAssertEqual(check, "▲ Plan: there is no agent claude-max. The step runs claude, the default. Fix: Make claude-max (opus · max), Use claude"
+            + " ! Review Plan: the prompt has no {done}."
+            + " ▲ Implement Plan Fixes: there is no agent claude-max. The step runs claude, the default. Fix: Make claude-max (opus · max), Use claude")
     }
 }

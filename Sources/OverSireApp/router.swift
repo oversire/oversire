@@ -52,7 +52,7 @@ enum Route: Equatable {
     enum EpicTab: String, CaseIterable { case overview, steps, items, changes, usage, time, timeline }
     enum InsightsTab: String, CaseIterable { case overview, ci, load, findings, usage }
     enum SettingsPage: String, CaseIterable {
-        case general, accounts, projects, agents, machines, ai, notifications, logs
+        case general, accounts, projects, agents, runbooks, machines, ai, notifications, logs
 
         var title: String {
             switch self {
@@ -60,6 +60,7 @@ enum Route: Equatable {
             case .accounts: return "Accounts and sync"
             case .projects: return "Projects and repos"
             case .agents: return "Agents"
+            case .runbooks: return "Runbooks"
             case .machines: return "Machines"
             case .ai: return "AI"
             case .notifications: return "Notifications"
@@ -73,6 +74,7 @@ enum Route: Equatable {
             case .accounts: return "square.stack.3d.up"
             case .projects: return "folder"
             case .agents: return "terminal"
+            case .runbooks: return "list.number"
             case .machines: return "desktopcomputer"
             case .ai: return "sparkles"
             case .notifications: return "bell"
@@ -94,7 +96,7 @@ enum Route: Equatable {
     // The tabs of the Projects and repos page and of the Agents page.
     enum SettingsTab: String, CaseIterable {
         case projects, repos, linking
-        case approvals, runbooks
+        case approvals
         // The tabs of the Agents page. The Agents tab has no case: it is the nil tab.
         case accounts, prices, queue
 
@@ -104,7 +106,6 @@ enum Route: Equatable {
             case .repos: return "Repos"
             case .linking: return "Linking and write-back"
             case .approvals: return "Approvals"
-            case .runbooks: return "Runbooks"
             case .accounts: return "Accounts"
             case .prices: return "Prices"
             case .queue: return "Queue"
@@ -113,7 +114,7 @@ enum Route: Equatable {
 
         var page: SettingsPage {
             switch self {
-            case .runbooks, .approvals, .accounts, .prices, .queue: return .agents
+            case .approvals, .accounts, .prices, .queue: return .agents
             case .projects, .repos, .linking: return .projects
             }
         }
@@ -243,6 +244,8 @@ enum Route: Equatable {
         guard let head = rest.first else { return .settings(.general) }
         var more = rest.dropFirst()
         if let (p, t, a) = SettingsPage.redirects[head] { return .settings(p, tab: t, anchor: more.first ?? a) }
+        // The Runbooks page was a tab of Agents (OVERSIRE-1081). agents/runbooks[/anchor] opens the page.
+        if head == SettingsPage.agents.rawValue, more.first == SettingsPage.runbooks.rawValue { return .settings(.runbooks, anchor: more.dropFirst().first) }
         guard let p = SettingsPage(rawValue: head) else { return .settings(.general) }
         var tab: SettingsTab?
         if let t = more.first.flatMap(SettingsTab.init(rawValue:)), t.page == p {
@@ -326,7 +329,7 @@ enum Route: Equatable {
         .home, .intake(nil), .intake("SLING"), .intakeItem("FRITZ", "i1"), .activity, .work(.items), .work(.epics), .work(.review), .work(.worktrees), .work(.lanes), .runs(.all), .runs(.unlinked),
         .run(repo: "oversire/oversire", id: "123"), .verifyRun("v6"), .verifyRun("v7"), .prs, .artifacts(nil), .insights(.overview), .insights(.ci), .insights(.ci, focus: "oversire/cli"),
         .insights(.load), .insights(.findings), .insights(.usage), .insights(.findings, focus: UIShots.findingID), .settings(.ai), .settings(.general), .settings(.accounts), .settings(.agents),
-        .settings(.projects, tab: .repos), .settings(.agents, tab: .queue),
+        .settings(.projects, tab: .repos), .settings(.agents, tab: .queue), .settings(.runbooks),
         .project("FRITZ"), .projectSettings("FRITZ", .appearance), .projectSettings("OVERSIRE", .tests), .item("FRITZ-17", .overview), .item("FRITZ-17", .session),
         .item("FRITZ-17", .changes), .item("FRITZ-17", .usage), .item("OVERSIRE-349", .plan), .epic("OVERSIRE", UIShots.epicID.rawValue, .overview),
         .epic("OVERSIRE", UIShots.epicID.rawValue, .steps), .epic("OVERSIRE", UIShots.epicID.rawValue, .changes),

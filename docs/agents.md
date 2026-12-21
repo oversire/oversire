@@ -30,7 +30,8 @@ OverSire has three levels for coding agents (OVERSIRE-881). The page Settings â€
 | Accounts  | One card for each account, the editor, the limit steps (Warn at and High at).                              |
 | Queue     | The queue, worktrees, CI, pull requests, the intake agent and the planner.                                  |
 | Approvals | The approval rules.                                                                                         |
-| Runbooks  | The runbooks.                                                                                               |
+
+The runbooks have their own page, Settings â€º Runbooks (OVERSIRE-1081). See [runbooks.md](runbooks.md).
 
 The prices of the accounts come later (OVERSIRE-902). There is no Prices tab yet.
 

@@ -2,7 +2,7 @@ import Cocoa
 import OverSireAssistant
 import OverSireCore
 
-/// The model of Settings › Agents › Runbooks. Each edit saves at once through RunbookUndo, as runbook.update does.
+/// The model of Settings › Runbooks. Each edit saves at once through RunbookUndo, as runbook.update does.
 /// An edit that makes the runbook invalid saves too. The check line shows the problem.
 /// Use it on the main thread.
 final class RunbookEditor {
@@ -34,9 +34,34 @@ final class RunbookEditor {
         return "✓ Valid: \(n) step\(n == 1 ? "" : "s"), all agents exist, each prompt has {done}, each review has a fix step after it."
     }
 
-    /// The projects of `keys` that start their items with `b`.
-    func users(_ b: Runbook, of keys: [String]) -> [String] {
-        keys.map { $0.uppercased() }.filter { PROJECTS_CFG.runbook(for: $0)?.id == b.id }.sorted()
+    /// The fixes of a problem of the runbook, the fixes of runbook.fix.
+    func fixes(_ p: RunbookProblem) -> [RunbookFix] {
+        RunbookCheck(runtime: PROJECTS_CFG.runtime, orcaAgents: orcaAgents()).fixes(p)
+    }
+
+    /// The projects of `keys` that use `b` to plan or to ship. A project with no setting uses Plan and Ship.
+    func uses(_ b: Runbook, of keys: [String]) -> [RunbookUse] {
+        Set(keys.map { $0.uppercased() }).sorted().flatMap { k in
+            RunbookRole.allCases.compactMap { r in PROJECTS_CFG.runbook(for: k, use: r)?.id == b.id ? RunbookUse(project: k, role: r) : nil }
+        }
+    }
+
+    /// "carromator (to ship) · oversire (to ship)". The Fix runbook adds "Insights › Findings". No use gives "No project yet".
+    func usedBy(_ b: Runbook, of keys: [String]) -> String {
+        var parts = b.id == Runbook.fixID ? ["Insights › Findings"] : []
+        let list = uses(b, of: keys)
+        if !list.isEmpty { parts.append(list.text) }
+        return parts.isEmpty ? "No project yet" : parts.joined(separator: " · ")
+    }
+
+    /// The model and the effort of the agent of the step: "sonnet · medium". "default" is the value of the CLI.
+    /// "→ claude · default": the agent does not exist, so the step runs the default agent.
+    func modelText(_ s: RunbookStep) -> String {
+        let a = PROJECTS_CFG.runtime.runbookAgent(s.agent)
+        let p = PROJECTS_CFG.runtime.profile(a.name)
+        var parts = [p.model.isEmpty ? "default" : p.model]
+        if p.hasEffort, !p.effort.isEmpty { parts.append(p.effort) }
+        return (a.fallback ? "→ \(a.name) · " : "") + parts.joined(separator: " · ")
     }
 
     /// "↻ fix 6 · 1 round" for a review.
@@ -190,21 +215,25 @@ final class RunbookEditor {
     /// What the assistant sees: each runbook, the steps of the selected one and the check line.
     func context(route: Route, projects: [String]) -> PageContext {
         var rows = runbooks.map { b in
-            let users = self.users(b, of: projects)
-            return PageContext.Row(id: "runbook:\(b.id)", text: "\(b.name) · \(b.steps.count) steps" + (users.isEmpty ? "" : " · default of " + users.joined(separator: ", ")))
+            let uses = self.uses(b, of: projects)
+            return PageContext.Row(id: "runbook:\(b.id)", text: "\(b.name) · \(b.steps.count) steps" + (uses.isEmpty ? "" : " · used by " + uses.text))
         }
         if let b = runbook {
             for (i, s) in b.steps.enumerated() {
-                var t = "\(i + 1). \(s.name) · agent \(s.agent)"
+                var t = "\(i + 1). \(s.name) · agent \(s.agent) · model \(modelText(s))"
                 if s.pauses { t += " · pause before" }
                 if let r = s.review { t += " · review: fix \(r.fix), \(r.rounds) round\(r.rounds == 1 ? "" : "s")" }
                 rows.append(PageContext.Row(id: "step:\(s.id)", text: t))
             }
-            let p = problems
-            rows.append(PageContext.Row(id: "check", text: p.isEmpty ? valid : p.map { "! " + $0.text }.joined(separator: " ")))
+            // "! " is an error, "▲ " a warning. The fixes follow.
+            let text = problems.isEmpty ? valid : problems.map { p in
+                let labels = self.fixes(p).map(\.label)
+                return (p.level == .error ? "! " : "▲ ") + p.text + (labels.isEmpty ? "" : " Fix: " + labels.joined(separator: ", "))
+            }.joined(separator: " ")
+            rows.append(PageContext.Row(id: "check", text: text))
         }
         let sel = [runbook.map { "runbook:\($0.id)" }, open.map { "step:\($0)" }].compactMap { $0 }
-        return PageContext(route: route.path, title: "Settings › Agents › Runbooks", rows: rows, selection: sel)
+        return PageContext(route: route.path, title: "Settings › Runbooks", rows: rows, selection: sel)
     }
 
     /// `base`, else `base-2`, `base-3`, …
@@ -212,6 +241,20 @@ final class RunbookEditor {
         guard ids.contains(base) else { return base }
         return (2...).lazy.map { "\(base)-\($0)" }.first { !ids.contains($0) }!
     }
+}
+
+/// A project and the role in which it uses a runbook (OVERSIRE-1081).
+struct RunbookUse: Equatable {
+    let project: String
+    let role: RunbookRole
+
+    /// "carromator (to plan)".
+    var text: String { "\(project) (to \(role.rawValue))" }
+}
+
+extension Array where Element == RunbookUse {
+    /// "carromator (to plan) · oversire (to ship)".
+    var text: String { map(\.text).joined(separator: " · ") }
 }
 
 extension ProjectsConfig {
@@ -254,7 +297,7 @@ final class RunbookStepRow: Row {
     }
 }
 
-/// Settings › Agents › Runbooks: the list, the step table, the check line and Undo.
+/// Settings › Runbooks: the list, the step table with agent, model, gate and review, the check line with Fix, and Undo.
 /// The assistant panel of the window sees the runbook (RunbookEditor.context).
 final class RunbookEditorView: NSStackView {
     /// The control that had the focus before a rebuild. The new view gives it back.
@@ -264,14 +307,18 @@ final class RunbookEditorView: NSStackView {
     private let projects: [String]
     private let refusal: (Runbook) -> String?
     private let ask: () -> Void
+    /// Runs a fix of a problem with the index of the fix in the fixes of the problem.
+    private let fix: (RunbookProblem, Int) -> Void
     private var stepRows: [(id: String, row: NSView)] = []
     private var targets: [ClosureTarget] = []
 
-    init(editor: RunbookEditor, projects: [String], refusal: @escaping (Runbook) -> String?, ask: @escaping () -> Void) {
+    init(editor: RunbookEditor, projects: [String], refusal: @escaping (Runbook) -> String?, ask: @escaping () -> Void,
+         fix: @escaping (RunbookProblem, Int) -> Void = { _, _ in }) {
         self.editor = editor
         self.projects = projects
         self.refusal = refusal
         self.ask = ask
+        self.fix = fix
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
@@ -290,8 +337,8 @@ final class RunbookEditorView: NSStackView {
         let head = NSStackView(h: [NSTextField.text("Runbooks", size: 15, weight: .semibold), Spacer(), assistant, add], spacing: 8)
         head.distribution = .fill
         addFull(head)
-        addFull(NSTextField.text("A runbook takes an item from plan to merge in fixed steps. Each step is a fresh agent session.",
-                                 size: 11.5, color: Palette.dim, lines: 2))
+        addFull(NSTextField.text("A runbook takes an item from plan to merge in fixed steps. Each step is a fresh agent session. "
+                                 + "A project picks one runbook to plan and one to ship (Settings › Projects).", size: 11.5, color: Palette.dim, lines: 2))
         if let note = PROJECTS_CFG.runtime.runbookNote {
             let close = ActionButton("Close") { [weak self] in
                 PROJECTS_CFG.runtime.runbookNote = nil
@@ -302,6 +349,7 @@ final class RunbookEditorView: NSStackView {
         }
         guard let b = editor.runbook else { empty(); return }
         addFull(runbookList(b))
+        addFull(usedByRow(b))
         addFull(nameRow(b))
         addFull(table(b))
         addFull(checkLine())
@@ -319,28 +367,37 @@ final class RunbookEditorView: NSStackView {
 
     // MARK: List
 
-    // One chip for each runbook. The chip of the selected runbook has a check mark.
+    // One chip for each runbook. The chip of the selected runbook has a check mark. "· plan" and "· ship" mark the
+    // roles in which projects use the runbook.
     private func runbookList(_ sel: Runbook) -> NSView {
         let chips: [NSView] = editor.runbooks.map { b in
-            let users = editor.users(b, of: projects)
-            let isDefault = !users.isEmpty || (projects.isEmpty && b.id == PROJECTS_CFG.runbook(for: "")?.id)
-            let text = "\(b.name.isEmpty ? "No name" : b.name) · \(b.steps.count)" + (isDefault ? " · default" : "")
+            let uses = editor.uses(b, of: projects)
+            let roles = RunbookRole.allCases.filter { r in uses.contains { $0.role == r } }
+            let marks = roles.map { "· \($0.rawValue)" }.joined(separator: " ")
+            let text = "\(b.name.isEmpty ? "No name" : b.name) · \(b.steps.count)" + (marks.isEmpty ? "" : " " + marks)
             let c = ToggleChip(text, on: b.id == sel.id) { [weak self] in
                 Self.focus = "rb-list-\(b.id)"
                 self?.editor.select(b.id)
                 self?.rebuild()
             }
             c.identifier = NSUserInterfaceItemIdentifier("rb-list-\(b.id)")
-            c.setAccessibilityLabel("\(b.name), \(b.steps.count) steps" + (isDefault ? ", default" : ""))
-            c.toolTip = users.isEmpty ? nil : "Default of " + users.joined(separator: ", ")
+            c.setAccessibilityLabel("\(b.name), \(b.steps.count) steps" + (roles.isEmpty ? "" : ", used to " + roles.map(\.rawValue).joined(separator: " and ")))
+            c.toolTip = uses.isEmpty ? nil : "Used by " + uses.text
             return c
         }
         return Wrap(chips)
     }
 
+    // "Used by  carromator (to ship) · oversire (to ship)"
+    private func usedByRow(_ b: Runbook) -> NSView {
+        let row = NSStackView(h: [label("Used by"), NSTextField.text(editor.usedBy(b, of: projects), size: 12, lines: 2)], spacing: 10)
+        row.distribution = .fill
+        return row
+    }
+
     private func confirmDelete(_ b: Runbook) {
         if let why = refusal(b) { AlertConfirm.tell("\(b.name) cannot go.", info: why, in: window); return }
-        AlertConfirm.ask("Delete the runbook \(b.name)?", info: "The projects that use it go back to Full. Undo brings it back.",
+        AlertConfirm.ask("Delete the runbook \(b.name)?", info: "The projects that use it go back to Plan and Ship. Undo brings it back.",
                          button: "Delete", critical: true, in: window) { [weak self] in self?.editor.delete(b.id) }
     }
 
@@ -368,7 +425,7 @@ final class RunbookEditorView: NSStackView {
             if let w { t.widthAnchor.constraint(equalToConstant: w).isActive = true }
             return t
         }
-        let header = NSStackView(h: [head("#", 20), head("STEP", nil), Spacer(), head("AGENT", 150), head("PAUSE", 44)], spacing: 10)
+        let header = NSStackView(h: [head("#", 20), head("STEP", nil), Spacer(), head("AGENT", 130), head("MODEL · EFFORT", 110), head("GATE", 44), head("REVIEW", 100)], spacing: 10)
         header.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 4, right: 14)
         header.distribution = .fill
         header.setAccessibilityElement(false)
@@ -391,31 +448,42 @@ final class RunbookEditorView: NSStackView {
     private func stepRow(_ i: Int, _ s: RunbookStep, problems: [RunbookProblem]) -> NSView {
         let num = NSTextField.text("\(i + 1)", size: 12, color: Palette.dim, mono: true)
         num.widthAnchor.constraint(equalToConstant: 20).isActive = true
-        var cells: [NSView] = [num, TwoLine(s.name.isEmpty ? "No name" : s.name, editor.reviewText(s), titleSize: 12.5)]
+        var cells: [NSView] = [num, NSTextField.text(s.name.isEmpty ? "No name" : s.name, size: 12.5, weight: .medium)]
         let new = editor.added.contains(s.id)
         if new {
             let plus = NSTextField.text("+", size: 13, weight: .bold, color: Palette.ok)
             plus.setAccessibilityLabel("new")
             cells.insert(plus, at: 1)
         }
-        if !problems.isEmpty {
+        // The popup marks an agent that does not exist (the problem with a fallback). The other problems keep the mark here.
+        let others = problems.filter { $0.fallback == nil }
+        if !others.isEmpty {
             let g = Glyph("exclamationmark.circle.fill", color: Palette.warn, size: 13, label: "problem")
-            g.toolTip = problems.map(\.text).joined(separator: "\n")
+            g.toolTip = others.map(\.text).joined(separator: "\n")
             cells.append(g)
         }
         cells.append(Spacer())
         var names = editor.agents
         if !names.contains(s.agent) { names.append(s.agent) }
-        let agent = PopUp(names.map { editor.agents.contains($0) ? $0 : "\($0) (missing)" }, selected: names.firstIndex(of: s.agent) ?? 0,
-                          label: "Agent of \(s.name)") { [weak self] k in
+        let unknown = !editor.agents.contains(s.agent)
+        let runs = PROJECTS_CFG.runtime.runbookAgent(s.agent)
+        let agent = PopUp(names.map { editor.agents.contains($0) ? $0 : "\($0) ▲" }, selected: names.firstIndex(of: s.agent) ?? 0,
+                          label: "Agent of \(s.name)" + (unknown ? ", not found, runs \(runs.name)" : "")) { [weak self] k in
             Self.focus = "rb-step-\(s.id)"
             self?.editor.set(s.id) { $0.agent = names[k] }
         }
-        agent.widthAnchor.constraint(equalToConstant: 150).isActive = true
+        agent.widthAnchor.constraint(equalToConstant: 130).isActive = true
+        if unknown { agent.toolTip = "Not an agent. The step runs \(runs.name)." }
+        let model = editor.modelText(s)
+        let modelCell = NSTextField.text(model, size: 12, color: Palette.dim)
+        modelCell.identifier = NSUserInterfaceItemIdentifier("rb-model-\(s.id)")
+        modelCell.toolTip = model
+        modelCell.setContentCompressionResistancePriority(.required, for: .horizontal)
+        modelCell.widthAnchor.constraint(equalToConstant: 110).isActive = true
         let sw = NSSwitch()
         sw.controlSize = .small
         sw.state = s.pauses ? .on : .off
-        sw.setAccessibilityLabel("Pause before \(s.name)")
+        sw.setAccessibilityLabel("Gate before \(s.name)")
         let t = ClosureTarget { [weak self, weak sw] in
             Self.focus = "rb-step-\(s.id)"
             self?.editor.setPause(s.id, sw?.state == .on)
@@ -425,8 +493,16 @@ final class RunbookEditorView: NSStackView {
         sw.action = #selector(ClosureTarget.fire)
         let swBox = NSStackView(h: [sw], spacing: 0)
         swBox.widthAnchor.constraint(equalToConstant: 44).isActive = true
-        cells += [agent, swBox]
-        var label = "Step \(i + 1), \(s.name), agent \(s.agent)" + (s.pauses ? ", pause before" : "")
+        let review = editor.reviewText(s)
+        let reviewCell = NSTextField.text(review ?? "—", size: 12, color: review == nil ? Palette.dim : Palette.fg)
+        reviewCell.toolTip = review == nil ? "Off: the step ends with done." : review
+        reviewCell.setContentCompressionResistancePriority(.required, for: .horizontal)
+        reviewCell.widthAnchor.constraint(equalToConstant: 100).isActive = true
+        cells += [agent, modelCell, swBox, reviewCell]
+        var label = "Step \(i + 1), \(s.name), agent \(s.agent), model \(model)"
+        if unknown { label += ", agent not found, runs \(runs.name)" }
+        if s.pauses { label += ", gate before" }
+        if let review { label += ", \(review)" }
         if new { label += ", new" }
         let r = RunbookStepRow(cells, height: 44, label: label) { [weak self] in
             Self.focus = "rb-step-\(s.id)"
@@ -536,19 +612,33 @@ final class RunbookEditorView: NSStackView {
 
     // MARK: Check line and Undo
 
+    // The glyph and the word tell the level: "!" and Problem for an error, "▲" and Warning for a warning. Each fix is a button.
     private func checkLine() -> NSView {
         let card = ListCard()
-        // A label in a row wraps only with a width.
-        func line(_ symbol: String, _ text: String, _ color: NSColor, _ label: String, _ click: (() -> Void)? = nil) -> Row {
+        // The text takes the width that the glyph and the buttons leave, as the body of a Banner does. It wraps when the row is narrow.
+        func line(_ symbol: String, _ text: String, _ color: NSColor, _ label: String, buttons: [NSView] = [], _ click: (() -> Void)? = nil) -> Row {
             let t = NSTextField.text(text, size: 12, color: color, lines: 3)
-            let r = Row([Glyph(symbol, color: color, size: 13, label: label), t], height: 36, label: "\(label): \(text)", onClick: click)
-            t.widthAnchor.constraint(equalTo: r.widthAnchor, constant: -51).isActive = true
-            return r
+            t.setContentHuggingPriority(.init(1), for: .horizontal)
+            return Row([Glyph(symbol, color: color, size: 13, label: label), t] + buttons, height: 36, label: "\(label): \(text)", onClick: click)
+        }
+        func fixButtons(_ p: RunbookProblem) -> [NSView] {
+            guard let step = p.step else { return [] }
+            return editor.fixes(p).enumerated().map { i, f in
+                let b = ActionButton(f.label) { [weak self] in
+                    Self.focus = "rb-step-\(step)"
+                    self?.fix(p, i)
+                }
+                b.identifier = NSUserInterfaceItemIdentifier("rb-fix-\(step)-\(i)")
+                b.controlSize = .small
+                return b
+            }
         }
         let problems = editor.problems
         if problems.isEmpty { card.add(line("checkmark.circle.fill", editor.valid, Palette.ok, "Valid")) }
         for p in problems {
-            card.add(line("exclamationmark.circle.fill", p.text, Palette.warn, "Problem") { [weak self] in
+            let warning = p.level == .warning
+            card.add(line(warning ? "exclamationmark.triangle.fill" : "exclamationmark.circle.fill", p.text, warning ? Palette.warn : Palette.bad,
+                          warning ? "Warning" : "Problem", buttons: fixButtons(p)) { [weak self] in
                 guard let step = p.step else { return }
                 Self.focus = "rb-step-\(step)"
                 self?.editor.open = step
@@ -608,6 +698,18 @@ extension SettingsPage {
         let book = RUNBOOKS, queue = data.queue
         b.addFull(RunbookEditorView(editor: Self.runbookEditor, projects: data.projectStore.tracked.map(\.identifier),
                                     refusal: { RunbookActions.deleteRefusal($0, book: book, queue: queue) },
-                                    ask: { [weak self] in (self?.view.window?.windowController as? AppWindow)?.showAssistant() }))
+                                    ask: { [weak self] in (self?.view.window?.windowController as? AppWindow)?.showAssistant() },
+                                    fix: { [weak self] p, pick in self?.fix(p, pick: pick) }))
+    }
+
+    /// Runs fix `pick` of the problem on the selected runbook, as `oversire runbook fix` does. The page builds again after the change.
+    private func fix(_ p: RunbookProblem, pick: Int) {
+        guard let id = Self.runbookEditor.runbook?.id, let step = p.step else { return }
+        data.actions.run("runbook.fix", ["id": .string(id), "step": .string(step), "pick": .int(pick)]) { [weak self] r in
+            switch r {
+            case .ok: break
+            case .failed(let m), .notAllowed(let m): AlertConfirm.tell("The fix did not work.", info: m, in: self?.view.window)
+            }
+        }
     }
 }
