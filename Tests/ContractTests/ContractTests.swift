@@ -305,6 +305,9 @@ final class ContractTests: XCTestCase {
         "autopilot-overview": roundTrip(QueueAutopilotOverview.self),
         "arbor-state": roundTrip(ArborState.self),
         "arbor-settings": roundTrip(ArborSettings.self),
+        "pace-settings": roundTrip(PaceSettings.self),
+        "pace-page": roundTrip(PacePage.self),
+        "pace-hold": roundTrip(PaceHold.self),
     ]
 
     // Fixture folders that hold test cases, not a wire type.
@@ -326,6 +329,7 @@ final class ContractTests: XCTestCase {
         "verify-findings-ai.json": 1, "cli-access.json": 1, "alerts.json": 1,
         "agent-account.json": 1, "approvals.json": 1, "token-usage.json": 1, "agent-span.json": 1, "agents.json": 1, "prices.json": 1,
         "artifact.json": 3, "arbor.json": 1,
+        "pace.json": 1,
     ]
 
     static func roundTrip<T: Codable>(_: T.Type) -> @Sendable (Data) throws -> Data {
@@ -646,6 +650,12 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(p.reason?.rawValue, "later")
         XCTAssertEqual(String(decoding: try canonical(try JSONEncoder().encode(p)), as: UTF8.self),
                        String(decoding: try canonical(Data(#"{"state":"skipped","reason":"later"}"#.utf8)), as: UTF8.self))
+    }
+
+    func testPaceSettingsDefaults() throws {
+        let data = try JSONEncoder().encode(PaceSettings.defaults)
+        let want = try Data(contentsOf: Self.root.appendingPathComponent("fixtures/pace-settings/defaults.json"))
+        XCTAssertEqual(String(decoding: try canonical(data), as: UTF8.self), String(decoding: try canonical(want), as: UTF8.self))
     }
 
     func testAgentLimitLevelsDefaults() throws {

@@ -42,6 +42,7 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     private var _watches: [CIWatch] = []
     private var _secrets: [String: (value: String, at: Date)] = [:]   // "scope/agent/key"
     private var _agentAccounts: AgentAccountsPage?
+    private var _pace: PacePage?
     private var _agentAckRequests: [AgentAccountAckRequest] = []
     private var _agentList: AgentList?
     private var _agentDefs: [String: AgentDef]?
@@ -138,6 +139,8 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     public var runtimeModels: [String: AgentModels] { get { with { _runtimeModels } } set { with { _runtimeModels = newValue } } }
     /// GET /v1/agent-accounts. nil gives 404, like an old home.
     public var agentAccounts: AgentAccountsPage? { get { with { _agentAccounts } } set { with { _agentAccounts = newValue } } }
+    /// GET /v1/pace. nil gives 404, like an old home.
+    public var pace: PacePage? { get { with { _pace } } set { with { _pace = newValue } } }
     /// GET /v1/agents. nil gives 404, like a daemon with no feature agent-defs.
     public var agentList: AgentList? { get { with { _agentList } } set { with { _agentList = newValue } } }
     /// The agents of a home with feature agent-defs (with the record `*`). Set it to serve GET, PUT and DELETE
@@ -309,6 +312,7 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
             }
             return try ok(AgentSecretList(secrets: keys))
         case ("GET", ["v1", "agent-accounts"]): return try _agentAccounts.map(ok) ?? missing
+        case ("GET", ["v1", "pace"]): return try _pace.map(ok) ?? missing
         case ("GET", ["v1", "agents"]): return try _agentList.map(ok) ?? missing
         case ("GET", ["v1", "prices"]): return try _prices.map(ok) ?? missing
         case ("GET", ["v1", "usage"]): return try usageRoute(url)

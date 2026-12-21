@@ -62,7 +62,7 @@ final class LimitsBookTests: XCTestCase {
     func testForceRefreshSendsTheQuery() async throws {
         let f = try LimitsFixture()
         await f.book.refresh(force: true)
-        XCTAssertEqual(f.daemon.requests.last?.url?.query, "refresh=1")
+        XCTAssertEqual(f.daemon.requests.last { $0.url?.path == "/v1/agent-accounts" }?.url?.query, "refresh=1")
         XCTAssertEqual(f.book.status, .ok)
     }
 
@@ -93,6 +93,26 @@ final class LimitsBookTests: XCTestCase {
         await f.book.refresh()
         XCTAssertEqual(f.book.status, .oldHome("mini"))
         XCTAssertEqual(f.book.board, .empty)
+    }
+
+    func testRefreshReadsThePace() async throws {
+        let f = try LimitsFixture()
+        f.daemon.pace = try verifyFixture(PacePage.self, "pace-page", "mixed")
+        await f.book.refresh()
+        XCTAssertEqual(f.book.pace?.accounts.map(\.state), [.atReserve, .ahead, .ahead, .unread])
+        XCTAssertEqual(f.daemon.calls.filter { $0 == "GET /v1/pace" }.count, 1)
+    }
+
+    func testAnOldHomeHasNoPace() async throws {
+        let f = try LimitsFixture()
+        f.daemon.pace = try verifyFixture(PacePage.self, "pace-page", "mixed")
+        await f.book.refresh()
+        XCTAssertNotNil(f.book.pace)
+        f.daemon.pace = nil
+        await f.book.refresh()
+        XCTAssertEqual(f.book.status, .ok)
+        XCTAssertNil(f.book.pace)
+        XCTAssertEqual(f.book.page?.accounts.count, 4)
     }
 
     func testAMemberKeepsTheHomeText() async throws {
@@ -191,6 +211,12 @@ final class LimitsBookTests: XCTestCase {
         XCTAssertTrue(two)
         _ = await Wait.until { !f.book.busy }
         XCTAssertEqual(f.gets, 2)
+        f.book.received(event(.paceChanged))
+        f.book.received(event(.settingsChanged, payload: ["section": .string("pace")]))
+        let four = await Wait.until { f.gets == 4 }
+        XCTAssertTrue(four)
+        _ = await Wait.until { !f.book.busy }
+        XCTAssertEqual(f.gets, 4)
     }
 
     func testDue() async throws {

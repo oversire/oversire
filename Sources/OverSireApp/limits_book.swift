@@ -43,6 +43,8 @@ final class LimitsBook {
     var paired: () -> Bool
 
     private(set) var page: AgentAccountsPage?
+    /// The pace of the accounts (OVERSIRE-1144). Nil on an old home.
+    private(set) var pace: PacePage?
     private(set) var status: Status = .idle
     /// The last good read.
     private(set) var loadedAt: Date?
@@ -127,8 +129,16 @@ final class LimitsBook {
                 page = p
                 status = .ok
                 loadedAt = clock()
+                do {
+                    pace = try await c.pace()
+                } catch ProviderError.notFound {
+                    pace = nil
+                } catch {
+                    // Another error keeps the last pace.
+                }
             } catch ProviderError.notFound {
                 page = nil
+                pace = nil
                 status = .oldHome(m)
             } catch ProviderError.transport {
                 status = .homeOffline(m)
@@ -159,7 +169,8 @@ final class LimitsBook {
     }
 
     func received(_ e: Event) {
-        if e.kind.domain == "limits" || (e.kind == .settingsChanged && e.payload?["section"] == .string("limits")) { refreshSoon() }
+        let section = e.kind == .settingsChanged ? e.payload?["section"]?.string : nil
+        if e.kind.domain == "limits" || e.kind.domain == "pace" || section == "limits" || section == "pace" { refreshSoon() }
     }
 
     // MARK: Changes
@@ -228,8 +239,9 @@ final class LimitsBook {
     static func steps(_ base: [Int], keeping current: Int) -> [Int] { Array(Set(base + [current])).sorted() }
 
     /// For tests and `--uishots`. A frozen book does not read.
-    func set(page: AgentAccountsPage?, sessions: [DaemonSession], status: Status, frozen: Bool = false) {
+    func set(page: AgentAccountsPage?, pace: PacePage? = nil, sessions: [DaemonSession], status: Status, frozen: Bool = false) {
         self.page = page
+        self.pace = pace
         live = sessions
         self.status = status
         self.frozen = frozen
