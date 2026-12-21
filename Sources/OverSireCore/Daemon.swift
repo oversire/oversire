@@ -390,6 +390,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public var alerts: DaemonAlerts?
 
     public static let launchEnv = "launch-env"
+    public static let launchTabs = "launch-tabs"
     public static let agentSecrets = "agent-secrets"
     public static let appCalls = "app-calls"
     public static let mirror = "mirror"

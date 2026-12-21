@@ -87,9 +87,13 @@ public struct RunbookStart: Codable, Hashable, Sendable {
     public var agents: [String: AgentLaunchSpec]
     public var startAt: String?
     public var notes: String?
+    public var place: SessionPlace?     // nil: workspace
+    public var tab: LaunchTab?
+    public var workDir: String?         // only with the place tab
 
     public init(item: ItemRef, title: String? = nil, repo: String, runtime: String? = nil, runbook: Runbook,
-                agents: [String: AgentLaunchSpec], startAt: String? = nil, notes: String? = nil) {
+                agents: [String: AgentLaunchSpec], startAt: String? = nil, notes: String? = nil,
+                place: SessionPlace? = nil, tab: LaunchTab? = nil, workDir: String? = nil) {
         self.item = item
         self.title = title
         self.repo = repo
@@ -98,6 +102,9 @@ public struct RunbookStart: Codable, Hashable, Sendable {
         self.agents = agents
         self.startAt = startAt
         self.notes = notes
+        self.place = place
+        self.tab = tab
+        self.workDir = workDir
     }
 }
 
@@ -171,10 +178,14 @@ public struct RunbookRun: Codable, Hashable, Sendable, Identifiable {
     public var steps: [StepRun]
     public var started: Date
     public var updated: Date
+    public var place: SessionPlace?     // nil: workspace
+    public var tab: LaunchTab?
+    public var workDir: String?         // only with the place tab
 
     public init(id: RunbookRunID, item: ItemRef, title: String? = nil, machine: MachineName, runtime: String, repo: String,
                 runbook: Runbook, agents: [String: AgentLaunchSpec], notes: String? = nil, state: State, reason: String? = nil,
-                current: String? = nil, steps: [StepRun], started: Date, updated: Date) {
+                current: String? = nil, steps: [StepRun], started: Date, updated: Date,
+                place: SessionPlace? = nil, tab: LaunchTab? = nil, workDir: String? = nil) {
         self.id = id
         self.item = item
         self.title = title
@@ -190,6 +201,9 @@ public struct RunbookRun: Codable, Hashable, Sendable, Identifiable {
         self.steps = steps
         self.started = started
         self.updated = updated
+        self.place = place
+        self.tab = tab
+        self.workDir = workDir
     }
 
     /// The rounds of a step, first round first.
