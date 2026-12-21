@@ -199,26 +199,58 @@ public struct AgentModel: Codable, Hashable, Sendable, Identifiable {
     public var name: String?
     public var description: String?
     public var isDefault: Bool
+    /// The reasoning efforts that the model takes, as Orca lists them. nil: the source does not list them.
+    public var efforts: [String]?
 
-    public init(id: String, name: String? = nil, description: String? = nil, isDefault: Bool = false) {
+    public init(id: String, name: String? = nil, description: String? = nil, isDefault: Bool = false, efforts: [String]? = nil) {
         self.id = id
         self.name = name
         self.description = description
         self.isDefault = isDefault
+        self.efforts = efforts
     }
 }
 
-/// GET /v1/agents/{agent}/models: the models of one CLI on the machine.
+/// GET /v1/agents/{agent}/models, or GET /v1/runtimes/{id}/agents/{agent}/models: the models of one CLI or of one agent kind.
 public struct AgentModels: Codable, Hashable, Sendable {
     public var agent: String
     public var models: [AgentModel]
-    public var source: String           // wire, or none when the CLI cannot list
+    public var source: String           // wire, orca, or none when the source cannot list
     public var reason: String?          // why the list is empty
 
     public init(agent: String, models: [AgentModel], source: String, reason: String? = nil) {
         self.agent = agent
         self.models = models
         self.source = source
+        self.reason = reason
+    }
+}
+
+/// An agent kind that a runtime detects and can start, for example opencode in Orca.
+public struct RuntimeAgent: Codable, Hashable, Sendable {
+    private enum CodingKeys: String, CodingKey { case id, name, isDefault = "default" }
+
+    public var id: String               // the value of LaunchRequest.runtimeAgent
+    public var name: String             // text for the user
+    /// The runtime marks the kind as its default agent.
+    public var isDefault: Bool
+
+    public init(id: String, name: String, isDefault: Bool = false) {
+        self.id = id
+        self.name = name
+        self.isDefault = isDefault
+    }
+}
+
+/// GET /v1/runtimes/{id}/agents: the agent kinds that a runtime detects. An empty list has a reason.
+public struct RuntimeAgentsPage: Codable, Hashable, Sendable {
+    public var runtime: String
+    public var agents: [RuntimeAgent]
+    public var reason: String?
+
+    public init(runtime: String, agents: [RuntimeAgent], reason: String? = nil) {
+        self.runtime = runtime
+        self.agents = agents
         self.reason = reason
     }
 }

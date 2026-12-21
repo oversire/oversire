@@ -216,6 +216,19 @@ public final class DaemonClient: Sendable {
         return try Self.decode(try await send(r))
     }
 
+    /// The agent kinds that a runtime detects. 404: an unknown runtime. 501: the runtime does not list agent kinds.
+    public func runtimeAgents(runtime id: String) async throws -> RuntimeAgentsPage {
+        try await runtimeGet("/v1/runtimes/\(Self.escape(id))/agents")
+    }
+
+    /// The models of an agent kind of a runtime. Orca probes for the list, so the call takes more time.
+    /// `repo`: the models can differ by workspace. 404: an unknown runtime or agent kind. 501: the runtime does not list agent kinds.
+    public func models(agent: String, runtime id: String, repo: String?) async throws -> AgentModels {
+        var r = request("/v1/runtimes/\(Self.escape(id))/agents/\(Self.escape(agent))/models" + Self.query(["repo": repo]))
+        r.timeoutInterval = 40
+        return try Self.decode(try await send(r))
+    }
+
     public func workspaces() async throws -> DaemonWorkspacesPage { try await runtimeGet("/v1/workspaces") }
 
     /// The daemon asks each runtime. Orca under load, or with many workspaces, takes more than the default timeout.

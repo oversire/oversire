@@ -59,6 +59,8 @@ public struct Capability: RawRepresentable, Hashable, Sendable, Codable, Express
     public static let sessionKey: Capability = "sessionKey"
     /// POST /v1/sessions/{id}/handover moves a session between chat and terminal (OVERSIRE-361).
     public static let sessionHandover: Capability = "sessionHandover"
+    /// The runtime lists its agent kinds and starts them (`RuntimeAgentListing`).
+    public static let agentKinds: Capability = "agentKinds"
     /// The daemon runs runbooks (OVERSIRE-349).
     public static let runbooks: Capability = "runbooks"
     public static let cloudDispatch: Capability = "cloudDispatch"

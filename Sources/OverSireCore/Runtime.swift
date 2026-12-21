@@ -144,13 +144,16 @@ public struct Launch: Hashable, Sendable {
     public let turnStarted: Bool
     /// The runtime gave back the live session of the start key. It started no session.
     public let reused: Bool
+    /// A note for the user, for example why the agent opened in its own tab.
+    public let note: String?
 
-    public init(card: String, handle: String, paneKey: String, turnStarted: Bool, reused: Bool = false) {
+    public init(card: String, handle: String, paneKey: String, turnStarted: Bool, reused: Bool = false, note: String? = nil) {
         self.card = card
         self.handle = handle
         self.paneKey = paneKey
         self.turnStarted = turnStarted
         self.reused = reused
+        self.note = note
     }
 }
 
@@ -229,6 +232,7 @@ public struct LaunchRequest: Hashable, Sendable, Codable {
     public var overseer: String?         // the session id of the Claude session that oversees the agent
     public var tab: LaunchTab?           // tab mode: a new pane in this tab of the main workspace of `repo`; `title` names the pane
     public var workDir: String?          // only with tab: the absolute folder where the agent starts
+    public var runtimeAgent: String?     // an agent kind of the runtime: the runtime starts that kind itself; `agent` holds the same id
 
     public init(repo: String, item: ItemRef? = nil, name: String? = nil, note: String? = nil, branch: String? = nil,
                 agent: AgentName, prompt: String, environment: String? = nil, command: String? = nil, title: String? = nil,
@@ -236,7 +240,7 @@ public struct LaunchRequest: Hashable, Sendable, Codable {
                 model: String? = nil, effort: String? = nil, profile: String? = nil,
                 definedAccount: String? = nil, mode: String? = nil,
                 env: [String: String]? = nil, envSecrets: [String: AgentSecretRef]? = nil,
-                overseer: String? = nil, tab: LaunchTab? = nil, workDir: String? = nil) {
+                overseer: String? = nil, tab: LaunchTab? = nil, workDir: String? = nil, runtimeAgent: String? = nil) {
         self.repo = repo
         self.item = item
         self.name = name
@@ -260,6 +264,7 @@ public struct LaunchRequest: Hashable, Sendable, Codable {
         self.overseer = overseer
         self.tab = tab
         self.workDir = workDir
+        self.runtimeAgent = runtimeAgent
     }
 
     public var workspaceName: String? { name ?? item?.key }
@@ -272,6 +277,14 @@ public protocol AgentRuntime: Provider {
     func workspaces() async throws -> [Workspace]
     func sessions(_ w: WorkspaceRef) async throws -> [RuntimeSession]
     func launch(_ r: LaunchRequest) async throws -> Launch
+}
+
+/// Lists the agent kinds that a runtime detects, and the models of each kind.
+public protocol RuntimeAgentListing: AgentRuntime {
+    /// The agent kinds of the runtime, for example opencode and omp in Orca.
+    func runtimeAgents() async throws -> [RuntimeAgent]
+    /// The models of one agent kind on one runtime. `repo`: the models can differ by workspace; nil: no workspace.
+    func models(agent: String, runtime: String, repo: String?) async throws -> AgentModels
 }
 
 public protocol SessionIO: AgentRuntime {

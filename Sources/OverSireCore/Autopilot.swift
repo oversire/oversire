@@ -255,6 +255,7 @@ public struct WorkOrderResult: Hashable, Sendable, Codable {
     public var paneKey: String?          // sessionStart: the DaemonSession id
     public var turnStarted: Bool?        // sessionStart, sessionSend
     public var reused: Bool?             // sessionStart: the live session of the start key, not a new one
+    public var note: String?             // sessionStart: a note for the user, for example why the session opened in its own tab
     public var error: String?
 
     public init(session: SessionRef? = nil, lines: [String]? = nil, digest: SessionDigest? = nil, paneKey: String? = nil,

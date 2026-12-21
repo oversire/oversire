@@ -161,6 +161,12 @@ final class FakeConformanceTests: XCTestCase {
         XCTAssertTrue(ProviderConformance.capabilities(FakeTracker()).passed)
     }
 
+    func testCapabilityNeedsRuntimeAgentListing() {
+        let r = ProviderConformance.capabilities(FakeRuntime(capabilities: [.agentKinds]))
+        XCTAssertTrue(r.problems.contains("capability agentKinds needs RuntimeAgentListing"), r.description)
+        XCTAssertTrue(ProviderConformance.capabilities(FakeRuntime()).passed)
+    }
+
     func testSearchSteps() async {
         let tracker = await TrackerConformance.run { SearchingTracker(blind: false) }
         XCTAssertTrue(tracker.passed, tracker.description)
