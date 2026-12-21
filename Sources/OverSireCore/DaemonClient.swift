@@ -582,6 +582,18 @@ public final class DaemonClient: Sendable {
         try await post("/v1/artifacts/\(Self.escape(id))/shared", Optional<[String: String]>.none)
     }
 
+    /// The link of an artifact to one agent session, its history and the running sessions that a person can pick.
+    /// Member route. Errors: `ProviderError.notFound` from an old daemon or for an unknown artifact.
+    public func artifactSession(_ id: String) async throws -> ArtifactSessionPage {
+        try await get("/v1/artifacts/\(Self.escape(id))/session")
+    }
+
+    /// Sets or clears the linked session: send one of `session`, `here` or `clear`. Member route. Errors:
+    /// `ProviderError.notFound` from an old daemon or for an unknown artifact; `vendor` with the message of a 409.
+    public func setArtifactSession(_ id: String, _ s: ArtifactSessionSet) async throws -> ArtifactSessionPage {
+        try await post("/v1/artifacts/\(Self.escape(id))/session", s)
+    }
+
     /// The project targets that this daemon has. Member route. Errors: `ProviderError.notFound` from an old daemon.
     public func artifactTargets() async throws -> ArtifactTargets { try await get("/v1/artifact-targets") }
 
