@@ -6,6 +6,8 @@ import OverSireCore
 // project-plan-map-tip: the tip of 432, a critical item with blockers and dependents.
 // project-plan-map-outside: the tip of SLING-940, a dependent in a project that is not watched: "state unknown".
 // project-plan-map-select: 431, 432, 435 and 436 selected, a chain of the critical path, and the bar of the selection.
+// project-plan-map-menu-one, project-plan-map-menu-many, project-plan-map-menu-external: the menu as a preview view
+// (uishots_plan_menu.swift).
 
 extension UIShots {
     func planMapScene(_ scene: String, in w: AppWindow) {
@@ -27,6 +29,7 @@ extension UIShots {
             PlanSelection.many["OVERSIRE"] = many.isEmpty ? nil : many
             PlanSelection.keys["OVERSIRE"] = "OVERSIRE-421"
             page.show(plan: .map, focus: tip)
+            if scene.hasSuffix("-menu-one") || scene.hasSuffix("-menu-many") || scene.hasSuffix("-menu-external") { self.planMenuScene(scene, in: w) }
         }
     }
 }
