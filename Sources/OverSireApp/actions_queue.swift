@@ -14,15 +14,29 @@ struct QueueActions {
         return [
             ActionSpec(id: "queue.add", title: "Add to queue", help: "Adds the item to the queue lane of its project. The queue starts it when a slot is free. "
                        + "The queue holds an item in Backlog or Triage with \"Plan first\", except with the plan runbook. "
-                       + "`runbook`: a runbook id that runs in place of one session. Leave it out for one session.",
-                       kind: .change, input: ActionSpec.args(["key": key, "runbook": ("string", "A runbook id, for example ship.")], required: ["key"])) { a in
-                await link.item(a) { d, f, done in
-                    guard !d.queue.contains(f.item.key) else { done(.ok(summary: "\(f.item.key) is in the queue.")); return }
+                       + "`runbook`: a runbook id that runs in place of one session. Leave it out for one session. "
+                       + "Give `key` or `keys`. `keys` adds many items and keeps the given order: the first goes to its priority place, each next one "
+                       + "right after it. Keys in the queue stay where they are. Returns {added, queued, unknown}.",
+                       kind: .change, input: Self.addInput) { a in
+                await link.run { d, done in
+                    let one = a.string("key")?.uppercased() ?? "", many = a.list("keys").filter { !$0.isEmpty }
+                    guard one.isEmpty != many.isEmpty else { done(.notAllowed("Give key or keys.")); return }
+                    guard many.count <= 50 else { done(.notAllowed("Give at most 50 keys.")); return }
+                    let keys = one.isEmpty ? many : [one]
                     let id = a.string("runbook").flatMap { $0.isEmpty ? nil : $0 }
                     let book = id.flatMap { PROJECTS_CFG.runtime.runbook($0) }
                     if let id, book == nil { done(.notAllowed(RunbookActions.unknown(id).summary)); return }
-                    d.queue.add(f.item, snap: f.snap, runbook: id)
-                    done(.ok(summary: "\(f.item.key) is in the queue of \(f.snap.summary.identifier)" + (book.map { " with \($0.name)." } ?? ".")))
+                    let r = d.queue.add(keys: keys, runbook: id)
+                    // One queue.added row for each added key (OVERSIRE-1089).
+                    for k in r.added {
+                        guard let f = d.projectStore.item(key: k), let at = d.queue.lane(f.snap.summary.ref.storeKey)?.entries.firstIndex(where: { $0.key == k }) else { continue }
+                        var payload: [String: JSONValue] = ["lane": .string(f.snap.summary.identifier), "position": .int(at), "batch": .int(keys.count)]
+                        if let id { payload["runbook"] = .string(id) }
+                        d.projectStore.events.action(.queueAdded, item: k, project: f.snap.summary.identifier, verb: "add",
+                                                     "Added \(k) to the queue of \(f.snap.summary.identifier)" + (book.map { " with \($0.name)" } ?? ""),
+                                                     payload: payload, actorType: a.caller.actor.type, actor: a.caller.actor.name, via: a.caller.actor.via)
+                    }
+                    done(Self.added(r, project: { k in d.projectStore.item(key: k)?.snap.summary.identifier }, runbook: book?.name))
                 }
             },
             ActionSpec(id: "queue.remove", title: "Remove from queue", help: "Removes the item from its queue lane.", kind: .change,
@@ -150,6 +164,41 @@ struct QueueActions {
                 }
             },
         ]
+    }
+
+    /// The schema of `queue.add`: `keys` is an array of 1 to 50 keys.
+    private static let addInput: JSONValue = {
+        guard case .object(var schema) = ActionSpec.args(["key": ItemActions.key, "keys": ("array", "The keys of many items, in the given order. Give key or keys."),
+                                                                    "runbook": ("string", "A runbook id, for example ship.")]),
+              case .object(var props)? = schema["properties"], case .object(var keys)? = props["keys"] else { return .null }
+        keys["minItems"] = .int(1)
+        keys["maxItems"] = .int(50)
+        props["keys"] = .object(keys)
+        schema["properties"] = .object(props)
+        return .object(schema)
+    }()
+
+    /// The answer of `queue.add`. The added keys of each project make one sentence: "A, B and C are in the queue of CAR
+    /// with Ship." Then "D was in it." for the keys that were in the queue, and the keys that no project has.
+    static func added(_ r: QueueAddResult, project: (String) -> String?, runbook name: String?) -> ActionResult {
+        let unknown = "OverSire has no loaded item \(QueueAddResult.line(r.unknown))."
+        var groups: [(project: String, keys: [String])] = []
+        for k in r.added {
+            let p = project(k) ?? ""
+            if let i = groups.firstIndex(where: { $0.project == p }) { groups[i].keys.append(k) } else { groups.append((p, [k])) }
+        }
+        var lines = groups.map { g in
+            "\(QueueAddResult.line(g.keys)) \(g.keys.count == 1 ? "is" : "are") in the queue of \(g.project)" + (name.map { " with \($0)" } ?? "") + "."
+        }
+        if !r.queued.isEmpty {
+            let names = QueueAddResult.line(r.queued), one = r.queued.count == 1
+            lines.append(r.added.isEmpty ? "\(names) \(one ? "is" : "are") in the queue." : "\(names) \(one ? "was" : "were") in it.")
+        }
+        guard !lines.isEmpty else { return .notAllowed(unknown) }
+        if !r.unknown.isEmpty { lines.append(unknown) }
+        return .ok(summary: lines.joined(separator: " "), data: .object([
+            "added": .array(r.added.map(JSONValue.string)), "queued": .array(r.queued.map(JSONValue.string)), "unknown": .array(r.unknown.map(JSONValue.string)),
+        ]))
     }
 
     /// The lines of a plan change, numbered as `PlanDraft.lines` (the indexes of `drop`).
