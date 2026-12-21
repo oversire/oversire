@@ -123,7 +123,7 @@ struct ArtifactActions {
         } catch { tell(Self.text(error)) }
     }
 
-    /// One line of the versions: "v3 · 2 h ago · claude s1 · 12 files".
+    /// One line of the versions: "v3 · 2 h ago · claude s1 · 12 files". A label comes after the number: "v5 · snapshot · …".
     struct VersionLine {
         let text: String
         /// Opens the stored bundle of the version through This Mac.
@@ -139,7 +139,7 @@ struct ArtifactActions {
         do {
             let d = try await c.artifact(row.id)
             let lines = d.versions.map { v in
-                VersionLine(text: "v\(v.n) · \(MachinesModel.ago(v.at, now: now)) · \(v.by) · \(v.files) file\(v.files == 1 ? "" : "s")") {
+                VersionLine(text: "\(v.listTitle) · \(MachinesModel.ago(v.at, now: now)) · \(v.by) · \(v.files) file\(v.files == 1 ? "" : "s")") {
                     if let u = v.local.flatMap(URL.init(string:)) { self.open(u) }
                 }
             }

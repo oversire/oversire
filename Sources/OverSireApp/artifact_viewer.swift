@@ -2,9 +2,9 @@ import AppKit
 import OverSireCore
 import WebKit
 
-// ┊ OVERSIRE-977 One artifact in its own window: the live draft or a saved version, in a web view ┊
+// ┊ OVERSIRE-977 One artifact in its own window: the latest state or a saved version, in a web view ┊
 
-/// A viewer window of one artifact (OVERSIRE-977). It shows the live draft by default, or a saved version from the
+/// A viewer window of one artifact (OVERSIRE-977). It shows the latest state by default, or a saved version from the
 /// popup, in a web view. The host page of the daemon runs its own change stream, so the app does no live work. One
 /// window for each machine and id: a second call brings it to the front. A plain window: the canvas uses Escape to end
 /// Play, so Escape does not close it.
@@ -96,9 +96,10 @@ final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNaviga
 
     // MARK: The URL
 
-    /// The link of the artifact to load. With no version picked, the live draft, else the stable link of This Mac.
-    /// With a picked version, its local link from `ArtifactDetail.versions`: the app does not build `/v/<n>` itself,
-    /// because an old daemon gives 404 on it.
+    /// The link of the artifact to load. With no version picked, the latest state: `live`, else `local`. A daemon sets
+    /// `live` to the stable link when the draft folder exists; a daemon before OVERSIRE-1116 gives `/live`. With a picked
+    /// version, its local link from `ArtifactDetail.versions`: the app does not build `/v/<n>` itself, because an old
+    /// daemon gives 404 on it.
     static func link(for row: ArtifactRow, version: ArtifactVersion?) -> String? {
         if let v = version { return v.local }
         if let live = row.live, !live.isEmpty { return live }
@@ -120,8 +121,13 @@ final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNaviga
 
     // MARK: The window
 
+    /// The titles of the popup: "Latest", then each version as "v5 · snapshot" or "v4".
+    static func popupTitles(_ versions: [ArtifactVersion]) -> [String] {
+        ["Latest"] + versions.map(\.listTitle)
+    }
+
     private func build() {
-        popup.addItems(withTitles: ["Live draft"])
+        popup.addItems(withTitles: Self.popupTitles([]))
         popup.target = self
         popup.action = #selector(pickVersion)
         popup.setAccessibilityLabel("Version of \(row.name)")
@@ -173,7 +179,7 @@ final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNaviga
     private func setVersions(_ list: [ArtifactVersion]) {
         versions = list.sorted { $0.n > $1.n }
         popup.removeAllItems()
-        popup.addItems(withTitles: ["Live draft"] + versions.map { "v\($0.n)" })
+        popup.addItems(withTitles: Self.popupTitles(versions))
         popup.selectItem(at: 0)
         updateTailnetButton()
     }
@@ -188,7 +194,7 @@ final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNaviga
             clearError()
             load(web, current)
         } else {
-            fail(picked == nil ? "The live draft has no link." : "Version v\(picked?.n ?? 0) has no local copy.")
+            fail(picked == nil ? "The latest state has no link." : "Version v\(picked?.n ?? 0) has no local copy.")
         }
     }
 
@@ -203,7 +209,7 @@ final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNaviga
         RowActions.copy(current.absoluteString)
     }
 
-    /// The Copy tailnet link button is off while the window shows the live draft of an artifact with no version: the
+    /// The Copy tailnet link button is off while the window shows the latest state of an artifact with no version: the
     /// daemon makes a link of a version, so there is nothing to share yet.
     private func updateTailnetButton() {
         tailnetButton.gate = picked == nil && row.copy == nil ? "Save a version first" : nil
@@ -321,5 +327,13 @@ final class ArtifactViewerWindow: NSWindowController, NSWindowDelegate, WKNaviga
 
     func windowWillClose(_ notification: Notification) {
         Self.windows = Self.windows.filter { $0.value !== self }
+    }
+}
+
+extension ArtifactVersion {
+    /// The name of the version in a list: "v5", or "v5 · snapshot" with a label.
+    var listTitle: String {
+        guard let label, !label.isEmpty else { return "v\(n)" }
+        return "v\(n) · \(label)"
     }
 }

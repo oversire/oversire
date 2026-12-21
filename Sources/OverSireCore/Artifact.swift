@@ -255,7 +255,8 @@ public struct ArtifactsPage: Codable, Hashable, Sendable {
     public init(artifacts: [ArtifactRow]) { self.artifacts = artifacts }
 }
 
-/// One stored version of an artifact (artifact.json ArtifactVersion).
+/// One stored version of an artifact (artifact.json ArtifactVersion). label is how the version came:
+/// "snapshot" when comment mode saved the newest state. A plain put has no label.
 public struct ArtifactVersion: Codable, Hashable, Sendable {
     public var n: Int
     public var at: Date
@@ -264,8 +265,9 @@ public struct ArtifactVersion: Codable, Hashable, Sendable {
     public var bytes: Int64
     public var tier: String
     public var local: String?
+    public var label: String?
 
-    public init(n: Int, at: Date, by: String, files: Int, bytes: Int64, tier: String, local: String? = nil) {
+    public init(n: Int, at: Date, by: String, files: Int, bytes: Int64, tier: String, local: String? = nil, label: String? = nil) {
         self.n = n
         self.at = at
         self.by = by
@@ -273,6 +275,7 @@ public struct ArtifactVersion: Codable, Hashable, Sendable {
         self.bytes = bytes
         self.tier = tier
         self.local = local
+        self.label = label
     }
 }
 
@@ -534,12 +537,15 @@ public struct ArtifactAnswer: Codable, Hashable, Sendable {
     public var next: ArtifactNext
     /// The notes of the check of the bundle. They do not refuse the put.
     public var warnings: [String]?
+    /// True when the files had no change. No version was made, and `version` is the newest version.
+    public var unchanged: Bool?
 
-    public init(artifact: ArtifactRow, version: Int, next: ArtifactNext, warnings: [String]? = nil) {
+    public init(artifact: ArtifactRow, version: Int, next: ArtifactNext, warnings: [String]? = nil, unchanged: Bool? = nil) {
         self.artifact = artifact
         self.version = version
         self.next = next
         self.warnings = warnings
+        self.unchanged = unchanged
     }
 }
 

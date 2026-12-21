@@ -501,7 +501,7 @@ final class ContractTests: XCTestCase {
         let catalog = try EventCatalog.load(contract: Self.root)
         let dir = Self.root.appendingPathComponent("fixtures/event")
         let names = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".json") }
-        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json", "wait.started-turn-end.json", "agent.changed-cli.json", "account.changed-imported.json", "secret.resolved-account.json", "session.started-defined-account.json", "price.changed-account.json", "price.changed-removed.json", "account.changed-vendor.json", "account.removed-vendor.json", "account.changed-cloud.json", "settings.changed-cloud.json", "artifact.saved-draft.json", "hooks.repaired-added.json", "project.settings_changed-runbooks.json", "runbook.changed-fixed.json", "autopilot.turned_on-agent.json", "autopilot.turned_off-scope-done.json", "autopilot.resumed-pause-ended.json", "autopilot.resumed_all-pause-ended.json", "queue.added-batch.json", "plan.started-together.json", "settings.changed-arbor.json"]
+        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json", "wait.started-turn-end.json", "agent.changed-cli.json", "account.changed-imported.json", "secret.resolved-account.json", "session.started-defined-account.json", "price.changed-account.json", "price.changed-removed.json", "account.changed-vendor.json", "account.removed-vendor.json", "account.changed-cloud.json", "settings.changed-cloud.json", "artifact.saved-draft.json", "artifact.saved-snapshot.json", "hooks.repaired-added.json", "project.settings_changed-runbooks.json", "runbook.changed-fixed.json", "autopilot.turned_on-agent.json", "autopilot.turned_off-scope-done.json", "autopilot.resumed-pause-ended.json", "autopilot.resumed_all-pause-ended.json", "queue.added-batch.json", "plan.started-together.json", "settings.changed-arbor.json"]
         XCTAssertEqual(Set(names).subtracting(special), Set(catalog.kinds.keys.map { "\($0).json" }), "one fixture for each kind")
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
@@ -590,6 +590,32 @@ final class ContractTests: XCTestCase {
         let bad = EventDraft(id: "app:mba:OVERSIRE-1:add:1", at: Date(), kind: .queueAdded, item: "OVERSIRE-1", project: "oversire", actorType: .human, actor: "a",
                              via: "app@mba", summary: "Added OVERSIRE-1 to the queue of OVERSIRE", payload: ["lane": .string("OVERSIRE"), "batch": .int(1), "keys": .int(1)])
         XCTAssertEqual(catalog.problems(bad), ["queue.added: payload fields [\"keys\"]", "queue.added: payload needs [\"position\"]"])
+    }
+
+    /// OVERSIRE-1116: the label of a snapshot version, the unchanged put, and the save event that carries the label.
+    func testArtifactLabelFixtures() throws {
+        let catalog = try EventCatalog.load(contract: Self.root)
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let dir = Self.root.appendingPathComponent("fixtures")
+        func read(_ name: String) throws -> Data { try Data(contentsOf: dir.appendingPathComponent(name)) }
+        let snapshot = try dec.decode(ArtifactDetail.self, from: read("artifact-detail/snapshot.json"))
+        XCTAssertEqual(snapshot.versions.map(\.label), ["snapshot", nil, nil])
+        XCTAssertEqual(snapshot.artifact.live, snapshot.artifact.local, "live is the stable link")
+        let plain = try dec.decode(ArtifactDetail.self, from: read("artifact-detail/three-versions.json"))
+        XCTAssertTrue(plain.versions.allSatisfy { $0.label == nil }, "a daemon before the label gives none")
+        let unchanged = try dec.decode(ArtifactAnswer.self, from: read("artifact-answer/unchanged.json"))
+        XCTAssertEqual(unchanged.unchanged, true)
+        XCTAssertEqual(unchanged.version, unchanged.artifact.latest, "no version was made")
+        let done = try dec.decode(ArtifactAnswer.self, from: read("artifact-answer/done.json"))
+        XCTAssertNil(done.unchanged)
+        let e = try dec.decode(Event.self, from: read("event/artifact.saved-snapshot.json"))
+        XCTAssertEqual(e.kind, .artifactSaved)
+        XCTAssertEqual(catalog.problems(e.draft), [])
+        XCTAssertEqual(e.draft.actorType, .human)
+        XCTAssertEqual(e.draft.payload?["from"], .string("draft"))
+        XCTAssertEqual(e.draft.payload?["label"], .string("snapshot"))
+        XCTAssertEqual(e.draft.summary, "Saved ui-preview v5 of ACME-142 (snapshot)")
     }
 
     func testAlertRequestKeepsAnUnknownValue() throws {

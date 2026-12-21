@@ -177,6 +177,18 @@ final class ArtifactActionsTests: XCTestCase {
         XCTAssertEqual(http.artifactCalls("/acme-142.ui-preview").count, 1)
     }
 
+    /// OVERSIRE-1116: a version with a label shows it after the number. A version with no label keeps its line.
+    func testShowVersionsShowsLabel() async {
+        http.detail["mbp"] = ArtifactDetail(artifact: row(), versions: [
+            ArtifactVersion(n: 5, at: at.addingTimeInterval(-7200), by: "you", files: 4, bytes: 1000, tier: "A",
+                            local: "http://127.0.0.1:7690/artifacts/v5", label: "snapshot"),
+            ArtifactVersion(n: 4, at: at.addingTimeInterval(-86400 * 3), by: "codex", files: 4, bytes: 500, tier: "A",
+                            local: "http://127.0.0.1:7690/artifacts/v4"),
+        ], copies: [])
+        let lines = await actions.showVersions(row(), from: NSView(), now: at)
+        XCTAssertEqual(lines.map(\.text), ["v5 · snapshot · 2 h ago · you · 4 files", "v4 · 3 d ago · codex · 4 files"])
+    }
+
     func testAnErrorTellsItsText() async {
         await actions.publishAgain(row())
         XCTAssertEqual(notes, ["Not found"])

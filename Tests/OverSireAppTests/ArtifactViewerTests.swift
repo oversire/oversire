@@ -28,6 +28,17 @@ final class ArtifactViewerTests: XCTestCase {
         // A row with no link gives nil.
         let noLink = row(live: nil, local: "")
         XCTAssertNil(ArtifactViewerWindow.url(for: noLink, version: nil, thisMachine: "mbp"))
+        // With a new daemon, live is the stable link itself (OVERSIRE-1116).
+        XCTAssertEqual(ArtifactViewerWindow.url(for: row(live: "http://127.0.0.1:7690/artifacts/t"), version: nil, thisMachine: "mbp")?.absoluteString,
+                       "http://127.0.0.1:7690/artifacts/t")
+    }
+
+    /// OVERSIRE-1116: the popup says "Latest" in place of "Live draft", and shows the label of a version.
+    func testPopupTitlesSayLatestAndLabel() {
+        let v5 = ArtifactVersion(n: 5, at: at, by: "you", files: 4, bytes: 10, tier: "A", label: "snapshot")
+        let v4 = ArtifactVersion(n: 4, at: at, by: "claude", files: 4, bytes: 10, tier: "A")
+        XCTAssertEqual(ArtifactViewerWindow.popupTitles([v5, v4]), ["Latest", "v5 · snapshot", "v4"])
+        XCTAssertEqual(ArtifactViewerWindow.popupTitles([]), ["Latest"])
     }
 
     func testLoopbackOfOtherMachineIsNil() {
@@ -56,7 +67,7 @@ final class ArtifactViewerTests: XCTestCase {
         let w = ArtifactViewerWindow(row: row(), client: nil)
         w.load = { _, _ in }
         w.showWindow(nil)
-        XCTAssertFalse(w.tailnetEnabled, "the live draft of an artifact with no version has nothing to share")
+        XCTAssertFalse(w.tailnetEnabled, "the latest state of an artifact with no version has nothing to share")
         XCTAssertEqual(w.tailnetGate, "Save a version first")
     }
 

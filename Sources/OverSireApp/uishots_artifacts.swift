@@ -13,7 +13,7 @@ extension UIShots {
                               local: "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
                               path: "/Users/fritz/.local/share/oversire/artifacts/store/ui-preview-7k2q/3", comments: 2, updatedAt: at,
                               draft: ArtifactDraft(files: 3, bytes: 2048, at: at.addingTimeInterval(-60)),
-                              live: "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef/live")
+                              live: "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef")
         let w = ArtifactViewerWindow(row: row, client: nil)
         w.load = { web, _ in web.loadHTMLString(Self.viewerPage, baseURL: nil) }
         w.showWindow(nil)

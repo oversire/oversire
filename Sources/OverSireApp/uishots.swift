@@ -859,7 +859,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
                         path: "/Users/fritz/.local/share/oversire/artifacts/store/\(name)/\(copy?.version ?? 1)", comments: 0,
                         updatedAt: draftAt.addingTimeInterval(600),
                         draft: draft.map { ArtifactDraft(files: 3, bytes: 2048, at: $0) },
-                        live: draft == nil ? nil : "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef/live")
+                        live: draft == nil ? nil : "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef")
         }
         let recentRows: [String: [ArtifactRow]] = [
             "mbp": [recent("mbp", "ui-preview", "html", copy("claude:btd", .published, 3)),
