@@ -311,6 +311,26 @@ final class RelationCacheTests: XCTestCase {
     }
 
     @MainActor
+    func testUnreadSkipsBusyQueuedAndRetrying() async throws {
+        let p = Plan()
+        try await p.make(5)
+        let (loaded, busy, queued, failed, none) = (p.keys[0], p.keys[1], p.keys[2], p.keys[3], p.keys[4])
+        p.cache.load([loaded])
+        await p.cache.read(loaded)?.settled()
+        p.fake.failRelationReads(times: 1)
+        p.cache.load([failed])
+        await p.cache.read(failed)?.settled()
+        XCTAssertNotNil(p.cache.read(failed)?.last.retry(now: p.now), "the failed read waits for its retry")
+        // The first plan key reads at once. The second waits in the queue.
+        p.cache.loadPlan([busy, queued], updatedAt: { _ in nil }, first: 0)
+        XCTAssertEqual(p.cache.loading, [busy.uppercased()])
+        for k in [loaded, busy, queued, failed] { XCTAssertEqual(p.cache.unread([k]), [], "\(k) has a read") }
+        XCTAssertEqual(p.cache.unread([loaded, busy, queued, failed, none]), [none.uppercased()])
+        await until(timeout: .seconds(5)) { p.fake.relationReads == 4 && p.cache.loading.isEmpty }
+        XCTAssertEqual(p.fake.relationReads, 4, "the plan reads end, and the failed key does not read again")
+    }
+
+    @MainActor
     func testProgressCounts() async throws {
         let p = Plan()
         try await p.make(6)

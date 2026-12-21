@@ -275,7 +275,7 @@ final class ProjectPage: Page, PlanHost {
 
     @discardableResult
     private func enterPlan() -> Bool {
-        data.projectStore.key(identifier: projectKey).map(data.projectStore.loadPlan)
+        snapshot.map { $0.summary.ref.storeKey }.map(data.projectStore.loadPlan)
         return PlanVisits.shared.enter(projectKey)
     }
 
@@ -374,6 +374,7 @@ final class ProjectPage: Page, PlanHost {
             return NSStackView(h: chips + [Spacer(), NSTextField.text(caption, size: 12, color: Palette.dim)], spacing: 6)
         }
         if shown == .plan {
+            store.ensurePlan(snap.summary.ref.storeKey)
             let model = PlanModel.build(data: data, snap: snap, controls: plan)
             let controls = plan
             return [PageSection("top", pinned: true, rows: [header]), PageSection("plan", rows: [
