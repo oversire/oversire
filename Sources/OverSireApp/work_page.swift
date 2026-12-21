@@ -128,10 +128,13 @@ final class WorkPage: Page {
         let list = WorkPage.mine(data)
         var caption = "\(list.count) open items of yours"
         if slots > 0 { caption += " · \(used) of \(slots) session slots used" }
-        let on = AGENTS.autoStart
+        // The header shows "Pause all ▾" or the global pause (OVERSIRE-1101). The line is in the hash, so the header builds again.
+        let line = AutopilotPauseAll.line(data.pilot, now: Date(), calendar: data.pilot.calendar)
         let plane = data.projectStore.plane
-        var top = WorkPage.header(self, tab: .items, caption: caption, extra: [AnyHashable(on), AnyHashable(plane.state)], actions: { [weak self] in
-            plane.staleAccessory + [ToggleChip("Auto start", on: on) { AGENTS.autoStart.toggle(); saveConfig(); self?.reload() }]
+        var top = WorkPage.header(self, tab: .items, caption: caption, extra: [AnyHashable(plane.state), AnyHashable(line?.text)], actions: { [weak self] in
+            var actions = plane.staleAccessory
+            if let d = self?.data, let c = AutopilotPauseAll.control(d) { actions.append(c) }
+            return actions
         })
 
         let job = data.statusJob

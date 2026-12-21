@@ -165,6 +165,13 @@ final class QueuePilot {
 
     func setting(_ project: String) -> QueueAutopilot? { records[project] }
 
+    /// Puts records in memory only, for `--uishots` (OVERSIRE-1101). Nothing goes to the store, and no row is written.
+    func seed(records: [QueueAutopilot], items: [QueueAutopilotItem] = [], global: QueueAutopilotGlobal? = nil) {
+        self.records = Dictionary(records.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        itemsByKey = Dictionary(items.map { ($0.key.uppercased(), $0) }, uniquingKeysWith: { a, _ in a })
+        globalRecord = global
+    }
+
     /// `.off` with no record. The global record applies.
     func phase(_ project: String) -> QueueAutopilotPhase { records[project]?.phase(at: now(), global: globalRecord) ?? .off }
 

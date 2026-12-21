@@ -122,14 +122,9 @@ final class PlanQueueModelTests: XCTestCase {
     func testIsNextOnlyWhenAnEntryCanStart() {
         let plan = rig()
         let l = lane([entry(1), entry(2)])
-        let saved = AGENTS
-        defer { AGENTS = saved }
-        for auto in [true, false] {
-            AGENTS.autoStart = auto
-            let m = build(plan, lane: l, pick: l.pick(state: nil, world: world(1)))
-            XCTAssertEqual(m.next.map(\.key), ["ENG-1", "ENG-2", "ENG-5"])
-            XCTAssertEqual(m.next.map(\.isNext), [true, false, false], "row 1 is the entry that the queue starts now, also with auto start \(auto)")
-        }
+        let m = build(plan, lane: l, pick: l.pick(state: nil, world: world(1)))
+        XCTAssertEqual(m.next.map(\.key), ["ENG-1", "ENG-2", "ENG-5"])
+        XCTAssertEqual(m.next.map(\.isNext), [true, false, false], "row 1 is the entry that the queue starts now")
         XCTAssertFalse(build(plan, lane: l, pick: l.pick(state: nil, world: world(3))).next[0].isNext, "no free slot")
         XCTAssertFalse(build(plan, lane: l).next[0].isNext, "no pick: no entry is next")
         let pinned = lane(l.entries, pins: ["ENG-5"])

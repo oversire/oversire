@@ -246,7 +246,7 @@ struct MachinesModel: Equatable {
         /// `recoverAfter` or more. nil: no line.
         var recover: String? = nil
 
-        static let note = "Auto start, Enhance, cleanup, tracker write-back and AI digests run on one Mac only. The other Macs show the results."
+        static let note = "Autopilot, Enhance, cleanup, tracker write-back and AI digests run on one Mac only. The other Macs show the results."
         /// The home must be offline this long before a WORKER can recover it.
         static let recoverAfter: TimeInterval = 15 * 60
 

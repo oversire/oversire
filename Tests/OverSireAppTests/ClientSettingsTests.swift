@@ -36,7 +36,7 @@ final class ClientSettingsTests: XCTestCase {
     private func flip(_ mac: Mac) {
         var c = AppConfig(repos: ["o/r"])
         var a = AgentsConfig()
-        a.autoStart = !base.agents.autoStart
+        a.enhanceVague = !base.agents.enhanceVague
         c.agents = a
         mac.settings = homeSettings(from: c)
     }
@@ -57,7 +57,7 @@ final class ClientSettingsTests: XCTestCase {
         XCTAssertEqual(calls.sent[0].action, "settings.patch")
         XCTAssertEqual(args["section"]?.string, "agents")
         XCTAssertEqual(args["baseHash"]?.string, base.hashes["agents"])
-        XCTAssertEqual(cs.home?.agents.autoStart, mac.settings.agents.autoStart)
+        XCTAssertEqual(cs.home?.agents.enhanceVague, mac.settings.agents.enhanceVague)
         cs.sync()
         try await Task.sleep(nanoseconds: 30_000_000)
         XCTAssertEqual(calls.sent.count, 1)
@@ -92,21 +92,21 @@ final class ClientSettingsTests: XCTestCase {
         cs.sync()
         await wait(cs) { $0 == .conflict }
         XCTAssertEqual(cs.state, .conflict)
-        XCTAssertEqual(mac.settings.agents.autoStart, base.agents.autoStart)
+        XCTAssertEqual(mac.settings.agents.enhanceVague, base.agents.enhanceVague)
     }
 
     func testFailureKeepsTheValueAndRetrySendsAgain() async throws {
         let (cs, mac, calls) = try rig()
         calls.answer = { throw ProviderError.transport("down") }
         flip(mac)
-        let mine = mac.settings.agents.autoStart
+        let mine = mac.settings.agents.enhanceVague
         cs.sync()
         await wait(cs) { if case .failed = $0 { return true } else { return false } }
         XCTAssertEqual(cs.state, .failed("mbp did not answer. Try again."))
-        XCTAssertEqual(mac.settings.agents.autoStart, mine)
+        XCTAssertEqual(mac.settings.agents.enhanceVague, mine)
         // A new home value does not undo the change that is not saved.
         cs.received(try MirrorCodec.body(base))
-        XCTAssertEqual(mac.settings.agents.autoStart, mine)
+        XCTAssertEqual(mac.settings.agents.enhanceVague, mine)
         calls.answer = { AppCallResult(id: "2", status: .ok, summary: "saved") }
         cs.retry()
         await wait(cs) { $0 == .idle }
