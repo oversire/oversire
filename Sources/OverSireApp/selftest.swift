@@ -896,7 +896,7 @@ private func selfTestBlock() {
               "page builds: one for the open, none for the same data, one for a changed run (\(quiet), \(runsPage.buildCount))")
         // Settings › Runbooks opens with the default runbooks and with none.
         func runbooksPage() -> NSView? {
-            let p = SettingsPage(.settings(.agents, tab: .runbooks), data: shots, router: Router())
+            let p = SettingsPage(.settings(.runbooks), data: shots, router: Router())
             return p.view.descendant { $0.identifier == SettingsAnchor.runbooks.id }
         }
         let keptRunbooks = PROJECTS_CFG.runtime.runbooks

@@ -70,6 +70,16 @@ final class SettingsIndexTests: XCTestCase {
         XCTAssertEqual(SettingsIndex.search("approve").first?.anchor, .approvals)
     }
 
+    // OVERSIRE-1081: the search opens the Runbooks page, and the page has its own path.
+    func testRunbookSearchOpensTheRunbooksPage() {
+        let steps = SettingsIndex.entries.first { $0.title == "Runbook steps" }
+        XCTAssertEqual(steps?.anchor.route, .settings(.runbooks, anchor: "runbooks"))
+        XCTAssertEqual(steps?.anchor.path, "Runbooks")
+        for q in ["runbook", "gate"] { XCTAssertEqual(SettingsIndex.search(q).first?.anchor, .runbooks, q) }
+        XCTAssertEqual(SettingsIndex.search("plan and ship").first?.anchor, .projects)
+        XCTAssertFalse(SettingsIndex.entries.contains { $0.title == "Default runbook of a project" })
+    }
+
     func testVendorSearch() {
         XCTAssertEqual(SettingsAnchor.vendors.page, .accounts)
         XCTAssertEqual(SettingsIndex.search("plane-cli").first?.title, "Install a vendor CLI")

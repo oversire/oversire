@@ -26,7 +26,7 @@ A new config has three runbooks (OVERSIRE-373, OVERSIRE-640). You can change the
 | Ship | Implement, Review Implementation, Implement Fixes | `oversire review ready --kind code`: the group waits in Work › Review › Code to review. |
 | Fix | Make the change, Review the change, Fix the gaps, Hand off | A PR, or `oversire review ready --kind code`, by the Review line of the project. |
 
-A step of `claude-max` uses the default agent when the config has no `claude-max`.
+A step that names an agent that does not exist is a warning, not an error (OVERSIRE-1080). The step runs the default agent of the app. The Runbooks page shows the warning with a Fix button.
 
 - **Plan** writes no code. The agent writes the plan to `.oversire/plans/<KEY>.md`, with a `##` heading for each part, makes the sub-items and posts the plan as a comment. When you approve the plan, OverSire sets the item and its sub-items to Todo.
 - **Ship** works in the group `.wt/<parent key>`. It does the sub-items one after the other, in the plan order, in the same group. Each commit has an `Item: <KEY>` line, so that the review shows the sub-item of each commit.
@@ -47,7 +47,7 @@ A config from before OVERSIRE-373 has Full, Small and Plan only. The first start
 - A step prompt that is the old default gets the new default. An edited prompt stays.
 - A queue entry or a project that names `full`, `small` or `plan-only` gets Ship or Plan.
 
-Settings › Agents › Runbooks shows a note about the move until you close it.
+Settings › Runbooks shows a note about the move until you close it.
 
 ## How a run goes
 
@@ -90,15 +90,24 @@ The queue does not ship an item in the Plane state groups `backlog` or `triage`.
 
 A run holds a queue slot only while a step starts, works or asks. A run at a gate or paused frees its slot. The running card of the lane shows a step bar: a filled square for each done step, a ring on the current step, and "n/N · step name".
 
-## Settings › Agents › Runbooks
+## Settings › Runbooks
 
-The editor shows the runbooks as chips above the step table.
+The page shows the runbooks as chips above the step table. A chip has "· plan" or "· ship" when a project uses the runbook in that role. The line **Used by** lists the projects and their roles, for example "carromator (to ship) · oversire (to ship)". The Fix runbook shows "Insights › Findings".
+
+The step table has one row for each step: the number, the step, the agent, the model and the effort, the gate and the review.
 
 - Change a step in place: the name, the agent, the gate, the review and the prompt. Each change saves at once.
 - Move, add and remove steps. Duplicate, rename and delete a runbook.
-- The check line under the table lists the problems, for example a prompt with no `{done}`, or a fix step before its review. A runbook with problems saves, but it does not start.
-- Settings › Projects sets the default runbook of a project.
+- The agent popup shows "name ▲" when that agent does not exist. The column MODEL · EFFORT shows "→ claude · default": the step runs `claude`, the default agent, with the default model.
+- The check line under the table lists the problems. "!" and **Problem** mark an error, for example a prompt with no `{done}` or a fix step before its review. "▲" and **Warning** mark a warning, for example an agent that does not exist. A runbook with an error saves, but it does not start. A runbook with a warning starts.
+- Each fix of a warning is a button. "Use claude-sonnet" corrects a typo of an agent name. "Make claude-max (opus · max)" makes the strong agent, and "Use claude" sets the default agent. The buttons run the same action as `oversire runbook fix ID --step STEP [--pick N]`. `--all` applies the first fix of each problem. `oversire runbook check ID` lists the problems and their fixes.
 - Undo reverts the last change of the editor or of the assistant.
+
+### Plan with and Ship with
+
+Each project has two runbooks. **Plan with** plans an item of the project. **Ship with** ships it. With no setting, a project uses Plan and Ship. Settings › Projects sets the two values. `oversire project runbooks P` shows them. `oversire project runbooks P --plan ID --ship ID` sets them.
+
+The old link `oversire://settings/agents/runbooks` opens the page.
 
 ## The assistant
 
