@@ -110,7 +110,7 @@ final class PlanQueuePane: NSStackView {
         settings.onClick = { [weak self, weak settings] in
             guard let self, let settings, let data = self.host?.data else { return }
             self.popover?.close()
-            let p = QueueSettingsPopover(project: self.model.snap.summary, data: data)
+            let p = QueueSettingsPopover(project: self.model.snap.summary, data: data, go: { [weak self] r in self?.host?.go(r) })
             self.popover = p
             p.show(at: settings)
         }
@@ -448,9 +448,10 @@ final class PlanQueuePane: NSStackView {
     }
 }
 
-/// The settings of the queue of a project, in a popover from "Queue settings": the slots, the start rule and the rule
-/// for a plan that passes its review. Each control runs its action (`queue.setSlots`, `queue.setRules`), then the rows
-/// build again with the new values. Esc closes the popover.
+/// The settings of the queue of a project, in a popover from "Queue settings": the slots, the start rule, the rule
+/// for a plan that passes its review, where the sessions open (OVERSIRE-1073) and the runbooks of the project (OVERSIRE-1082).
+/// Each control runs its action (`queue.setSlots`, `queue.setRules`, `project.setSessions`), then the rows build again with the
+/// new values. The link of the runbooks opens the Work card of the project settings. Esc closes the popover.
 final class QueueSettingsPopover: NSViewController, NSPopoverDelegate {
     static let width: CGFloat = 400
 
@@ -462,15 +463,18 @@ final class QueueSettingsPopover: NSViewController, NSPopoverDelegate {
     private let project: ProjectSummary
     private let data: AppData
     private let actions: QueueActionRunning
+    /// Opens a route of the app: the Work card of the project settings.
+    private let go: ((Route) -> Void)?
     private let popover = NSPopover()
     private var keyMonitor: Any?
     private let stack = NSStackView(v: [], spacing: 0)
 
     /// `actions`: nil gives the catalog of the app. A test gives a fake.
-    init(project: ProjectSummary, data: AppData, actions: QueueActionRunning? = nil) {
+    init(project: ProjectSummary, data: AppData, actions: QueueActionRunning? = nil, go: ((Route) -> Void)? = nil) {
         self.project = project
         self.data = data
         self.actions = actions ?? data.actions
+        self.go = go
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -485,6 +489,7 @@ final class QueueSettingsPopover: NSViewController, NSPopoverDelegate {
 
     private var rules: ProjectQueueSettings { PROJECTS_CFG.local(project.identifier).queue ?? ProjectQueueSettings() }
     private var slots: Int { AGENTS.slots(project.ref.storeKey) }
+    private var place: SessionPlace { PROJECTS_CFG.sessionPlace(project.identifier) }
 
     /// The rows of the popover, from the settings of now.
     func render() {
@@ -504,6 +509,14 @@ final class QueueSettingsPopover: NSViewController, NSPopoverDelegate {
             self?.setRules(afterPlan: i == 0 ? .ship : .stop)
         }
         stack.addFull(Self.row("A plan that passes its review", nil, plan))
+        stack.addFull(Self.line())
+        let places: [(SessionPlace, String)] = [(.tab, "Tab in main"), (.workspace, "Own workspace")]
+        let sessions = Segmented(places.map(\.1), selected: places.firstIndex { $0.0 == place } ?? 0, label: "Sessions open in", saves: false) { [weak self] i in
+            self?.setSessions(places[i].0)
+        }
+        stack.addFull(Self.row("Sessions open in", "Tab in main: one pane for each session in the tab of its epic. Own workspace: an own Orca workspace for each session.", sessions))
+        stack.addFull(Self.line())
+        stack.addFull(runbooksRow())
     }
 
     /// Shows the popover under `anchor`. Esc closes it.
@@ -539,6 +552,42 @@ final class QueueSettingsPopover: NSViewController, NSPopoverDelegate {
         if let c = startWhen { args["startWhen"] = .string(c.rawValue) }
         if let a = afterPlan { args["afterPlan"] = .string(a.rawValue) }
         actions.run("queue.setRules", args) { [weak self] r in self?.changed(r, "The rule did not change") }
+    }
+
+    /// Where the sessions of the project open. `project.setSessions` saves the setting and writes the event row (OVERSIRE-1073).
+    private func setSessions(_ place: SessionPlace) {
+        actions.run("project.setSessions", ["project": .string(project.identifier), "openIn": .string(place.rawValue)]) { [weak self] r in
+            self?.changed(r, "The session place did not change")
+        }
+    }
+
+    /// The row "Runbooks": the Plan and Ship runbooks of the project as chips, and a link to their Work card.
+    private func runbooksRow() -> NSView {
+        let link = ActionButton("Settings › Projects", style: .link) { [weak self] in
+            guard let self else { return }
+            self.close()
+            self.go?(.projectSettings(self.project.identifier, .sessions))
+        }
+        link.toolTip = "The runbooks that plan and ship an item of \(project.identifier). Change them on the Work card of the project settings"
+        let head = NSStackView(h: [NSTextField.text("Runbooks", size: 12.5, weight: .medium), Spacer(), link], spacing: 10)
+        let col = NSStackView(v: [], spacing: 7)
+        col.edgeInsets = NSEdgeInsets(top: 10, left: 0, bottom: 10, right: 0)
+        col.addFull(head)
+        col.addFull(Wrap(RunbookRole.allCases.map { runbookChip($0) }))
+        return col
+    }
+
+    /// A runbook of the project as a chip: "Plan · 3 steps". The label and the tooltip name the role, so a custom name stays clear.
+    private func runbookChip(_ role: RunbookRole) -> Chiplet {
+        let with = role == .plan ? "Plan with" : "Ship with"
+        guard let b = PROJECTS_CFG.runbook(for: project.identifier, use: role) else {
+            return Chiplet("No \(role.rawValue.capitalized) runbook", color: Palette.dim)
+        }
+        let title = ProjectSettingsPage.runbookTitle(b)
+        let chip = Chiplet(title, color: Palette.mut)
+        chip.toolTip = "\(with) \(title)."
+        chip.setAccessibilityLabel("\(with): \(title)")
+        return chip
     }
 
     /// A change tells the pages and builds the rows again. A failure tells the user.

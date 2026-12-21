@@ -3,7 +3,8 @@ import OverSireCore
 
 // ─── --uishots: the Queue of the Plan tab ────────────────────────────────────
 // project-plan-queue: Plan › Queue of OVERSIRE. A Ship run at "Ship 3/4 Review", a codex session, an item that you started,
-// a pin, a question, two merged items and log rows. project-plan-queue-settings: the settings popover is open.
+// a pin, a question, two merged items and log rows. project-plan-queue-settings: the settings popover is open with its five
+// rows: slots, the start rule, the plan review rule, the session place and the runbooks of the project.
 
 extension UIShots {
     func planQueueScene(_ scene: String, in w: AppWindow) {
