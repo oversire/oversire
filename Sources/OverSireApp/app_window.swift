@@ -14,6 +14,8 @@ protocol AppData: AnyObject {
     var workstreams: WorkstreamIndex { get }
     var cleaner: Cleaner { get }
     var queue: WorkQueue { get }
+    /// The event rows of today of each project, for the Queue page.
+    var queueLog: QueueLogBook { get }
     var memory: ProjectMemory { get }
     var prLanding: PRLanding { get }
     var areas: ItemAreaBook { get }

@@ -34,6 +34,11 @@ final class TestAppData: AppData {
     let workstreams = WorkstreamIndex()
     let cleaner = Cleaner(defaults: UserDefaults(suiteName: "oversire-tests")!)
     lazy var queue = WorkQueue(writes: writes, store: projectStore, agents: agentIndex)
+    lazy var queueLog: QueueLogBook = {
+        let b = QueueLogBook(bus: bus)
+        b.reads = false
+        return b
+    }()
     lazy var memory = ProjectMemory(writes: writes)
     lazy var prLanding = MainActor.assumeIsolated { PRLanding(store: projectStore, events: projectStore.events) }
     lazy var epicAutoClose = EpicAutoClose(path: nil, store: projectStore)

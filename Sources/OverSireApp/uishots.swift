@@ -42,6 +42,11 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     let workstreams = WorkstreamIndex()
     let cleaner = Cleaner(defaults: UserDefaults(suiteName: "oversire-uishots")!)
     lazy var queue = WorkQueue(writes: writes, store: projectStore, agents: agentIndex)
+    lazy var queueLog: QueueLogBook = {
+        let b = QueueLogBook()
+        b.reads = false
+        return b
+    }()
     lazy var actions = AppActionCatalog(data: self)
     lazy var memory = ProjectMemory(writes: writes)
     lazy var prLanding = MainActor.assumeIsolated { PRLanding(store: projectStore, events: projectStore.events) }
