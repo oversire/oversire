@@ -50,14 +50,37 @@ final class PlanGanttModelTests: XCTestCase {
                                                                                                url: URL(string: "https://plane/\(k)")!)))
     }
 
-    private func model(zoom: M.Zoom = .days, folded: Set<EpicID> = [], firstDay: PlanDay = 0, days: Int = 14) -> M {
+    /// The graph of the items, with no signals.
+    private var graph: PlanGraph {
         let snap = ProjectSnapshot(summary: ProjectSummary(ref: Self.project, identifier: "OVERSIRE", title: "OverSire", url: "", closed: false),
                                    statusOptions: [Self.todo, Self.doing, Self.done], items: items, fetchedAt: Self.today, epics: epics)
-        let graph = PlanGraph.build(snap, epics: epics, relations: relations, signals: PlanSignals(), today: Self.today, calendar: Self.calendar)
+        return PlanGraph.build(snap, epics: epics, relations: relations, signals: PlanSignals(), today: Self.today, calendar: Self.calendar)
+    }
+
+    private func model(zoom: M.Zoom = .days, folded: Set<EpicID> = [], firstDay: PlanDay = 0, days: Int = 14) -> M {
+        let graph = self.graph
         let schedule = PlanSchedule.build(graph)
         let forecasts = Dictionary(uniqueKeysWithValues: graph.epics.map { ($0.id, schedule.forecast($0, in: graph, today: Self.today, calendar: Self.calendar)) })
         return M.build(graph: graph, schedule: schedule, epics: graph.epics, forecasts: forecasts, folded: folded, zoom: zoom,
                        firstDay: firstDay, days: days, today: Self.today, calendar: Self.calendar)
+    }
+
+    func testShownEpicsActiveAndLinked() {
+        epic("a")
+        epic("p", .planned)
+        epic("q", .planned)
+        epic("r", .paused)
+        item(1, "a")
+        item(5, "a")
+        item(2, "p")
+        item(3, "q")
+        item(4, "r")
+        block(1, by: 2)
+        block(4, by: 5)
+        let g = graph
+        XCTAssertEqual(g.epics.filter { M.shownEpics(g, epics: g.epics, mode: .all).contains($0.id) }.map(\.id), ["a", "p", "q", "r"])
+        XCTAssertEqual(g.epics.filter { M.shownEpics(g, epics: g.epics, mode: .activeAndLinked).contains($0.id) }.map(\.id), ["a", "p", "r"],
+                       "a planned and a paused epic with a direct link to an active epic show; q has no link")
     }
 
     func testXForDay() {

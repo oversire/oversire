@@ -1,230 +1,200 @@
 import Cocoa
 import OverSireCore
 
-/// The Map segment of the Plan tab: the map, the legend and the selected item panel. It follows Map.dc.html.
-final class PlanMapPane: NSView {
+// ─── Plan › Map ──────────────────────────────────────────────────────────────
+// One graph of the project on a canvas (OVERSIRE-1064). The user zooms and pans. The ruler stays on top and the gutter
+// on the left. Each state has a glyph and each edge kind a line style, so color is never the only signal.
+
+/// The Map segment of the Plan tab: the canvas in a framed box and the legend.
+final class PlanMapPane: NSView, PlanToolbarProviding {
     /// For `--uishots`: the key whose tip stays open.
     static var preset: String?
-    /// The scroll point of the map, by project identifier. A new build keeps it. A shot sets it.
-    static var scrolls: [String: NSPoint] = [:]
+    /// The zoom and pan of the canvas, by project identifier. A new build keeps it. A shot sets it.
+    static var views: [String: PlanCanvasTransform] = [:]
 
     private let model: PlanModel
     private let controls: PlanControls
     private weak var host: PlanHost?
     private let geometry: PlanMapModel
     private let map: PlanMapView
-    private let scroll = NSScrollView()
-    private let panel = PlanItemPanel()
+    private let box = Box(fill: Palette.bg, border: Palette.line, radius: 10)
     private var tips: PlanTipPresenter!
-    private var scrollWatch: NSObjectProtocol?
-    private var restored = false
+    private weak var percent: ActionButton?
+    private var placed = false
+    /// The content rect to show after the first layout: the place of a jump from another view.
+    private var pending: CGRect?
 
     init(_ model: PlanModel, controls: PlanControls, host: PlanHost) {
         self.model = model
         self.controls = controls
         self.host = host
         let ident = model.ident
-        // A jump from another view: unfold the epic of the item, and show all epics when the item is not in the lanes.
         var target: (key: String?, epic: EpicID?)?
         if let f = controls.focus, f.segment == .map {
-            let epic = f.epic ?? f.key.flatMap { model.graph.nodes[$0.uppercased()]?.epic }
-            if let epic {
-                controls.folded.remove(epic)
-                let shown = PlanMap.lanes(model.graph, schedule: model.schedule, epics: model.graph.epics, mode: controls.mode)
-                if !shown.contains(where: { $0.epic == epic }) { controls.mode = .all }
-            }
-            target = (f.key?.uppercased(), epic)
+            target = (f.key?.uppercased(), f.epic)
             if let k = f.key { PlanSelection.keys[ident] = k.uppercased() }
             controls.focus = nil
         }
-        let lanes = PlanMap.lanes(model.graph, schedule: model.schedule, epics: model.graph.epics, mode: controls.mode)
-        geometry = PlanMapModel.build(lanes: lanes, graph: model.graph, schedule: model.schedule, folded: controls.folded, showCritical: controls.critical)
-        map = PlanMapView(geometry, plan: model)
+        let layout = PlanMapLayout.build(model.graph, schedule: model.schedule, grouping: controls.grouping)
+        geometry = PlanMapModel.build(layout, graph: model.graph, schedule: model.schedule, signals: model.signals,
+                                      label: { PlanMapModel.spoken($0, plan: model) })
+        if let t = target {
+            if let k = t.key, let n = geometry.node(k) { pending = n.frame }
+            else if let e = t.epic, let l = geometry.lanes.first(where: { $0.id == .epic(e) }) {
+                pending = CGRect(x: 0, y: l.y, width: 1, height: l.height)
+            }
+        }
+        map = PlanMapView(geometry, plan: model, transform: .identity)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         setContentHuggingPriority(.init(1), for: .vertical)
         tips = PlanTipPresenter(container: self)
 
         map.selected = PlanSelection.keys[ident].flatMap { geometry.node($0) != nil ? $0 : nil }
+        map.criticalOnly = controls.criticalOnly
         map.onSelect = { [weak self] k in self?.select(k) }
-        map.onFold = { [weak self] id in self?.fold(id) }
         map.onHover = { [weak self] target, rect in self?.hover(target, rect) }
+        map.onOpen = { [weak self] k, inTracker in self?.open(k, inTracker: inTracker) }
+        map.onTransform = { [weak self] t in self?.transformed(t) }
 
-        let box = Box(fill: Palette.bg, border: Palette.line, radius: 10)
-        box.layer?.masksToBounds = true
-        scroll.translatesAutoresizingMaskIntoConstraints = false
-        scroll.hasVerticalScroller = true
-        scroll.hasHorizontalScroller = true
-        scroll.autohidesScrollers = true
-        scroll.drawsBackground = false
-        scroll.documentView = map
-        scroll.contentView.postsBoundsChangedNotifications = true
-        scroll.setAccessibilityLabel("Dependency map")
-        box.addSubview(scroll)
+        box.addSubview(map)
         let legend = Self.legend()
-        panel.onJump = { [weak self] k in self?.jump(k) }
-        panel.onOpen = { [weak self] k in self?.host?.go(.item(k, .overview)) }
-        panel.show(key: map.selected, model: model, showCritical: controls.critical)
-        for v in [box, legend, panel] as [NSView] { addSubview(v) }
-        let panelFit = panel.heightAnchor.constraint(equalToConstant: 0)
-        panelFit.priority = .init(200)
-        let boxTall = box.heightAnchor.constraint(equalToConstant: geometry.size.height + 2)
-        boxTall.priority = .init(150)
+        for v in [box, legend] as [NSView] { addSubview(v) }
         NSLayoutConstraint.activate([
             box.topAnchor.constraint(equalTo: topAnchor), box.leadingAnchor.constraint(equalTo: leadingAnchor),
-            box.trailingAnchor.constraint(equalTo: trailingAnchor),
-            box.heightAnchor.constraint(greaterThanOrEqualToConstant: 260), boxTall,
-            scroll.topAnchor.constraint(equalTo: box.topAnchor, constant: 1), scroll.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -1),
-            scroll.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 1), scroll.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -1),
+            box.trailingAnchor.constraint(equalTo: trailingAnchor), box.heightAnchor.constraint(greaterThanOrEqualToConstant: 320),
+            map.topAnchor.constraint(equalTo: box.topAnchor, constant: 1), map.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -1),
+            map.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 1), map.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -1),
             legend.topAnchor.constraint(equalTo: box.bottomAnchor, constant: 10), legend.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
-            legend.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
-            panel.topAnchor.constraint(equalTo: legend.bottomAnchor, constant: 12), panel.leadingAnchor.constraint(equalTo: leadingAnchor),
-            panel.trailingAnchor.constraint(equalTo: trailingAnchor), panel.bottomAnchor.constraint(equalTo: bottomAnchor),
-            panel.heightAnchor.constraint(greaterThanOrEqualToConstant: 150), panelFit,
+            legend.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor), legend.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
-
-        if let t = target {
-            let rect = t.key.flatMap { geometry.node($0)?.frame } ?? geometry.lanes.first { $0.epic == t.epic }.map {
-                CGRect(x: PlanMapModel.labelW, y: $0.y, width: 1, height: $0.height)
-            }
-            if let rect { Self.scrolls[ident] = NSPoint(x: max(0, rect.minX - 420), y: max(0, rect.minY - 170)) }
-        }
-        scrollWatch = NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main) { [weak self] _ in
-            guard let self else { return }
-            self.map.needsDisplay = true
-            if self.restored { Self.scrolls[ident] = self.scroll.contentView.bounds.origin }
-            if !self.tips.pinned { self.tips.hide() }
-        }
         setAccessibilityElement(false)
     }
     required init?(coder: NSCoder) { fatalError() }
 
-    deinit { scrollWatch.map(NotificationCenter.default.removeObserver) }
-
     override var isFlipped: Bool { true }
 
+    /// The first layout sets the zoom and the pan: the saved ones, else the fit.
     override func layout() {
         super.layout()
-        let clip = scroll.contentView.bounds.size
-        map.frame.size = NSSize(width: max(geometry.size.width, clip.width), height: max(geometry.size.height, clip.height))
-        guard !restored, clip.height > 0 else { return }
-        restored = true
-        if let p = Self.scrolls[model.ident] { scrollTo(p) }
-        if let k = Self.preset, geometry.node(k) != nil {
-            map.focusKey = k.uppercased()
+        guard !placed, map.bounds.width > 0, map.bounds.height > 0 else { return }
+        placed = true
+        map.place(saved: Self.views[model.ident], show: pending)
+        pending = nil
+        if let k = Self.preset, let n = geometry.node(k) {
             DispatchQueue.main.async { [weak self] in
-                guard let self, let n = self.geometry.node(k) else { return }
+                guard let self else { return }
                 self.tips.pinned = true
                 self.map.preset(.node(n.key))
             }
         }
     }
 
-    private func scrollTo(_ p: NSPoint) {
-        let doc = map.frame.size, clip = scroll.contentView.bounds.size
-        let q = NSPoint(x: min(max(0, p.x), max(0, doc.width - clip.width)), y: min(max(0, p.y), max(0, doc.height - clip.height)))
-        scroll.contentView.scroll(to: q)
-        scroll.reflectScrolledClipView(scroll.contentView)
-        Self.scrolls[model.ident] = q
-    }
+    // MARK: Toolbar
 
-    /// Selects the item and scrolls to it.
-    func focus(key: String) {
-        let k = key.uppercased()
-        guard let n = geometry.node(k) else {
-            host?.show(plan: .map, focus: k, epic: nil)
-            return
+    /// "Epic lanes | One graph", "◆ Critical only", then −, the percent, + and Fit.
+    func toolbarViews() -> [NSView] {
+        let c = controls
+        let grouping = Segmented(["Epic lanes", "One graph"], selected: c.grouping == .epicLanes ? 0 : 1, label: "Map grouping", saves: false) { [weak self] i in
+            c.grouping = i == 0 ? .epicLanes : .oneGraph
+            self?.host?.planChanged()
         }
-        select(k)
-        map.focusKey = k
-        reveal(n.frame)
-    }
-
-    /// Scrolls to the lane of the epic.
-    func focus(epic: EpicID) {
-        guard let l = geometry.lanes.first(where: { $0.epic == epic }), !l.folded else {
-            host?.show(plan: .map, focus: nil, epic: epic)
-            return
+        let only = ToggleChip("◆ Critical only", on: c.criticalOnly) { [weak self] in
+            c.criticalOnly.toggle()
+            self?.host?.planChanged()
         }
-        reveal(CGRect(x: PlanMapModel.labelW, y: l.y, width: 1, height: l.height))
+        let out = Self.small("−", "Zoom out") { [weak self] in self?.map.zoom(by: 1 / 1.25) }
+        let percent = Self.small(Self.percentText(map.transform.k), "Zoom to 100 %") { [weak self] in self?.map.zoomTo(1) }
+        // A fixed width, so the toolbar does not move at each zoom. Under the compression resistance: a wider title still wins.
+        let width = percent.widthAnchor.constraint(equalToConstant: 72)
+        width.priority = .init(999)
+        width.isActive = true
+        self.percent = percent
+        let zoomIn = Self.small("+", "Zoom in") { [weak self] in self?.map.zoom(by: 1.25) }
+        let fit = Self.small("Fit", "Fit the map in the view") { [weak self] in self?.map.fit() }
+        return [grouping, only, out, percent, zoomIn, fit]
     }
 
-    /// Scrolls when the rect is not in full view, past the sticky label column and header.
-    private func reveal(_ r: CGRect) {
-        let v = scroll.contentView.bounds
-        let room = CGRect(x: v.minX + PlanMapModel.labelW, y: v.minY + PlanMapModel.headH, width: v.width - PlanMapModel.labelW,
-                          height: v.height - PlanMapModel.headH)
-        guard !room.contains(r) else { return }
-        scrollTo(NSPoint(x: room.contains(CGPoint(x: r.minX, y: room.midY)) && r.maxX <= room.maxX ? v.minX : r.minX - 420, y: r.minY - 170))
+    private static func small(_ title: String, _ label: String, _ run: @escaping () -> Void) -> ActionButton {
+        let b = ActionButton(title, style: .plain) { run() }
+        b.controlSize = .small
+        b.setAccessibilityLabel(label)
+        b.toolTip = label
+        return b
     }
 
-    private func jump(_ key: String) {
-        tips.hide()
-        focus(key: key)
+    private static func percentText(_ k: CGFloat) -> String { "\(Int((k * 100).rounded())) %" }
+
+    private func transformed(_ t: PlanCanvasTransform) {
+        Self.views[model.ident] = t
+        percent?.title = Self.percentText(t.k)
     }
+
+    // MARK: Select, open, hover
 
     private func select(_ key: String?) {
         PlanSelection.keys[model.ident] = key
         map.selected = key
-        panel.show(key: key, model: model, showCritical: controls.critical)
     }
 
-    private func fold(_ id: EpicID) {
-        if controls.folded.contains(id) { controls.folded.remove(id) } else { controls.folded.insert(id) }
-        host?.planChanged()
+    private func open(_ key: String, inTracker: Bool) {
+        if inTracker, let url = trackerURL(key) { NSWorkspace.shared.open(url); return }
+        host?.go(.item(key, .overview))
+    }
+
+    /// The page of the item in the tracker, when a snapshot holds its address.
+    private func trackerURL(_ key: String) -> URL? {
+        let k = key.uppercased()
+        let address = model.graph.nodes[k] != nil ? model.snap.items.first { $0.key == k }?.url : model.outsideItem(k)?.item.url
+        return address.flatMap { $0.isEmpty ? nil : URL(string: $0) }
+    }
+
+    private func jump(_ key: String) {
+        tips.hide()
+        select(key.uppercased())
+        map.focus(key: key)
     }
 
     private func hover(_ target: PlanMapView.Target?, _ rect: CGRect) {
-        guard let target else { tips.release(); return }
-        let r = map.convert(rect, to: self)
-        let content: PlanItemTip.Content
-        switch target {
-        case .node(let k): content = .item(k)
-        case .pill(let id): content = doneTip(id)
-        }
-        tips.show(content, model: model, showCritical: controls.critical, near: r) { [weak self] k in self?.jump(k) }
-    }
-
-    /// The tip of the DONE pill: the done items of the epic and the last one.
-    private func doneTip(_ id: EpicID) -> PlanItemTip.Content {
-        let done = model.snap.items.filter { $0.epicId == id && model.snap.isFinished($0) }.sorted { $0.updatedAt > $1.updatedAt }
-        let total = (geometry.lanes.first { $0.epic == id }).map { $0.doneCount + $0.open } ?? done.count
-        var last = "—"
-        if let d = done.first {
-            let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: d.updatedAt),
-                                                       to: Calendar.current.startOfDay(for: model.today)).day ?? 0
-            last = d.title + ", " + (days <= 0 ? "today" : days == 1 ? "1 day ago" : "\(days) days ago")
-        }
-        return .group(epic: model.name(id), progress: "\(done.count) of \(total) done", title: "Done in this epic",
-                      body: done.reversed().map(\.title).joined(separator: " · "), row: "Last done", value: last, valueColor: Palette.fg)
+        guard case .node(let k)? = target, model.graph.nodes[k] != nil else { tips.release(); return }
+        let rect = map.convert(rect, to: self)
+        tips.show(.item(k), model: model, showCritical: true, near: rect, jump: { [weak self] k in self?.jump(k) })
     }
 
     // MARK: Legend
 
     private static func legend() -> NSView {
-        func part(_ kind: MapSwatch.Kind, _ word: String) -> NSView {
-            let v = NSStackView(h: [MapSwatch(kind), NSTextField.text(word, size: 12, color: Palette.mut)], spacing: 6)
+        func entry(_ views: [NSView], _ word: String) -> NSView {
+            let v = NSStackView(h: views, spacing: 6)
             v.setAccessibilityElement(true)
             v.setAccessibilityRole(.staticText)
-            v.setAccessibilityLabel(word)
+            v.setAccessibilityLabel("Legend: " + word)
             return v
         }
-        let note = NSTextField.text("Columns come from the links: an item sits one column after its last blocker.", size: 12, color: Palette.dim)
-        return NSStackView(h: [part(.blocks, "blocks"), part(.crosses, "crosses epics"), part(.critical, "critical path"),
-                               part(.planned, "planned epic"), note], spacing: 18)
+        func part(_ kind: MapSwatch.Kind, _ word: String) -> NSView { entry([MapSwatch(kind), NSTextField.text(word, size: 12, color: Palette.mut)], word) }
+        func mark(_ glyph: String, _ word: String) -> NSView {
+            entry([NSTextField.text(glyph, size: 12, color: Palette.mut), NSTextField.text(word, size: 12, color: Palette.mut)], word)
+        }
+        return Wrap([
+            part(.blocks, "blocks"), part(.crosses, "crosses epics"), part(.outside, "other project"), part(.critical, "critical path"),
+            part(.noSpec, "no spec: dashed"),
+            mark("●", "runs"), mark("◇", "planning"), mark("◐", "you"), mark("○", "ready"), mark("◌", "waits"), mark("▲", "needs your answer"),
+            NSTextField.text("Double-click opens the item · ⌥ double-click opens the tracker · ⌃scroll or pinch zooms · drag pans",
+                             size: 12, color: Palette.dim),
+        ])
     }
 }
 
 /// A small drawn sample for the Map legend.
 private final class MapSwatch: NSView {
-    enum Kind { case blocks, crosses, critical, planned }
+    enum Kind { case blocks, crosses, outside, critical, noSpec }
     private let kind: Kind
 
     init(_ kind: Kind) {
         self.kind = kind
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let w: CGFloat = kind == .planned ? 16 : 26
+        let w: CGFloat = kind == .noSpec ? 22 : 26
         NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: w), heightAnchor.constraint(equalToConstant: 12)])
         setAccessibilityElement(false)
     }
@@ -232,10 +202,11 @@ private final class MapSwatch: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         effectiveAppearance.performAsCurrentDrawingAppearance {
-            if kind == .planned {
-                let p = NSBezierPath(roundedRect: NSRect(x: 1, y: 1, width: 14, height: 10), xRadius: 3, yRadius: 3)
-                p.setLineDash([3, 2], count: 2, phase: 0)
-                Palette.dim.setStroke()
+            if kind == .noSpec {
+                let p = NSBezierPath(roundedRect: NSRect(x: 2, y: 1.5, width: 18, height: 9), xRadius: 3, yRadius: 3)
+                p.setLineDash([4, 3], count: 2, phase: 0)
+                p.lineWidth = 1
+                Palette.mut.setStroke()
                 p.stroke()
                 return
             }
@@ -243,53 +214,65 @@ private final class MapSwatch: NSView {
             p.move(to: NSPoint(x: 0, y: 6))
             p.line(to: NSPoint(x: 24, y: 6))
             p.lineWidth = kind == .critical ? 3 : 1.5
+            p.lineCapStyle = .round
             if kind == .crosses { p.setLineDash([5, 3], count: 2, phase: 0) }
+            if kind == .outside { p.setLineDash([1.5, 3.5], count: 2, phase: 0) }
             (kind == .critical ? PlanColor.critical : PlanMapView.edgeColor).setStroke()
             p.stroke()
         }
     }
 }
 
-/// The drawn map. The label column and the column header stay in view when the map scrolls.
-/// Hover or keyboard focus dims the items that are not linked and shows the tip. A click or Return selects.
+/// The drawn map: a canvas of content points, with a ruler on top and a gutter on the left. The ruler and the gutter
+/// stay in place when the canvas pans. Hover or keyboard focus dims the nodes that are not linked and shows the tip.
+/// A click selects. A double-click opens the item, with ⌥ in the tracker. Return opens the focused node.
 final class PlanMapView: NSView {
-    enum Target: Equatable {
-        case node(String)
-        case pill(EpicID)
-    }
+    enum Target: Equatable { case node(String) }
 
     static let edgeColor = NSColor(name: nil) { a in
         Palette.isDark(a) ? NSColor(srgbRed: 0x6F / 255.0, green: 0x73 / 255.0, blue: 0x7C / 255.0, alpha: 1)
                           : NSColor(srgbRed: 0x8A / 255.0, green: 0x8E / 255.0, blue: 0x96 / 255.0, alpha: 1)
     }
 
-    var model: PlanMapModel { didSet { needsDisplay = true } }
+    let model: PlanMapModel
     let plan: PlanModel
+    var transform: PlanCanvasTransform { didSet { needsDisplay = true } }
+    /// True: only the critical nodes and edges draw in full.
+    var criticalOnly = false { didSet { if criticalOnly != oldValue { needsDisplay = true } } }
     var onSelect: (String?) -> Void = { _ in }
-    var onFold: (EpicID) -> Void = { _ in }
     /// The target and its rect in view points. Nil when the pointer leaves the target.
     var onHover: (Target?, CGRect) -> Void = { _, _ in }
+    /// Opens the key: in the app, or in the tracker when the second value is true (⌥).
+    var onOpen: (String, Bool) -> Void = { _, _ in }
+    /// Each change of the zoom or the pan.
+    var onTransform: (PlanCanvasTransform) -> Void = { _ in }
     var selected: String? { didSet { if selected != oldValue { needsDisplay = true } } }
     /// The keyboard place. It also dims like a hover.
     var focusKey: String? { didSet { if focusKey != oldValue { needsDisplay = true } } }
 
     private var hover: Target? { didSet { if hover != oldValue { needsDisplay = true } } }
+    private var tracking: NSTrackingArea?
+    /// The last point of a drag on the background. Nil when the drag does not pan.
+    private var drag: NSPoint?
+    private typealias M = PlanMapModel
 
     /// For `--uishots`: hover the target and show its tip.
     func preset(_ t: Target) {
         hover = t
         onHover(t, rect(t))
     }
-    private var tracking: NSTrackingArea?
 
-    init(_ model: PlanMapModel, plan: PlanModel) {
+    init(_ model: PlanMapModel, plan: PlanModel, transform: PlanCanvasTransform) {
         self.model = model
         self.plan = plan
-        super.init(frame: NSRect(origin: .zero, size: model.size))
+        self.transform = transform
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
         focusRingType = .none
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
-        setAccessibilityLabel("Dependency map. Arrow keys move between items. Return selects.")
+        setAccessibilityLabel("Dependency map. Arrow keys move between items. Tab goes to the next item. Return opens an item. "
+                              + "Space selects it. Plus and minus zoom. Zero fits the map.")
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -297,12 +280,69 @@ final class PlanMapView: NSView {
     override var acceptsFirstResponder: Bool { true }
     override var canBecomeKeyView: Bool { true }
 
-    private var view: CGRect { visibleRect }
+    private typealias Node = PlanMapModel.Node
+    private typealias Edge = PlanMapModel.Edge
 
-    /// The key that dims the map: the hover, else the keyboard place when the map has focus.
-    private var lit: String? {
-        if case .node(let k)? = hover { return k }
-        return window?.firstResponder === self ? focusKey : nil
+    // MARK: Zoom and pan
+
+    /// The part of the view that shows the content: right of the gutter and under the ruler.
+    var canvas: CGRect { CGRect(x: M.gutterW, y: M.rulerH, width: max(0, bounds.width - M.gutterW), height: max(0, bounds.height - M.rulerH)) }
+
+    /// The middle of the canvas, in canvas points.
+    private var mid: CGPoint { CGPoint(x: canvas.width / 2, y: canvas.height / 2) }
+
+    /// A content rect in view points.
+    private func view(_ r: CGRect) -> CGRect {
+        let a = CGPoint(x: canvas.minX + transform.tx, y: canvas.minY + transform.ty)
+        return CGRect(x: a.x + r.minX * transform.k, y: a.y + r.minY * transform.k, width: r.width * transform.k, height: r.height * transform.k)
+    }
+
+    /// The saved zoom and pan, else the fit. Then it shows `pending`.
+    func place(saved: PlanCanvasTransform?, show pending: CGRect?) {
+        transform = saved ?? .fit(content: model.size, in: canvas.size)
+        settle()
+        if let pending { reveal(pending) }
+    }
+
+    func fit() {
+        transform = .fit(content: model.size, in: canvas.size)
+        settle()
+    }
+
+    /// Zooms at the middle of the canvas.
+    func zoom(by f: CGFloat) {
+        transform.zoom(by: f, at: mid)
+        settle()
+    }
+
+    func zoomTo(_ k: CGFloat) { zoom(by: k / transform.k) }
+
+    /// Selects the key and brings its node to the middle.
+    func focus(key: String) {
+        guard let n = model.node(key) else { return }
+        focusKey = n.key
+        selected = n.key
+        let v = view(n.frame)
+        transform.pan(dx: canvas.midX - v.midX, dy: canvas.midY - v.midY)
+        settle()
+    }
+
+    /// Pans when the rect is not fully in the canvas, past the gutter and the ruler.
+    func reveal(_ r: CGRect) {
+        let c = canvas, v = view(r), m: CGFloat = 12
+        var dx: CGFloat = 0, dy: CGFloat = 0
+        if v.minX < c.minX + m { dx = c.minX + m - v.minX } else if v.maxX > c.maxX - m { dx = c.maxX - m - v.maxX }
+        if v.minY < c.minY + m { dy = c.minY + m - v.minY } else if v.maxY > c.maxY - m { dy = c.maxY - m - v.maxY }
+        guard dx != 0 || dy != 0 else { return }
+        transform.pan(dx: dx, dy: dy)
+        settle()
+    }
+
+    /// Keeps the content in the canvas, then draws and tells the change.
+    private func settle() {
+        transform.clamp(content: model.size, in: canvas.size)
+        needsDisplay = true
+        onTransform(transform)
     }
 
     // MARK: Draw
@@ -310,217 +350,51 @@ final class PlanMapView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let lit = self.lit
-            let related = lit.map(model.related) ?? []
-            drawLanes()
-            drawEdges(lit: lit)
-            for (i, l) in model.lanes.enumerated() {
-                if let p = l.pill { drawPill(p, lane: l, dim: lit != nil, hot: hover == .pill(l.epic)) }
-                if l.folded, let t = l.foldText {
-                    Self.text(t, size: 12, color: Palette.dim).draw(at: NSPoint(x: PlanMapModel.labelW + 14, y: l.y + 14))
-                }
-                _ = i
-            }
-            for n in model.nodes { drawNode(n, dim: lit != nil && !related.contains(n.key)) }
-            drawLabels()
-            drawHeader()
-        }
-    }
-
-    private func drawLanes() {
-        for (i, l) in model.lanes.enumerated() {
-            let r = NSRect(x: 0, y: l.y, width: bounds.width, height: l.height)
-            (i % 2 == 0 ? Palette.fg.withAlphaComponent(0.018) : NSColor.clear).setFill()
-            r.fill()
-            Palette.line.withAlphaComponent(0.8).setFill()
-            NSRect(x: 0, y: l.y + l.height - 1, width: bounds.width, height: 1).fill()
-        }
-    }
-
-    private func drawEdges(lit: String?) {
-        // Plain edges first, so a lit or critical edge draws on top.
-        let sorted = model.edges.sorted { rank($0, lit) < rank($1, lit) }
-        for e in sorted {
-            let near = lit != nil && (e.from == lit || e.to == lit)
-            let picked = selected != nil && (e.from == selected || e.to == selected)
-            var color = Self.edgeColor, width: CGFloat = 1.5
-            if near { color = Palette.acc; width = 2.5 }
-            else if e.critical { color = PlanColor.critical; width = 3 }
-            else if picked && lit == nil { color = Palette.acc; width = 2 }
-            let alpha: CGFloat = lit != nil && !near ? 0.15 : 1
-            let p = NSBezierPath()
-            p.move(to: e.path[0])
-            p.curve(to: e.path[3], controlPoint1: e.path[1], controlPoint2: e.path[2])
-            p.lineWidth = width
-            if e.crossEpic { p.setLineDash([5, 3], count: 2, phase: 0) }
-            color.withAlphaComponent(alpha).setStroke()
-            p.stroke()
-            let tip = NSPoint(x: e.path[3].x + 6, y: e.path[3].y)
-            let head = NSBezierPath()
-            head.move(to: NSPoint(x: tip.x - 8, y: tip.y - 4.5))
-            head.line(to: tip)
-            head.line(to: NSPoint(x: tip.x - 8, y: tip.y + 4.5))
-            head.close()
-            color.withAlphaComponent(alpha).setFill()
-            head.fill()
-        }
-    }
-
-    private func rank(_ e: PlanMapModel.Edge, _ lit: String?) -> Int {
-        if lit != nil && (e.from == lit || e.to == lit) { return 3 }
-        if e.critical { return 2 }
-        return selected != nil && (e.from == selected || e.to == selected) ? 1 : 0
-    }
-
-    private func drawNode(_ n: PlanMapModel.Node, dim: Bool) {
-        let alpha: CGFloat = dim ? 0.35 : 1
-        let sel = n.key == selected
-        let hot = hover == .node(n.key)
-        let r = n.frame
-        let shape = NSBezierPath(roundedRect: r.insetBy(dx: sel ? 1 : 0.5, dy: sel ? 1 : 0.5), xRadius: 8, yRadius: 8)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current?.cgContext.setAlpha(alpha)
-        (sel ? Palette.acc.blended(withFraction: 0.88, of: Palette.panel) ?? Palette.panel : Palette.panel).setFill()
-        shape.fill()
-        if n.critical {
+            let chain = lit.map { model.chain(of: $0, graph: plan.graph) }
+            let emphasis = criticalOnly ? Set(model.nodes.filter(\.critical).map(\.key)) : nil
+            let c = canvas
+            fill(bounds, Palette.bg)
             NSGraphicsContext.saveGraphicsState()
-            shape.addClip()
-            PlanColor.critical.setFill()
-            NSRect(x: r.minX, y: r.minY, width: 4, height: r.height).fill()
+            NSBezierPath(rect: c).addClip()
+            let cg = NSGraphicsContext.current!.cgContext
+            cg.translateBy(x: c.minX + transform.tx, y: c.minY + transform.ty)
+            cg.scaleBy(x: transform.k, y: transform.k)
+            drawLanes()
+            drawGrid()
+            drawEdges(lit: lit, emphasis: emphasis)
+            drawNodes(chain: chain, emphasis: emphasis)
             NSGraphicsContext.restoreGraphicsState()
-        }
-        shape.lineWidth = sel ? 2 : 1
-        if n.dashed && !sel { shape.setLineDash([4, 3], count: 2, phase: 0) }
-        (sel ? Palette.acc : hot ? Palette.dim : Palette.line).setStroke()
-        shape.stroke()
-        if n.key == focusKey, window?.firstResponder === self {
-            Palette.acc.setStroke()
-            let ring = NSBezierPath(roundedRect: r.insetBy(dx: -3, dy: -3), xRadius: 10, yRadius: 10)
-            ring.lineWidth = 2
-            ring.stroke()
-        }
-        let x = r.minX + (n.critical ? 10 : 9), w = r.width - (n.critical ? 19 : 18)
-        let line = NSMutableAttributedString(string: plan.short(n.key) + " ", attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: 10.5, weight: .regular), .foregroundColor: Palette.dim])
-        line.append(NSAttributedString(string: n.text, attributes: [.font: NSFont.systemFont(ofSize: 12.5, weight: .semibold), .foregroundColor: Palette.fg]))
-        line.addAttribute(.paragraphStyle, value: Self.truncating, range: NSRange(location: 0, length: line.length))
-        line.draw(with: NSRect(x: x, y: r.minY + 7, width: w, height: 17), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-        let (state, color) = plan.state(n.key)
-        Self.text(state, size: 11, color: color).draw(with: NSRect(x: x, y: r.minY + 26, width: w, height: 15),
-                                                     options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-        NSGraphicsContext.restoreGraphicsState()
-    }
-
-    private func drawPill(_ r: CGRect, lane: PlanMapModel.Lane, dim: Bool, hot: Bool) {
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current?.cgContext.setAlpha(dim ? 0.35 : 1)
-        let shape = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 8, yRadius: 8)
-        shape.setLineDash([4, 3], count: 2, phase: 0)
-        (hot ? Palette.dim : Palette.line).setStroke()
-        shape.stroke()
-        Self.text("✓ \(lane.doneCount) done", size: 12.5, weight: .semibold, color: Palette.mut).draw(at: NSPoint(x: r.minX + 9, y: r.minY + 7))
-        Self.text("hover for the list", size: 11, color: Palette.dim).draw(at: NSPoint(x: r.minX + 9, y: r.minY + 26))
-        NSGraphicsContext.restoreGraphicsState()
-    }
-
-    /// The sticky label column.
-    private func drawLabels() {
-        let x0 = view.minX, w = PlanMapModel.labelW
-        for (i, l) in model.lanes.enumerated() {
-            let r = NSRect(x: x0, y: l.y, width: w, height: l.height)
-            Palette.bg.setFill()
-            r.fill()
-            if i % 2 == 0 {
-                Palette.fg.withAlphaComponent(0.018).setFill()
-                r.fill()
+            drawMarks()
+            drawTitles(chain: chain, emphasis: emphasis)
+            if model.nodes.isEmpty {
+                let t = text("No open items on the map.", size: 13, color: Palette.mut), s = t.size()
+                t.draw(at: NSPoint(x: c.midX - s.width / 2, y: c.midY - s.height / 2))
             }
-            Palette.line.withAlphaComponent(0.8).setFill()
-            NSRect(x: r.maxX - 1, y: r.minY, width: 1, height: r.height).fill()
-            NSRect(x: r.minX, y: r.maxY - 1, width: w, height: 1).fill()
-
-            let chev = chevron(l)
-            Palette.sel.withAlphaComponent(0.7).setFill()
-            NSBezierPath(roundedRect: chev, xRadius: 4, yRadius: 4).fill()
-            let c = Self.text(l.folded ? "▸" : "▾", size: 11, color: Palette.mut)
-            let cs = c.size()
-            c.draw(at: NSPoint(x: chev.midX - cs.width / 2, y: chev.midY - cs.height / 2))
-
-            let epic = plan.epic(l.epic)
-            let readyToClose = l.open == 0 && l.doneCount > 0
-            drawGlyph(epic?.state ?? .planned, ready: readyToClose, in: NSRect(x: chev.maxX + 6, y: chev.midY - 6.5, width: 13, height: 13))
-            Self.text(plan.name(l.epic), size: 13, weight: .bold, color: Palette.fg)
-                .draw(with: NSRect(x: chev.maxX + 25, y: chev.minY + 1, width: r.maxX - chev.maxX - 35, height: 17), options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-            let (prog, color) = progress(l, epic: epic)
-            Self.text(prog, size: 11, color: color).draw(with: NSRect(x: x0 + 32, y: chev.maxY + (l.folded ? 1 : 4), width: w - 42, height: 15),
-                                                         options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-            if !l.folded, let why = plan.status(l.epic) {
-                let top = chev.maxY + 22
-                let t = Self.text("Why: " + why, size: 11.5, color: Palette.mut, wrap: true)
-                t.draw(with: NSRect(x: x0 + 32, y: top, width: w - 42, height: max(0, l.y + l.height - top - 6)),
-                       options: [.usesLineFragmentOrigin, .truncatesLastVisibleLine])
-            }
+            drawGutter()
+            drawRuler()
         }
     }
 
-    /// "6/10 · ▲ 3d late · planned" and its color.
-    private func progress(_ l: PlanMapModel.Lane, epic: Epic?) -> (String, NSColor) {
-        let total = l.doneCount + l.open
-        guard total > 0 else { return ("No items yet", Palette.mut) }
-        let late = epic.map { plan.schedule.forecast($0, in: plan.graph, today: plan.today).lateBy ?? 0 } ?? 0
-        var s = "\(l.doneCount)/\(total)"
-        if late > 0 { s += " · ▲ \(late)d late" }
-        if epic?.state == .planned { s += " · planned" }
-        if epic?.state == .paused { s += " · paused" }
-        if l.open == 0 { s += " · ready to close" }
-        return (s, late > 0 ? Palette.bad : l.open == 0 ? Palette.ok : Palette.mut)
+    /// The key that dims the map: the hover, else the keyboard place when the map has focus.
+    private var lit: String? {
+        if case .node(let k)? = hover { return k }
+        return window?.firstResponder === self ? focusKey : nil
     }
 
-    private func drawGlyph(_ state: EpicState, ready: Bool, in r: NSRect) {
-        let c = EpicColor.accent
-        if ready {
-            Palette.ok.setFill()
-            NSBezierPath(ovalIn: r).fill()
-            let t = NSBezierPath()
-            t.move(to: NSPoint(x: r.minX + 3.8, y: r.midY + 0.2))
-            t.line(to: NSPoint(x: r.minX + 5.7, y: r.midY + 2.2))
-            t.line(to: NSPoint(x: r.maxX - 3.4, y: r.midY - 2.2))
-            t.lineWidth = 1.6
-            Palette.bg.setStroke()
-            t.stroke()
-            return
-        }
-        let ring = NSBezierPath(ovalIn: r.insetBy(dx: 1, dy: 1))
-        ring.lineWidth = 1.4
-        if state == .planned { ring.setLineDash([2.2, 1.8], count: 2, phase: 0) }
-        c.setStroke()
-        ring.stroke()
+    private var oneGraph: Bool { model.lanes.contains { $0.id == .all } }
+
+    private func fill(_ r: CGRect, _ c: NSColor) {
         c.setFill()
-        if state == .active { NSBezierPath(ovalIn: r.insetBy(dx: 4, dy: 4)).fill() }
-        if state == .paused {
-            NSRect(x: r.midX - 2.4, y: r.midY - 2.5, width: 1.6, height: 5).fill()
-            NSRect(x: r.midX + 0.8, y: r.midY - 2.5, width: 1.6, height: 5).fill()
-        }
-    }
-
-    /// The sticky column header.
-    private func drawHeader() {
-        let r = NSRect(x: view.minX, y: view.minY, width: max(bounds.width, view.width), height: PlanMapModel.headH)
-        Palette.side.setFill()
         r.fill()
-        Palette.line.setFill()
-        NSRect(x: r.minX, y: r.maxY - 1, width: r.width, height: 1).fill()
-        let corner = Self.text("EPIC · WHY", size: 11, weight: .semibold, color: Palette.dim, kern: 0.44)
-        for (i, name) in PlanMapModel.columns.enumerated() {
-            let t = Self.text(name, size: 11, weight: .semibold, color: i == 1 ? Palette.fg : Palette.dim, kern: 0.44)
-            let x = PlanMapModel.labelW + CGFloat(i) * PlanMapModel.colW + (PlanMapModel.colW - t.size().width) / 2
-            if x + t.size().width > view.minX + PlanMapModel.labelW { t.draw(at: NSPoint(x: x, y: r.minY + 8)) }
-        }
-        Palette.side.setFill()
-        NSRect(x: r.minX, y: r.minY, width: PlanMapModel.labelW, height: PlanMapModel.headH - 1).fill()
-        corner.draw(at: NSPoint(x: r.minX + 14, y: r.minY + 8))
     }
 
-    private func chevron(_ l: PlanMapModel.Lane) -> NSRect {
-        NSRect(x: view.minX + 8, y: l.y + (l.folded ? 5 : 10), width: 18, height: 18)
+    private func vline(_ x: CGFloat, _ y0: CGFloat, _ y1: CGFloat, _ c: NSColor, width: CGFloat = 1) {
+        c.setStroke()
+        let p = NSBezierPath()
+        p.move(to: NSPoint(x: x, y: y0))
+        p.line(to: NSPoint(x: x, y: y1))
+        p.lineWidth = width
+        p.stroke()
     }
 
     private static let truncating: NSParagraphStyle = {
@@ -529,17 +403,305 @@ final class PlanMapView: NSView {
         return p
     }()
 
-    private static let wrapping: NSParagraphStyle = {
-        let p = NSMutableParagraphStyle()
-        p.lineBreakMode = .byWordWrapping
-        p.lineSpacing = 1
-        return p
-    }()
+    private static let semi = NSFont.systemFont(ofSize: 11, weight: .semibold)
 
-    private static func text(_ s: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor, kern: CGFloat = 0,
-                             wrap: Bool = false) -> NSAttributedString {
-        NSAttributedString(string: s, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color, .kern: kern,
-                                                   .paragraphStyle: wrap ? wrapping : truncating])
+    private func text(_ s: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor, mono: Bool = false,
+                      kern: CGFloat = 0) -> NSAttributedString {
+        let font = mono ? NSFont.monospacedSystemFont(ofSize: size, weight: weight) : NSFont.systemFont(ofSize: size, weight: weight)
+        return NSAttributedString(string: s, attributes: [.font: font, .foregroundColor: color, .kern: kern, .paragraphStyle: Self.truncating])
+    }
+
+    /// Draws the string with its middle at `y`.
+    private func draw(_ s: NSAttributedString, at x: CGFloat, midY y: CGFloat) {
+        s.draw(at: NSPoint(x: x, y: y - s.size().height / 2))
+    }
+
+    /// The epic hue at 7 percent in each lane. Other projects take the grey at 4 percent.
+    private func drawLanes() {
+        for l in model.lanes {
+            let r = CGRect(x: 0, y: l.y, width: model.size.width, height: l.height)
+            switch l.id {
+            case .epic(let id): fill(r, plan.epicHue(id).withAlphaComponent(0.07))
+            case .noEpic: fill(r, plan.epicHue(nil).withAlphaComponent(0.07))
+            case .other: fill(r, plan.epicHue(nil).withAlphaComponent(0.04))
+            case .all: break
+            }
+        }
+    }
+
+    /// A line each 2 days. The line of today and the line of the end draw in view points.
+    private func drawGrid() {
+        let color = Palette.line.withAlphaComponent(0.7), h = model.size.height, hair = 1 / transform.k
+        var d = 2
+        while d < model.end {
+            vline(M.x0 + CGFloat(d) * M.dayW, 0, h, color, width: hair)
+            d += 2
+        }
+    }
+
+    private func drawEdges(lit: String?, emphasis: Set<String>?) {
+        func weak(_ e: Edge) -> Bool {
+            if emphasis != nil, !e.critical { return true }
+            return lit.map { !(e.from == $0 || e.to == $0) } ?? false
+        }
+        // The weak edges go first, so the others draw on top.
+        for e in model.edges where weak(e) { drawEdge(e, alpha: 0.12, near: false) }
+        for e in model.edges where !weak(e) { drawEdge(e, alpha: 1, near: lit != nil) }
+    }
+
+    private func drawEdge(_ e: Edge, alpha: CGFloat, near: Bool) {
+        var color = Self.edgeColor, width: CGFloat = 1.5
+        if e.critical { color = PlanColor.critical; width = 3 }
+        else if near { color = Palette.acc; width = 2.5 }
+        let p = NSBezierPath()
+        p.move(to: e.path[0])
+        p.curve(to: e.path[3], controlPoint1: e.path[1], controlPoint2: e.path[2])
+        p.lineWidth = width
+        p.lineCapStyle = .round
+        switch e.line {
+        case .within: break
+        case .crossEpic: p.setLineDash([5, 3], count: 2, phase: 0)
+        case .outside: p.setLineDash([1.5, 3.5], count: 2, phase: 0)
+        }
+        color.withAlphaComponent(alpha).setStroke()
+        p.stroke()
+        // The head follows the end tangent, so an edge that goes back also points the right way.
+        let end = e.path[3], prev = e.path[2]
+        var dx = end.x - prev.x, dy = end.y - prev.y
+        let len = max(0.001, hypot(dx, dy))
+        dx /= len
+        dy /= len
+        let head = NSBezierPath()
+        head.move(to: end)
+        head.line(to: NSPoint(x: end.x - dx * 7 - dy * 3.75, y: end.y - dy * 7 + dx * 3.75))
+        head.line(to: NSPoint(x: end.x - dx * 7 + dy * 3.75, y: end.y - dy * 7 - dx * 3.75))
+        head.close()
+        color.withAlphaComponent(alpha).setFill()
+        head.fill()
+    }
+
+    private func drawNodes(chain: Set<String>?, emphasis: Set<String>?) {
+        func weak(_ n: Node) -> Bool {
+            if emphasis != nil, !n.critical { return true }
+            return chain.map { !$0.contains(n.key) } ?? false
+        }
+        for n in model.nodes where weak(n) { drawNode(n, alpha: 0.18) }
+        for n in model.nodes where !weak(n) { drawNode(n, alpha: 1) }
+        // The marks go on top of all the nodes: a node of the next day can cover the end of the one before it.
+        for n in model.nodes where n.critical { drawMark("◆", PlanColor.critical, size: 9, of: n, alpha: weak(n) ? 0.18 : 1) }
+    }
+
+    /// The glyph of a state, so color is never the only signal.
+    private static func glyphColor(_ g: PlanMapModel.Glyph) -> NSColor {
+        switch g {
+        case .runs: return Palette.run
+        case .planning: return EpicColor.accent
+        case .you: return Palette.acc
+        case .ready, .outside: return Palette.mut
+        case .waits: return Palette.dim
+        case .input: return Palette.warn
+        }
+    }
+
+    private func drawNode(_ n: Node, alpha: CGFloat) {
+        let r = n.frame, hue = plan.epicHue(n.epic)
+        let sel = n.key == selected, hot = hover == .node(n.key)
+        let shape = NSBezierPath(roundedRect: r.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
+        hue.withAlphaComponent(alpha * (n.outside ? 0.12 : 0.24)).setFill()
+        shape.fill()
+        if sel || (n.key == focusKey && window?.firstResponder === self) {
+            Palette.acc.withAlphaComponent(alpha).setStroke()
+            let ring = NSBezierPath(roundedRect: r.insetBy(dx: -3, dy: -3), xRadius: 8, yRadius: 8)
+            ring.lineWidth = 2
+            ring.stroke()
+        }
+        if n.critical {
+            PlanColor.critical.withAlphaComponent(alpha).setStroke()
+            let ring = NSBezierPath(roundedRect: r.insetBy(dx: -0.5, dy: -0.5), xRadius: 6, yRadius: 6)
+            ring.lineWidth = 2
+            ring.stroke()
+        } else {
+            shape.lineWidth = hot || sel ? 1.5 : 1
+            if n.noSpec { shape.setLineDash([4, 3], count: 2, phase: 0) }
+            if n.outside { shape.setLineDash([6, 3], count: 2, phase: 0) }
+            (hot || sel ? Palette.fg : hue).withAlphaComponent(alpha).setStroke()
+            shape.stroke()
+        }
+        // Under 55 percent the text is too small to read.
+        guard transform.k >= 0.55 else { return }
+        draw(NSAttributedString(string: n.glyph.mark, attributes: [.font: NSFont.systemFont(ofSize: 12),
+                                                                  .foregroundColor: Self.glyphColor(n.glyph).withAlphaComponent(alpha)]), at: r.minX + 6, midY: r.midY)
+        let room = r.width - 24 - (n.critical ? 10 : 0)
+        let number = plan.short(n.key)
+        let prefix = number.count < n.key.count && !n.outside ? String(n.key.dropLast(number.count)) : ""
+        let line = NSMutableAttributedString()
+        if prefix.isEmpty {
+            line.append(NSAttributedString(string: number, attributes: [.font: Self.keyFont(number, width: room, size: 11),
+                                                                       .foregroundColor: (n.outside ? Palette.mut : Palette.fg).withAlphaComponent(alpha)]))
+        } else {
+            // The number stays at 11 points. The project prefix takes the room that is left, so a long key still shows in full.
+            let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .medium)
+            let w = (number as NSString).size(withAttributes: [.font: font]).width
+            line.append(NSAttributedString(string: prefix, attributes: [.font: Self.keyFont(prefix, width: max(12, room - w), size: 8),
+                                                                       .foregroundColor: Palette.mut.withAlphaComponent(alpha)]))
+            line.append(NSAttributedString(string: number, attributes: [.font: font, .foregroundColor: Palette.fg.withAlphaComponent(alpha)]))
+        }
+        draw(line, at: r.minX + 20 + max(0, (room - line.size().width) / 2), midY: r.midY)
+    }
+
+    /// A small mark at the top right corner of a node.
+    private func drawMark(_ mark: String, _ color: NSColor, size: CGFloat, of n: Node, alpha: CGFloat) {
+        let s = NSAttributedString(string: mark, attributes: [.font: NSFont.systemFont(ofSize: size, weight: .bold), .foregroundColor: color.withAlphaComponent(alpha)])
+        let w = s.size()
+        s.draw(at: NSPoint(x: n.frame.maxX - w.width - 3, y: n.frame.minY + 1))
+    }
+
+    /// The mono font of a text that fits `width`, at most `max` points and at least 5.
+    private static func keyFont(_ text: String, width: CGFloat, size: CGFloat) -> NSFont {
+        let full = NSFont.monospacedSystemFont(ofSize: size, weight: .medium)
+        let w = (text as NSString).size(withAttributes: [.font: full]).width
+        return w <= width || w == 0 ? full : NSFont.monospacedSystemFont(ofSize: max(5, size * width / w), weight: .medium)
+    }
+
+    /// The line of today and the line of the end, in view points. Each stays 2 points wide at each zoom.
+    private func drawMarks() {
+        let c = canvas
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: c).addClip()
+        let today = c.minX + transform.tx + transform.k * M.x0 - 1
+        if today >= c.minX - 2 { fill(CGRect(x: today, y: c.minY, width: 2, height: c.height), Palette.acc.withAlphaComponent(0.7)) }
+        let end = c.minX + transform.tx + transform.k * (M.x0 + CGFloat(model.end) * M.dayW)
+        let p = NSBezierPath()
+        p.move(to: NSPoint(x: end, y: c.minY))
+        p.line(to: NSPoint(x: end, y: c.maxY))
+        p.setLineDash([3, 3], count: 2, phase: 0)
+        p.lineWidth = 1
+        PlanColor.critical.withAlphaComponent(0.6).setStroke()
+        p.stroke()
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    /// From 160 percent the title shows under each node. In one-graph mode the epic code shows right of each node.
+    private func drawTitles(chain: Set<String>?, emphasis: Set<String>?) {
+        let c = canvas, k = transform.k
+        func weak(_ n: Node) -> Bool {
+            if emphasis != nil, !n.critical { return true }
+            return chain.map { !$0.contains(n.key) } ?? false
+        }
+        if transform.showsTitles {
+            for n in model.nodes {
+                let vr = view(n.frame)
+                guard vr.maxX > c.minX, vr.minX < c.maxX, vr.maxY > c.minY - 14, vr.minY < c.maxY else { continue }
+                let title = n.outside ? (plan.outsideTitle(n.key) ?? n.key) : plan.title(n.key)
+                let color = (n.outside ? Palette.mut : Palette.fg).withAlphaComponent(weak(n) ? 0.35 : 1)
+                text(title, size: 10, color: color).draw(in: NSRect(x: vr.minX, y: vr.maxY + 1, width: max(vr.width, 120), height: 12))
+            }
+        }
+        guard oneGraph, k * M.rowH >= 14 else { return }
+        for n in model.nodes where !n.outside && n.epic != nil {
+            let vr = view(n.frame)
+            guard vr.maxX > c.minX, vr.minX < c.maxX, vr.maxY > c.minY, vr.minY < c.maxY else { continue }
+            text(plan.epicCode(n.epic), size: 10, weight: .semibold, color: Palette.mut.withAlphaComponent(weak(n) ? 0.35 : 1))
+                .draw(in: NSRect(x: vr.maxX + 5, y: vr.midY - 7, width: 44, height: 13))
+        }
+    }
+
+    /// The title, the count line, the hue and the VoiceOver label of a lane.
+    private func laneText(_ l: M.Lane) -> (title: String, count: NSAttributedString, spoken: String, hue: NSColor) {
+        func count(_ open: String, _ critical: Int) -> NSAttributedString {
+            let s = NSMutableAttributedString(string: open, attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: Palette.dim])
+            if critical > 0 {
+                s.append(NSAttributedString(string: "  ·  ", attributes: [.font: NSFont.systemFont(ofSize: 11), .foregroundColor: Palette.dim]))
+                s.append(NSAttributedString(string: "◆ \(critical) critical", attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: PlanColor.critical]))
+            }
+            return s
+        }
+        switch l.id {
+        case .epic(let id): return (plan.name(id), count("\(l.open) open", l.critical), "\(plan.name(id)), \(l.open) open, \(l.critical) critical", plan.epicHue(id))
+        case .noEpic: return ("No epic", count("\(l.open) open", l.critical), "No epic, \(l.open) open, \(l.critical) critical", plan.epicHue(nil))
+        case .other:
+            let n = model.nodes.filter(\.outside).count
+            return ("Other projects", count("\(n) external", 0), "Other projects, \(n) external", plan.epicHue(nil))
+        case .all: return ("", NSAttributedString(), "All items", plan.epicHue(nil))
+        }
+    }
+
+    /// The gutter names each lane at its top. The names move up and down with the lanes.
+    private func drawGutter() {
+        let v = bounds
+        let g = CGRect(x: 0, y: M.rulerH, width: M.gutterW, height: v.height - M.rulerH)
+        fill(g, Palette.bg)
+        fill(CGRect(x: M.gutterW - 1, y: M.rulerH, width: 1, height: v.height - M.rulerH), Palette.line)
+        NSGraphicsContext.saveGraphicsState()
+        NSBezierPath(rect: g).addClip()
+        if oneGraph {
+            drawLegend()
+        } else {
+            for l in model.lanes { drawLane(l) }
+        }
+        NSGraphicsContext.restoreGraphicsState()
+    }
+
+    private func drawLane(_ l: M.Lane) {
+        let y = canvas.minY + transform.ty + transform.k * l.y, h = transform.k * l.height
+        guard y + h > M.rulerH, y < bounds.maxY else { return }
+        let t = laneText(l)
+        fill(CGRect(x: 0, y: y + h - 1, width: M.gutterW - 1, height: 1), Palette.line.withAlphaComponent(0.8))
+        guard h >= 15 else { return }
+        t.hue.setFill()
+        NSBezierPath(roundedRect: NSRect(x: 10, y: y + 9, width: 8, height: 8), xRadius: 2, yRadius: 2).fill()
+        text(t.title, size: 13, weight: .bold, color: Palette.fg).draw(in: NSRect(x: 24, y: y + 4, width: M.gutterW - 34, height: 17))
+        guard h >= 32 else { return }
+        t.count.draw(in: NSRect(x: 24, y: y + 22, width: M.gutterW - 34, height: 15))
+    }
+
+    /// In one-graph mode the gutter holds the legend of the epics: the hue, the code and the title.
+    private func drawLegend() {
+        var y = M.rulerH + 8
+        let w = M.gutterW
+        func row(_ hue: NSColor, code: String, title: String) {
+            hue.setFill()
+            NSBezierPath(roundedRect: NSRect(x: 10, y: y + 5, width: 8, height: 8), xRadius: 2, yRadius: 2).fill()
+            text(code, size: 10.5, color: Palette.mut, mono: true).draw(in: NSRect(x: 24, y: y, width: 36, height: 17))
+            text(title, size: 12, color: Palette.fg).draw(in: NSRect(x: 62, y: y, width: w - 72, height: 17))
+            y += 18
+        }
+        for e in plan.graph.epics where model.nodes.contains { $0.epic == e.id } { row(plan.epicHue(e.id), code: plan.epicCode(e.id), title: plan.name(e.id)) }
+        if model.nodes.contains(where: { !$0.outside && $0.epic == nil }) { row(plan.epicHue(nil), code: "—", title: "No epic") }
+        if model.nodes.contains(where: \.outside) { row(plan.epicHue(nil), code: "↗", title: "Other projects") }
+    }
+
+    /// The ruler names today, each second day and the end. The names move left and right with the days.
+    private func drawRuler() {
+        let v = bounds, c = canvas
+        fill(CGRect(x: 0, y: 0, width: v.width, height: M.rulerH), Palette.side)
+        fill(CGRect(x: 0, y: M.rulerH - 1, width: v.width, height: 1), Palette.line)
+        func x(_ day: PlanDay) -> CGFloat { c.minX + transform.tx + transform.k * (M.x0 + CGFloat(day) * M.dayW) }
+        var taken: [CGRect] = []
+        /// Draws at `px`. Nil when the text is out of the view or meets a text that is already there.
+        func place(_ t: NSAttributedString, at px: CGFloat) -> CGRect? {
+            let r = CGRect(x: px, y: 5, width: ceil(t.size().width), height: 15)
+            guard r.minX >= M.gutterW, r.maxX <= v.maxX, !taken.contains(where: { $0.insetBy(dx: -5, dy: 0).intersects(r) }) else { return nil }
+            t.draw(at: r.origin)
+            taken.append(r)
+            return r
+        }
+        let today = place(text("Today · " + plan.date(0), size: 11, weight: .semibold, color: Palette.acc), at: x(0) + 4)
+        let end = NSMutableAttributedString(string: "◆ ", attributes: [.font: Self.semi, .foregroundColor: PlanColor.critical])
+        end.append(NSAttributedString(string: "ends " + (plan.endText(model.end) ?? ""), attributes: [.font: Self.semi, .foregroundColor: Palette.fg]))
+        let endX = x(model.end), endW = ceil(end.size().width)
+        // Near the right edge the marker goes left of its line.
+        if endX + endW + 4 <= v.maxX { _ = place(end, at: max(endX - 5, (today?.maxX ?? 0) + 8)) }
+        else { _ = place(end, at: endX - endW - 6) }
+        var d = 2
+        while d < model.end {
+            _ = place(text(plan.date(d), size: 11, color: Palette.mut), at: x(d) + 4)
+            d += 2
+        }
+        // The corner stays at the top left.
+        fill(CGRect(x: 0, y: 0, width: M.gutterW, height: M.rulerH - 1), Palette.side)
+        fill(CGRect(x: M.gutterW - 1, y: 0, width: 1, height: M.rulerH), Palette.line)
+        text(oneGraph ? "EPICS" : "EPIC · OPEN", size: 11, weight: .semibold, color: Palette.dim, kern: 0.5).draw(at: NSPoint(x: 14, y: 6))
     }
 
     // MARK: Mouse
@@ -552,19 +714,16 @@ final class PlanMapView: NSView {
         tracking = t
     }
 
-    private func inSticky(_ p: NSPoint) -> Bool { p.x < view.minX + PlanMapModel.labelW || p.y < view.minY + PlanMapModel.headH }
-
-    private func hit(_ p: NSPoint) -> Target? {
-        guard !inSticky(p) else { return nil }
-        if let n = model.nodes.first(where: { $0.frame.contains(p) }) { return .node(n.key) }
-        if let l = model.lanes.first(where: { $0.pill?.contains(p) == true }) { return .pill(l.epic) }
-        return nil
+    /// A view point to a content point.
+    private func content(_ p: NSPoint) -> CGPoint {
+        transform.toContent(CGPoint(x: p.x - canvas.minX, y: p.y - canvas.minY))
     }
+
+    private func hit(_ p: NSPoint) -> Target? { model.hit(content(p)).map(Target.node) }
 
     private func rect(_ t: Target) -> CGRect {
         switch t {
-        case .node(let k): return model.node(k)?.frame ?? .zero
-        case .pill(let id): return model.lanes.first { $0.epic == id }?.pill ?? .zero
+        case .node(let k): return model.node(k).map { view($0.frame) } ?? .zero
         }
     }
 
@@ -582,21 +741,34 @@ final class PlanMapView: NSView {
         onHover(nil, .zero)
     }
 
+    /// A click on a node selects it. A double-click opens it, with ⌥ in the tracker. A drag on the rest pans.
     override func mouseDown(with event: NSEvent) {
+        window?.makeFirstResponder(self)
         let p = convert(event.locationInWindow, from: nil)
-        if let l = model.lanes.first(where: { chevron($0).insetBy(dx: -3, dy: -3).contains(p) }) {
-            onFold(l.epic)
+        drag = nil
+        guard case .node(let k)? = hit(p) else {
+            drag = p
             return
         }
-        window?.makeFirstResponder(self)
-        if case .node(let k)? = hit(p) {
-            focusKey = k
-            onSelect(k)
-        }
+        focusKey = k
+        onSelect(k)
+        if event.clickCount == 2 { onOpen(k, event.modifierFlags.contains(.option)) }
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        guard let last = drag else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        transform.pan(dx: p.x - last.x, dy: p.y - last.y)
+        drag = p
+        settle()
     }
 
     override func resetCursorRects() {
-        for l in model.lanes { addCursorRect(chevron(l), cursor: .pointingHand) }
+        let c = canvas
+        for n in model.nodes {
+            let r = view(n.frame).intersection(c)
+            if !r.isNull, !r.isEmpty { addCursorRect(r, cursor: .pointingHand) }
+        }
     }
 
     // MARK: Keys
@@ -616,14 +788,14 @@ final class PlanMapView: NSView {
     private func move(to key: String?) {
         guard let key, let n = model.node(key) else { return }
         focusKey = key
-        scrollToVisible(n.frame.insetBy(dx: -PlanMapModel.labelW / 2 - 20, dy: -PlanMapModel.headH - 12))
+        reveal(n.frame)
         showFocus()
     }
 
     private func showFocus() {
         needsDisplay = true
         guard let k = focusKey, let n = model.node(k) else { return }
-        onHover(.node(k), n.frame)
+        onHover(.node(k), view(n.frame))
     }
 
     override func keyDown(with event: NSEvent) {
@@ -640,48 +812,85 @@ final class PlanMapView: NSView {
             let j = i.map { $0 + (shift ? -1 : 1) } ?? 0
             if order.indices.contains(j) { move(to: order[j]) }
             else if shift { window?.selectPreviousKeyView(nil) } else { window?.selectNextKeyView(nil) }
-        case 36, 76, 49: if let k = focusKey { onSelect(k) }
-        case 53: onHover(nil, .zero)
+        case 36, 76: if let k = focusKey { onOpen(k, false) }       // Return, Enter
+        case 49: if let k = focusKey { onSelect(k) }                // Space
+        case 24, 69: zoom(by: 1.25)                                 // = (+), keypad +
+        case 27: zoom(by: 1 / 1.25)                                 // −
+        case 29: fit()                                              // 0
+        case 53:                                                    // Esc clears the selection and the tip
+            onSelect(nil)
+            onHover(nil, .zero)
         default: super.keyDown(with: event)
         }
     }
 
+    // MARK: Scroll
+
+    /// A plain scroll pans. ⌃ or ⌘ with the scroll zooms at the pointer.
+    override func scrollWheel(with event: NSEvent) {
+        let flags = event.modifierFlags
+        let p = convert(event.locationInWindow, from: nil)
+        if flags.contains(.control) || flags.contains(.command) {
+            let f = event.hasPreciseScrollingDeltas ? exp(event.scrollingDeltaY / 120) : (event.scrollingDeltaY > 0 ? 1.15 : 1 / 1.15)
+            transform.zoom(by: f, at: CGPoint(x: p.x - canvas.minX, y: p.y - canvas.minY))
+        } else {
+            // A wheel gives lines: each line is 16 points.
+            let s: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 16
+            transform.pan(dx: event.scrollingDeltaX * s, dy: event.scrollingDeltaY * s)
+        }
+        settle()
+    }
+
+    /// A pinch zooms at the pointer.
+    override func magnify(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        transform.zoom(by: 1 + event.magnification, at: CGPoint(x: p.x - canvas.minX, y: p.y - canvas.minY))
+        settle()
+    }
+
     // MARK: Accessibility
 
+    /// One group for each lane, one button for each node. The press opens the item. A node that gets the focus comes into view.
     override func accessibilityChildren() -> [Any]? {
+        let c = canvas
         var out: [Any] = []
-        for l in model.lanes {
-            let name = plan.name(l.epic)
-            out.append(MapElement(role: .button, label: (l.folded ? "Unfold " : "Fold ") + name, frame: chevron(l), parent: self) { [weak self] in
-                self?.onFold(l.epic)
-            })
-            if let p = l.pill {
-                out.append(MapElement(role: .staticText, label: "\(l.doneCount) done in \(name)", frame: p, parent: self, press: nil))
+        for (i, l) in model.lanes.enumerated() {
+            let laneRect = CGRect(x: 0, y: c.minY + transform.ty + transform.k * l.y, width: bounds.width, height: transform.k * l.height)
+            let buttons: [Any] = model.nodes.filter { $0.lane == i }.map { n in
+                MapElement(role: .button, label: n.label, frame: view(n.frame), parent: self,
+                           press: { [weak self] in self?.onOpen(n.key, false) }, focus: { [weak self] in self?.reveal(n.frame) })
             }
-            for n in model.nodes where model.lanes.indices.contains(n.lane) && model.lanes[n.lane].epic == l.epic {
-                out.append(MapElement(role: .button, label: n.label, frame: n.frame, parent: self) { [weak self] in self?.onSelect(n.key) })
-            }
+            guard !buttons.isEmpty else { continue }
+            out.append(MapElement(role: .group, label: laneText(l).spoken, frame: laneRect, parent: self, children: buttons))
         }
         return out
     }
 }
 
-/// One node, pill or fold button of the map for VoiceOver.
+/// One lane group or one node button of the map for VoiceOver.
 private final class MapElement: NSAccessibilityElement {
     private let press: (() -> Void)?
+    private let focus: (() -> Void)?
 
-    init(role: NSAccessibility.Role, label: String, frame: CGRect, parent: NSView, press: (() -> Void)?) {
+    init(role: NSAccessibility.Role, label: String, frame: CGRect, parent: NSView, children: [Any] = [],
+         press: (() -> Void)? = nil, focus: (() -> Void)? = nil) {
         self.press = press
+        self.focus = focus
         super.init()
         setAccessibilityRole(role)
         setAccessibilityLabel(label)
         setAccessibilityParent(parent)
-        let r = parent.window.map { $0.convertToScreen(parent.convert(frame, to: nil)) } ?? frame
-        setAccessibilityFrame(r)
+        setAccessibilityChildren(children)
+        setAccessibilityFrame(parent.window.map { $0.convertToScreen(parent.convert(frame, to: nil)) } ?? frame)
     }
 
     override func accessibilityPerformPress() -> Bool {
         press?()
         return press != nil
+    }
+
+    override func setAccessibilityFocused(_ accessibilityFocused: Bool) {
+        super.setAccessibilityFocused(accessibilityFocused)
+        if accessibilityFocused { focus?() }
     }
 }
