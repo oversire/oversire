@@ -284,6 +284,35 @@ final class PlanGraphTests: XCTestCase {
         XCTAssertEqual(g.reducedEdges.count, 4, "no edge of a diamond is transitive")
     }
 
+    /// 1 → 2 → 4 and 1 → 3 → 4: a diamond.
+    func testChainHasBlockersAndDependentsTransitively() {
+        var f = F()
+        f.epic("e")
+        for n in 1...5 { f.item(n, "e") }
+        f.block(2, by: 1)
+        f.block(3, by: 1)
+        f.block(4, by: 2, 3)
+        let g = f.graph
+        XCTAssertEqual(g.chain(of: F.key(2)), [1, 2, 4].map(F.key), "the key, its blocker and its dependent, also through other nodes")
+        XCTAssertEqual(g.chain(of: F.key(1)), [1, 2, 3, 4].map(F.key), "each item that waits on the key")
+        XCTAssertEqual(g.chain(of: F.key(4)), [1, 2, 3, 4].map(F.key), "each item that the key waits on")
+        XCTAssertEqual(g.chain(of: F.key(5)), [F.key(5)], "a key with no link is its own chain")
+    }
+
+    func testChainOfAnUnknownKeyIsEmpty() {
+        var f = F()
+        f.epic("e")
+        f.item(1, "e")
+        f.item(2, "e")
+        f.block(2, by: 1)
+        f.relations[F.key(1)] = [ItemRelation(kind: .blocks, item: F.ref("SLING-40"))]
+        let g = f.graph
+        XCTAssertEqual(g.chain(of: F.key(1).lowercased()), [F.key(1), F.key(2)], "a key has no case")
+        XCTAssertEqual(g.chain(of: "SLING-40"), [], "an item of another project is not a node")
+        XCTAssertEqual(g.chain(of: F.key(99)), [], "an unknown key is not a node")
+        XCTAssertEqual(g.chain(of: ""), [])
+    }
+
     func testDurationFromEstimate() {
         var f = F()
         f.scope = .project

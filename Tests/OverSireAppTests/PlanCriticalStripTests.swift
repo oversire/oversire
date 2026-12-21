@@ -38,11 +38,13 @@ final class PlanCriticalStripTests: XCTestCase {
         XCTAssertEqual(picked, ["OVERSIRE-435", "OVERSIRE-440"])
         XCTAssertFalse(strip.press("OVERSIRE-999"), "a key that is not on the path does nothing")
         XCTAssertEqual(picked.count, 2)
-        // The chip of the selected key tells it also to VoiceOver.
-        strip.selected = "OVERSIRE-432"
+        // The chip of each selected key tells it also to VoiceOver.
+        strip.selected = ["OVERSIRE-432", "OVERSIRE-440"]
         let chip = strip.descendant { ($0 as? Chiplet)?.accessibilityLabel() == "OVERSIRE-432" } as? Chiplet
         XCTAssertEqual(chip?.accessibilityValue() as? String, "selected")
-        strip.selected = nil
+        let other = strip.descendant { ($0 as? Chiplet)?.accessibilityLabel() == "OVERSIRE-435" } as? Chiplet
+        XCTAssertNil(other?.accessibilityValue() as? String, "a key that is not selected has no value")
+        strip.selected = []
         XCTAssertNil(chip?.accessibilityValue() as? String)
     }
 

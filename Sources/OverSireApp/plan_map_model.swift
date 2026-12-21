@@ -196,9 +196,8 @@ struct PlanMapModel: Equatable {
     func chain(of key: String, graph: PlanGraph) -> Set<String> {
         let k = key.uppercased()
         var out: Set<String> = [k]
+        out.formUnion(graph.chain(of: k))
         if let n = graph.nodes[k] {
-            out.formUnion(graph.upstream(of: k))
-            out.formUnion(graph.downstream(of: k))
             out.formUnion(n.external)
             out.formUnion(n.outsideDependents)
         } else {
