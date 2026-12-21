@@ -49,9 +49,9 @@ The prices of the accounts come later (OVERSIRE-902). There is no Prices tab yet
 
 - An agent kind that Orca detects on the sessions machine shows under "From Orca" when no agent of OverSire starts it with a model: `opencode (Orca)`, `omp (Orca)`.
   `claude` stays out: OverSire starts it with a model.
-- The pickers are the session menu, the Agent popup of "Agent sessions" in the project settings and the agent of a runbook step.
+- The pickers are the session menu, "One session agent" on the card "Work" of the project settings (OVERSIRE-1082) and the agent of a runbook step.
 - The name in the app is `orca:<id>`, for example `orca:opencode`. The runtime starts the kind itself, so the start sends no command.
-- The card "Agent sessions" keeps the model of the agent. `oversire project sessions P --agent orca:opencode --model M` sets both.
+- The card "Work" shows the Model popup under "One session agent", and the popup follows the agent. `oversire project sessions P --agent orca:opencode --model M` sets both.
 - When Orca opens the agent in its own tab, because OverSire cannot give it the model or the effort, the toast of the start says why.
 
 ### Accounts tab

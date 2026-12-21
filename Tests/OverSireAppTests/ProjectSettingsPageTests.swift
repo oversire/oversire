@@ -19,6 +19,8 @@ final class ProjectSettingsPageTests: XCTestCase {
         let r = Route.projectSettings("SLING", .workflow)
         XCTAssertEqual(Route(path: r.path), r)
         XCTAssertEqual(r.sidebarKey, Route.project("SLING").sidebarKey)
+        // OVERSIRE-1082: the section "Work" keeps its old slug, so the links stay.
+        XCTAssertEqual(Route(path: "project/OVERSIRE/settings/sessions"), .projectSettings("OVERSIRE", .sessions))
     }
 
     func testEmptySettingsShowOnlyGeneral() {
@@ -428,7 +430,7 @@ final class ProjectSettingsPageTests: XCTestCase {
         PROJECTS_CFG.setLocal("SLING", l)
         _ = page.view
         func popup(_ label: String) throws -> PopUp { try XCTUnwrap(popups(page.view).first { $0.accessibilityLabel() == label }) }
-        let agent = try popup("Agent")
+        let agent = try popup("One session agent")
         XCTAssertEqual(agent.titleOfSelectedItem, "opencode (Orca)")
         XCTAssertTrue(agent.itemTitles.contains("omp (Orca)"), "\(agent.itemTitles)")
         XCTAssertFalse(agent.itemTitles.contains("claude (Orca)"), "claude is an agent of OverSire that takes a model: the kind stays out")
@@ -452,7 +454,7 @@ final class ProjectSettingsPageTests: XCTestCase {
         agent.sendAction(agent.action, to: agent.target)
         let followed = await Wait.until(timeout: .seconds(3)) { await MainActor.run { PROJECTS_CFG.local("SLING").agent == "claude" && PROJECTS_CFG.local("SLING").agentModel == nil } }
         XCTAssertTrue(followed, "the agent popup saves the agent and clears the model")
-        XCTAssertEqual(try popup("Agent").titleOfSelectedItem, "claude")
+        XCTAssertEqual(try popup("One session agent").titleOfSelectedItem, "claude")
         let after = try popup("Model")
         XCTAssertEqual(after.itemTitles, ["Agent default", "Opus 5.5"], "the models of the new agent, with the default of the agent first")
         XCTAssertEqual(after.indexOfSelectedItem, 0)
@@ -490,5 +492,115 @@ final class ProjectSettingsPageTests: XCTestCase {
         }
         XCTAssertTrue(own, "the help follows the choice: \(texts(page.view))")
         XCTAssertEqual(popups(page.view).first { $0.accessibilityLabel() == "Sessions open in" }?.indexOfSelectedItem, 1)
+    }
+
+    // OVERSIRE-1082: the card "Work".
+
+    private func popup(_ page: ProjectSettingsPage, _ label: String) throws -> PopUp {
+        try XCTUnwrap(popups(page.view).first { $0.accessibilityLabel() == label }, "no popup \(label)")
+    }
+
+    @MainActor
+    func testTheWorkCardShowsFourRows() throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        PROJECTS_CFG = ProjectsConfig()
+        let two = Array(repeating: RunbookStep(id: "s", name: "Step", agent: "claude", prompt: "Work on {key}. Then run {done}."), count: 2)
+        PROJECTS_CFG.runtime.runbooks.append(Runbook(id: "ship-fast", name: "Ship fast", steps: two))
+        var l = ProjectLocalSettings()
+        l.runbook = "ship-fast"
+        l.noSpec = .hold
+        l.prompt = "fix {KEY}"
+        PROJECTS_CFG.setLocal("SLING", l)
+        let page = sessionsPage()
+        _ = page.view
+        let t = texts(page.view)
+        XCTAssertEqual(ProjectSettingsSection.sessions.rawValue, "sessions", "the slug stays, so the links stay")
+        XCTAssertEqual(ProjectSettingsSection.sessions.title, "Work")
+        XCTAssertTrue(t.contains("Work"), "\(t)")
+        for label in ["Plan with", "Ship with", "One session agent", "An item with no spec"] { XCTAssertTrue(t.contains(label), "\(label): \(t)") }
+        XCTAssertTrue(t.contains("A new project starts with Plan and Ship."), "\(t)")
+        XCTAssertTrue(t.contains("Map › Plan, and items with no spec.") && t.contains("Map › Ship, Start, and the queue."), "\(t)")
+        XCTAssertTrue(t.contains("Agent sessions") && t.contains("Use the app default prompt") && t.contains("Prompt") && t.contains("fix {KEY}"),
+                      "the prompt rows stay on the card \"Agent sessions\": \(t)")
+        XCTAssertNil(popups(page.view).first { $0.accessibilityLabel() == "Sessions open in" }, "the row of OVERSIRE-1073 stays on the Links page")
+
+        XCTAssertEqual(ProjectSettingsPage.runbookTitle(Runbook(id: "x", name: "X", steps: [])), "X · 0 steps")
+        XCTAssertEqual(try popup(page, "Plan with").itemTitles, ["Plan · 3 steps", "Ship · 3 steps", "Fix · 4 steps", "Ship fast · 2 steps"])
+        XCTAssertEqual(try popup(page, "Plan with").titleOfSelectedItem, "Plan · 3 steps")
+        XCTAssertEqual(try popup(page, "Ship with").titleOfSelectedItem, "Ship fast · 2 steps", "the Ship runbook of the project is selected")
+        XCTAssertEqual(try popup(page, "An item with no spec").itemTitles, ["Plan it first, then ship it", "Hold it until I plan it"])
+        XCTAssertEqual(try popup(page, "An item with no spec").indexOfSelectedItem, 1)
+        XCTAssertEqual(try popup(page, "One session agent").indexOfSelectedItem, 0, "the app default is the agent")
+        XCTAssertTrue(try popup(page, "An item with no spec").isEnabled, "a pop-up button takes the keyboard")
+    }
+
+    @MainActor
+    func testAPickRunsSetRunbooks() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        PROJECTS_CFG = ProjectsConfig()
+        PROJECTS_CFG.setLocal("SLING", ProjectLocalSettings())
+        let calls = Calls()
+        let data = TestAppData(trackers: NoTrackers())
+        data.actions.forward = { calls.sent.append($0); return AppCallResult(id: "m-1", status: .ok, summary: "Changed.") }
+        let summary = ProjectSummary(ref: ref, identifier: "SLING", title: "Sling", url: "", closed: false)
+        data.projectStore.seed(ProjectSnapshot(summary: summary, statusOptions: [], items: [], fetchedAt: Date()))
+        data.projectStore.track([summary], live: [])
+        let page = ProjectSettingsPage(.projectSettings("SLING", .sessions), data: data, router: Router())
+        _ = page.view
+
+        // The home answers: the pick runs project.setRunbooks with the rule alone.
+        let rule = try popup(page, "An item with no spec")
+        rule.selectItem(at: 1)
+        rule.sendAction(rule.action, to: rule.target)
+        let sent = await Wait.until(timeout: .seconds(3)) { calls.sent.count == 1 }
+        XCTAssertTrue(sent, "the pick runs project.setRunbooks")
+        XCTAssertEqual(calls.sent.map(\.action), ["project.setRunbooks"])
+        XCTAssertEqual(calls.sent.first?.args, .object(["project": .string("SLING"), "noSpec": .string("hold")]))
+        let back = await Wait.until(timeout: .seconds(3)) {
+            await MainActor.run { (self.popups(page.view).first { $0.accessibilityLabel() == "An item with no spec" })?.indexOfSelectedItem == 0 }
+        }
+        XCTAssertTrue(back, "the page builds again after the pick; the home has not changed this Mac")
+
+        // The catalog of the app saves the runbook and writes the event row.
+        data.actions.forward = nil
+        let outlet = EpicRig.Outlet()
+        data.projectStore.events = EventDesk(outlet: outlet)
+        let ship = try popup(page, "Ship with")
+        XCTAssertEqual(ship.titleOfSelectedItem, "Ship · 3 steps")
+        ship.selectItem(at: 2)
+        ship.sendAction(ship.action, to: ship.target)
+        let stored = await Wait.until(timeout: .seconds(3)) { await MainActor.run { PROJECTS_CFG.local("SLING").runbook == "fix" } }
+        XCTAssertTrue(stored, "the pick saves the runbook")
+        let row = await Wait.until(timeout: .seconds(3)) {
+            await outlet.rows.contains { $0.kind == .projectSettingsChanged && $0.payload?["fields"] == .array([.string("shipRunbook")]) }
+        }
+        XCTAssertTrue(row, "the pick writes the event row")
+        let shown = await Wait.until(timeout: .seconds(3)) {
+            await MainActor.run { (self.popups(page.view).last { $0.accessibilityLabel() == "Ship with" })?.titleOfSelectedItem == "Fix · 4 steps" }
+        }
+        XCTAssertTrue(shown, "the page shows the saved runbook")
+    }
+
+    @MainActor
+    func testARefusedPickShowsTheNote() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        PROJECTS_CFG = ProjectsConfig()
+        PROJECTS_CFG.setLocal("SLING", ProjectLocalSettings())
+        let data = TestAppData(trackers: NoTrackers())
+        data.actions.forward = { _ in AppCallResult(id: "m-2", status: .notAllowed, summary: "There is no agent clause.") }
+        let summary = ProjectSummary(ref: ref, identifier: "SLING", title: "Sling", url: "", closed: false)
+        data.projectStore.seed(ProjectSnapshot(summary: summary, statusOptions: [], items: [], fetchedAt: Date()))
+        data.projectStore.track([summary], live: [])
+        let page = ProjectSettingsPage(.projectSettings("SLING", .sessions), data: data, router: Router())
+        _ = page.view
+        let agent = try popup(page, "One session agent")
+        agent.selectItem(at: 1)
+        agent.sendAction(agent.action, to: agent.target)
+        let shown = await Wait.until(timeout: .seconds(3)) { await MainActor.run { self.texts(page.view).contains { $0.contains("There is no agent clause.") } } }
+        XCTAssertTrue(shown, "the refusal shows in the note banner: \(texts(page.view))")
+        XCTAssertNil(PROJECTS_CFG.local("SLING").agent, "nothing changes")
     }
 }

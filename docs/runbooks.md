@@ -105,7 +105,7 @@ The step table has one row for each step: the number, the step, the agent, the m
 
 ### Plan with and Ship with
 
-Each project has two runbooks. **Plan with** plans an item of the project. **Ship with** ships it. With no setting, a project uses Plan and Ship. Settings › Projects sets the two values. `oversire project runbooks P` shows them. `oversire project runbooks P --plan ID --ship ID` sets them.
+Each project has two runbooks. **Plan with** plans an item of the project. **Ship with** ships it. With no setting, a project uses Plan and Ship. The row of the project in Settings › Projects shows the two names, for example "Plan · Ship". Its button "Settings ›" opens the card **Work** of the project settings (OVERSIRE-1082). There, **Plan with** and **Ship with** are popups with the steps of each runbook, next to **One session agent** and **An item with no spec**. Each pick runs `project.setRunbooks`, so Undo on the Runbooks page reverts it. `oversire project runbooks P` shows the values. `oversire project runbooks P --plan ID --ship ID` sets them.
 
 The old link `oversire://settings/agents/runbooks` opens the page.
 
