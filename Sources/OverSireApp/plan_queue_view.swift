@@ -1,0 +1,567 @@
+import Cocoa
+import OverSireCore
+import OverSireAssistant
+
+// ─── Queue segment of the Plan tab (OVERSIRE-1094) ───────────────────────────
+// The page of the queue of one project: a status strip, RUNNING and UP NEXT · MAP ORDER on the left, NEEDS YOU,
+// MERGED TODAY and LOG on the right. The top line stays while the page shows the segment: the settings popover
+// opens from its button. The body builds again on each change of the queue, the agents, the runs and the events.
+
+/// Runs a catalog action and gives its result on the main thread. The app gives `AppActionCatalog`; a test gives a fake.
+protocol QueueActionRunning: AnyObject {
+    func run(_ id: String, _ values: [String: JSONValue], done: @escaping (ActionResult) -> Void)
+}
+
+extension AppActionCatalog: QueueActionRunning {}
+
+extension QueueWhy {
+    /// The tag of an Up next row: a shape and words, so the color is not the only signal.
+    var tag: (text: String, color: NSColor) {
+        switch self {
+        case .pinned: return ("⤒ pinned", Palette.acc)
+        case .critical: return ("◆ critical", PlanColor.critical)
+        case .slack: return (text, Palette.mut)
+        case .notPlanned: return ("◇ not planned", Palette.dim)
+        }
+    }
+}
+
+final class PlanQueuePane: NSStackView {
+    private let model: PlanModel
+    private weak var host: PlanHost?
+    private let body = NSStackView(v: [], spacing: 14)
+    private var watch: ChangeBus.Observation?
+    private var popover: QueueSettingsPopover?
+    /// The model of the last build.
+    private(set) var queue: PlanQueueModel
+
+    /// A change of these domains builds the body again.
+    static let watches: DataDomains = [.projects, .agents, .queue, .relations, .questions, .config, .runbooks, .events]
+    private static let sideWidth: CGFloat = 340
+
+    init(_ model: PlanModel, controls: PlanControls, host: PlanHost) {
+        self.model = model
+        self.host = host
+        queue = Self.build(model, host: host)
+        super.init(frame: .zero)
+        orientation = .vertical
+        alignment = .leading
+        spacing = 14
+        translatesAutoresizingMaskIntoConstraints = false
+        addFull(topLine())
+        addFull(body)
+        render()
+        let storeKey = model.snap.summary.ref.storeKey
+        watch = host.data.bus.observe { [weak self] c in
+            guard let self, c.touches(Self.watches, repos: nil, projects: [storeKey], items: nil) else { return }
+            self.render()
+        }
+        host.data.queueLog.load(model.ident)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window == nil { popover?.close() }
+    }
+
+    /// The model of the segment from the data of the app.
+    static func build(_ model: PlanModel, host: PlanHost?) -> PlanQueueModel {
+        guard let data = host?.data else {
+            return PlanQueueModel.build(plan: model, lane: nil, running: [], runs: [:], human: [], slots: 1, questions: [:], rows: [], runbookName: { _ in nil }, now: Date())
+        }
+        let storeKey = model.snap.summary.ref.storeKey
+        let lane = data.queue.lane(storeKey)
+        let running = data.queue.running(lane ?? QueueLane(project: storeKey, identifier: model.ident))
+        var sessions: [String: PlanQueueModel.Session] = [:]
+        for k in running {
+            let a = data.agentIndex.agent(k)
+            let card = data.agentIndex.cards.first { $0.id == a?.card }?.path
+            sessions[k] = PlanQueueModel.Session(group: data.bindings.binding(k)?.group ?? card.map { ($0 as NSString).lastPathComponent },
+                                                 since: a.map { $0.startedAt ?? $0.since })
+        }
+        let pick = lane.flatMap { $0.entries.isEmpty ? nil : $0.pick(state: data.queue.state(storeKey), world: data.queue.world(workstreams: data.workstreams)) }
+        return PlanQueueModel.build(plan: model, lane: lane, running: running,
+                                    runs: Dictionary(RUNBOOKS.open.map { ($0.item.key.uppercased(), $0) }, uniquingKeysWith: { a, _ in a }),
+                                    human: Self.started(model.graph), slots: AGENTS.slots(storeKey), questions: model.signals.input, rows: data.queueLog.rows(model.ident) ?? [],
+                                    runbookName: { PROJECTS_CFG.runtime.runbook($0)?.name }, now: Date(), pick: pick, sessions: sessions)
+    }
+
+    /// The items of the plan with a started state. The model keeps those that have no agent.
+    private static func started(_ graph: PlanGraph) -> Set<String> { Set(graph.order.filter { graph.nodes[$0]?.started == true }) }
+
+    /// The count of Up next, for the label of the Queue segment.
+    static func upNextCount(_ model: PlanModel, host: PlanHost?) -> Int {
+        guard let data = host?.data else { return 0 }
+        let storeKey = model.snap.summary.ref.storeKey
+        let lane = data.queue.lane(storeKey)
+        let running = data.queue.running(lane ?? QueueLane(project: storeKey, identifier: model.ident))
+        return PlanQueueModel.upNext(plan: model, lane: lane, running: running, human: started(model.graph)).count
+    }
+
+    // MARK: Layout
+
+    private func topLine() -> NSView {
+        let note = NSTextField.text("Order comes from the map: ◆ critical first, then least slack, then most unblocked work.", size: 12, color: Palette.dim)
+        let settings = ActionButton("Queue settings", symbol: "chevron.down")
+        settings.imagePosition = .imageTrailing
+        settings.toolTip = "Slots, the start rule and what happens after a plan passes its review"
+        settings.onClick = { [weak self, weak settings] in
+            guard let self, let settings, let data = self.host?.data else { return }
+            self.popover?.close()
+            let p = QueueSettingsPopover(project: self.model.snap.summary, data: data)
+            self.popover = p
+            p.show(at: settings)
+        }
+        return NSStackView(h: [note, Spacer(), settings], spacing: 12)
+    }
+
+    /// Builds the strip and the two cards again from the data of now.
+    private func render() {
+        queue = Self.build(model, host: host)
+        body.clear()
+        body.addFull(strip())
+        let left = NSStackView(v: [], spacing: 0)
+        left.setHuggingPriority(.init(1), for: .horizontal)
+        let right = NSStackView(v: [], spacing: 0)
+        right.widthAnchor.constraint(equalToConstant: Self.sideWidth).isActive = true
+        let columns = NSStackView(h: [left, right], spacing: 16, align: .top)
+        columns.distribution = .fill
+        body.addFull(columns)
+        let lc = Card(title: nil, padding: 0, spacing: 0), rc = Card(title: nil, padding: 0, spacing: 0)
+        left.addFull(lc)
+        right.addFull(rc)
+        leftCard(lc)
+        rightCard(rc)
+    }
+
+    /// "● 1 of 3 slots busy · ◉ 2 merged today · ▲ 1 needs you · Forecast ends ◆ Dec 28".
+    private func strip() -> NSView {
+        let q = queue
+        func part(_ views: [NSView], _ label: String) -> NSView {
+            let v = NSStackView(h: views, spacing: 6)
+            v.setAccessibilityElement(true)
+            v.setAccessibilityRole(.staticText)
+            v.setAccessibilityLabel(label)
+            return v
+        }
+        let slots = NSStackView(h: [part([Self.mark("●", Palette.run), NSTextField.text("\(q.busy) of \(q.slots) slot\(q.slots == 1 ? "" : "s") busy", size: 12.5)],
+                                         "\(q.busy) of \(q.slots) slots busy"),
+                                       SlotMeter(busy: q.busy, slots: q.slots)], spacing: 8)
+        var parts: [NSView] = [slots,
+                               part([Self.mark("◉", Palette.ok), NSTextField.text("\(q.merged.count) merged today", size: 12.5)], "\(q.merged.count) merged today"),
+                               part([Self.mark("▲", Palette.warn), NSTextField.text("\(q.needs.count) need\(q.needs.count == 1 ? "s" : "") you", size: 12.5)],
+                                    "\(q.needs.count) need you")]
+        if q.end > 0 {
+            let date = model.date(q.end - 1)
+            parts.append(part([NSTextField.text("Forecast ends", size: 12.5), Self.mark("◆", PlanColor.critical), NSTextField.text(date, size: 12.5)],
+                              "Forecast ends \(date)"))
+        }
+        let box = Box(fill: Palette.panel, border: Palette.line, radius: 10)
+        let row = NSStackView(h: parts, spacing: 18)
+        box.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 14),
+            row.trailingAnchor.constraint(lessThanOrEqualTo: box.trailingAnchor, constant: -14),
+            row.topAnchor.constraint(equalTo: box.topAnchor, constant: 9),
+            row.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -9),
+        ])
+        return box
+    }
+
+    private func leftCard(_ c: Card) {
+        let q = queue
+        c.add(caption("Running", q.running.count))
+        for r in q.running { c.add(runningRow(r)) }
+        let free = max(0, q.slots - q.busy)
+        if free > 0 { c.add(freeSlots(free)) }
+        c.add(Self.line())
+        let add = ActionButton("Add", symbol: "plus", style: .link)
+        add.onClick = { [weak self, weak add] in if let add { self?.addMenu(add) } }
+        add.setAccessibilityLabel("Add an item to the queue")
+        c.add(caption("Up next · map order", q.next.count, trailing: [add]))
+        for n in q.next { c.add(nextRow(n)) }
+        if q.next.isEmpty { c.add(note("Nothing is ready. The items that wait on a blocker join when the blocker merges.")) }
+        c.add(note("\(q.ready) ready · \(q.waiting) wait\(q.waiting == 1 ? "s" : "") on a blocker. They join when their last blocker merges."))
+    }
+
+    private func rightCard(_ c: Card) {
+        let q = queue
+        c.add(caption("Needs you", q.needs.count))
+        for n in q.needs { c.add(needsRow(n)) }
+        if q.needs.isEmpty { c.add(note("No question waits for you.")) }
+        c.add(Self.line())
+        c.add(caption("Merged today", q.merged.count))
+        for m in q.merged { c.add(mergedRow(m)) }
+        if q.merged.isEmpty { c.add(note("Nothing merged today.")) }
+        c.add(Self.line())
+        c.add(caption("Log", q.log.count))
+        for l in q.log { c.add(logLine(l)) }
+        if q.log.isEmpty { c.add(note("No queue event today.")) }
+    }
+
+    // MARK: Rows
+
+    /// A slot holder: ●, key, epic tag, title, the step bar of the run, the group and the time.
+    /// An item that you started shows "you · not in a slot" in place of the step.
+    private func runningRow(_ r: PlanQueueModel.Running) -> NSView {
+        let key = NSTextField.text(r.key, size: 12, color: Palette.dim, mono: true)
+        key.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let title = Self.growing(r.title)
+        let bar: NSView? = RUNBOOKS.run(for: r.key).flatMap { $0.state.isOpen ? RunStepBar($0) : nil }
+        let state = r.inSlot ? model.state(r.key) : ("you · not in a slot", Palette.mut)
+        // The lead mark is the ● of the state text.
+        var stateText = state.0
+        if stateText.hasPrefix("● ") { stateText.removeFirst(2) }
+        let status: NSView = bar ?? NSTextField.text(stateText, size: 12, color: state.1)
+        var views: [NSView] = [Self.mark("●", r.inSlot ? Palette.run : Palette.mut), key, epicTag(r.epic), title, status]
+        if let g = r.group {
+            let group = NSTextField.text((g as NSString).lastPathComponent, size: 11.5, color: Palette.dim, mono: true)
+            group.toolTip = g
+            views.append(group)
+        }
+        if let since = r.since { views.append(RelativeTimeLabel.since(since)) }
+        let parts = ["\(r.key) \(r.title)", r.step?.text, r.inSlot ? "in a slot" : "you, not in a slot", r.group.map { "group \($0)" }]
+        let row = Row(views, height: 40, inset: 14, label: parts.compactMap { $0 }.joined(separator: ", ")) { [weak self] in self?.host?.go(.item(r.key, .session)) }
+        if let s = r.step { row.toolTip = "\(s.text) · \(stateText)" }
+        return row
+    }
+
+    /// One empty slot box for each free slot, at the left of the line.
+    private func freeSlots(_ n: Int) -> NSView {
+        let row = NSStackView(h: (0..<n).map { _ in FreeSlot() } + [Spacer()], spacing: 8)
+        for v in row.arrangedSubviews where !(v is Spacer) { v.widthAnchor.constraint(equalToConstant: 110).isActive = true }
+        row.edgeInsets = NSEdgeInsets(top: 4, left: 14, bottom: 10, right: 14)
+        return row
+    }
+
+    /// An Up next row. The first line: number, key, epic tag and title. The second line: the why tag, the run tag, then
+    /// "queued" and "Starts next" when they hold. ⤒ and Start show over the trailing edge on hover or focus.
+    private func nextRow(_ n: PlanQueueModel.Next) -> NSView {
+        let num = NSTextField.text("\(n.number)", size: 12, weight: .semibold, color: Palette.dim, mono: true)
+        num.alignment = .right
+        num.widthAnchor.constraint(equalToConstant: 20).isActive = true
+        let key = NSTextField.text(n.key, size: 12, color: Palette.dim, mono: true)
+        key.setContentCompressionResistancePriority(.required, for: .horizontal)
+        var tags: [NSView] = [Chiplet(n.why.tag.text, color: n.why.tag.color), Chiplet(n.run, color: Palette.mut)]
+        if n.queued { tags.append(Chiplet("queued", symbol: "list.bullet", color: Palette.acc)) }
+        if n.isNext { tags.append(Chiplet("Starts next", symbol: "checkmark", color: Palette.ok)) }
+        let head = NSStackView(h: [num, key, epicTag(n.epic), Self.growing(n.title)], spacing: 10)
+        let line = NSStackView(h: tags, spacing: 6)
+        line.edgeInsets = NSEdgeInsets(top: 0, left: 30, bottom: 0, right: 0)
+        let content = NSStackView(v: [], spacing: 6)
+        content.setHuggingPriority(.init(1), for: .horizontal)
+        content.addFull(head)
+        content.addFull(line)
+        let parts = ["Number \(n.number): \(n.key), \(n.title), \(n.why.tag.text), \(n.run)", n.queued ? "queued" : nil, n.isNext ? "starts next" : nil]
+        let row = Row([content], height: 0, inset: 14, label: parts.compactMap { $0 }.joined(separator: ", ")) { [weak self] in self?.host?.go(.item(n.key, .overview)) }
+        row.stack.distribution = .fill
+        row.hoverViews = [pinButton(n), startButton(n)]
+        return row
+    }
+
+    /// ⤒ pins the item to the top, or removes the pin. A toggle: its value says pressed or not.
+    private func pinButton(_ n: PlanQueueModel.Next) -> ActionButton {
+        let b = ActionButton("⤒", style: n.pinned ? .plain : .ghost).follows("queue.pin")
+        b.setAccessibilityRole(.checkBox)
+        b.setAccessibilityValue(n.pinned ? 1 : 0)
+        b.setAccessibilityValueDescription(n.pinned ? "pressed" : "not pressed")
+        b.setAccessibilityLabel(n.pinned ? "Unpin \(n.key)" : "Pin \(n.key) to the top")
+        b.toolTip = n.pinned ? "Remove the pin. \(n.key) follows the map order again." : "Pin \(n.key) to the top of the queue."
+        b.onClick = { [weak self, weak b] in
+            guard let self else { return }
+            self.host?.data.actions.click("queue.pin", ["key": .string(n.key), "off": .bool(n.pinned)], in: b?.window)
+        }
+        return b
+    }
+
+    private func startButton(_ n: PlanQueueModel.Next) -> ActionButton {
+        let b = ActionButton("Start").follows("queue.start")
+        b.onClick = { [weak self, weak b] in self?.start(n, from: b) }
+        return b
+    }
+
+    /// Start on an Up next row. An item with no spec asks "Plan first, or ship as is?". A project with no Orca workspace
+    /// asks for one. Then the confirm "Start KEY now?", `queue.add` for an item that is no entry (with the runbook of the
+    /// project), and `queue.start`.
+    private func start(_ n: PlanQueueModel.Next, from button: ActionButton?) {
+        guard let host, let snap = host.data.projectStore.snapshot(model.snap.summary.ref.storeKey),
+              let item = snap.items.first(where: { $0.key.uppercased() == n.key }) else { return }
+        let window = button?.window, data = host.data, menu = SessionStartMenu(data)
+        func args(_ root: String?) -> [String: JSONValue] {
+            var a: [String: JSONValue] = ["key": .string(n.key)]
+            if let root { a["root"] = .string(root) }
+            return a
+        }
+        menu.shipGate(item, snap: snap, in: window) { [weak self, weak button] in
+            guard let self else { return }
+            menu.pickRoot(snap, at: button.map { $0 as NSView } ?? self, key: n.key) { root in
+                guard let data = self.host?.data else { return }
+                let help = data.actions.spec("queue.start")?.help ?? ""
+                AlertConfirm.ask("Start \(n.key) now?", info: help, button: "Start now", in: window) {
+                    let go = { data.actions.click("queue.start", args(root), in: window, asked: true) }
+                    guard !n.queued else { go(); return }
+                    var add: [String: JSONValue] = ["key": .string(n.key)]
+                    if let book = PROJECTS_CFG.runbook(for: self.model.ident) { add["runbook"] = .string(book.id) }
+                    data.actions.click("queue.add", add, in: window, done: { r in
+                        guard case .ok = r else { return }
+                        go()
+                    })
+                }
+            }
+        }
+    }
+
+    /// The menu of the open items of the project that have no agent and are not in the queue (QueueAddMenu): each starts
+    /// with a runbook or one session. A blocked item joins Up next when its last blocker merges.
+    private func addMenu(_ anchor: NSView) {
+        guard let data = host?.data, let snap = data.projectStore.snapshot(model.snap.summary.ref.storeKey) else { return }
+        let open = snap.items.filter { i in
+            let cat = snap.option(i.statusOptionId)?.category
+            return (cat == .todo || cat == nil) && data.agentIndex.agent(i.key) == nil && !data.queue.contains(i.key)
+        }
+        let m = NSMenu()
+        let add = QueueAddMenu(data: data)
+        var keep: [NSMenuItem] = []
+        for i in open.prefix(30) {
+            let choices = add.choices(i.key)
+            keep += choices
+            let mi = NSMenuItem(title: "\(i.key)  \(i.title.prefix(70))", action: nil, keyEquivalent: "")
+            mi.submenu = NSMenu()
+            choices.forEach { mi.submenu?.addItem($0) }
+            m.addItem(mi)
+        }
+        if m.items.isEmpty { m.addItem(withTitle: "No open item without a session", action: nil, keyEquivalent: "").isEnabled = false }
+        _ = withExtendedLifetime(keep) { m.popUp(positioning: nil, at: NSPoint(x: 0, y: anchor.bounds.height + 3), in: anchor) }
+    }
+
+    /// A question that waits for you. "Answer" opens the session page. "Open tab" shows the session in its runtime.
+    private func needsRow(_ n: PlanQueueModel.Needs) -> NSView {
+        var head: [NSView] = [Self.mark("▲", Palette.warn), NSTextField.text(n.key, size: 12, color: Palette.dim, mono: true)]
+        if !n.step.isEmpty { head.append(NSTextField.text(n.step, size: 12, color: Palette.dim)) }
+        let answer = ActionButton("Answer", style: .link) { [weak self] in self?.host?.go(.item(n.key, .session)) }
+        answer.setAccessibilityLabel("Answer \(n.key) on its session page")
+        let open: NSView? = host?.data.agentIndex.canReveal == true ? ActionButton("Open tab", symbol: "terminal", action: "session.reveal", ["key": .string(n.key)]) : nil
+        var buttons: [NSView] = [answer]
+        if let open { buttons.append(open) }
+        // Each line fills the width of the card, so the question wraps.
+        let content = NSStackView(v: [], spacing: 5)
+        content.setHuggingPriority(.init(1), for: .horizontal)
+        content.addFull(NSStackView(h: head, spacing: 6))
+        content.addFull(NSTextField.text(n.question, size: 12.5, lines: 3))
+        content.addFull(NSStackView(h: buttons, spacing: 10))
+        let row = Row([content], height: 0, inset: 12, label: "\(n.key) needs you: \(n.question)") { [weak self] in self?.host?.go(.item(n.key, .session)) }
+        row.stack.distribution = .fill
+        row.restFill = Palette.raise; row.restBorder = Palette.line; row.radius = 8
+        return row
+    }
+
+    /// An item that shipped or merged today: ◉, or ◆ when it unblocks the critical path, key, title and the time.
+    private func mergedRow(_ m: PlanQueueModel.Merged) -> NSView {
+        let time = clockFmt.string(from: m.at)
+        let clock = NSTextField.text(time, size: 11.5, color: Palette.dim, mono: true)
+        clock.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let views: [NSView?] = [Self.mark(m.critical ? "◆" : "◉", m.critical ? PlanColor.critical : Palette.ok),
+                                m.key.isEmpty ? nil : NSTextField.text(m.key, size: 12, color: Palette.dim, mono: true), Self.growing(m.text), clock]
+        let label = "\(m.key) \(m.text), \(time)" + (m.critical ? ", unblocks the critical path" : "")
+        let row = Row(views.compactMap { $0 }, height: 30, inset: 12, label: label) { [weak self] in
+            guard !m.key.isEmpty else { return }
+            self?.host?.go(.item(m.key, .overview))
+        }
+        if m.critical { row.toolTip = "An open item that waits on this one is on the critical path." }
+        return row
+    }
+
+    private func logLine(_ l: PlanQueueModel.Line) -> NSView {
+        let time = clockFmt.string(from: l.at)
+        let clock = NSTextField.text(time, size: 11.5, color: Palette.dim, mono: true)
+        clock.setContentCompressionResistancePriority(.required, for: .horizontal)
+        clock.setContentHuggingPriority(.required, for: .horizontal)
+        let text = NSTextField.text(l.text, size: 12, color: Palette.mut, lines: 2)
+        text.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        text.setContentHuggingPriority(.init(1), for: .horizontal)
+        let row = NSStackView(h: [clock, text], spacing: 8, align: .firstBaseline)
+        row.edgeInsets = NSEdgeInsets(top: 4, left: 12, bottom: 4, right: 12)
+        row.setAccessibilityElement(true)
+        row.setAccessibilityRole(.staticText)
+        row.setAccessibilityLabel("\(time) \(l.text)")
+        return row
+    }
+
+    // MARK: Kit
+
+    /// A small caps title with its count, as "RUNNING 2". `trailing` goes to the right.
+    private func caption(_ title: String, _ count: Int, trailing: [NSView] = []) -> NSView {
+        let t = NSTextField.text("", size: 11, weight: .semibold, color: Palette.dim)
+        t.attributedStringValue = NSAttributedString(string: title.uppercased(), attributes: [
+            .kern: 0.5, .font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: Palette.dim])
+        t.setAccessibilityLabel("\(title), \(count)")
+        let n = NSTextField.text("\(count)", size: 11, color: Palette.dim)
+        n.setAccessibilityElement(false)
+        let row = NSStackView(h: [t, n, Spacer()] + trailing, spacing: 6)
+        row.edgeInsets = NSEdgeInsets(top: 10, left: 14, bottom: 6, right: 14)
+        return row
+    }
+
+    private func note(_ text: String) -> NSView {
+        let row = NSStackView(v: [], spacing: 0)
+        row.edgeInsets = NSEdgeInsets(top: 8, left: 14, bottom: 10, right: 14)
+        row.addFull(NSTextField.text(text, size: 12, color: Palette.dim, lines: 3))
+        return row
+    }
+
+    /// The epic tag: the code of the epic in its hue. The tooltip and the label name the epic.
+    private func epicTag(_ id: EpicID?) -> NSView {
+        let c = Chiplet(model.epicCode(id), color: model.epicHue(id))
+        if let id {
+            c.toolTip = model.name(id)
+            c.setAccessibilityLabel("Epic \(model.name(id))")
+        } else { c.setAccessibilityLabel("No epic") }
+        return c
+    }
+
+    /// A shape mark in a tone color. The words next to it say the state.
+    private static func mark(_ m: String, _ color: NSColor) -> NSView {
+        let t = NSTextField.text(m, size: 12, weight: .semibold, color: color)
+        t.alignment = .center
+        t.widthAnchor.constraint(equalToConstant: 14).isActive = true
+        t.setContentHuggingPriority(.required, for: .horizontal)
+        t.setContentCompressionResistancePriority(.required, for: .horizontal)
+        t.setAccessibilityElement(false)
+        return t
+    }
+
+    /// A title that gives way to the tags and cuts with an ellipsis.
+    private static func growing(_ title: String) -> NSTextField {
+        let t = NSTextField.text(title, size: 12.5)
+        t.lineBreakMode = .byTruncatingTail
+        t.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        t.setContentHuggingPriority(.init(1), for: .horizontal)
+        return t
+    }
+
+    private static func line() -> NSView {
+        let l = Box(fill: Palette.line, border: nil, radius: 0)
+        l.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        return l
+    }
+}
+
+/// The settings of the queue of a project, in a popover from "Queue settings": the slots, the start rule and the rule
+/// for a plan that passes its review. Each control runs its action (`queue.setSlots`, `queue.setRules`), then the rows
+/// build again with the new values. Esc closes the popover.
+final class QueueSettingsPopover: NSViewController, NSPopoverDelegate {
+    static let width: CGFloat = 400
+
+    private static weak var current: QueueSettingsPopover?
+    /// The window number of the open popover, for `--uishots`.
+    static var windowNumber: Int? { current?.view.window?.windowNumber }
+    static func dismiss() { current?.close() }
+
+    private let project: ProjectSummary
+    private let data: AppData
+    private let actions: QueueActionRunning
+    private let popover = NSPopover()
+    private var keyMonitor: Any?
+    private let stack = NSStackView(v: [], spacing: 0)
+
+    /// `actions`: nil gives the catalog of the app. A test gives a fake.
+    init(project: ProjectSummary, data: AppData, actions: QueueActionRunning? = nil) {
+        self.project = project
+        self.data = data
+        self.actions = actions ?? data.actions
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func loadView() {
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 14, right: 14)
+        stack.widthAnchor.constraint(equalToConstant: Self.width).isActive = true
+        view = stack
+        render()
+    }
+
+    private var rules: ProjectQueueSettings { PROJECTS_CFG.local(project.identifier).queue ?? ProjectQueueSettings() }
+    private var slots: Int { AGENTS.slots(project.ref.storeKey) }
+
+    /// The rows of the popover, from the settings of now.
+    func render() {
+        stack.clear()
+        let n = slots
+        let labels = [1, 2, 3] + (n == 4 ? [4] : [])
+        let seg = Segmented(labels.map(String.init), selected: labels.firstIndex(of: n) ?? 0, label: "Slots", saves: false) { [weak self] i in self?.setSlots(labels[i]) }
+        stack.addFull(Self.row("Slots", "Sessions of \(project.identifier) at a time", seg))
+        stack.addFull(Self.line())
+        let conditions = QueueEntry.Condition.allCases
+        let start = PopUp(conditions.map(\.label), selected: conditions.firstIndex(of: rules.startWhen) ?? 0, label: "Start the next item when") { [weak self] i in
+            self?.setRules(startWhen: conditions[i])
+        }
+        stack.addFull(Self.row("Start the next item when", "The rule of the project wins over the start condition of each entry.", start))
+        stack.addFull(Self.line())
+        let plan = Segmented(["Goes on to Ship", "Stops for me"], selected: rules.afterPlan == .ship ? 0 : 1, label: "A plan that passes its review", saves: false) { [weak self] i in
+            self?.setRules(afterPlan: i == 0 ? .ship : .stop)
+        }
+        stack.addFull(Self.row("A plan that passes its review", nil, plan))
+    }
+
+    /// Shows the popover under `anchor`. Esc closes it.
+    func show(at anchor: NSView) {
+        Self.current?.close()
+        popover.behavior = .transient
+        popover.animates = false
+        popover.contentViewController = self
+        popover.delegate = self
+        NSApp.withPinnedAppearance { popover.show(relativeTo: anchor.bounds, of: anchor, preferredEdge: .maxY) }
+        Self.current = self
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard let self, e.keyCode == 53 else { return e }
+            self.close()
+            return nil
+        }
+    }
+
+    func close() { popover.close() }
+
+    func popoverDidClose(_ notification: Notification) {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+        if Self.current === self { Self.current = nil }
+    }
+
+    private func setSlots(_ n: Int) {
+        actions.run("queue.setSlots", ["project": .string(project.identifier), "slots": .int(n)]) { [weak self] r in self?.changed(r, "The slots did not change") }
+    }
+
+    private func setRules(startWhen: QueueEntry.Condition? = nil, afterPlan: ProjectQueueSettings.AfterPlan? = nil) {
+        var args: [String: JSONValue] = ["project": .string(project.identifier)]
+        if let c = startWhen { args["startWhen"] = .string(c.rawValue) }
+        if let a = afterPlan { args["afterPlan"] = .string(a.rawValue) }
+        actions.run("queue.setRules", args) { [weak self] r in self?.changed(r, "The rule did not change") }
+    }
+
+    /// A change tells the pages and builds the rows again. A failure tells the user.
+    private func changed(_ r: ActionResult, _ failure: String) {
+        switch r {
+        case .ok:
+            data.bus.post(DataChange.config())
+            render()
+        case .failed(let m), .notAllowed(let m): AlertConfirm.tell(failure, info: m, in: view.window)
+        }
+    }
+
+    /// A title line with its control at the right end, and a note under it.
+    private static func row(_ title: String, _ note: String?, _ control: NSView) -> NSView {
+        let col = NSStackView(v: [NSStackView(h: [NSTextField.text(title, size: 12.5, weight: .medium), Spacer(), control], spacing: 10)], spacing: 5)
+        col.edgeInsets = NSEdgeInsets(top: 10, left: 0, bottom: 10, right: 0)
+        if let note { col.addFull(NSTextField.text(note, size: 11.5, color: Palette.dim, lines: 2)) }
+        return col
+    }
+
+    private static func line() -> NSView {
+        let l = Box(fill: Palette.line, border: nil, radius: 0)
+        l.heightAnchor.constraint(equalToConstant: 1).isActive = true
+        return l
+    }
+}

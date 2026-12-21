@@ -197,7 +197,7 @@ enum ProjectTab: String, CaseIterable {
 
 // One project: the plan, a list grouped by status, or a board.
 final class ProjectPage: Page, PlanHost {
-    override var fillsHeight: Bool { tab == .list || (tab == .plan && plan.segment != .summary) }
+    override var fillsHeight: Bool { tab == .list || (tab == .plan && plan.segment != .summary && plan.segment != .queue) }
     private(set) var tab = UIShots.shooting ? .plan : ProjectTab.stored() {
         didSet { if !UIShots.shooting { UserDefaults.standard.set(tab.rawValue, forKey: ProjectTab.key) } }
     }
@@ -252,7 +252,7 @@ final class ProjectPage: Page, PlanHost {
         reload()
     }
 
-    override var watches: DataDomains { [.projects, .intake, .agents, .runs, .summaries, .config, .relations, .questions] }
+    override var watches: DataDomains { [.projects, .intake, .agents, .runs, .summaries, .config, .relations, .questions, .queue, .runbooks, .events] }
     override var parts: [PagePart] { data.projectStore.key(identifier: projectKey).map { [data.projectStore.part([$0])] } ?? [] }
 
     override func viewed() {
@@ -260,6 +260,8 @@ final class ProjectPage: Page, PlanHost {
         if let f = Self.pending.removeValue(forKey: projectKey) { show(plan: f.segment, focus: f.key, epic: f.epic) }
         // The page builds before it shows, so a new visit builds again with its `since`.
         if tab == .plan, enterPlan() { reload(reason: "plan visit") }
+        // The Queue page reads the event rows of today of the project.
+        if tab == .plan, plan.segment == .queue { data.queueLog.load(projectKey) }
         memoryWatch = memoryWatch ?? NotificationCenter.default.addObserver(forName: ProjectMemory.changed, object: nil, queue: .main) { [weak self] _ in
             guard let self, self.tab == .plan else { return }
             self.reload(reason: "north star")
@@ -377,8 +379,10 @@ final class ProjectPage: Page, PlanHost {
             store.ensurePlan(snap.summary.ref.storeKey)
             let model = PlanModel.build(data: data, snap: snap, controls: plan)
             let controls = plan
+            // The Queue segment of the toolbar shows the count of Up next: a change builds the plan again.
+            let print = PageRow.hash([model.fingerprint, PlanQueuePane.upNextCount(model, host: self)])
             return [PageSection("top", pinned: true, rows: [header]), PageSection("plan", rows: [
-                PageRow("plan", hash: model.fingerprint, update: { ($0 as? PlanView)?.show(model) }) { [weak self] in
+                PageRow("plan", hash: print, update: { ($0 as? PlanView)?.show(model) }) { [weak self] in
                     self.map { PlanView(model, controls: controls, host: $0) } ?? NSView()
                 },
             ])]
