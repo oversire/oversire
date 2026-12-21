@@ -391,9 +391,22 @@ struct ProjectsConfig: Codable {
 
     func local(_ key: String) -> ProjectLocalSettings { settings[key.uppercased()] ?? ProjectLocalSettings() }
 
-    /// The default runbook of a project. A removed runbook falls back to Ship, then to the first runbook.
-    func runbook(for key: String) -> Runbook? {
-        local(key).runbook.flatMap(runtime.runbook) ?? runtime.runbook(Runbook.shipID) ?? runtime.runbooks.first
+    /// The runbook of a project for a role. `.ship`: "Ship with", then Ship, then the first runbook.
+    /// `.plan`: "Plan with", then Plan. A removed runbook gives nil; Plan does not fall back to Ship.
+    func runbook(for key: String, use: RunbookRole = .ship) -> Runbook? {
+        switch use {
+        case .ship: return local(key).runbook.flatMap(runtime.runbook) ?? runtime.runbook(Runbook.shipID) ?? runtime.runbooks.first
+        case .plan: return local(key).planRunbook.flatMap(runtime.runbook) ?? runtime.runbook(Runbook.planID)
+        }
+    }
+
+    /// What happens to an item of the project that has no spec. No value: plan it first.
+    func noSpec(for key: String) -> NoSpecRule { local(key).noSpec ?? .planFirst }
+
+    /// The read model of project.runbooks: the Plan and Ship runbooks of a project as ids, and the rule for an item with no spec.
+    func runbooks(of p: ProjectSummary) -> ProjectRunbooks {
+        ProjectRunbooks(project: p.identifier, plan: runbook(for: p.identifier, use: .plan)?.id, ship: runbook(for: p.identifier)?.id,
+                        noSpec: noSpec(for: p.identifier).rawValue, agent: local(p.identifier).agent.flatMap { $0.isEmpty ? nil : $0 })
     }
 
     mutating func setLocal(_ key: String, _ s: ProjectLocalSettings) { settings[key.uppercased()] = s }
@@ -586,6 +599,17 @@ extension ProjectsConfig {
     }
 }
 
+/// The role of a runbook of a project (OVERSIRE-1079): the runbook that plans an item, or the runbook that ships it.
+enum RunbookRole: String, Codable, CaseIterable {
+    case plan, ship
+}
+
+/// What happens to an item of a project that has no spec: plan it first, or hold it.
+enum NoSpecRule: String, Codable, CaseIterable {
+    case planFirst = "plan"
+    case hold
+}
+
 // Project settings that stay on this Mac. They work the same for each tracker.
 struct ProjectLocalSettings: Codable, Equatable {
     var icon = IconChoice.auto
@@ -593,9 +617,15 @@ struct ProjectLocalSettings: Codable, Equatable {
     var github: [String] = []         // "org" or "owner/repo"
     var orcaRoot: String?
     var branchTemplate: String?       // {key}, {KEY}, {slug}, {title}
+    /// The agent of one session of the project. Nil: the default agent of the app.
     var agent: String?
     var prompt: String?
-    var runbook: String?              // the default Runbook id; nil: full
+    /// "Ship with": the runbook that ships an item. Nil: the runbook Ship, then the first runbook.
+    var runbook: String?
+    /// "Plan with": the runbook that plans an item. Nil: the runbook Plan.
+    var planRunbook: String?
+    /// What happens to an item with no spec. Nil: plan it first.
+    var noSpec: NoSpecRule?
     var notifications: ProjectNotificationSettings?   // nil uses the app default
     var categories: [String: StatusCategory] = [:]   // status id → category
     var hidden = false
@@ -623,6 +653,13 @@ struct ProjectLocalSettings: Codable, Equatable {
         agent = try c.decodeIfPresent(String.self, forKey: .agent)
         prompt = try c.decodeIfPresent(String.self, forKey: .prompt)
         runbook = try c.decodeIfPresent(String.self, forKey: .runbook)
+        planRunbook = try c.decodeIfPresent(String.self, forKey: .planRunbook)
+        noSpec = try c.decodeIfPresent(NoSpecRule.self, forKey: .noSpec)
+        // Before OVERSIRE-1079 a project had one default. A user who set Plan (or Plan only) gets Plan to plan and Ship to ship.
+        if planRunbook == nil, let old = runbook, ["plan", "plan-only"].contains(old) {
+            planRunbook = old
+            runbook = nil
+        }
         notifications = try c.decodeIfPresent(ProjectNotificationSettings.self, forKey: .notifications)
         categories = try c.decodeIfPresent([String: StatusCategory].self, forKey: .categories) ?? [:]
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false

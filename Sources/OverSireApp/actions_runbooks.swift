@@ -134,7 +134,7 @@ struct RunbookActions {
 
     private var setDefault: ActionSpec {
         let link = link, undo = undo
-        return ActionSpec(id: "runbook.setDefault", title: "Set default runbook", help: "Sets the runbook that a start of an item of the project uses.",
+        return ActionSpec(id: "runbook.setDefault", title: "Set default runbook", help: "Sets the runbook that a project ships with. `project.setRunbooks` sets the Plan runbook too.",
                           kind: .change, input: ActionSpec.args(["project": ItemActions.project, "id": Self.id], required: ["project", "id"])) { a in
             await link.run { d, done in
                 guard let snap = d.projectStore.snapshot(a.string("project") ?? "") else {
@@ -142,7 +142,14 @@ struct RunbookActions {
                 }
                 guard let b = Self.find(a.string("id")) else { done(Self.unknown(a.string("id"))); return }
                 let key = snap.summary.identifier
+                let changed = PROJECTS_CFG.local(key).runbook != b.id
                 undo.change("Default of \(key)") { $0.setRunbook(b.id, for: key) }
+                if changed {
+                    d.projectStore.events.action(.projectSettingsChanged, item: nil, project: key, verb: "settings",
+                                                 "Settings of \(key) changed: shipRunbook",
+                                                 payload: ["project": .string(key), "fields": .array([.string("shipRunbook")])],
+                                                 actorType: a.caller.actor.type, actor: a.caller.actor.name, via: a.caller.actor.via)
+                }
                 done(.ok(summary: "\(key) uses \(b.name)."))
             }
         }
@@ -336,10 +343,13 @@ extension RunbookActions {
 }
 
 extension ProjectsConfig {
-    /// Removes the runbook. The projects that use it go back to Ship.
+    /// Removes the runbook. The projects that use it, to plan or to ship, go back to the defaults.
     mutating func removeRunbook(_ id: String) {
         runtime.runbooks.removeAll { $0.id == id }
-        for (k, l) in settings where l.runbook == id { settings[k]?.runbook = nil }
+        for (k, l) in settings where l.runbook == id || l.planRunbook == id {
+            if l.runbook == id { settings[k]?.runbook = nil }
+            if l.planRunbook == id { settings[k]?.planRunbook = nil }
+        }
     }
 }
 

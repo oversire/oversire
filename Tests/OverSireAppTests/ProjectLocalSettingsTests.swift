@@ -146,4 +146,44 @@ final class ProjectLocalSettingsTests: XCTestCase {
         c.setLocal("sling", ProjectLocalSettings())
         XCTAssertTrue(c.notificationOverrides.isEmpty)
     }
+
+    // OVERSIRE-1079
+    func testPlanRunbookAndNoSpecRoundTrip() throws {
+        var c = ProjectsConfig()
+        var l = ProjectLocalSettings()
+        l.planRunbook = "plan"
+        l.noSpec = .hold
+        l.runbook = "ship-fast"
+        c.setLocal("CAR", l)
+        let data = try JSONEncoder().encode(c)
+        let json = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertTrue(json.contains(#""planRunbook":"plan""#) && json.contains(#""noSpec":"hold""#) && json.contains(#""runbook":"ship-fast""#), json)
+        let back = try JSONDecoder().decode(ProjectsConfig.self, from: data)
+        XCTAssertEqual(back.local("car"), l)
+        XCTAssertEqual(back.noSpec(for: "car"), .hold)
+        let plain = try decode(#"{"settings":{"CAR":{"muted":true}}}"#)
+        XCTAssertNil(plain.local("CAR").planRunbook)
+        XCTAssertNil(plain.local("CAR").noSpec)
+        XCTAssertNil(plain.local("CAR").runbook)
+        XCTAssertEqual(plain.noSpec(for: "CAR"), .planFirst, "a config with no new keys plans an item with no spec first")
+        XCTAssertEqual(plain.noSpec(for: "NOWHERE"), .planFirst)
+        XCTAssertEqual(NoSpecRule.allCases.map(\.rawValue), ["plan", "hold"])
+        XCTAssertEqual(RunbookRole.allCases, [.plan, .ship])
+    }
+
+    // OVERSIRE-1079: before, a project had one default runbook. Plan as the one default now means "Plan with".
+    func testAnOldPlanDefaultMovesToPlanWith() throws {
+        let moved = try decode(#"{"settings":{"CAR":{"runbook":"plan"}}}"#).local("CAR")
+        XCTAssertEqual(moved.planRunbook, "plan")
+        XCTAssertNil(moved.runbook)
+        let only = try decode(#"{"settings":{"CAR":{"runbook":"plan-only"}}}"#).local("CAR")
+        XCTAssertEqual(only.planRunbook, "plan-only")
+        XCTAssertNil(only.runbook)
+        let both = try decode(#"{"settings":{"CAR":{"runbook":"plan","planRunbook":"mine"}}}"#).local("CAR")
+        XCTAssertEqual(both.planRunbook, "mine")
+        XCTAssertEqual(both.runbook, "plan", "runbook stays when planRunbook has a value")
+        let ship = try decode(#"{"settings":{"CAR":{"runbook":"full"}}}"#).local("CAR")
+        XCTAssertEqual(ship.runbook, "full", "a Ship default stays")
+        XCTAssertNil(ship.planRunbook)
+    }
 }
