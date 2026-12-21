@@ -804,8 +804,8 @@ final class QueuePilot {
         }
     }
 
-    /// "14:12" on the day of `now`, else "Tue 09:00".
-    private func when(_ d: Date, now: Date) -> String {
+    /// "14:12" on the day of `now`, else "Tue 09:00". The autopilot actions use it for their summaries.
+    func when(_ d: Date, now: Date) -> String {
         let f = DateFormatter()
         f.calendar = calendar
         f.timeZone = calendar.timeZone

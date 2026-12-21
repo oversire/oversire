@@ -736,6 +736,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
         // Only the lanes of projects with autopilot on write their held rows.
         queue.autopilotOn = { [unowned self] in self.pilot.phase($0) == .on }
+        // A status names the ask of an agent to turn autopilot on (OVERSIRE-1100).
+        pilot.ask = { AUTOPILOT_ASKS.current($0)?.status }
     }
 
     // Registers the quick capture shortcut again. Settings → Projects calls it after a save.

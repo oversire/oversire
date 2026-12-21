@@ -47,10 +47,12 @@ enum AlertConfirm {
         return ans
     }
 
-    /// A sheet on `window`, else a modal alert.
-    static func show(_ s: Spec, in window: NSWindow?, done: @escaping (Answer) -> Void = { _ in }) {
+    /// A sheet on `window`, else a modal alert. Gives the alert: an accessory that changes its size calls `layout()` on it.
+    @discardableResult
+    static func show(_ s: Spec, in window: NSWindow?, done: @escaping (Answer) -> Void = { _ in }) -> NSAlert {
         let a = alert(s)
         if let window { a.beginSheetModal(for: window) { done(answer(a, $0)) } } else { done(answer(a, a.runModal())) }
+        return a
     }
 
     /// A modal alert. For code that needs the answer before it goes on.

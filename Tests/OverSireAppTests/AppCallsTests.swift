@@ -270,6 +270,24 @@ final class AppCallsTests: XCTestCase {
         XCTAssertEqual(ActionCaller.remoteCLI(machine: "mba", agent: "codex").actor, EventActor(type: .agent, name: "codex", via: "cli@mba"))
     }
 
+    // OVERSIRE-1100: the confirm of autopilot.set guards an agent, not AppCalls.
+    func testAgentRunsAutopilotSet() async {
+        let ids = ["autopilot.get", "autopilot.preview", "autopilot.set", "autopilot.pause", "autopilot.resume", "autopilot.skip", "autopilot.list", "autopilot.pauseAll", "autopilot.resumeAll"]
+        for id in ids {
+            XCTAssertTrue(AppCalls.allowed.contains(id), id)
+            XCTAssertFalse(AppCalls.humanOnly.contains(id), id)
+            XCTAssertNil(AppCalls.excluded[id], id)
+        }
+        XCTAssertTrue(AppCalls.guarded.contains("autopilot.set"))
+        XCTAssertEqual(ids.filter { AppCalls.guarded.contains($0) }, ["autopilot.set"])
+        let posted = Posted()
+        let spec = ActionSpec(id: "autopilot.set", title: "On", help: "", kind: .outward) { _ in .ok(summary: "ran") }
+        let calls = AppCalls(catalog: ActionList([spec])) { await posted.add($0) }
+        await calls.handle(AppCall(id: "a", action: "autopilot.set", args: .object(["on": .bool(true)]), agent: "claude s1"))
+        let r = await posted.results
+        XCTAssertEqual(r.map(\.status), [.ok], "the action asks you; AppCalls does not refuse the agent")
+    }
+
     func testCICallerReachesTheAction() async {
         let posted = Posted()
         let spec = ActionSpec(id: "ci.cancel", title: "Cancel", help: "", kind: .change) { a in
