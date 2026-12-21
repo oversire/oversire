@@ -299,7 +299,7 @@ final class ContractTests: XCTestCase {
     ]
 
     // Fixture folders that hold test cases, not a wire type.
-    static let caseFolders: Set<String> = ["claude-screens", "agent-account-env", "agent-command"]
+    static let caseFolders: Set<String> = ["claude-screens", "agent-account-env", "agent-command", "arbor-links"]
 
     // Schema file → x-oversire-schema. store.json is 2: QueueLane lost lastStarted and error.
     // jobs.json and suggestion.json are 2: the job kind and the proposal type sequence became plan.

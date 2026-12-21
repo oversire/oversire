@@ -279,7 +279,7 @@ extension UIShots {
                 (.del, "// TODO: run tools"),
             ], from: 40)),
         ])
-        let sets: [(String, ReviewSummary, [ReviewFile], [FileDiff])] = [
+        var sets: [(String, ReviewSummary, [ReviewFile], [FileDiff])] = [
             (keys[0], review(keys[0], .merged, mode: .pr, prs: [pr(1398, "agent/\(keys[0].lowercased())", .merged)], ahead: 3, files: 2, added: 230, removed: 0, merged: 26),
              [file("mcp/transport.go", .added, 142, 0), file("mcp/transport_test.go", .added, 88, 0)], []),
             (keys[1], review(keys[1], .merged, mode: .pr, prs: [pr(1405, "agent/\(keys[1].lowercased())", .merged)], ahead: 2, files: 2, added: 108, removed: 30, merged: 20),
@@ -295,6 +295,13 @@ extension UIShots {
             (keys[7], review(keys[7], all ? .merged : .waiting, mode: .local, ahead: 0, files: 1, added: 24, removed: 46, dirty: !all, merged: all ? 5 : nil),
              [file("skills/sling/SKILL.md", .modified, 24, 46)], []),
         ]
+        if scene == "epic-changes-arbor" {
+            sets = sets.enumerated().map { i, item in
+                var s = item.1
+                s.machine = i % 2 == 0 ? "mbp" : "mba"
+                return (item.0, s, item.2, item.3)
+            }
+        }
         var page = ReviewsPage()
         REVIEWS.reads = false
         var picked: ReviewDesk?
@@ -323,6 +330,12 @@ extension UIShots {
             if all { page.changesFilter = .pending }
             page.changesShowApproved = scene == "epic-changes-approved"
             desk.maximized = scene == "epic-changes-max"
+            if scene == "epic-changes-arbor" {
+                page.arborBases = [
+                    "mbp": ArborBase(machine: "mbp", url: URL(string: "http://127.0.0.1:7691")!),
+                    "mba": ArborBase(machine: "mba", url: URL(string: "http://mba.tail1234.ts.net:7691")!),
+                ]
+            }
             page.reload()
             guard scene == "epic-changes-approved" else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {

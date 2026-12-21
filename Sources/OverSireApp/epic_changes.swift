@@ -81,6 +81,27 @@ struct EpicChanges {
         return e.compactMap(\.review).filter { seen.insert($0.id).inserted }
     }
 
+    /// The parts for Arbor links: each open review once with part nil, else each held part once. Merged reviews do not count.
+    static func arborParts(_ e: [Entry]) -> [ArborLinks.EpicPart] {
+        var whole = Set<String>()
+        for x in e {
+            guard let s = x.review, s.kind == .code, state(x) != .merged else { continue }
+            if x.part == nil { whole.insert(s.id) }
+        }
+        var seenWhole = Set<String>(), seenPart = Set<String>()
+        var out: [ArborLinks.EpicPart] = []
+        for x in e {
+            guard let s = x.review, s.kind == .code, state(x) != .merged else { continue }
+            if whole.contains(s.id) {
+                if x.part != nil { continue }
+                if seenWhole.insert(s.id).inserted { out.append(ArborLinks.EpicPart(summary: s, part: nil)) }
+            } else if let p = x.part, seenPart.insert(s.id + "\u{0}" + p).inserted {
+                out.append(ArborLinks.EpicPart(summary: s, part: p))
+            }
+        }
+        return out
+    }
+
     static func fileCount(_ e: [Entry]) -> Int { reviews(e).reduce(0) { $0 + $1.fileCount } }
 
     /// The line over the list: "5 items with code · ✓ 2 merged · ◐ 3 pending · ☑ 1 approved · 14 files · +612 −88".

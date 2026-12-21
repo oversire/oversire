@@ -171,6 +171,12 @@ final class ReviewDesk {
     var reveal: String?
     /// The review runs on this Mac, so its files are on this disk.
     var local = false
+    /// The Arbor address of the machine of the review. Nil: Arbor does not run there, or the read did not answer yet.
+    var arbor: ArborBase?
+    /// Why the Arbor controls are off. Nil when `arbor` is set, or before the first read.
+    var arborRefusal: String?
+    /// The daemon that gives the Arbor address of its machine. The book sets it from the source of the review.
+    var arborHost: (any ArborHosting)?
 
     init(summary: ReviewSummary, source: (any ReviewSource)?, tracker: (any ReviewTracking)?, bus: ChangeBus = .shared,
          schedule: @escaping (TimeInterval, @escaping () -> Void) -> Void = ChangeBus.mainAfter, now: @escaping () -> Date = Date.init) {
@@ -303,7 +309,19 @@ final class ReviewDesk {
     // MARK: Calls
 
     /// Reads the review. `force: false` reads only when `Read.wants` says so.
-    func load(force: Bool = true) async { await review.load(force: force) }
+    func load(force: Bool = true) async {
+        await review.load(force: force)
+        await loadArbor()
+    }
+
+    /// Reads the Arbor address of the machine of the review. The runtime caches the whoami for 60 s.
+    func loadArbor() async {
+        guard let host = arborHost else { return }
+        let (base, refusal) = await host.arbor()
+        arbor = base
+        arborRefusal = refusal
+        changed()
+    }
 
     /// The read of the diff of a file. A failed read keeps the old diff.
     func diffRead(_ f: ReviewFile) -> PartReader<FileDiff> {
@@ -419,11 +437,28 @@ final class ReviewDesk {
 
     /// The path of the file on the disk of the machine of the review.
     func absolutePath(_ f: ReviewFile) -> String {
-        let part = f.item.flatMap { summary.part($0) }
-        let root = part?.root ?? summary.root
-        let g = part != nil ? part?.group : summary.group
-        let group = g.map { $0.hasPrefix("/") ? $0 : (root as NSString).appendingPathComponent($0) } ?? root
-        return ((group as NSString).appendingPathComponent(f.repo) as NSString).appendingPathComponent(f.path)
+        (ArborLinks.worktree(of: f, in: summary) as NSString).appendingPathComponent(f.path)
+    }
+
+    /// The line of a file for an Arbor link: the picked line of the file, else the first changed line of the shown diff.
+    func arborLine(_ f: ReviewFile) -> (line: Int, side: ReviewAnchor.Side)? {
+        if let pick, pick.repo == f.repo, pick.path == f.path, pick.item == f.item {
+            return (pick.to, pick.side)
+        }
+        guard let diff = diffs[f.id] else { return nil }
+        for hunk in diff.hunks {
+            for l in hunk.lines {
+                switch l.kind {
+                case .del:
+                    if let line = l.old { return (line, .old) }
+                case .add:
+                    if let line = l.new { return (line, .new) }
+                case .ctx:
+                    continue
+                }
+            }
+        }
+        return nil
     }
 
     /// The next file after id that is not viewed, in the order of the file panel. It wraps.

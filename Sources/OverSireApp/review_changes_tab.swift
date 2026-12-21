@@ -173,7 +173,7 @@ final class ReviewChangesTab {
                 ReadNote("The daemon on \(s.machine) did not give the review.", part: part)
             })
         }
-        out.append(PageRow("repos", s.repos, s.parts, s.note, s.state, s.group, desk.pending.count, desk.filter.repo, desk.filter.item, read, s.landed, s.mergedAt, desk.local) { [unowned self] in self.repos(desk) })
+        out.append(PageRow("repos", s.repos, s.parts, s.note, s.state, s.group, desk.pending.count, desk.filter.repo, desk.filter.item, read, s.landed, s.mergedAt, desk.local, desk.arbor, desk.arborRefusal) { [unowned self] in self.repos(desk) })
         if desk.detail == nil {
             guard !read.didFail else { return out }
             out.append(PageRow("loading", desk.loading) {
@@ -342,9 +342,46 @@ final class ReviewChangesTab {
             if s.state == .waiting { m.toolTip = "The agent works on the last round. Merge when it hands off." }
             foot.append(m)
         }
+        if desk.arbor != nil || desk.arborRefusal != nil {
+            let links = desk.arbor.map { ArborLinks.changes(s, base: $0) } ?? []
+            foot.append(Self.arborButton(links: links, refusal: desk.arborRefusal,
+                                         label: "Open the changes of \(s.key) in Arbor on \(s.machine)",
+                                         emptyTip: "Arbor has no changes for this review."))
+        }
         foot.append(ReadAccessory(desk.review.part(id: "review", title: "Review of \(s.key)")))
         card.add(NSStackView(h: foot, spacing: 8))
         return card
+    }
+
+    /// A button that opens one Arbor link, a menu for more links, or is off with the reason.
+    static func arborButton(links: [ArborLinks.Link], refusal: String?, style: ActionButton.Style = .plain,
+                            title: String = "Arbor ↗", symbol: String = "arrow.up.right.square", label: String, emptyTip: String) -> ActionButton {
+        let b = ActionButton(title, symbol: symbol, style: style)
+        b.setAccessibilityLabel(label)
+        if let refusal {
+            b.isEnabled = false
+            b.toolTip = refusal
+            return b
+        }
+        if links.isEmpty {
+            b.isEnabled = false
+            b.toolTip = emptyTip
+            return b
+        }
+        if links.count == 1, let link = links.first {
+            b.onClick = { NSWorkspace.shared.open(link.url) }
+            b.toolTip = link.url.absoluteString
+            return b
+        }
+        let menu = NSMenu()
+        for link in links {
+            menu.addItem(ClosureItem(link.title) { NSWorkspace.shared.open(link.url) })
+        }
+        b.menu = menu
+        b.target = MenuOpener.shared
+        b.action = #selector(MenuOpener.open(_:))
+        b.toolTip = links.map(\.title).joined(separator: ", ")
+        return b
     }
 
     /// One line for each group of a folded review: the sub-items in key order, then the parent. A click shows only its files.
@@ -380,8 +417,26 @@ final class ReviewChangesTab {
                 self?.reload()
             }
             row.stack.spacing = 8
-            row.menuItems = {
-                [ClosureItem("Copy Key") { RowActions.copy(p.key) }] + repos.map { r in ClosureItem("Copy Branch \(r.branch)") { RowActions.copy(r.branch) } }
+            row.menuItems = { [weak desk] in
+                var items = [ClosureItem("Copy Key") { RowActions.copy(p.key) }] + repos.map { r in ClosureItem("Copy Branch \(r.branch)") { RowActions.copy(r.branch) } }
+                if let desk, desk.arbor != nil || desk.arborRefusal != nil {
+                    let links = desk.arbor.map { ArborLinks.changes(s, base: $0, part: p.key) } ?? []
+                    let arbor = ClosureItem("Open in Arbor") {
+                        if let url = links.first?.url { NSWorkspace.shared.open(url) }
+                    }
+                    arbor.image = NSImage(systemSymbolName: "safari", accessibilityDescription: nil)
+                    if let refusal = desk.arborRefusal {
+                        arbor.isEnabled = false
+                        arbor.toolTip = refusal
+                    } else if let url = links.first?.url {
+                        arbor.toolTip = url.absoluteString
+                    } else {
+                        arbor.isEnabled = false
+                        arbor.toolTip = "Arbor has no changes for this part."
+                    }
+                    items.append(arbor)
+                }
+                return items
             }
             row.restBorder = on ? Palette.acc : nil
             row.selected = on

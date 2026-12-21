@@ -31,6 +31,7 @@ public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, Workspace
     private var known: [DaemonRuntime] = []
     private var runtimeOf: [String: String] = [:]   // workspace id → runtime id
     private var pageCall: Task<DaemonWorkspacesPage, Error>?
+    private var whoamiRead: (at: Date, info: DaemonInfo)?
 
     /// `pushes` wakes the question board when an event of the machine names a question.
     public init(machine: String, client: DaemonClient, pushes: Pushes? = nil, now: @escaping @Sendable () -> Date = Date.init,
@@ -69,6 +70,21 @@ public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, Workspace
         let me = try await client.whoami()
         _ = try? await refresh()
         return Identity(person: PersonRef(id: me.machine.rawValue, name: "oversire \(me.version) on \(me.machine)"))
+    }
+
+    /// GET /v1/whoami with a short cache. Arbor state changes slowly, so a cached answer is enough.
+    func cachedWhoami(maxAge: TimeInterval) async throws -> DaemonInfo {
+        if let read = lock.withLock({ whoamiRead }), now().timeIntervalSince(read.at) < maxAge {
+            return read.info
+        }
+        let info = try await client.whoami()
+        lock.withLock { whoamiRead = (now(), info) }
+        return info
+    }
+
+    /// The last whoami answer, also when it is old.
+    func lastWhoami() -> DaemonInfo? {
+        lock.withLock { whoamiRead?.info }
     }
 
     // MARK: AgentRuntime

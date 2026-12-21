@@ -40,6 +40,8 @@ struct MachinesSnapshot: Equatable {
     var automations: AutomationRole?
     /// machine → the features of its daemon. A machine without an entry gave no answer.
     var features: [String: [String]] = [:]
+    /// machine → the Arbor hub of its daemon. Absent: no answer, or an old daemon.
+    var arbor: [String: ArborInfo] = [:]
     /// machine → the hook states from its daemon. A machine without an entry gave no answer.
     var harnesses: [String: [HarnessHooks]] = [:]
     /// The Macs that read the mirror of the home. Empty when the home has no mirror.
@@ -78,6 +80,8 @@ struct MachinesModel: Equatable {
         var features: [String]? = nil
         /// The app on the machine is in Client mode: the home saw it read its mirror in the last 10 min.
         var client = false
+        /// The Arbor hub of the machine. Nil: an old daemon, or no answer.
+        var arbor: ArborInfo? = nil
         /// Why its last update failed. nil: no failure, or it is not behind.
         var updateError: String? = nil
         var fix: Fix? = nil
@@ -104,6 +108,13 @@ struct MachinesModel: Equatable {
             if waiting > 0 { parts.append("\(waiting) waiting") }
             if limited > 0 { parts.append("\(limited) limited") }
             return parts.joined(separator: " · ")
+        }
+
+        /// The label of the row, for VoiceOver.
+        var label: String {
+            "\(name), \(status), \(sessionsText), oversire \(version ?? "before 0.2.2")\(behind ? ", older version" : "")"
+                + "\(home ? ", home" : "")\(worker ? ", worker" : "")\(client ? ", client mode" : "")\(runsSessions ? ", runs the sessions" : "")"
+                + "\(updateError.map { ", update failed: \($0)" } ?? "")\(arbor.map { ", Arbor \($0.state.rawValue)" } ?? "")"
         }
     }
 
@@ -457,7 +468,8 @@ struct MachinesModel: Equatable {
                            waiting: active.filter { $0.state == .waiting }.count, limited: active.filter { $0.state == .limited }.count,
                            runsSessions: runs, muted: config.muted.contains(name),
                            version: version, behind: false, features: isThis ? s.info.map { $0.features ?? [] } : s.features[name],
-                           client: s.readers.contains { $0.machine == name && now.timeIntervalSince($0.seenAt) < Self.clientWindow })
+                           client: s.readers.contains { $0.machine == name && now.timeIntervalSince($0.seenAt) < Self.clientWindow },
+                           arbor: isThis ? s.info?.arbor : s.arbor[name])
         }
         let newest = ([s.latest] + machines.map(\.version)).compactMap { $0 }.max { Updater.isNewer($1, than: $0) }
         if let newest {
@@ -784,6 +796,7 @@ final class MachinesController {
                     s.features[l.machine] = i.features ?? []
                     s.updates[l.machine] = i.update
                     s.harnesses[l.machine] = i.harnesses
+                    s.arbor[l.machine] = i.arbor
                     if i.has(DaemonInfo.verify) {
                         if let v = try? await client.verifyMachineSettings() { s.verify[l.machine] = v }
                         if let x = try? await client.verifyLoad() { s.loads[l.machine] = x }
@@ -1367,8 +1380,7 @@ extension SettingsPage {
                 up.setAccessibilityLabel("Update oversire on \(x.name)")
                 cells.append(up)
             }
-            card.add(Row(cells + [more], height: 54,
-                         label: "\(x.name), \(x.status), \(x.sessionsText), oversire \(x.version ?? "before 0.2.2")\(x.behind ? ", older version" : "")\(x.home ? ", home" : "")\(x.worker ? ", worker" : "")\(x.client ? ", client mode" : "")\(x.runsSessions ? ", runs the sessions" : "")\(x.updateError.map { ", update failed: \($0)" } ?? "")"))
+            card.add(Row(cells + [more], height: 54, label: x.label))
         }
         if !m.sessionChoices.isEmpty {
             let titles = m.sessionChoices.map { n in m.machines.first { $0.name == n }?.isThis == true ? "\(n) (this Mac)" : n }
@@ -1590,14 +1602,41 @@ extension SettingsPage {
         var cells: [NSView] = [TwoLine("Updates", subView: NSTextField.text(m.updateNote(), size: 11.5, color: Palette.dim, lines: 3)), Spacer()]
         if failed { cells.append(Pill(Tone(symbol: "exclamationmark.triangle.fill", color: Palette.warn, word: "Failed"))) }
         let updates = Row(cells + [check], height: failed ? 80 : 66, label: "Updates, \(m.updateNote())")
-        b.addFull(section(.daemon, [
+        var rows: [NSView] = [
             Row(top, height: 52, label: "oversire \(d.version), running\(m.update.map { ", update to \($0)" } ?? "")"),
             Row([TwoLine("Runner", "Do work orders from the cloud hub and from your other Macs."), Spacer(),
                  Pill(runner ? Tone(symbol: "checkmark.circle.fill", color: Palette.acc, word: "On") : Tone(symbol: "circle", color: Palette.dim, word: "Off"))],
                 height: 52, label: "Runner, \(runner ? "on" : "off")"),
-            updates,
-            pathRow(m),
-        ]))
+        ]
+        if let a = d.arbor { rows.append(arborRow(a, machine: d.machine.rawValue)) }
+        rows += [updates, pathRow(m)]
+        b.addFull(section(.daemon, rows))
+    }
+
+    /// The Arbor row of this Mac: the version, the state, and Open for the workspace list.
+    private func arborRow(_ a: ArborInfo, machine: String) -> NSView {
+        let version = a.version.map { " \($0)" } ?? ""
+        let tone: Tone
+        switch a.state {
+        case .running: tone = Tone(symbol: "checkmark.circle.fill", color: Palette.ok, word: "Running")
+        case .starting: tone = Tone(symbol: "circle.dashed", color: Palette.run, word: "Starting")
+        case .off: tone = Tone(symbol: "circle", color: Palette.dim, word: "Off")
+        case .old: tone = Tone(symbol: "exclamationmark.triangle.fill", color: Palette.warn, word: "Old")
+        case .failed: tone = Tone(symbol: "exclamationmark.triangle.fill", color: Palette.bad, word: "Failed")
+        case .unsupported: tone = Tone(symbol: "circle.dashed", color: Palette.dim, word: "Unsupported")
+        default: tone = Tone(symbol: "circle", color: Palette.dim, word: a.state.rawValue)
+        }
+        var cells: [NSView] = [TwoLine("Arbor\(version)", "The Arbor hub of this Mac."), Spacer(), Pill(tone)]
+        if let base = ArborBase.pick(a, machine: machine, local: true) {
+            let raw = base.url.absoluteString
+            if let url = URL(string: raw.hasSuffix("/") ? raw : raw + "/") {
+                let open = ActionButton("Open", style: .plain) { NSWorkspace.shared.open(url) }
+                open.setAccessibilityLabel("Open Arbor on \(machine)")
+                open.toolTip = url.absoluteString
+                cells.append(open)
+            }
+        }
+        return Row(cells, height: 52, label: "Arbor\(version), \(a.state.rawValue)")
     }
 
     /// The daemon runs the CLI by its full path. PATH is only for a terminal.

@@ -20,6 +20,8 @@ final class EpicPage: Page {
     /// The tickets that show their files. Nil: the first build picks one.
     var changesOpen: Set<String>?
     var changesShowApproved = false
+    var arborBases: [String: ArborBase] = [:]
+    private var arborRequested: Set<String> = []
     var usageMeasure = UsageMeasure.saved
     var usageSplit = UserDefaults.standard.bool(forKey: "usageEpicSplit")
     var timeMode: EpicTimeMode = .agent
@@ -89,6 +91,8 @@ final class EpicPage: Page {
             changesOpen = nil
             changesShowApproved = false
             changesHidden = []
+            arborBases = [:]
+            arborRequested = []
         }
         super.show(r)
     }
@@ -141,6 +145,7 @@ final class EpicPage: Page {
             case .changes:
                 EPIC_BURNUPS.load(epic.eventKey, members: keys)
                 loadOpen(currentGroups())
+                loadArborBases(for: shownEntries(snap, epic))
             case .usage:
                 let q = usageQueries(epic)
                 USAGE.load(q.items)
@@ -611,6 +616,22 @@ final class EpicPage: Page {
         return nil
     }
 
+    /// Reads the Arbor address of each machine of the shown reviews once.
+    private func loadArborBases(for entries: [EpicChanges.Entry]) {
+        for m in Set(entries.compactMap { $0.review?.machine }) where !arborRequested.contains(m) {
+            guard let host = REVIEWS.source(m) as? ArborHosting else { continue }
+            arborRequested.insert(m)
+            Task { [weak self] in
+                let (base, _) = await host.arbor()
+                guard let self else { return }
+                await MainActor.run {
+                    if let base { self.arborBases[m] = base }
+                    self.reload()
+                }
+            }
+        }
+    }
+
     /// Reads the open tickets once, and the diff of the picked file. `Read.wants` stops a loop after a failure.
     private func loadOpen(_ groups: [EpicChangesGroup]) {
         var seen = Set<String>()
@@ -752,7 +773,8 @@ final class EpicPage: Page {
         let totals = EpicChanges.totals(all, approved: EpicChanges.filtered(all, .all).filter { EpicChanges.approval($0) == .approved }.count)
         let picked = pickedChange(groups)
         let tickets = Set(all.compactMap { $0.review?.id }).count
-        out.append(PageRow("changes-bar", changesFilter, totals, changesShowApproved, approved, loadedN, picked != nil) { [unowned self] in
+        let arborLinks = ArborLinks.epic(EpicChanges.arborParts(shown), bases: arborBases)
+        out.append(PageRow("changes-bar", changesFilter, totals, changesShowApproved, approved, loadedN, picked != nil, arborLinks) { [unowned self] in
             let pick = Segmented(EpicChanges.Filter.allCases.map(\.label), selected: EpicChanges.Filter.allCases.firstIndex(of: self.changesFilter) ?? 0,
                                  label: "Show changes") { [weak self] i in
                 self?.changesFilter = EpicChanges.Filter.allCases[i]
@@ -773,7 +795,9 @@ final class EpicPage: Page {
             let large = ActionButton("Maximize", symbol: "arrow.up.left.and.arrow.down.right") { [weak self] in self?.maximize() }
             large.isEnabled = picked != nil
             large.toolTip = picked == nil ? "Pick a file first." : "Show the diff in the large view (⇧⌘M)"
-            return NSStackView(h: [pick, chip, total, Spacer(), load, large], spacing: 14)
+            let arbor = ReviewChangesTab.arborButton(links: arborLinks, refusal: nil, label: "Open the changes of the epic in Arbor",
+                                                     emptyTip: "Arbor does not run on the machines of these reviews.")
+            return NSStackView(h: [pick, chip, total, Spacer(), load, arbor, large], spacing: 14)
         })
         var key: [AnyHashable] = [AnyHashable(groups.map { [AnyHashable($0.entry), AnyHashable($0.files), AnyHashable($0.note), AnyHashable($0.tree?.rows(view))] })]
         key += [AnyHashable(open), changesShowApproved, view, changesHidden, approving, AnyHashable(shown.map { EpicChanges.mark($0) })]

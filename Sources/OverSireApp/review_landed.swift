@@ -70,9 +70,9 @@ extension ReviewChangesTab {
         return box
     }
 
-    /// Copy link, Copy git diff, Open in Terminal and GitHub for one repo.
+    /// Copy link, Copy git diff, Open in Terminal, GitHub and Arbor for one repo.
     /// Open in Terminal is on only when the review runs on this Mac and the folder is there.
-    static func landedButtons(_ l: LandedRepo, machine: String, here: Bool) -> [NSView] {
+    static func landedButtons(_ l: LandedRepo, machine: String, here: Bool, arbor: ArborBase? = nil, refusal: String? = nil) -> [NSView] {
         let link = localLink(l, machine: machine)
         var out: [NSView] = []
         let copy = ActionButton("Copy link", symbol: "link", style: .plain) { RowActions.copy(link) }
@@ -95,6 +95,18 @@ extension ReviewChangesTab {
             gh.toolTip = url.absoluteString
             gh.setAccessibilityLabel("Open the GitHub compare page of \(l.name)")
             out.append(gh)
+        }
+        if let arbor, let url = ArborLinks.landed(l, base: arbor) {
+            let b = ActionButton("Arbor ↗", style: .plain) { NSWorkspace.shared.open(url) }
+            b.toolTip = url.absoluteString
+            b.setAccessibilityLabel("Open the merged changes of \(l.name) in Arbor on \(machine)")
+            out.append(b)
+        } else if let refusal {
+            let b = ActionButton("Arbor ↗", style: .plain)
+            b.isEnabled = false
+            b.toolTip = refusal
+            b.setAccessibilityLabel("Open the merged changes of \(l.name) in Arbor on \(machine)")
+            out.append(b)
         }
         return out
     }
@@ -127,6 +139,22 @@ extension ReviewChangesTab {
                 items.append(ClosureItem("Open in Terminal") { Self.openInTerminal(l.path) })
             }
             if let url = Self.compareURL(l) { items.append(ClosureItem("Open on GitHub") { NSWorkspace.shared.open(url) }) }
+            if desk.arbor != nil || desk.arborRefusal != nil {
+                let arbor = ClosureItem("Open in Arbor") {
+                    if let base = desk.arbor, let url = ArborLinks.landed(l, base: base) { NSWorkspace.shared.open(url) }
+                }
+                arbor.image = NSImage(systemSymbolName: "safari", accessibilityDescription: nil)
+                if let refusal = desk.arborRefusal {
+                    arbor.isEnabled = false
+                    arbor.toolTip = refusal
+                } else if let base = desk.arbor, let url = ArborLinks.landed(l, base: base) {
+                    arbor.toolTip = url.absoluteString
+                } else {
+                    arbor.isEnabled = false
+                    arbor.toolTip = "The merged range is not known."
+                }
+                items.append(arbor)
+            }
             return items
         }
         row.restBorder = on ? Palette.acc : nil
@@ -211,9 +239,9 @@ extension ReviewChangesTab {
         }
         foot.append(Spacer())
         if landed.count == 1, let l = landed.first {
-            foot += Self.landedButtons(l, machine: s.machine, here: desk.local)
+            foot += Self.landedButtons(l, machine: s.machine, here: desk.local, arbor: desk.arbor, refusal: desk.arborRefusal)
         } else if let l = landed.first(where: { $0.name == desk.filter.repo }) {
-            foot += Self.landedButtons(l, machine: s.machine, here: desk.local)
+            foot += Self.landedButtons(l, machine: s.machine, here: desk.local, arbor: desk.arbor, refusal: desk.arborRefusal)
         } else if landed.count > 1 {
             foot += Self.landedAllButtons(landed, machine: s.machine)
         }

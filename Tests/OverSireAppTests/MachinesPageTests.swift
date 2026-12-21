@@ -245,6 +245,21 @@ final class MachinesModelTests: XCTestCase {
         return s
     }
 
+    func testArborStateOfThisMacAndALinkedMachine() {
+        var s = snapshot()
+        var info = s.info!
+        info.arbor = ArborInfo(state: .running, version: "0.3.0", loopback: "http://127.0.0.1:7691", tailnet: "http://mbp.tail1234.ts.net:7691")
+        s.info = info
+        s.arbor["mba"] = ArborInfo(state: .old, version: "0.2.1")
+        let m = MachinesModel(s, config: MachinesConfig(), now: now)
+        XCTAssertEqual(m.machines[0].arbor?.state, .running)
+        XCTAssertEqual(m.machines[1].arbor?.state, .old)
+        XCTAssertNil(m.machines[2].arbor)
+        XCTAssertTrue(m.machines[0].label.contains(", Arbor running"))
+        XCTAssertTrue(m.machines[1].label.contains(", Arbor old"))
+        XCTAssertFalse(m.machines[2].label.contains("Arbor"))
+    }
+
     func testRowsFromTheGroupAndHealth() {
         let m = MachinesModel(snapshot(), config: MachinesConfig(), now: now)
         XCTAssertEqual(m.state, .group)
@@ -1717,5 +1732,56 @@ final class CIRedirectSwitchTests: XCTestCase {
         t += 5
         c.loadsChanged()
         XCTAssertEqual(reads(), 2, "no read while the page is closed")
+    }
+}
+
+// MARK: Arbor in Settings › Machines (OVERSIRE-1063)
+
+@MainActor
+final class MachinesArborTests: XCTestCase {
+    private func texts(_ v: NSView) -> [String] {
+        ((v as? NSTextField).map { [$0.stringValue] } ?? []) + v.subviews.flatMap(texts)
+    }
+
+    private func buttons(_ v: NSView) -> [NSButton] {
+        ((v as? NSButton).map { [$0] } ?? []) + v.subviews.flatMap(buttons)
+    }
+
+    func testTheDaemonSectionShowsArborAndOpen() throws {
+        let c = MachinesController.shared
+        let saved = (c.frozen, c.config, c.owner)
+        defer { (c.frozen, c.config, c.owner) = saved }
+        c.frozen = true
+        c.config = { MachinesConfig(hooksConsent: true) }
+        c.owner = { nil }
+        var s = MachinesSnapshot()
+        s.installed = true
+        var i = info("mbp")
+        i.arbor = ArborInfo(state: .running, version: "0.3.0", loopback: "http://127.0.0.1:7691", tailnet: "http://mbp.tail1234.ts.net:7691")
+        s.info = i
+        c.use(s)
+        let p = SettingsPage(.settings(.machines), data: TestAppData(), router: Router())
+        _ = p.view
+        let all = texts(p.view)
+        XCTAssertTrue(all.contains("Arbor 0.3.0"), "\(all.filter { $0.contains("Arbor") })")
+        let open = try XCTUnwrap(buttons(p.view).first { $0.title == "Open" && $0.accessibilityLabel() == "Open Arbor on mbp" })
+        XCTAssertTrue(open.isEnabled)
+        XCTAssertEqual(open.toolTip, "http://127.0.0.1:7691/")
+    }
+
+    func testNoArborRowOnAnOldDaemon() {
+        let c = MachinesController.shared
+        let saved = (c.frozen, c.config, c.owner)
+        defer { (c.frozen, c.config, c.owner) = saved }
+        c.frozen = true
+        c.config = { MachinesConfig(hooksConsent: true) }
+        c.owner = { nil }
+        var s = MachinesSnapshot()
+        s.installed = true
+        s.info = info("mbp")
+        c.use(s)
+        let p = SettingsPage(.settings(.machines), data: TestAppData(), router: Router())
+        _ = p.view
+        XCTAssertFalse(texts(p.view).contains { $0.hasPrefix("Arbor ") })
     }
 }
