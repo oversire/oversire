@@ -128,10 +128,13 @@ final class WorkPage: Page {
         let list = WorkPage.mine(data)
         var caption = "\(list.count) open items of yours"
         if slots > 0 { caption += " · \(used) of \(slots) session slots used" }
-        let on = AGENTS.autoStart
+        // The header shows "Pause all ▾" or the global pause (OVERSIRE-1101). The line is in the hash, so the header builds again.
+        let line = AutopilotPauseAll.line(data.pilot, now: Date(), calendar: data.pilot.calendar)
         let plane = data.projectStore.plane
-        var top = WorkPage.header(self, tab: .items, caption: caption, extra: [AnyHashable(on), AnyHashable(plane.state)], actions: { [weak self] in
-            plane.staleAccessory + [ToggleChip("Auto start", on: on) { AGENTS.autoStart.toggle(); saveConfig(); self?.reload() }]
+        var top = WorkPage.header(self, tab: .items, caption: caption, extra: [AnyHashable(plane.state), AnyHashable(line?.text)], actions: { [weak self] in
+            var actions = plane.staleAccessory
+            if let d = self?.data, let c = AutopilotPauseAll.control(d) { actions.append(c) }
+            return actions
         })
 
         let job = data.statusJob
@@ -249,12 +252,12 @@ final class WorkPage: Page {
         let q = data.queue
         let entries = q.lanes.flatMap { l in l.entries.map { (l, $0) } }
         guard !entries.isEmpty else { return [] }
-        // The Planner plan changes show on the lane board.
+        // The Planner plan changes show on Plan › Queue of each project.
         let plans = hasCloud ? data.suggestions.openPlans().count : 0
         let fold = fold(.upNext)
         var rows = [StickyListCard.group(Section.upNext.rawValue, "Up next", count: entries.count, extra: plans, fold: fold) { [] } trailing: { [weak self] in [
             NSTextField.text("Starts in this order when a slot frees", size: 12, color: Palette.dim),
-            ActionButton(plans > 0 ? "Lane board · \(plans) plan change\(plans == 1 ? "" : "s")" : "Lane board", style: .link) {
+            ActionButton(plans > 0 ? "Queues · \(plans) plan change\(plans == 1 ? "" : "s")" : "Queues", style: .link) {
                 self?.go(.work(.lanes))
             },
         ] }]
@@ -269,7 +272,7 @@ final class WorkPage: Page {
                 else { why = pick.next == e.key ? "✓ Starts next" : "Queued" }
                 let text = data.projectStore.item(key: e.key)?.item.title ?? e.title
                 let held = pick.holds[e.key] != nil, count = lane.entries.count
-                rows.append(PageRow("queue." + e.key, i, why, text, held, count, lane.identifier) { [weak self] in
+                rows.append(PageRow("queue." + e.key, i, why, text, held, count, lane.identifier, lane.pins) { [weak self] in
                     let title = NSTextField.text(text, size: 12.5)
                     title.lineBreakMode = .byTruncatingTail
                     title.setContentCompressionResistancePriority(.init(1), for: .horizontal)
@@ -277,7 +280,7 @@ final class WorkPage: Page {
                                    NSTextField.text(e.key, size: 12, color: Palette.dim, mono: true).fixedWidth(120), title, Spacer(),
                                    Chiplet(why, color: held ? Palette.warn : Palette.mut)],
                                   height: 36, label: "Up next \(i + 1) in \(lane.identifier): \(e.key), \(why)") { self?.go(.item(e.key, .overview)) }
-                    row.hoverViews = self?.actions(e.key, lane: lane, at: i) ?? []
+                    row.hoverViews = self?.actions(e.key, lane: lane) ?? []
                     return row
                 })
             }
@@ -285,14 +288,19 @@ final class WorkPage: Page {
         return rows
     }
 
-    private func actions(_ key: String, lane: QueueLane, at n: Int) -> [NSView] {
+    // ↑ ↓ show only for a pinned entry: they move it among the pins (OVERSIRE-1091). Start now and ✕ show on hover.
+    private func actions(_ key: String, lane: QueueLane) -> [NSView] {
         let k: JSONValue = .string(key)
-        let up = ActionButton("", symbol: "chevron.up", action: "queue.move", ["key": k, "by": .int(-1)])
-        up.isEnabled = n > 0
-        up.setAccessibilityLabel("Move \(key) up")
-        let down = ActionButton("", symbol: "chevron.down", action: "queue.move", ["key": k, "by": .int(1)])
-        down.isEnabled = n < lane.entries.count - 1
-        down.setAccessibilityLabel("Move \(key) down")
+        var moves: [NSView] = []
+        if let pins = lane.pins, let p = pins.firstIndex(where: { $0.uppercased() == key.uppercased() }) {
+            let up = ActionButton("", symbol: "chevron.up", action: "queue.move", ["key": k, "by": .int(-1)])
+            up.isEnabled = p > 0
+            up.setAccessibilityLabel("Move \(key) up")
+            let down = ActionButton("", symbol: "chevron.down", action: "queue.move", ["key": k, "by": .int(1)])
+            down.isEnabled = p < pins.count - 1
+            down.setAccessibilityLabel("Move \(key) down")
+            moves = [up, down]
+        }
         let start = ActionButton("Start now").follows("queue.start")
         start.onClick = { [weak self, weak start] in
             guard let self, let start, let snap = self.data.projectStore.snapshot(lane.project) else { return }
@@ -302,6 +310,6 @@ final class WorkPage: Page {
         }
         let remove = ActionButton("", symbol: "xmark", action: "queue.remove", ["key": k])
         remove.setAccessibilityLabel("Remove \(key) from the queue")
-        return [up, down, start, remove]
+        return moves + [start, remove]
     }
 }

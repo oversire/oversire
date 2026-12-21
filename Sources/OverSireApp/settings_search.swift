@@ -80,7 +80,8 @@ enum SettingsAnchor: String, CaseIterable {
         case .appearance, .menubar, .runs, .capture, .startup, .shortcuts: return .general
         case .services, .vendors, .live: return .accounts
         case .projects, .refresh, .repos, .linking, .writeback: return .projects
-        case .sessions, .agentsList, .agentAccounts, .importAccounts, .queue, .limits, .worktrees, .agentCI, .agentPR, .planner, .runbooks, .prices, .approvals, .alwaysAsk, .keepGoing, .afterLimit: return .agents
+        case .sessions, .agentsList, .agentAccounts, .importAccounts, .queue, .limits, .worktrees, .agentCI, .agentPR, .planner, .prices, .approvals, .alwaysAsk, .keepGoing, .afterLimit: return .agents
+        case .runbooks: return .runbooks
         case .mode, .thisMac, .joinOnly, .found, .machines, .devices, .verify, .runtimes, .hooks, .daemon: return .machines
         case .engine, .localCLI, .apiKey, .use, .assistant, .cloudAI: return .ai
         case .cloudAlerts, .alertChannels, .recentAlerts, .ci, .tracker, .mentions, .oversire, .overrides: return .notifications
@@ -93,7 +94,6 @@ enum SettingsAnchor: String, CaseIterable {
         case .projects, .refresh: return .projects
         case .repos: return .repos
         case .linking, .writeback: return .linking
-        case .runbooks: return .runbooks
         case .prices: return .prices
         case .queue, .worktrees, .agentCI, .agentPR, .planner: return .queue
         case .limits, .agentAccounts, .importAccounts: return .accounts
@@ -104,8 +104,8 @@ enum SettingsAnchor: String, CaseIterable {
 
     var route: Route { .settings(page, tab: tab, anchor: rawValue) }
     var id: NSUserInterfaceItemIdentifier { NSUserInterfaceItemIdentifier("anchor-" + rawValue) }
-    // "Page › Tab › Section", without the section when it has the tab name.
-    var path: String { ([page.title, tab?.title].compactMap { $0 } + (tab?.title == title ? [] : [title])).joined(separator: " › ") }
+    // "Page › Tab › Section", without the section when it has the tab name or the page name.
+    var path: String { ([page.title, tab?.title].compactMap { $0 } + (tab?.title == title || page.title == title ? [] : [title])).joined(separator: " › ") }
 }
 
 // One row on the settings pages, for the search.
@@ -200,7 +200,8 @@ struct SettingsIndex {
         Entry("Discount", .prices, "price card account percent"),
         Entry("Snap basket prompt", .sessions, "template screenshot"),
         Entry("New session prompt", .sessions, "template intake files paths"),
-        Entry("Auto start", .queue, "next item"),
+        Entry("Autopilot", .queue, "project switch, pause all"),
+        Entry("Project queues", .queue, "slots start rule plan queue"),
         Entry("Limit steps", .limits, "levels limit limits warn high percent plan quota agent account"),
         Entry("Intake agent", .planner, "intake triage agent harness account"),
         Entry("Approve tool calls by rule", .approvals, "approve allow auto prompt permission yes bash edit worktree"),
@@ -215,8 +216,8 @@ struct SettingsIndex {
         Entry("Wait after the reset", .afterLimit, "limit reset wait delay usage resume"),
         Entry("Message", .afterLimit, "limit message text continue usage resume"),
         Entry("Stop after", .afterLimit, "limit cap tries resumes stop usage"),
-        Entry("Runbook steps", .runbooks, "runbook step review gate pause fix rounds prompt plan implement"),
-        Entry("Default runbook of a project", .projects, "runbook full small"),
+        Entry("Runbook steps", .runbooks, "runbook step review gate pause fix rounds prompt plan implement model effort agent"),
+        Entry("Plan and Ship runbooks of a project", .projects, "runbook plan ship project"),
         Entry("AI checks on quiet sessions", .queue, "done stuck"),
         Entry("Quiet after", .queue, "idle minutes"),
         Entry("Add to the queue by", .queue, "label bot"),
@@ -244,7 +245,6 @@ struct SettingsIndex {
         Entry("Use AI", .engine, "off on"),
         Entry("Extra context", .engine, "prompt"),
         Entry("Done and stuck checks", .use, "sessions quiet"),
-        Entry("Queue order", .use, "lanes"),
         Entry("Intake agent", .use, "triage"),
         Entry("Session summary", .use, "summarize"),
         Entry("Explain failures", .use, "ci cause"),
@@ -293,7 +293,7 @@ struct SettingsIndex {
         Entry("Remove a machine", .machines, "group member delete"),
         Entry("Revoke a device", .devices, "paired app cli credential access"),
         Entry("Mode", .mode, "client full mirror home accounts"),
-        Entry("Automations", .machines, "owner lease home worker auto start enhance cleanup write-back digest paused"),
+        Entry("Automations", .machines, "owner lease home worker autopilot, pause all enhance cleanup write-back digest paused"),
         Entry("Orca live terminal", .runtimes, "runtime stream text only pairing retry"),
         Entry("Install hooks", .hooks, "claude codex opencode live status"),
         Entry("Remove hooks", .hooks, "claude codex opencode"),

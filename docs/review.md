@@ -1,6 +1,6 @@
 # Review gate
 
-An agent ends a task with commits in its worktree group. It does not merge. The one exception is the `ship` command of the `oversire` skill. It merges with `oversire review merge` after its own tests pass. You review the diff in OverSire from any of your Macs, comment in batches, and merge on the machine of the session (OVERSIRE-365). A plan gets the same gate before the code starts.
+An agent ends a task with commits in its worktree group. It does not merge. The `ship` command of the `oversire` skill is the one exception: it merges with `oversire review merge` after its own tests pass. The app also merges for autopilot (see "Autopilot merges"). You review the diff in OverSire from any of your Macs, comment in batches, and merge on the machine of the session (OVERSIRE-365). A plan gets the same gate before the code starts.
 
 The daemon of the session machine does the work: it computes the diff, keeps the comments and the rounds, sends each round to the agent, and merges. The app reads it over `/v1` on loopback or Tailscale. The daemon never pushes. The routes and the commands are in the README of the CLI, section "Reviews". The wire bodies are in `Contract/schema/review.json`.
 
@@ -103,7 +103,7 @@ A round goes to the session of the key:
 
 A second batch waits behind the first. When a delivery fails, the round shows the error, and the comments stay with the round. A round also repeats each comment of an earlier round that went to the agent and has no answer, for example when the session ended in the round.
 
-The code session has the start key `work:<KEY>`. The plan session has the start key `plan:<KEY>`. Thus plan comments go to the Plan session and code comments go to the work session.
+The code session has the start key `work:<KEY>`. The plan session has the start key `plan:<KEY>`. Thus plan comments go to the Plan session and code comments go to the work session. One Plan session of many items has the start key `plan:<KEY>+<KEY>`: the plan comments of each item go to it (OVERSIRE-1087).
 
 **Post to tracker** in the Submit sheet also posts the round as a comment on the item.
 
@@ -122,6 +122,10 @@ The merge is all or none: when one repository fails, the daemon merges none. The
 ### Merge from the CLI
 
 `oversire review merge <KEY>` uses the same engine. The merge order, the all-or-none rule, the rebase and the group removal are the same. The calling agent session names itself in `caller`. The merge check skips that session only. Another working session of the key still stops the merge. The rows `git.merge` and `item.shipped` have `actorType: agent`. OverSire does not set Done for this merge: the agent does. Nothing is pushed.
+
+### Autopilot merges
+
+When autopilot is on for a project, the app merges each item of the project whose code review passes (see [autopilot.md](autopilot.md)). It uses the same engine, the merge order, the all-or-none rule and the rebase, in local mode only. The daemon writes the same `git.merge` and `item.shipped` rows as for a merge from Work › Review. OverSire sets the item to Done. Nothing is pushed.
 
 ## After the merge
 
@@ -145,6 +149,8 @@ A project reviews its code in one of two modes (OVERSIRE-615). The setting is in
 | Pull request | Agents push the branch and open a pull request on GitHub. The team reviews and merges there. |
 
 The extra settings of pull request mode are the base branch of each repo, the merge method (squash, merge commit or rebase), "Ship merges the PR when CI passes" and "Remove the worktree after the merge". An empty base uses the default branch on GitHub. "Review sub-items in the parent" has no effect in this mode: each item has one PR.
+
+Autopilot refuses to turn on for a project in pull request mode, because it merges on this Mac only (see [autopilot.md](autopilot.md)).
 
 The steps of an agent:
 

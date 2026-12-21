@@ -35,16 +35,32 @@ public struct PlanSignals: Sendable {
     public var working: [String: String]
     /// Key → the question text.
     public var input: [String: String]
+    /// Keys with an open run of the Plan runbook.
+    public var planning: Set<String>
 
-    public init(working: [String: String] = [:], input: [String: String] = [:]) {
+    public init(working: [String: String] = [:], input: [String: String] = [:], planning: Set<String> = []) {
         self.working = working
         self.input = input
+        self.planning = planning
     }
+}
+
+/// The items that a plan graph holds.
+public enum PlanScope: String, Sendable {
+    /// The items of the open epics.
+    case openEpics
+    /// The leaf items of the open epics, and the leaves with no epic that are not in Backlog or Triage.
+    /// A sub-item takes the epic of its nearest ancestor with one. A parent with open sub-items is not a node:
+    /// each of its links applies to its open leaves.
+    case project
 }
 
 public struct PlanNode: Equatable, Sendable {
     public let key: String
+    /// The epic of the item: its own, else the epic of its nearest ancestor with one.
     public let epic: EpicID?
+    /// The key of the open parent of the item.
+    public let parent: String?
     public let title: String
     public let state: PlanState
     public let started: Bool
@@ -59,11 +75,15 @@ public struct PlanNode: Equatable, Sendable {
     public let external: [String]
     /// The keys of `external` with no known state: a project that OverSire does not watch.
     public let unknown: [String]
+    /// Open keys that are not nodes and wait on this item.
+    public let outsideDependents: [String]
 
     public init(key: String, epic: EpicID?, title: String, state: PlanState, started: Bool, startDay: PlanDay?, dueDay: PlanDay?,
-                days: Int, blockers: [String], external: [String], unknown: [String] = []) {
+                days: Int, blockers: [String], external: [String], unknown: [String] = [], parent: String? = nil,
+                outsideDependents: [String] = []) {
         self.key = key
         self.epic = epic
+        self.parent = parent
         self.title = title
         self.state = state
         self.started = started
@@ -73,6 +93,7 @@ public struct PlanNode: Equatable, Sendable {
         self.blockers = blockers
         self.external = external
         self.unknown = unknown
+        self.outsideDependents = outsideDependents
     }
 
     public var isOpen: Bool { state != .done }
@@ -90,7 +111,7 @@ public struct PlanEdge: Equatable, Hashable, Sendable {
     }
 }
 
-/// The items of the open epics and their open blocker edges. Keys are upper case.
+/// The items of a scope and their open blocker edges. Keys are upper case.
 public struct PlanGraph: Equatable, Sendable {
     public static let defaultDays = 2
 
@@ -101,21 +122,24 @@ public struct PlanGraph: Equatable, Sendable {
     public let dropped: [PlanEdge]
     /// The open epics (planned, active or paused), in the given order.
     public let epics: [Epic]
+    /// The open edges with no transitive edge, in graph order. An edge a→c is left out when a path a→b→…→c exists.
+    public let reducedEdges: [PlanEdge]
+    /// The nodes with no epic, in graph order.
+    public let loose: [String]
     private let depths: [String: Int]
+    private let blockersMap: [String: [String]]
     private let dependentsMap: [String: [String]]
 
+    /// `scope` picks the nodes. `outside` tells if a key that no snapshot of this app holds is done.
     public static func build(_ snap: ProjectSnapshot, epics: [Epic], relations: [String: [ItemRelation]], signals: PlanSignals,
                              today: Date, calendar: Calendar = .current, defaultDays: Int = PlanGraph.defaultDays,
-                             outside: (String) -> Bool? = { _ in nil }) -> PlanGraph {
+                             outside: (String) -> Bool? = { _ in nil }, scope: PlanScope = .openEpics) -> PlanGraph {
         let open = epics.filter { !$0.state.isClosed }
-        let ids = Set(open.map(\.id))
-        var items: [String: Item] = [:]
-        for i in snap.items where i.epicId.map(ids.contains) ?? false { items[i.key.uppercased()] = i }
+        let finished = finishedKeys(snap)
+        let sel = PlanSelection.select(scope, snap: snap, open: Set(open.map(\.id)), finished: finished)
+        let items = sel.items
         let keys = items.keys.sorted(by: keyOrder)
 
-        var finished: [String: Bool] = [:]
-        for s in snap.index ?? [] { if let k = s.key { finished[k.uppercased()] = snap.isClosed(s.stateId) } }
-        for i in snap.items { finished[i.key.uppercased()] = snap.isFinished(i) }
         let working = Dictionary(signals.working.map { ($0.key.uppercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
         let input = Dictionary(signals.input.map { ($0.key.uppercased(), $0.value) }, uniquingKeysWith: { a, _ in a })
 
@@ -127,6 +151,11 @@ public struct PlanGraph: Equatable, Sendable {
         }
         for (k, rels) in sortedRelations {
             for r in rels where r.kind == .blocks { raw[r.item.key.uppercased(), default: []].append(k.uppercased()) }
+        }
+        // A parent that folds into its leaves takes the place of the leaves in each of its links.
+        func unfolded(_ list: [String]) -> [String] { list.flatMap { sel.leaves[$0] ?? [$0] } }
+        func blockersOf(_ k: String) -> [String] {
+            unfolded(raw[k] ?? []) + (sel.folded[k] ?? []).flatMap { unfolded(raw[$0] ?? []) }
         }
 
         var blockers: [String: [String]] = [:]
@@ -145,7 +174,7 @@ public struct PlanGraph: Equatable, Sendable {
         }
         for k in keys where !finished[k, default: false] {
             var seen: Set<String> = []
-            for b in raw[k] ?? [] where seen.insert(b).inserted {
+            for b in blockersOf(k) where seen.insert(b).inserted {
                 if items[b] != nil {
                     guard !finished[b, default: false] else { continue }
                     if b == k || reaches(b, k) {
@@ -166,6 +195,18 @@ public struct PlanGraph: Equatable, Sendable {
                 }
             }
         }
+        // The keys that are not nodes and wait on a node.
+        var outsideDependents: [String: [String]] = [:]
+        for (rk, rels) in sortedRelations {
+            let k = rk.uppercased()
+            guard items[k] != nil, finished[k, default: false] == false else { continue }
+            var seen: Set<String> = []
+            for r in rels where r.kind == .blocks {
+                let t = r.item.key.uppercased()
+                guard items[t] == nil, seen.insert(t).inserted, !(finished[t] ?? (outside(t) ?? false)) else { continue }
+                outsideDependents[k, default: []].append(t)
+            }
+        }
 
         let day0 = calendar.startOfDay(for: today)
         func dayOf(_ text: String?) -> PlanDay? { parse(text, calendar: calendar).map { day($0, from: day0, calendar: calendar) } }
@@ -182,12 +223,31 @@ public struct PlanGraph: Equatable, Sendable {
             else { state = .ready }
             let started = state != .done
                 && (state == .working || state == .input || [.progress, .review].contains(snap.option(i.statusOptionId)?.category))
-            nodes[k] = PlanNode(key: k, epic: i.epicId, title: i.title, state: state, started: started,
+            nodes[k] = PlanNode(key: k, epic: sel.epic[k], title: i.title, state: state, started: started,
                                 startDay: started ? dayOf(i.fields["Start"]) : nil, dueDay: dayOf(i.fields["Due"]),
                                 days: duration(i, calendar: calendar, defaultDays: defaultDays), blockers: b, external: x,
-                                unknown: unknown[k] ?? [])
+                                unknown: unknown[k] ?? [], parent: sel.parent[k], outsideDependents: outsideDependents[k] ?? [])
         }
         return PlanGraph(nodes: nodes, epics: open, dropped: dropped)
+    }
+
+    /// The keys whose relations the `.project` graph reads: the open nodes and the parents that fold into their leaves,
+    /// in epic order, then the keys with no epic.
+    public static func scopeKeys(_ snap: ProjectSnapshot, epics: [Epic]) -> [String] {
+        let open = epics.filter { !$0.state.isClosed }
+        let finished = finishedKeys(snap)
+        let sel = PlanSelection.select(.project, snap: snap, open: Set(open.map(\.id)), finished: finished)
+        let keys = Set(sel.leaves.keys).union(sel.items.keys.filter { finished[$0] != true })
+        let byEpic = Dictionary(grouping: keys, by: { sel.epic[$0] })
+        return open.flatMap { byEpic[$0.id, default: []].sorted(by: keyOrder) } + byEpic[nil, default: []].sorted(by: keyOrder)
+    }
+
+    /// Key → closed, with no open sub-item. Also for the items that only the index holds.
+    private static func finishedKeys(_ snap: ProjectSnapshot) -> [String: Bool] {
+        var finished: [String: Bool] = [:]
+        for s in snap.index ?? [] { if let k = s.key { finished[k.uppercased()] = snap.isClosed(s.stateId) } }
+        for i in snap.items { finished[i.key.uppercased()] = snap.isFinished(i) }
+        return finished
     }
 
     init(nodes: [String: PlanNode], epics: [Epic], dropped: [PlanEdge] = []) {
@@ -196,8 +256,10 @@ public struct PlanGraph: Equatable, Sendable {
         self.dropped = dropped
         var deps: [String: [String]] = [:]
         var indegree: [String: Int] = [:]
+        var blockersMap: [String: [String]] = [:]
         for k in nodes.keys.sorted(by: Self.keyOrder) {
             indegree[k] = nodes[k]!.blockers.count
+            blockersMap[k] = nodes[k]!.blockers
             for b in nodes[k]!.blockers { deps[b, default: []].append(k) }
         }
         var ready = indegree.filter { $0.value == 0 }.map(\.key).sorted(by: Self.keyOrder)
@@ -216,15 +278,46 @@ public struct PlanGraph: Equatable, Sendable {
         }
         self.order = order
         self.depths = depths
+        self.blockersMap = blockersMap
         self.dependentsMap = deps
+        // An edge a→c has a transitive edge when a dependent of a, other than c, reaches c.
+        reducedEdges = order.flatMap { k in
+            (blockersMap[k] ?? []).filter { a in !(deps[a] ?? []).contains { $0 != k && Self.reachable($0, deps).contains(k) } }
+                .map { PlanEdge(from: $0, to: k) }
+        }
+        loose = order.filter { nodes[$0]?.epic == nil }
     }
 
-    /// `max(1, days(Start…Due) + 1)` when the item has both dates, else `defaultDays`.
-    public static func duration(_ item: Item, calendar: Calendar, defaultDays: Int) -> Int {
-        guard let s = parse(item.fields["Start"], calendar: calendar), let e = parse(item.fields["Due"], calendar: calendar) else {
-            return defaultDays
+    /// The nodes that `from` reaches over `next`, without `from` itself.
+    private static func reachable(_ from: String, _ next: [String: [String]]) -> Set<String> {
+        var seen: Set<String> = []
+        var stack = next[from] ?? []
+        while let n = stack.popLast() {
+            guard seen.insert(n).inserted else { continue }
+            stack += next[n] ?? []
         }
-        return max(1, day(e, from: s, calendar: calendar) + 1)
+        return seen
+    }
+
+    /// `max(1, days(Start…Due) + 1)` when the item has both dates, else the days of its Estimate, else `defaultDays`.
+    public static func duration(_ item: Item, calendar: Calendar, defaultDays: Int) -> Int {
+        if let s = parse(item.fields["Start"], calendar: calendar), let e = parse(item.fields["Due"], calendar: calendar) {
+            return max(1, day(e, from: s, calendar: calendar) + 1)
+        }
+        return estimateDays(item.estimate) ?? defaultDays
+    }
+
+    /// The days of an Estimate label: a whole number from 1 to 60, or S = 1, M = 2, L = 4, XL = 8. No case. Nil for the rest.
+    public static func estimateDays(_ text: String?) -> Int? {
+        guard let t = text?.trimmingCharacters(in: .whitespaces).uppercased(), !t.isEmpty else { return nil }
+        if let n = Int(t) { return (1...60).contains(n) ? n : nil }
+        switch t {
+        case "S": return 1
+        case "M": return 2
+        case "L": return 4
+        case "XL": return 8
+        default: return nil
+        }
     }
 
     /// The calendar days from the day of `today` to the day of `date`.
@@ -255,6 +348,21 @@ public struct PlanGraph: Equatable, Sendable {
     /// The open nodes that `key` blocks, in key order.
     public func dependents(of key: String) -> [String] { dependentsMap[key.uppercased()] ?? [] }
 
+    /// All open nodes that wait on `key`, also through other nodes.
+    public func downstream(of key: String) -> Set<String> { Self.reachable(key.uppercased(), dependentsMap) }
+
+    /// All open nodes that `key` waits on, also through other nodes.
+    public func upstream(of key: String) -> Set<String> { Self.reachable(key.uppercased(), blockersMap) }
+
+    /// The key, all open nodes that it waits on and all open nodes that wait on it, also through other nodes, in graph
+    /// order. A key that is not a node gives an empty list.
+    public func chain(of key: String) -> [String] {
+        let k = key.uppercased()
+        guard nodes[k] != nil else { return [] }
+        let linked = upstream(of: k).union(downstream(of: k))
+        return order.filter { $0 == k || linked.contains($0) }
+    }
+
     /// 1 for a node with no open blocker, else 1 + the largest depth of its blockers.
     public func depth(_ key: String) -> Int { depths[key.uppercased()] ?? 1 }
 
@@ -269,5 +377,106 @@ public struct PlanGraph: Equatable, Sendable {
     /// All open edges, in graph order.
     public var edges: [PlanEdge] {
         order.flatMap { k in (nodes[k]?.blockers ?? []).map { PlanEdge(from: $0, to: k) } }
+    }
+}
+
+/// The items of a plan scope. Keys are upper case.
+struct PlanSelection {
+    /// The nodes: key → item.
+    var items: [String: Item] = [:]
+    /// Node key → its epic: its own, else the epic of its nearest ancestor with one.
+    var epic: [String: EpicID] = [:]
+    /// Node key → the key of its open parent.
+    var parent: [String: String] = [:]
+    /// The key of a parent that folds into its leaves → those open leaf nodes, in key order.
+    var leaves: [String: [String]] = [:]
+    /// Node key → the parents that fold above it, nearest first.
+    var folded: [String: [String]] = [:]
+
+    /// `open`: the ids of the open epics. `finished`: key → closed, with no open sub-item.
+    static func select(_ scope: PlanScope, snap: ProjectSnapshot, open: Set<EpicID>, finished: [String: Bool]) -> PlanSelection {
+        var sel = PlanSelection()
+        switch scope {
+        case .openEpics:
+            for i in snap.items where i.epicId.map(open.contains) ?? false {
+                let k = i.key.uppercased()
+                sel.items[k] = i
+                sel.epic[k] = i.epicId
+            }
+        case .project:
+            sel = project(snap, open: open, finished: finished)
+        }
+        return sel
+    }
+
+    private enum Place { case node, folds }
+
+    /// A leaf is a node when it is in an open epic, or when it has no epic, is open and is not in Backlog or Triage.
+    /// A parent with open leaf nodes under it folds into them. A parent with no open leaf node under it stays a node,
+    /// because the index holds sub-items that the snapshot does not load.
+    private static func project(_ snap: ProjectSnapshot, open: Set<EpicID>, finished: [String: Bool]) -> PlanSelection {
+        var sel = PlanSelection()
+        var kids: [String: [Item]] = [:]
+        for i in snap.items { if let p = i.parentId { kids[p, default: []].append(i) } }
+        let byId = Dictionary(snap.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let isDone = { (i: Item) in finished[i.key.uppercased()] ?? false }
+
+        var place: [String: Place] = [:]
+        var epic: [String: EpicID] = [:]
+        for i in snap.items {
+            let e = snap.epicSource(of: i.id)?.epicId
+            if let e, !open.contains(e) { continue }
+            guard e != nil || snap.unplanned(i) == nil else { continue }
+            if snap.openSubItems(of: i.id) == 0 {
+                guard e != nil || !isDone(i) else { continue }
+                place[i.id] = .node
+            } else {
+                place[i.id] = .folds
+            }
+            if let e { epic[i.id] = e }
+        }
+
+        // The open leaf nodes under a parent. A parent with none is a node.
+        var under: [String: [String]] = [:]
+        var visiting: Set<String> = []
+        func leavesUnder(_ id: String) -> [String] {
+            if let known = under[id] { return known }
+            guard visiting.insert(id).inserted else { return [] }
+            defer { visiting.remove(id) }
+            var out: [String] = []
+            for c in kids[id] ?? [] {
+                let ck = c.key.uppercased()
+                switch place[c.id] {
+                case .node: if !isDone(c) { out.append(ck) }
+                case .folds:
+                    let l = leavesUnder(c.id)
+                    out += l.isEmpty ? [ck] : l
+                case nil: out += leavesUnder(c.id)
+                }
+            }
+            under[id] = out
+            return out
+        }
+        for i in snap.items where place[i.id] == .folds {
+            let k = i.key.uppercased(), l = leavesUnder(i.id).sorted(by: PlanGraph.keyOrder)
+            if l.isEmpty { place[i.id] = .node } else { sel.leaves[k] = l }
+        }
+
+        for i in snap.items {
+            guard let p = place[i.id] else { continue }
+            let k = i.key.uppercased()
+            if let e = epic[i.id] { sel.epic[k] = e }
+            guard p == .node else { continue }
+            sel.items[k] = i
+            if let pid = i.parentId, let parent = byId[pid], !isDone(parent) { sel.parent[k] = parent.key.uppercased() }
+            var chain: [String] = [], seen: Set<String> = []
+            var id = i.parentId
+            while let pid = id, seen.insert(pid).inserted, let parent = byId[pid], place[pid] == .folds {
+                chain.append(parent.key.uppercased())
+                id = parent.parentId
+            }
+            if !chain.isEmpty { sel.folded[k] = chain }
+        }
+        return sel
     }
 }

@@ -151,11 +151,13 @@ class Footer: NSView {
     static let problemH: CGFloat = 26
 
     /// `problems` adds one line above the buttons while OverSire has open problems.
-    init(_ w: CGFloat, updated: Date, problems: [Problem] = []) {
-        let h = FTR_H + (problems.isEmpty ? 0 : Self.problemH)
+    /// `autopilot` adds one line above the problem line: the global state of autopilot, with "Pause all ▾" or "Resume all".
+    init(_ w: CGFloat, updated: Date, problems: [Problem] = [], autopilot: AutopilotPauseAll.Line? = nil) {
+        let h = FTR_H + (problems.isEmpty ? 0 : Self.problemH) + (autopilot == nil ? 0 : Self.problemH)
         super.init(frame: NSRect(x: 0, y: 0, width: w, height: h))
         wantsLayer = true; layer?.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.9).cgColor
         if !problems.isEmpty { addSubview(problemLine(problems, w: w)) }
+        if let autopilot { addSubview(autopilotLine(autopilot, w: w, y: FTR_H + (problems.isEmpty ? 0 : Self.problemH))) }
         let sep = NSView(frame: NSRect(x: 0, y: h - 0.5, width: w, height: 0.5))
         sep.wantsLayer = true; sep.layer?.backgroundColor = NSColor.separatorColor.cgColor
         addSubview(sep)
@@ -242,6 +244,33 @@ class Footer: NSView {
         sep.wantsLayer = true; sep.layer?.backgroundColor = NSColor.separatorColor.cgColor
         line.addSubview(sep)
         return line
+    }
+
+    // "● Autopilot on in 2 projects · 3 running   Pause all ▾", or "‖ All paused until Mon 09:00   Resume all" (OVERSIRE-1101).
+    // The button runs the action of the app.
+    private func autopilotLine(_ line: AutopilotPauseAll.Line, w: CGFloat, y: CGFloat) -> NSView {
+        let row = NSView(frame: NSRect(x: 0, y: y, width: w, height: Self.problemH))
+        let glyph = String(line.text.prefix(1)), rest = String(line.text.dropFirst(2))
+        let text = NSMutableAttributedString(string: glyph + " ", attributes: [.foregroundColor: line.paused ? Palette.warn : Palette.ok, .font: NSFont.systemFont(ofSize: 11)])
+        text.append(NSAttributedString(string: rest, attributes: [.foregroundColor: NSColor.labelColor, .font: NSFont.systemFont(ofSize: 11)]))
+        let label = NSTextField(labelWithAttributedString: text)
+        label.lineBreakMode = .byTruncatingTail
+        label.frame = NSRect(x: 12, y: 5, width: w - 100, height: 16)
+        label.setAccessibilityLabel(line.label)
+        row.addSubview(label)
+        let app = NSApp.delegate as? AppData
+        if let b = AutopilotPauseAll.button(line, calendar: app?.pilot.calendar ?? .current, click: { id, args in
+            app?.actions.click(id, args, in: nil, asked: true)
+        }) as? NSButton {
+            b.translatesAutoresizingMaskIntoConstraints = true
+            b.sizeToFit()
+            b.frame.origin = NSPoint(x: w - b.frame.width - 10, y: 2)
+            row.addSubview(b)
+        }
+        let sep = NSView(frame: NSRect(x: 12, y: 0, width: w - 24, height: 0.5))
+        sep.wantsLayer = true; sep.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        row.addSubview(sep)
+        return row
     }
 
     func showUpdated(_ updated: Date) {

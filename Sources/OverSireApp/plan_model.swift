@@ -18,16 +18,23 @@ final class PlanControls {
         didSet { if !UIShots.shooting { UserDefaults.standard.set(segment.rawValue, forKey: Self.segmentKey) } }
     }
     var folded: Set<EpicID> = []
-    var mode: PlanMapMode = .all
+    var mode: PlanTimelineMode = .all
     var critical = true
+    var grouping: PlanMapGrouping = .epicLanes
+    var criticalOnly = false
     var zoom: PlanGanttModel.Zoom = .days
     var timelinePlace: PlanGanttPlace?
     var focus: PlanFocus?
     /// The north star editor: open, and the text that is not saved.
     var editingNorthStar = false
     var northStarDraft: String?
+    /// The Queue segment shows the order of the open plan change of the Planner, as after Apply (cloud).
+    var queuePreview = false
 
-    var hash: Int { PageRow.hash([segment.rawValue, folded.map(\.rawValue).sorted(), mode.rawValue, critical, zoom.rawValue, focus?.key, focus?.epic?.rawValue, editingNorthStar]) }
+    var hash: Int {
+        PageRow.hash([segment.rawValue, folded.map(\.rawValue).sorted(), mode.rawValue, critical, grouping.rawValue, criticalOnly, zoom.rawValue,
+                      focus?.key, focus?.epic?.rawValue, editingNorthStar])
+    }
 }
 
 /// The plan of one project, built from the store on each page build.
@@ -46,6 +53,8 @@ struct PlanModel {
     let keys: [String]
     let progress: (loaded: Int, total: Int, failed: Int)
     let fingerprint: Int
+    /// Finds an item of another project in a loaded snapshot.
+    let outsideItem: (String) -> (key: String, snap: ProjectSnapshot, item: Item)?
 
     var ident: String { snap.summary.identifier }
 
@@ -53,7 +62,7 @@ struct PlanModel {
         let store = data.projectStore
         let storeKey = snap.summary.ref.storeKey
         var signals = PlanSignals()
-        for i in snap.items where i.epicId != nil && !snap.isFinished(i) {
+        for i in snap.items where !snap.isFinished(i) {
             let k = i.key.uppercased()
             if let q = data.questions.open(key: i.key).first { signals.input[k] = q.question.items.first?.text ?? "" }
             guard let a = data.agentIndex.agent(k) else { continue }
@@ -63,9 +72,10 @@ struct PlanModel {
                 signals.working[k] = a.agent.rawValue
             }
         }
+        signals.planning = Set(RUNBOOKS.open.filter { $0.runbook.id == Runbook.planID }.map { $0.item.key.uppercased() })
         let relations = store.relations.byKey
         let graph = PlanGraph.build(snap, epics: snap.epics ?? [], relations: relations, signals: signals, today: today,
-                                    outside: { store.doneState(key: $0) })
+                                    outside: { store.doneState(key: $0) }, scope: .project)
         let schedule = PlanSchedule.build(graph)
         let lanes = PlanLanes.build(snap, graph: graph, schedule: schedule, today: today)
         let summary = PlanSummary.build(snap, graph: graph, schedule: schedule, lanes: lanes, today: today)
@@ -77,9 +87,42 @@ struct PlanModel {
         let day = Calendar.current.startOfDay(for: today)
         let print = PageRow.hash([snap.items, snap.epics, snap.statusOptions, snap.index?.count, keys.map { relations[$0.uppercased()] },
                                   keys.map { graph.nodes[$0.uppercased()].map { [$0.external, $0.unknown] } },
-                                  signals.working, signals.input, vision, since, day, progress.loaded, progress.total, controls.hash])
+                                  signals.working, signals.input, signals.planning, vision, since, day, progress.loaded, progress.total, controls.hash])
         return PlanModel(snap: snap, graph: graph, schedule: schedule, lanes: lanes, summary: summary, away: away, since: since,
-                         vision: vision, today: today, signals: signals, keys: keys, progress: progress, fingerprint: print)
+                         vision: vision, today: today, signals: signals, keys: keys, progress: progress, fingerprint: print,
+                         outsideItem: { store.item(key: $0) })
+    }
+
+    // MARK: Map
+
+    /// Okabe-Ito hues in epic order: sky blue, reddish purple, bluish green, vermillion, blue, orange. Then again.
+    /// Yellow is for the critical path only.
+    static let epicHues: [UInt32] = [0x56B4E9, 0xCC79A7, 0x009E73, 0xD55E00, 0x0072B2, 0xE69F00]
+    /// Grey for the items with no epic and for the other projects.
+    static let greyHue: UInt32 = 0x8A8F98
+
+    /// The hue of an epic by its order in the graph. Grey for no epic.
+    func epicHue(_ id: EpicID?) -> NSColor {
+        guard let i = id.flatMap({ e in graph.epics.firstIndex { $0.id == e } }) else { return Self.hex(Self.greyHue) }
+        return Self.hex(Self.epicHues[i % Self.epicHues.count])
+    }
+
+    /// The first 3 letters of the epic title in upper case: "Discovery" gives "DIS". "—" for no epic.
+    func epicCode(_ id: EpicID?) -> String {
+        guard let id else { return "—" }
+        return String(name(id).filter(\.isLetter).prefix(3)).uppercased()
+    }
+
+    /// The title of an item of another project, from a loaded snapshot.
+    func outsideTitle(_ key: String) -> String? { outsideItem(key)?.item.title }
+
+    /// The status name of an item of another project. "state unknown" when no loaded snapshot has the key.
+    func outsideState(_ key: String) -> String {
+        outsideItem(key).flatMap { $0.snap.statusName($0.item.statusOptionId) } ?? "state unknown"
+    }
+
+    private static func hex(_ v: UInt32) -> NSColor {
+        NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
     }
 
     // MARK: Text

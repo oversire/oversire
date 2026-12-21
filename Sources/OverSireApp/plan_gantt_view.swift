@@ -514,7 +514,7 @@ final class PlanGanttSegment: NSStackView {
         self.plan = plan
         self.controls = controls
         self.host = host
-        let shown = Set(PlanMap.lanes(plan.graph, schedule: plan.schedule, epics: plan.graph.epics, mode: controls.mode).map(\.epic))
+        let shown = PlanGanttModel.shownEpics(plan.graph, epics: plan.graph.epics, mode: controls.mode)
         epics = plan.graph.epics.filter { shown.contains($0.id) }
         forecasts = Dictionary(plan.graph.epics.map { ($0.id, plan.schedule.forecast($0, in: plan.graph, today: plan.today)) }, uniquingKeysWith: { a, _ in a })
         range = PlanGanttModel.range(schedule: plan.schedule, epics: epics, forecasts: forecasts, today: plan.today, calendar: .current)

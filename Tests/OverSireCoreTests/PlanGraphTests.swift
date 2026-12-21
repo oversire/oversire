@@ -168,4 +168,179 @@ final class PlanGraphTests: XCTestCase {
     func testKeyOrderIsNumeric() {
         XCTAssertEqual(["ENG-10", "ENG-9", "ABC-100"].sorted(by: PlanGraph.keyOrder), ["ABC-100", "ENG-9", "ENG-10"])
     }
+
+    // MARK: Project scope
+
+    func testProjectScopeTakesLeavesAndInheritsTheEpic() {
+        var f = F()
+        f.scope = .project
+        f.epic("e")
+        f.item(1, "e")
+        f.item(2, nil, parent: F.key(1))
+        f.item(3, nil, parent: F.key(1))
+        let g = f.graph
+        XCTAssertEqual(Set(g.nodes.keys), [F.key(2), F.key(3)], "the parent with open sub-items is not a node")
+        XCTAssertEqual(g.nodes[F.key(2)]?.epic, "e")
+        XCTAssertEqual(g.nodes[F.key(3)]?.epic, "e")
+        XCTAssertEqual(g.nodes[F.key(2)]?.parent, F.key(1))
+        XCTAssertEqual(g.nodes[F.key(3)]?.parent, F.key(1))
+        XCTAssertEqual(g.loose, [], "the leaves take the epic of the parent")
+        XCTAssertEqual(g.members(of: "e"), [F.key(2), F.key(3)])
+    }
+
+    func testParentLinksMoveToTheLeaves() {
+        var f = F()
+        f.scope = .project
+        f.epic("e")
+        f.item(1, "e")
+        f.item(2, nil, parent: F.key(1))
+        f.item(3, nil, parent: F.key(1))
+        f.item(9, "e")
+        f.item(4, "e")
+        f.block(1, by: 9)
+        f.block(4, by: 1)
+        let g = f.graph
+        XCTAssertEqual(g.nodes[F.key(2)]?.blockers, [F.key(9)])
+        XCTAssertEqual(g.nodes[F.key(3)]?.blockers, [F.key(9)], "each leaf has blocker 9")
+        XCTAssertEqual(g.nodes[F.key(4)]?.blockers, [F.key(2), F.key(3)], "an item that the parent blocks waits for the leaves")
+        XCTAssertEqual(g.dependents(of: F.key(9)), [F.key(2), F.key(3)])
+        XCTAssertEqual(g.edges, [PlanEdge(from: F.key(9), to: F.key(2)), PlanEdge(from: F.key(9), to: F.key(3)),
+                                 PlanEdge(from: F.key(2), to: F.key(4)), PlanEdge(from: F.key(3), to: F.key(4))])
+    }
+
+    func testParentWithNoLoadedOpenLeafStaysANode() {
+        var f = F()
+        f.scope = .project
+        f.epic("e")
+        f.item(1, "e")
+        f.index = [ItemStub(id: "sub-1", parentId: F.key(1), stateId: F.todo.id, activityAt: nil, key: F.key(98))]
+        f.block(1, by: 99)
+        let g = f.graph
+        XCTAssertEqual(g.nodes[F.key(1)]?.blockers, [], "the sub-item that the index only holds makes the parent a node")
+        XCTAssertEqual(g.nodes[F.key(1)]?.external, [F.key(99)])
+    }
+
+    func testProjectScopeAddsNoEpicItemsButNotBacklog() {
+        var f = F()
+        f.scope = .project
+        f.epic("e")
+        f.item(1, "e")
+        f.item(2, nil)
+        f.item(3, nil, F.backlog)
+        let g = f.graph
+        XCTAssertEqual(Set(g.nodes.keys), [F.key(1), F.key(2)])
+        XCTAssertEqual(g.loose, [F.key(2)])
+        XCTAssertNil(g.nodes[F.key(2)]?.epic)
+        f.scope = .openEpics
+        XCTAssertEqual(Set(f.graph.nodes.keys), [F.key(1)], "the old scope keeps the item with no epic out")
+    }
+
+    func testOpenEpicsScopeIsUnchanged() {
+        let f = F.demo, g = f.graph
+        XCTAssertEqual(g.order, (300...321).map(F.key) + [421, 425, 426, 429, 431, 437, 440, 432, 433, 435, 436, 441, 450, 451, 452, 460, 461, 462, 470, 471, 480].map(F.key))
+        XCTAssertTrue(g.nodes.values.allSatisfy { $0.parent == nil && $0.outsideDependents.isEmpty && $0.epic != nil })
+        XCTAssertTrue(g.loose.isEmpty)
+        var p = F.demo
+        p.scope = .project
+        XCTAssertEqual(p.graph, g, "the demo has no sub-item and no item without an epic")
+    }
+
+    func testOutsideDependent() {
+        var f = F()
+        f.epic("e")
+        f.item(1, "e")
+        f.relations[F.key(1)] = [ItemRelation(kind: .blocks, item: F.ref("SLING-40"))]
+        XCTAssertEqual(f.node(1)?.outsideDependents, ["SLING-40"])
+        XCTAssertEqual(f.node(1)?.blockers, [], "the relation does not block item 1")
+        f.outside = { $0 == "SLING-40" ? true : nil }
+        XCTAssertEqual(f.node(1)?.outsideDependents, [], "a done key is left out")
+    }
+
+    func testReducedEdgesDropTransitiveEdges() {
+        var f = F()
+        f.epic("e")
+        for n in 1...3 { f.item(n, "e") }
+        f.block(3, by: 2, 1)
+        f.block(2, by: 1)
+        let g = f.graph
+        XCTAssertEqual(g.edges, [PlanEdge(from: F.key(1), to: F.key(2)), PlanEdge(from: F.key(2), to: F.key(3)), PlanEdge(from: F.key(1), to: F.key(3))])
+        XCTAssertEqual(g.reducedEdges, [PlanEdge(from: F.key(1), to: F.key(2)), PlanEdge(from: F.key(2), to: F.key(3))])
+    }
+
+    func testDownstreamAndUpstream() {
+        var f = F()
+        f.epic("e")
+        for n in 1...4 { f.item(n, "e") }
+        f.block(2, by: 1)
+        f.block(3, by: 1)
+        f.block(4, by: 2, 3)
+        let g = f.graph
+        XCTAssertEqual(g.downstream(of: F.key(1)), Set([2, 3, 4].map(F.key)))
+        XCTAssertEqual(g.upstream(of: F.key(4)), Set([1, 2, 3].map(F.key)))
+        XCTAssertEqual(g.downstream(of: F.key(2)), [F.key(4)])
+        XCTAssertEqual(g.upstream(of: F.key(2)), [F.key(1)])
+        XCTAssertEqual(g.downstream(of: F.key(4)), [])
+        XCTAssertEqual(g.upstream(of: F.key(1)), [])
+        XCTAssertEqual(g.reducedEdges.count, 4, "no edge of a diamond is transitive")
+    }
+
+    /// 1 → 2 → 4 and 1 → 3 → 4: a diamond.
+    func testChainHasBlockersAndDependentsTransitively() {
+        var f = F()
+        f.epic("e")
+        for n in 1...5 { f.item(n, "e") }
+        f.block(2, by: 1)
+        f.block(3, by: 1)
+        f.block(4, by: 2, 3)
+        let g = f.graph
+        XCTAssertEqual(g.chain(of: F.key(2)), [1, 2, 4].map(F.key), "the key, its blocker and its dependent, also through other nodes")
+        XCTAssertEqual(g.chain(of: F.key(1)), [1, 2, 3, 4].map(F.key), "each item that waits on the key")
+        XCTAssertEqual(g.chain(of: F.key(4)), [1, 2, 3, 4].map(F.key), "each item that the key waits on")
+        XCTAssertEqual(g.chain(of: F.key(5)), [F.key(5)], "a key with no link is its own chain")
+    }
+
+    func testChainOfAnUnknownKeyIsEmpty() {
+        var f = F()
+        f.epic("e")
+        f.item(1, "e")
+        f.item(2, "e")
+        f.block(2, by: 1)
+        f.relations[F.key(1)] = [ItemRelation(kind: .blocks, item: F.ref("SLING-40"))]
+        let g = f.graph
+        XCTAssertEqual(g.chain(of: F.key(1).lowercased()), [F.key(1), F.key(2)], "a key has no case")
+        XCTAssertEqual(g.chain(of: "SLING-40"), [], "an item of another project is not a node")
+        XCTAssertEqual(g.chain(of: F.key(99)), [], "an unknown key is not a node")
+        XCTAssertEqual(g.chain(of: ""), [])
+    }
+
+    func testDurationFromEstimate() {
+        var f = F()
+        f.scope = .project
+        f.item(1, nil, estimate: "3")
+        f.item(2, nil, estimate: "l")
+        f.item(3, nil, estimate: "XL")
+        f.item(4, nil, estimate: "huge")
+        f.item(5, nil, days: 3, estimate: "8")
+        f.item(6, nil, estimate: "0")
+        f.item(7, nil, estimate: " 12 ")
+        let days = f.items.map { PlanGraph.duration($0, calendar: F.calendar, defaultDays: 2) }
+        XCTAssertEqual(days, [3, 4, 8, 2, 3, 2, 12], "Start and Due win over Estimate")
+        XCTAssertEqual(f.node(1)?.days, 3)
+        XCTAssertNil(PlanGraph.estimateDays("61"))
+        XCTAssertNil(PlanGraph.estimateDays(""))
+        XCTAssertNil(PlanGraph.estimateDays(nil))
+    }
+
+    func testScopeKeysIncludeParents() {
+        var f = F()
+        f.epic("z")
+        f.epic("a")
+        f.item(1, "z")
+        f.item(2, nil, parent: F.key(1))
+        f.item(3, "a")
+        f.item(4, nil)
+        f.item(5, nil, F.backlog)
+        f.item(6, "z", F.done)
+        XCTAssertEqual(PlanGraph.scopeKeys(f.snap, epics: f.epics), [1, 2, 3, 4].map(F.key), "the parent and the leaves, in epic order, then the no-epic key")
+    }
 }

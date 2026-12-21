@@ -41,11 +41,28 @@ final class AutomationGatesTests: XCTestCase {
         return false
     }
 
+    /// A desk that keeps its rows, so no row goes to a daemon.
+    private actor NoRows: EventOutlet {
+        func append(_ drafts: [EventDraft]) async {}
+        func link(_ links: [ItemLink]) async {}
+    }
+
+    /// The held rows need the lease, as the start did before OVERSIRE-1099.
     func testQueueAsksBeforeItStarts() {
-        AGENTS.autoStart = true
         let q = WorkQueue(writes: writes, store: projects, agents: agents)
         q.mayAct = { [unowned self] in self.no() }
         q.tick(workstreams: WorkstreamIndex())
+        XCTAssertEqual(asked, 1)
+    }
+
+    /// OVERSIRE-1099: the start gate moved from the queue to the pilot.
+    func testPilotAsksBeforeItStarts() async throws {
+        try await writes.store.put(QueueAutopilot(project: "plane:ocral:p1", identifier: "OVERSIRE", mode: .on, updatedAt: Date()))
+        let q = WorkQueue(writes: writes, store: projects, agents: agents)
+        let p = QueuePilot(writes: writes, store: projects, queue: q, reviews: ReviewBook(sources: { [] }, bus: ChangeBus(schedule: { _, _ in })),
+                           agents: agents, events: EventDesk(outlet: NoRows()))
+        p.mayAct = { [unowned self] in self.no() }
+        p.tick(workstreams: WorkstreamIndex())
         XCTAssertEqual(asked, 1)
     }
 
@@ -118,10 +135,13 @@ final class AutomationGatesTests: XCTestCase {
         XCTAssertFalse(ClientMode.mayAct(.client, owner: true))
 
         let gate = { ClientMode.mayAct(.client, owner: nil) }
-        AGENTS.autoStart = true
         let q = WorkQueue(writes: writes, store: projects, agents: agents)
         q.mayAct = { [unowned self] in self.asked += 1; return gate() }
         q.tick(workstreams: WorkstreamIndex())
+        let p = QueuePilot(writes: writes, store: projects, queue: q, reviews: ReviewBook(sources: { [] }, bus: ChangeBus(schedule: { _, _ in })),
+                           agents: agents, events: EventDesk(outlet: NoRows()))
+        p.mayAct = { [unowned self] in self.asked += 1; return gate() }
+        p.tick(workstreams: WorkstreamIndex())
         AGENTS.cleanup.auto = true
         let c = Cleaner(defaults: UserDefaults(suiteName: "oversire-tests")!)
         c.mayAct = { [unowned self] in self.asked += 1; return gate() }
@@ -139,7 +159,7 @@ final class AutomationGatesTests: XCTestCase {
         e.enabled = { _ in true }
         e.mayAct = { [unowned self] in self.asked += 1; return gate() }
         e.check([Self.readyEpicSnapshot()])
-        XCTAssertEqual(asked, 4)
+        XCTAssertEqual(asked, 5)
         XCTAssertTrue(e.inFlight.isEmpty)
         XCTAssertTrue(c.running.isEmpty)
     }

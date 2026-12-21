@@ -6,6 +6,7 @@ extension MachineRuntime: RunbookRunning {
     public func startRunbook(_ s: RunbookStart) async throws -> RunbookRun {
         try await checkEnv(plain: s.agents.values.contains { $0.env?.isEmpty == false },
                            secrets: s.agents.values.contains { $0.envSecrets?.isEmpty == false })
+        try await checkTabs(s.place == .tab)
         var s = s
         for (name, spec) in s.agents where spec.definedAccount != nil || spec.mode != nil {
             if try await !acceptsDefs(agent: name, account: spec.definedAccount, mode: spec.mode) { s.agents[name]?.mode = nil }

@@ -136,6 +136,52 @@ final class RunbookConfigTests: XCTestCase {
         p.runtime.runbooks = [Runbook(id: "mine", name: "Mine", steps: [])]
         XCTAssertEqual(p.runbook(for: "OVERSIRE")?.id, "mine")
         let back = try JSONDecoder().decode(ProjectLocalSettings.self, from: JSONEncoder().encode(local))
-        XCTAssertEqual(back.runbook, "plan")
+        XCTAssertEqual(back.planRunbook, "plan", "an old Plan default moves to Plan with (OVERSIRE-1079)")
+        XCTAssertNil(back.runbook)
+    }
+
+    // OVERSIRE-1079
+    func testThePlanRunbookFallsBackToPlanNotShip() throws {
+        var p = ProjectsConfig()
+        p.runtime.runbooks.append(Runbook(id: "mine", name: "Mine", steps: []))
+        XCTAssertEqual(p.runbook(for: "OVERSIRE", use: .plan)?.id, "plan", "no value gives Plan")
+        XCTAssertEqual(p.runbook(for: "OVERSIRE", use: .ship)?.id, "ship", "the ship lookup does not change")
+        var local = ProjectLocalSettings()
+        local.planRunbook = "mine"
+        p.settings["OVERSIRE"] = local
+        XCTAssertEqual(p.runbook(for: "oversire", use: .plan)?.id, "mine")
+        XCTAssertEqual(p.runbook(for: "OVERSIRE")?.id, "ship", "the Plan value does not change Ship")
+        p.runtime.runbooks.removeAll { $0.id == "plan" }
+        XCTAssertEqual(p.runbook(for: "OVERSIRE", use: .plan)?.id, "mine")
+        p.settings["OVERSIRE"] = ProjectLocalSettings()
+        XCTAssertNil(p.runbook(for: "OVERSIRE", use: .plan), "a removed Plan gives nil, not Ship")
+        XCTAssertEqual(p.runbook(for: "OVERSIRE")?.id, "ship")
+        XCTAssertEqual(p.runbook(for: "OVERSIRE", use: .ship)?.id, "ship", "the ship lookup is as before")
+        p.settings["OVERSIRE"] = local
+        p.runtime.runbooks.removeAll { $0.id == "mine" }
+        XCTAssertNil(p.runbook(for: "OVERSIRE", use: .plan), "a removed custom Plan gives nil when Plan is gone too")
+
+        p.setRunbook("ship", for: "OVERSIRE", use: .plan)
+        XCTAssertEqual(p.local("OVERSIRE").planRunbook, "ship", "setRunbook with .plan writes planRunbook")
+        XCTAssertNil(p.local("OVERSIRE").runbook, "and does not write runbook")
+        p.setRunbook("plan", for: "OVERSIRE")
+        XCTAssertEqual(p.local("OVERSIRE").runbook, "plan", "setRunbook writes runbook by default")
+        p.setRunbook(nil, for: "OVERSIRE", use: .plan)
+        XCTAssertNil(p.local("OVERSIRE").planRunbook)
+    }
+
+    func testRunbooksOfAProjectResolvesTheIds() {
+        var p = ProjectsConfig()
+        let car = ProjectSummary(ref: ProjectRef(account: AccountID(provider: ProviderID(rawValue: "plane"), id: "ocral"), id: "p1", key: "CAR"),
+                                 identifier: "CAR", title: "Carromator", url: "", closed: false)
+        XCTAssertEqual(p.runbooks(of: car), ProjectRunbooks(project: "CAR", plan: "plan", ship: "ship", noSpec: "plan"))
+        var l = ProjectLocalSettings()
+        l.planRunbook = "full"
+        l.runbook = "small"
+        l.noSpec = .hold
+        l.agent = "codex"
+        p.setLocal("car", l)
+        XCTAssertEqual(p.runbooks(of: car), ProjectRunbooks(project: "CAR", plan: "ship", ship: "ship", noSpec: "hold", agent: "codex"),
+                       "an old id finds its new runbook; the key can be lower case")
     }
 }

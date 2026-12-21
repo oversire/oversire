@@ -113,24 +113,24 @@ final class SettingsPage: Page, NSTextFieldDelegate {
                 repos.identifier = SettingsAnchor.repos.id
                 body.addFull(repos)
             case .linking: linking(body); writeBack(body)
-            case .runbooks, .approvals, .accounts, .prices, .queue: break
+            case .approvals, .accounts, .prices, .queue: break
             }
         case .agents:
             // The Prices item shows when home announces prices, or when the route asks for it (OVERSIRE-902).
-            var tabs: [Route.SettingsTab?] = [nil, .accounts, .queue, .approvals, .runbooks]
+            var tabs: [Route.SettingsTab?] = [nil, .accounts, .queue, .approvals]
             if PRICES.available || tab == .prices { tabs.insert(.prices, at: 2) }
             let strip = TabStrip(tabs.map { $0?.title ?? "Agents" }, selected: tabs.firstIndex(of: tab) ?? 0)
             strip.onSelect = { [weak self] i in self?.go(.settings(.agents, tab: tabs[i])) }
             // A spacer after the strip: else the first tab stretches over the page.
             body.addFull(NSStackView(h: [strip, Spacer()], spacing: 0, align: .bottom))
             switch tab {
-            case .runbooks: runbooks(body)
             case .approvals: approvals(body)
             case .accounts: accountsTab(body)
             case .prices: pricesTab(body)
             case .queue: queueTab(body)
             default: agentsTab(body)
             }
+        case .runbooks: runbooks(body)
         case .machines: machines(body)
         case .ai: ai(body)
         case .notifications: notifications(body)
@@ -154,7 +154,7 @@ final class SettingsPage: Page, NSTextFieldDelegate {
     // MARK: Client
 
     /// The pages with shared sections. Their changes go to the home Mac.
-    private static let sharedPages: Set<Route.SettingsPage> = [.projects, .agents, .machines, .ai]
+    private static let sharedPages: Set<Route.SettingsPage> = [.projects, .agents, .runbooks, .machines, .ai]
 
     private func header() -> NSView {
         guard MODE == .client else {
@@ -178,7 +178,7 @@ final class SettingsPage: Page, NSTextFieldDelegate {
     }
 
     private static let sharedAnchors: Set<SettingsAnchor> = [.projects, .refresh, .repos, .linking, .writeback, .sessions, .agentsList, .agentAccounts, .importAccounts, .queue, .worktrees, .planner, .use,
-                                                          .approvals, .alwaysAsk, .keepGoing, .afterLimit]
+                                                          .approvals, .alwaysAsk, .keepGoing, .afterLimit, .runbooks]
 
     /// Turns off the controls of the shared sections. Their rows stay in view with the data of the last read.
     private func lockShared(_ body: NSStackView) {
@@ -270,7 +270,7 @@ final class SettingsPage: Page, NSTextFieldDelegate {
     }
 
     override var context: PageContext {
-        guard page == .agents, tab == .runbooks else { return super.context }
+        guard page == .runbooks else { return super.context }
         return Self.runbookEditor.context(route: route, projects: data.projectStore.tracked.map(\.identifier))
     }
 

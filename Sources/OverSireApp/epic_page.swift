@@ -194,6 +194,7 @@ final class EpicPage: Page {
             ])]
         }
         let r = snap.rollup(epic, blocked: blocked(snap), now: Date())
+        data.projectStore.ensurePlan(snap.summary.ref.storeKey)
         let plan = EpicPlan(snap, epic: epic, data: data)
         var top = [headRow(snap, r, plan)]
         if let note { top.append(PageRow("note", "\(note.0.word)", note.1) { Banner(note.0, title: note.1) }) }
@@ -1483,8 +1484,8 @@ final class EpicPage: Page {
     }
 }
 
-/// The plan of one epic: the numbered steps and the forecast. The graph holds all open epics of the project,
-/// so a blocker in another epic counts. Keys are upper case.
+/// The plan of one epic: the numbered steps and the forecast. The graph is the graph of the project plan, so a blocker in
+/// another epic or in an item with no epic counts. Keys are upper case.
 struct EpicPlan {
     let epic: Epic
     let graph: PlanGraph
@@ -1497,7 +1498,7 @@ struct EpicPlan {
     init(_ snap: ProjectSnapshot, epic: Epic, data: AppData, today: Date = Date()) {
         var agents: [String: AgentSession] = [:], questions: [String: QuestionBoard.Entry] = [:]
         var signals = PlanSignals()
-        for i in snap.items where i.epicId != nil {
+        for i in snap.items {
             let k = i.key.uppercased()
             if let q = data.questions.open(key: i.key).first {
                 questions[k] = q
@@ -1515,7 +1516,7 @@ struct EpicPlan {
         self.agents = agents
         self.questions = questions
         graph = PlanGraph.build(snap, epics: snap.epics ?? [], relations: data.projectStore.relations.byKey, signals: signals, today: today,
-                                outside: { data.projectStore.doneState(key: $0) })
+                                outside: { data.projectStore.doneState(key: $0) }, scope: .project)
         schedule = PlanSchedule.build(graph)
         steps = PlanSteps.build(epic: epic.id, graph: graph, schedule: schedule)
         forecast = schedule.forecast(epic, in: graph, today: today)

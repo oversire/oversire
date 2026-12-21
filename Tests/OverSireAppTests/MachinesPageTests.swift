@@ -1396,23 +1396,26 @@ final class MachinesLoadingTests: XCTestCase {
     }
 }
 
-// OVERSIRE-412: the Queue page tells why auto start does not run on this Mac.
-final class AutoStartNoteTests: XCTestCase {
+// OVERSIRE-412 and OVERSIRE-1101: Work › Queues tells why autopilot does not run on this Mac.
+final class AutopilotNoteTests: XCTestCase {
     func testNote() {
-        let held = QueuePage.autoStartNote(.away(home: "mbp", holder: "mbp"), device: "app-mba")
-        XCTAssertEqual(held?.title, "Auto start runs on mbp, the home.")
+        let held = QueueIndexPage.autopilotNote(.away(home: "mbp", holder: "mbp"), device: "app-mba")
+        XCTAssertEqual(held?.title, "Autopilot runs on mbp, the home.")
         XCTAssertNil(held?.action)
-        let closed = QueuePage.autoStartNote(.away(home: "mbp", holder: nil), device: "app-mba")
-        XCTAssertEqual(closed?.title, "Auto start waits for OverSire on mbp.")
+        XCTAssertEqual(held?.body, "The app on the home runs the automations. This Mac shows the results.")
+        let closed = QueueIndexPage.autopilotNote(.away(home: "mbp", holder: nil), device: "app-mba")
+        XCTAssertEqual(closed?.title, "Autopilot waits for OverSire on mbp.")
         XCTAssertNil(closed?.action)
-        XCTAssertEqual(QueuePage.autoStartNote(.away(home: "", holder: nil), device: "app-mba")?.title, "Auto start waits for OverSire on the home Mac.",
+        XCTAssertEqual(QueueIndexPage.autopilotNote(.away(home: "", holder: nil), device: "app-mba")?.title, "Autopilot waits for OverSire on the home Mac.",
                        "before the first read of the holder")
-        XCTAssertEqual(QueuePage.autoStartNote(.paused("devbox"), device: "app-mbp")?.action, "Retry")
-        XCTAssertEqual(QueuePage.autoStartNote(.paused(""), device: "app-mbp")?.title, "Auto start waits for the home Mac.")
+        let paused = QueueIndexPage.autopilotNote(.paused("devbox"), device: "app-mbp")
+        XCTAssertEqual(paused?.title, "Autopilot waits for devbox.")
+        XCTAssertEqual(paused?.action, "Retry")
+        XCTAssertEqual(QueueIndexPage.autopilotNote(.paused(""), device: "app-mbp")?.title, "Autopilot waits for the home Mac.")
         let lease = Lease(name: AutomationOwner.leaseName, holder: "app-mba", holderName: "mba", epoch: 3, until: Date())
-        XCTAssertNil(QueuePage.autoStartNote(.owner(lease), device: "app-mba"))
-        XCTAssertNil(QueuePage.autoStartNote(.solo, device: "app-mba"))
-        XCTAssertNil(QueuePage.autoStartNote(nil, device: "app-mba"))
+        XCTAssertNil(QueueIndexPage.autopilotNote(.owner(lease), device: "app-mba"))
+        XCTAssertNil(QueueIndexPage.autopilotNote(.solo, device: "app-mba"))
+        XCTAssertNil(QueueIndexPage.autopilotNote(nil, device: "app-mba"))
     }
 }
 

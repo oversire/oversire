@@ -14,6 +14,10 @@ protocol AppData: AnyObject {
     var workstreams: WorkstreamIndex { get }
     var cleaner: Cleaner { get }
     var queue: WorkQueue { get }
+    /// The autopilot engine of each project (OVERSIRE-1099).
+    var pilot: QueuePilot { get }
+    /// The event rows of today of each project, for the Queue page.
+    var queueLog: QueueLogBook { get }
     var memory: ProjectMemory { get }
     var prLanding: PRLanding { get }
     var areas: ItemAreaBook { get }
@@ -1072,7 +1076,7 @@ enum PageFactory {
         case .work(.epics): return EpicsPage(r, data: data, router: router)
         case .work(.review): return ReviewPage(r, data: data, router: router)
         case .work(.worktrees): return AgentsPage(r, data: data, router: router)
-        case .work(.lanes): return QueuePage(r, data: data, router: router)
+        case .work(.lanes): return QueueIndexPage(r, data: data, router: router)
         case .project: return ProjectPage(r, data: data, router: router)
         case .projectSettings: return ProjectSettingsPage(r, data: data, router: router)
         case .item: return ItemPage(r, data: data, router: router)

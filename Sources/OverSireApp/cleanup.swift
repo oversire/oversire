@@ -29,7 +29,7 @@ struct CleanupConfig: Codable, Equatable {
 /// One thing left over. A safe line is checked by default, and auto-remove may run it. A Look line is never checked.
 struct CleanupLine: Equatable {
     enum Kind: String {
-        case worktree, card, group, localBranch, remoteBranch, pr, session
+        case worktree, card, group, localBranch, remoteBranch, pr, session, pane
 
         var noun: String {
             switch self {
@@ -40,6 +40,7 @@ struct CleanupLine: Equatable {
             case .remoteBranch: return "remote branch"
             case .pr: return "open PR"
             case .session: return "live session"
+            case .pane: return "Orca pane"
             }
         }
     }
@@ -48,6 +49,7 @@ struct CleanupLine: Equatable {
         case group(path: String, worktrees: [String])        // git worktree remove each, then the folder
         case localBranch(main: String, name: String)         // git branch -d
         case remoteBranch(repo: String, name: String, main: String)
+        case closePane(SessionRef)                           // a pane of the item in a main workspace
         case none                                            // flag only
     }
 
@@ -88,6 +90,8 @@ final class Cleaner {
     private static let logKey = "cleanupLog"
 
     private(set) var facts = CleanupFacts()
+    /// The panes of items in the main workspaces, by item key (OVERSIRE-1073). `refresh` reads them.
+    private(set) var panes: [String: [RuntimeSession]] = [:]
     private(set) var records: [CleanupRecord] = []   // newest first
     private(set) var running: Set<String> = []       // item keys
     private var refreshing = false
@@ -117,13 +121,24 @@ final class Cleaner {
     // MARK: The plan (pure)
 
     /// The leftovers of a finished item. `live`: a card of the item has a working or waiting agent.
+    /// `panes`: the panes of the item in the main workspaces (OVERSIRE-1073). A pane with a live agent of the item is a flag line; OverSire closes each other pane.
     static func plan(key: String, cards: [Workspace], checkouts: [Checkout], openPRs: [(repo: String, pr: ChangeRequest)],
-                     facts: CleanupFacts, known: Set<String>) -> [CleanupLine] {
+                     facts: CleanupFacts, known: Set<String>, panes: [RuntimeSession] = []) -> [CleanupLine] {
         var out: [CleanupLine] = []
         let live = cards.contains { $0.hasLiveAgent }
         func ours(_ branch: String) -> Bool {
             !branch.isEmpty && !DEFAULT_BRANCHES.contains(branch)
                 && (WorkstreamIndex.key(inBranch: branch, known: known) == key || checkouts.contains { $0.branch == branch })
+        }
+
+        let livePanes = Set(cards.flatMap(\.agents).filter { $0.phase == .working || $0.phase == .waiting || $0.phase == .starting || $0.phase == .limited }
+            .compactMap(\.paneKey))
+        for p in panes {
+            let working = livePanes.contains(p.paneKey)
+            out.append(CleanupLine(id: "pane|" + p.ref.id, kind: .pane, action: working ? .none : .closePane(p.ref),
+                                   title: "Orca pane \"\(p.title)\"",
+                                   detail: working ? "An agent of the item is live in this pane." : "A pane of the item in the main workspace. OverSire closes the pane.",
+                                   safe: !working))
         }
 
         for c in cards where c.kind != .main {
@@ -212,10 +227,46 @@ final class Cleaner {
     func lines(_ key: String, data: AppData) -> [CleanupLine] {
         let k = key.uppercased()
         guard Self.finished(k, data: data) != nil else { return [] }
-        let cards = data.agentIndex.cards.filter { AgentsPage.cardKey($0, data: data) == k }
+        let all = data.agentIndex.cards
+        let panes = self.panes[k] ?? []
+        // A main workspace is no worktree of the item. It comes in only with the agents of the item that sit in it.
+        let cards = all.filter { AgentsPage.cardKey($0, data: data) == k && $0.kind != .main } + Self.paneCards(of: k, panes: panes, in: all)
         let checkouts = data.workstreams.checkouts.filter { $0.key == k }
         return Self.plan(key: k, cards: cards, checkouts: checkouts, openPRs: data.workstreams.stream(k)?.prs ?? [],
-                         facts: facts, known: Self.known(data))
+                         facts: facts, known: Self.known(data), panes: panes)
+    }
+
+    /// The main workspaces that hold the item, with only the agents of the item: those in its panes, and those whose start key names the item.
+    static func paneCards(of key: String, panes: [RuntimeSession], in cards: [Workspace]) -> [Workspace] {
+        let k = key.uppercased()
+        let paneKeys = Set(panes.map(\.paneKey))
+        func ours(_ a: AgentSession) -> Bool { paneKeys.contains(a.paneKey ?? "") || item(of: a.key) == k }
+        return cards.filter { $0.kind == .main }.compactMap { c in
+            let agents = c.agents.filter(ours)
+            return agents.isEmpty ? nil : Workspace(id: c.id, repo: c.repo, path: c.path, name: c.name, comment: c.comment, liveTerminals: c.liveTerminals,
+                                                    lastActivity: c.lastActivity, agents: agents, kind: c.kind, branch: c.branch)
+        }
+    }
+
+    /// The panes of items among the terminals of a main workspace, by item key. A pane names an item when the start key of the agent in it
+    /// names the item, or when a part of the title of the pane is the key ("CAR-146 · claude", "Ship 2/4 · CAR-146").
+    static func itemPanes(_ terminals: [RuntimeSession], cards: [Workspace], known: Set<String>) -> [String: [RuntimeSession]] {
+        let keys = Dictionary(cards.flatMap(\.agents).compactMap { a in a.paneKey.flatMap { p in a.key.map { (p, $0) } } }, uniquingKeysWith: { a, _ in a })
+        var out: [String: [RuntimeSession]] = [:]
+        for t in terminals {
+            let byTitle = t.title.components(separatedBy: " · ").compactMap { WorkstreamIndex.key(in: $0, known: known, whole: true) }.first
+            guard let k = item(of: keys[t.paneKey]) ?? byTitle else { continue }
+            out[k.uppercased(), default: []].append(t)
+        }
+        return out
+    }
+
+    /// The item key that the start key of a session names: a work, plan, refine or enhance session of the item. Nil for any other key.
+    static func item(of startKey: String?) -> String? {
+        guard let startKey else { return nil }
+        let lower = startKey.lowercased()
+        guard let prefix = [StartKey.workPrefix, StartKey.planPrefix, StartKey.refinePrefix, StartKey.enhancePrefix].first(where: { lower.hasPrefix($0) }) else { return nil }
+        return String(startKey.dropFirst(prefix.count)).uppercased()
     }
 
     /// The item keys with a card or a checkout.
@@ -258,16 +309,19 @@ final class Cleaner {
         return paths.filter { exists($0.key) }
     }
 
-    /// Reads the git state of the checkouts of finished items, and the changes of their branches.
+    /// Reads the git state of the checkouts of finished items, the changes of their branches, and their panes in the main workspaces.
     func refresh(_ data: AppData, done: (() -> Void)? = nil) {
         guard !refreshing else { done?(); return }
         let keys = Self.attachedKeys(data).filter { Self.finished($0, data: data) != nil }
-        let paths = Self.paths(keys: keys, checkouts: data.workstreams.checkouts, cards: data.agentIndex.remote ? [] : data.agentIndex.cards,
+        let cards = data.agentIndex.remote ? [] : data.agentIndex.cards
+        let paths = Self.paths(keys: keys, checkouts: data.workstreams.checkouts, cards: cards,
                                key: { AgentsPage.cardKey($0, data: data) }, exists: exists)
         let known = Self.known(data)
         let old = facts
         let pullsAt = self.pullsAt
         let at = now()
+        let mains = cards.filter { $0.kind == .main }
+        let sessions = data.agentIndex.runtime()
         refreshing = true
         Task { [commands, branchHost] in
             var f = old
@@ -298,10 +352,21 @@ final class Cleaner {
                     if let list = try? await host.host.changes(host.ref, head: name) { f.pulls[id] = list; fetched[id] = at }
                 }
             }
-            await MainActor.run { [f, fetched] in
+            // The panes of the items in the main workspaces. The calls of one refresh share one read of the workspaces page.
+            var p: [String: [RuntimeSession]] = [:]
+            if let sessions {
+                await withTaskGroup(of: [RuntimeSession].self) { group in
+                    for main in mains {
+                        group.addTask { (try? await sessions.sessions(WorkspaceRef(account: sessions.account, id: main.id))) ?? [] }
+                    }
+                    for await ts in group { p.merge(Self.itemPanes(ts, cards: cards, known: known)) { $0 + $1 } }
+                }
+            }
+            await MainActor.run { [f, fetched, p] in
                 self.refreshing = false
                 self.pullsAt.merge(fetched) { $1 }
                 self.facts = f
+                self.panes = p
                 NotificationCenter.default.post(name: Self.changed, object: self)
                 done?()
             }
@@ -339,6 +404,11 @@ final class Cleaner {
                         try await h.host.deleteBranch(h.ref, name: name)
                         try? await GitCheckout(path: main, commands: commands).forgetRemoteBranch(name)
                         done_.append("Deleted remote branch \(name) of \(repo)")
+                    case .closePane(let s):
+                        // Orca closes the tab when its last pane closes.
+                        guard let io = data.agentIndex.runtime() else { throw ProviderError.unsupported(.sessionInput) }
+                        try await io.close(s)
+                        done_.append("Closed " + l.title.replacingOccurrences(of: "\"", with: ""))
                     case .none:
                         continue
                     }

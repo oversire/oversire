@@ -160,6 +160,9 @@ struct AgentRowModel: Equatable {
     /// The price column: "$4 / $20", "Subscription · ≈ 3.0%". Empty when home keeps no prices.
     var price = ""
     var priceWarn = false
+    /// Orca does not list the base CLI of the agent (OVERSIRE-1077). `orcaLine` says it: "Orca on mbp does not list codex."
+    var orcaMissing = false
+    var orcaLine = ""
 
     var label: String {
         var out = "\(name), account \(account), model \(model), effort \(effort), mode \(mode), runs on \(runsOn)"
@@ -168,6 +171,7 @@ struct AgentRowModel: Equatable {
         if afterImport { out += ", after the import" }
         if warn { out += ", \(accountNote)" }
         if !price.isEmpty { out += ", price \(price)" }
+        if orcaMissing { out += ", \(orcaLine)" }
         return out
     }
 }
@@ -194,6 +198,9 @@ struct AgentsTableModel: Equatable {
         var filter = Filter.all
         /// The prices of home. nil: no prices, so no column.
         var prices: PricesPage?
+        /// The agent kinds that Orca lists on `orcaMachine` (OVERSIRE-1077). nil: no list (Orca is off), so no warning.
+        var orcaAgents: [RuntimeAgent]?
+        var orcaMachine = ""
     }
 
     init(_ i: Input) {
@@ -207,6 +214,8 @@ struct AgentsTableModel: Equatable {
             if i.runbooks.contains(where: { $0.steps.contains { $0.agent == name } }) { out.append("Runbooks") }
             return out.isEmpty ? "—" : out.joined(separator: " · ")
         }
+        // An empty list (Orca is off) gives no warning: it tells nothing.
+        let orca = i.orcaAgents.flatMap { $0.isEmpty ? nil : Set($0.map(\.id)) }
         func row(_ a: CatalogAgent) -> AgentRowModel {
             let d = a.def
             var r = AgentRowModel(name: a.name, scope: a.scope, isDefault: a.name == i.defaultAgent, spelling: AgentText.spelling(a.name),
@@ -214,6 +223,10 @@ struct AgentsTableModel: Equatable {
                                   effort: d.effort ?? "Auto", mode: AgentText.mode(d.mode),
                                   runsOn: d.runsOn.map { $0.joined(separator: ", ") } ?? "Any Mac", usedBy: users(a.name),
                                   shadowed: a.shadowed && a.name != RuntimeConfig.intakeKey)
+            if let cli = d.cli, let orca, !orca.contains(cli) {
+                r.orcaMissing = true
+                r.orcaLine = "Orca on \(i.orcaMachine) does not list \(cli)."
+            }
             if let id = d.account, let acc = accounts[id] {
                 r.account = acc.displayLabel
                 r.accountNote = acc.login == .subscription ? "login on this Mac" : "\(AgentText.secretWord(acc.login)) on home"

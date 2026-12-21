@@ -48,7 +48,7 @@ final class ActionCatalogTests: XCTestCase {
 
     func testKinds() {
         let kind = Dictionary(uniqueKeysWithValues: TestAppData().actions.all.map { ($0.id, $0.kind) })
-        for id in ["session.start", "session.send", "pr.approve", "pr.merge", "pr.deleteBranch", "worktree.remove", "intake.delete",
+        for id in ["session.start", "session.plan", "session.send", "pr.approve", "pr.merge", "pr.deleteBranch", "worktree.remove", "intake.delete",
                    "item.closeSubItems", "queue.start"] {
             XCTAssertEqual(kind[id], .outward, id)
         }
@@ -110,14 +110,253 @@ final class ActionCatalogTests: XCTestCase {
         let add = await d.actions.run("queue.add", ActionArgs(.object(["key": .string("sling-1")])))
         XCTAssertEqual(add.summary, "SLING-1 is in the queue of SLING.")
         _ = await d.actions.run("queue.add", ActionArgs(.object(["key": .string("SLING-2")])))
-        _ = await d.actions.run("queue.move", ActionArgs(.object(["key": .string("SLING-2"), "by": .int(-1)])))
+        // OVERSIRE-1091: the lane follows the map, so the queue reads the graph of the project.
+        await MainActor.run { Self.followsTheMap(d) }
+        let refused = await d.actions.run("queue.move", ActionArgs(.object(["key": .string("SLING-2"), "by": .int(-1)])))
+        XCTAssertEqual(refused, .notAllowed("SLING-2 follows the map order. Pin it first: oversire queue pin SLING-2."))
+        _ = await d.actions.run("queue.pin", ActionArgs(.object(["key": .string("SLING-1")])))
+        _ = await d.actions.run("queue.pin", ActionArgs(.object(["key": .string("SLING-2")])))
         let order = await MainActor.run { d.queue.lanes.first?.entries.map(\.key) }
         XCTAssertEqual(order, ["SLING-2", "SLING-1"])
+        let moved = await d.actions.run("queue.move", ActionArgs(.object(["key": .string("SLING-1"), "by": .int(-1)])))
+        XCTAssertEqual(moved, .ok(summary: "SLING-1 is pin 1 of 2 in SLING."))
+        let after = await MainActor.run { d.queue.lanes.first?.entries.map(\.key) }
+        XCTAssertEqual(after, ["SLING-1", "SLING-2"])
+        let stays = await d.actions.run("queue.move", ActionArgs(.object(["key": .string("SLING-1"), "by": .int(-1)])))
+        XCTAssertEqual(stays, .ok(summary: "SLING-1 did not move: it is already at that end of the pins."))
         _ = await d.actions.run("queue.remove", ActionArgs(.object(["key": .string("SLING-2")])))
         let left = await MainActor.run { d.queue.contains("SLING-2") }
         XCTAssertFalse(left)
         let none = await d.actions.run("queue.remove", ActionArgs(.object(["key": .string("SLING-9")])))
         guard case .notAllowed = none else { return XCTFail("\(none)") }
+    }
+
+    /// Gives the queue of the data the graph of its project, as the app does.
+    @MainActor
+    private static func followsTheMap(_ d: TestAppData) {
+        guard let snap = d.projectStore.snapshots.values.first else { return }
+        let g = PlanGraph.build(snap, epics: snap.epics ?? [], relations: [:], signals: PlanSignals(), today: Date(), scope: .project)
+        d.queue.plan = { _ in (g, PlanSchedule.build(g)) }
+    }
+
+    // OVERSIRE-1091
+    func testQueuePinAction() async {
+        actor Outlet: EventOutlet {
+            var rows: [EventDraft] = []
+            func append(_ drafts: [EventDraft]) async { rows += drafts }
+            func link(_ links: [ItemLink]) async {}
+        }
+        let d = seeded()
+        let outlet = Outlet()
+        d.projectStore.events = EventDesk(outlet: outlet)
+        let on = await d.actions.run("queue.pin", ActionArgs(.object(["key": .string("sling-2")]), caller: .cli(agent: "codex s1")))
+        XCTAssertEqual(on, .ok(summary: "SLING-2 is first in the queue of SLING."), "the key is not case-sensitive")
+        let pins = await MainActor.run { d.queue.pins(ref.storeKey) }
+        XCTAssertEqual(pins, ["SLING-2"])
+        let again = await d.actions.run("queue.pin", ActionArgs(.object(["key": .string("SLING-2")])))
+        XCTAssertEqual(again, .ok(summary: "SLING-2 is first in the queue of SLING."))
+        let off = await d.actions.run("queue.pin", ActionArgs(.object(["key": .string("SLING-2"), "off": .bool(true)])))
+        XCTAssertEqual(off, .ok(summary: "SLING-2 is not pinned."))
+        let none = await MainActor.run { d.queue.pins(ref.storeKey) }
+        XCTAssertEqual(none, [])
+        let twice = await d.actions.run("queue.pin", ActionArgs(.object(["key": .string("SLING-2"), "off": .bool(true)])))
+        XCTAssertEqual(twice, .ok(summary: "SLING-2 is not pinned."))
+        let unknown = await d.actions.run("queue.pin", ActionArgs(.object(["key": .string("SLING-9")])))
+        XCTAssertEqual(unknown, .notAllowed("OverSire has no loaded item SLING-9."))
+        let noKey = await d.actions.run("queue.pin", ActionArgs(.object([:])))
+        XCTAssertEqual(noKey, .notAllowed("Give the key of an item, for example OVERSIRE-12."))
+        await d.projectStore.events.settled()
+        let rows = await outlet.rows
+        XCTAssertEqual(rows.map(\.kind), [.queuePinned, .queuePinned], "a pin with no change writes no row")
+        XCTAssertEqual(rows.map { $0.payload?["on"] }, [.bool(true), .bool(false)])
+        XCTAssertEqual(rows.first?.actorType, .agent)
+        XCTAssertEqual(rows.first?.actor, "codex s1")
+        XCTAssertEqual(rows.first?.item, "SLING-2")
+        XCTAssertEqual(rows.first?.project, "sling")
+        XCTAssertEqual(rows.map { EventCatalog.repo.problems($0) }, [[], []])
+    }
+
+    // MARK: OVERSIRE-1089: queue.add takes many keys
+
+    private func keys(_ range: ClosedRange<Int>, _ project: String = "SLING") -> JSONValue {
+        .array(range.map { .string("\(project)-\($0)") })
+    }
+
+    private func queueState(_ d: TestAppData) async -> (count: Int, lanes: [QueueLane]) {
+        await MainActor.run { (d.queue.count, d.queue.lanes) }
+    }
+
+    func testQueueAddKeysWithShipRunbook() async {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        PROJECTS_CFG = ProjectsConfig()
+        let d = seeded()
+        let r = await d.actions.run("queue.add", ActionArgs(.object(["keys": keys(1...3), "runbook": .string("ship")])))
+        let data: JSONValue = .object(["added": keys(1...3), "queued": .array([]), "unknown": .array([])])
+        XCTAssertEqual(r, .ok(summary: "SLING-1, SLING-2 and SLING-3 are in the queue of SLING with Ship.", data: data))
+        let entries = await MainActor.run { d.queue.lanes.first?.entries }
+        XCTAssertEqual(entries?.map(\.key), ["SLING-1", "SLING-2", "SLING-3"], "the given order")
+        XCTAssertEqual(entries?.map(\.runbook), ["ship", "ship", "ship"])
+        // Keys of two projects make one sentence for each project.
+        let other = ProjectRef(account: ref.account, id: "p2", key: "OTHER")
+        d.projectStore.seed(ProjectSnapshot(summary: ProjectSummary(ref: other, identifier: "OTHER", title: "Other", url: "", closed: false),
+                                            statusOptions: [], items: [Item(id: "o1", key: "OTHER-1", title: "One", url: "", statusOptionId: "s1", fields: [:], assignees: [], labels: [],
+                                                                         author: nil, updatedBy: nil, updatedAt: Date(), activityAt: Date(), commentCount: 0, lastComment: nil, mentionsMe: false)],
+                                            fetchedAt: Date()))
+        let both = await d.actions.run("queue.add", ActionArgs(.object(["keys": .array([.string("OTHER-1"), .string("sling-4")])]), caller: .cli(agent: "codex s1")))
+        XCTAssertEqual(both, .ok(summary: "OTHER-1 is in the queue of OTHER. OverSire has no loaded item SLING-4.",
+                                 data: .object(["added": .array([.string("OTHER-1")]), "queued": .array([]), "unknown": .array([.string("SLING-4")])])), "the key is not case-sensitive")
+        let state = await queueState(d)
+        XCTAssertEqual(state.lanes.map(\.identifier), ["SLING", "OTHER"])
+        XCTAssertEqual(state.count, 4)
+    }
+
+    func testQueueAddNeedsKeyOrKeys() async {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        PROJECTS_CFG = ProjectsConfig()
+        let d = seeded()
+        let none = await d.actions.run("queue.add", ActionArgs(.object(["runbook": .string("ship")])))
+        XCTAssertEqual(none, .notAllowed("Give key or keys."))
+        let both = await d.actions.run("queue.add", ActionArgs(.object(["key": .string("SLING-1"), "keys": keys(2...2)])))
+        XCTAssertEqual(both, .notAllowed("Give key or keys."))
+        let blank = await d.actions.run("queue.add", ActionArgs(.object(["key": .string(""), "keys": .array([.string("")])])))
+        XCTAssertEqual(blank, .notAllowed("Give key or keys."))
+        let many = await d.actions.run("queue.add", ActionArgs(.object(["keys": keys(1...51)])))
+        XCTAssertEqual(many, .notAllowed("Give at most 50 keys."))
+        var state = await queueState(d)
+        XCTAssertEqual(state.count, 0, "a refusal adds nothing")
+        XCTAssertEqual(state.lanes, [], "a refusal makes no lane")
+        // One key stays: it is not case-sensitive.
+        let one = await d.actions.run("queue.add", ActionArgs(.object(["key": .string("sling-1")])))
+        XCTAssertEqual(one, .ok(summary: "SLING-1 is in the queue of SLING.", data: .object(["added": keys(1...1), "queued": .array([]), "unknown": .array([])])))
+        // A comma list is an array too.
+        let list = await d.actions.run("queue.add", ActionArgs(.object(["keys": .string("SLING-3, SLING-2")])))
+        XCTAssertEqual(list, .ok(summary: "SLING-3 and SLING-2 are in the queue of SLING.", data: .object(["added": .array([.string("SLING-3"), .string("SLING-2")]), "queued": .array([]), "unknown": .array([])])))
+        let again = await d.actions.run("queue.add", ActionArgs(.object(["keys": keys(1...2)])))
+        XCTAssertEqual(again, .ok(summary: "SLING-1 and SLING-2 are in the queue.", data: .object(["added": .array([]), "queued": keys(1...2), "unknown": .array([])])))
+        state = await queueState(d)
+        XCTAssertEqual(state.lanes.first?.entries.map(\.key), ["SLING-1", "SLING-3", "SLING-2"])
+    }
+
+    func testQueueAddUnknownRunbookAddsNothing() async {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        PROJECTS_CFG = ProjectsConfig()
+        let d = seeded()
+        let r = await d.actions.run("queue.add", ActionArgs(.object(["keys": keys(1...3), "runbook": .string("nope")])))
+        XCTAssertEqual(r, .notAllowed("There is no runbook nope. The runbooks: plan, ship, fix."))
+        let state = await queueState(d)
+        XCTAssertEqual(state.count, 0)
+        XCTAssertEqual(state.lanes, [])
+    }
+
+    func testQueueAddWritesOneEventForEachAddedKey() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        PROJECTS_CFG = ProjectsConfig()
+        actor Outlet: EventOutlet {
+            var rows: [EventDraft] = []
+            func append(_ drafts: [EventDraft]) async { rows += drafts }
+            func link(_ links: [ItemLink]) async {}
+        }
+        let d = seeded()
+        let outlet = Outlet()
+        d.projectStore.events = EventDesk(outlet: outlet)
+        let r = await d.actions.run("queue.add", ActionArgs(.object(["keys": keys(1...3), "runbook": .string("ship")]), caller: .cli(agent: "codex s1")))
+        XCTAssertEqual(r.summary, "SLING-1, SLING-2 and SLING-3 are in the queue of SLING with Ship.")
+        await d.projectStore.events.settled()
+        var rows = await outlet.rows.filter { $0.kind == .queueAdded }
+        XCTAssertEqual(rows.map(\.item), ["SLING-1", "SLING-2", "SLING-3"], "one row for each added key")
+        XCTAssertEqual(rows.map { $0.payload?["position"] }, [.int(0), .int(1), .int(2)])
+        XCTAssertEqual(rows.map { $0.payload?["batch"] }, [.int(3), .int(3), .int(3)])
+        XCTAssertEqual(rows.map { $0.payload?["lane"] }, [.string("SLING"), .string("SLING"), .string("SLING")])
+        XCTAssertEqual(rows.map { $0.payload?["runbook"] }, [.string("ship"), .string("ship"), .string("ship")])
+        XCTAssertEqual(rows.map(\.project), ["sling", "sling", "sling"])
+        XCTAssertEqual(rows.map(\.summary), ["Added SLING-1 to the queue of SLING with Ship", "Added SLING-2 to the queue of SLING with Ship", "Added SLING-3 to the queue of SLING with Ship"])
+        XCTAssertEqual(Set(rows.map(\.actorType)), [.agent])
+        XCTAssertEqual(Set(rows.map(\.actor)), ["codex s1"])
+        XCTAssertEqual(rows.map { EventCatalog.repo.problems($0) }, [[], [], []])
+        XCTAssertEqual(Set(rows.map(\.id)).count, 3)
+        // A key that the queue had writes no row. One key with no runbook writes one row without `runbook`.
+        _ = await d.actions.run("queue.add", ActionArgs(.object(["keys": keys(1...2)])))
+        await d.projectStore.events.settled()
+        rows = await outlet.rows.filter { $0.kind == .queueAdded }
+        XCTAssertEqual(rows.count, 3, "no new row")
+        let one = await d.actions.run("queue.add", ActionArgs(.object(["key": .string("OTHER-1")])))
+        XCTAssertEqual(one, .notAllowed("OverSire has no loaded item OTHER-1."))
+        await d.projectStore.events.settled()
+        rows = await outlet.rows.filter { $0.kind == .queueAdded }
+        XCTAssertEqual(rows.count, 3, "an unknown key writes no row")
+    }
+
+    // OVERSIRE-1092
+    func testQueueSetRulesWritesTheProjectSettingAndAnEvent() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        let rig = try await EpicRig()
+        let args = ActionArgs(.object(["project": .string("fake"), "startWhen": .string("done"), "afterPlan": .string("stop")]), caller: .cli(agent: "codex s1"))
+        let line = "FAKE starts the next item after the one above is done. A plan that passes its review stops for you."
+        let r = await rig.d.actions.run("queue.setRules", args)
+        XCTAssertEqual(r, .ok(summary: line), "the project key is not case-sensitive")
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").queue, ProjectQueueSettings(startWhen: .done, afterPlan: .stop))
+        let row = await rig.row(.projectSettingsChanged)
+        XCTAssertEqual(row?.payload?["fields"], .array([.string("startWhen"), .string("afterPlan")]))
+        XCTAssertEqual(row?.payload?["project"], .string("FAKE"))
+        XCTAssertEqual(row?.project, "fake")
+        XCTAssertEqual(row?.actorType, .agent)
+        XCTAssertEqual(row?.actor, "codex s1")
+        XCTAssertEqual(row.map { EventCatalog.repo.problems($0) }, [])
+
+        // The same value makes no row. A rule that stays makes no field.
+        let same = await rig.d.actions.run("queue.setRules", ActionArgs(.object(["project": .string("FAKE"), "startWhen": .string("done")])))
+        XCTAssertEqual(same, .ok(summary: line))
+        await rig.d.projectStore.events.settled()
+        let rows = await rig.outlet.rows.filter { $0.kind == .projectSettingsChanged }
+        XCTAssertEqual(rows.count, 1, "no change, no row")
+        let one = await rig.d.actions.run("queue.setRules", ActionArgs(.object(["project": .string("FAKE"), "afterPlan": .string("ship")])))
+        XCTAssertEqual(one, .ok(summary: "FAKE starts the next item after the one above is done. A plan that passes its review goes on to Ship."))
+        await rig.d.projectStore.events.settled()
+        let after = await rig.outlet.rows.filter { $0.kind == .projectSettingsChanged }
+        XCTAssertEqual(after.count, 2)
+        XCTAssertEqual(after.last?.payload?["fields"], .array([.string("afterPlan")]))
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").queue, ProjectQueueSettings(startWhen: .done, afterPlan: .ship), "the other rule stays")
+
+        // queue.list shows the rules of the lane.
+        _ = await rig.d.actions.run("queue.add", ActionArgs(.object(["key": .string("fake-1")])))
+        let list = await rig.d.actions.run("queue.list", ActionArgs(.object(["project": .string("FAKE")])))
+        guard case .ok(_, let data?, _) = list else { return XCTFail("\(list)") }
+        let lanes = try XCTUnwrap(data["lanes"]?.array)
+        XCTAssertEqual(lanes.count, 1)
+        XCTAssertEqual(lanes.first?["project"], .string("FAKE"))
+        XCTAssertEqual(lanes.first?["startWhen"], .string("done"))
+        XCTAssertEqual(lanes.first?["afterPlan"], .string("ship"))
+    }
+
+    func testQueueSetRulesRefusesAnUnknownValue() async {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        actor Outlet: EventOutlet {
+            var rows: [EventDraft] = []
+            func append(_ drafts: [EventDraft]) async { rows += drafts }
+            func link(_ links: [ItemLink]) async {}
+        }
+        let d = seeded()
+        let outlet = Outlet()
+        d.projectStore.events = EventDesk(outlet: outlet)
+        let before = PROJECTS_CFG.local("SLING")
+        let start = await d.actions.run("queue.setRules", ActionArgs(.object(["project": .string("SLING"), "startWhen": .string("later")])))
+        XCTAssertEqual(start, .notAllowed("startWhen is slot, ciPassed, done or tonight."))
+        let plan = await d.actions.run("queue.setRules", ActionArgs(.object(["project": .string("SLING"), "afterPlan": .string("later")])))
+        XCTAssertEqual(plan, .notAllowed("afterPlan is ship or stop."))
+        let none = await d.actions.run("queue.setRules", ActionArgs(.object(["project": .string("SLING")])))
+        XCTAssertEqual(none, .notAllowed("Give a rule to set."))
+        let miss = await d.actions.run("queue.setRules", ActionArgs(.object(["project": .string("NOPE"), "startWhen": .string("done")])))
+        XCTAssertEqual(miss, .notAllowed("OverSire has no loaded project NOPE."))
+        XCTAssertEqual(PROJECTS_CFG.local("SLING"), before, "nothing changes")
+        await d.projectStore.events.settled()
+        let rows = await outlet.rows
+        XCTAssertTrue(rows.isEmpty, "a refusal writes no row")
     }
 
     func testItemActionsExplainBadArgs() async {
@@ -189,6 +428,55 @@ final class ActionCatalogTests: XCTestCase {
             let r = await d.actions.run(id, ActionArgs(.object(args)))
             XCTAssertEqual(r, .notAllowed(want), id)
         }
+    }
+
+    // OVERSIRE-1088: Plan N together is one interactive session. The keys are not case-sensitive, and they belong to one project.
+    func testSessionPlanActionStarts() async throws {
+        let d = seeded()
+        let rt = FakeRuntime()
+        let saved = PROJECTS_CFG
+        PROJECTS_CFG = ProjectsConfig()
+        defer { PROJECTS_CFG = saved }
+        await MainActor.run {
+            d.agentIndex.runtime = { rt }
+            d.agentIndex.hold = true
+            PROJECTS_CFG.orca.roots[ref.storeKey] = "/src/sling"
+        }
+        let args = ActionArgs(.object(["keys": .array([.string("sling-1"), .string("SLING-2")]), "why": .string("They ship together.")]))
+        let r = await d.actions.run("session.plan", args)
+        XCTAssertEqual(r, .ok(summary: "One Plan session for SLING-1 and SLING-2 starts in sling."), "the keys are not case-sensitive")
+        let sent = try XCTUnwrap(rt.launches.first)
+        XCTAssertEqual(rt.launches.count, 1)
+        XCTAssertEqual(sent.key, "plan:SLING-1+SLING-2")
+        XCTAssertEqual(sent.title, "Plan · SLING-1 +1")
+        XCTAssertEqual(sent.tab?.key, "plan:SLING-1+SLING-2", "no shared epic: an own tab")
+        XCTAssertEqual(sent.repo, "/src/sling")
+        XCTAssertTrue(sent.prompt.contains("Plan SLING-1 and SLING-2 together, in this order. They ship together. Do not write code."), sent.prompt)
+        let spec = try XCTUnwrap(d.actions.spec("session.plan"))
+        XCTAssertEqual(spec.kind, .outward)
+        XCTAssertEqual(spec.input["required"], .array([.string("keys")]))
+        XCTAssertEqual(spec.input["properties"]?["keys"]?["type"], .string("array"))
+        XCTAssertTrue(AppCalls.humanOnly.contains("session.plan"), "a human starts a session")
+    }
+
+    func testSessionPlanActionRefusesKeysOfTwoProjects() async {
+        let d = seeded()
+        let car = ProjectRef(account: ref.account, id: "p2", key: "CAR")
+        let other = Item(id: "c1", key: "CAR-1", title: "Adapter", url: "", statusOptionId: nil, fields: [:], assignees: [], labels: [],
+                         author: nil, updatedBy: nil, updatedAt: Date(), activityAt: Date(), commentCount: 0, lastComment: nil, mentionsMe: false)
+        d.projectStore.seed(ProjectSnapshot(summary: ProjectSummary(ref: car, identifier: "CAR", title: "Carromator", url: "", closed: false),
+                                            statusOptions: [], items: [other], fetchedAt: Date()))
+        let plan: ([String]) -> ActionArgs = { ActionArgs(.object(["keys": .array($0.map(JSONValue.string))])) }
+        let two = await d.actions.run("session.plan", plan(["SLING-1", "car-1"]))
+        XCTAssertEqual(two, .notAllowed("CAR-1 is not an item of the same project."))
+        let many = await d.actions.run("session.plan", plan((1...21).map { "SLING-\($0)" }))
+        XCTAssertEqual(many, .notAllowed("Plan together takes at most 20 items. Give fewer keys."))
+        let unknown = await d.actions.run("session.plan", plan(["SLING-9"]))
+        XCTAssertEqual(unknown, .notAllowed("OverSire has no loaded item SLING-9."))
+        let none = await d.actions.run("session.plan", ActionArgs(.object([:])))
+        XCTAssertEqual(none, .notAllowed("Give at least one item key."))
+        XCTAssertTrue(d.actions.palette(.item("SLING-1", .overview), data: d).filter { $0.0.id == "session.plan" }.isEmpty,
+                      "the item page cannot give the keys")
     }
 
     // MARK: Epics

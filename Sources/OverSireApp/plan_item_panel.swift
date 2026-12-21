@@ -1,12 +1,15 @@
 import Cocoa
 import OverSireCore
 
-/// The selected item of the Map and the Timeline, by project identifier. It stays when the view builds again.
+/// The selection of the Map and of the Timeline, by project identifier. It stays when the view builds again.
 enum PlanSelection {
+    /// The selected item of the Timeline. On the Map it is the anchor of the selection.
     static var keys: [String: String] = [:]
+    /// The keys that the Map selects (OVERSIRE-1085).
+    static var many: [String: MapSelection] = [:]
 }
 
-/// The panel under the Map and the Timeline: the facts of the selected item, why this item and why this epic.
+/// The panel under the Timeline: the facts of the selected item, why this item and why this epic.
 final class PlanItemPanel: Box {
     var onJump: (String) -> Void = { _ in }
     var onOpen: (String) -> Void = { _ in }

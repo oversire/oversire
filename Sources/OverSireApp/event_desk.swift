@@ -187,6 +187,13 @@ final class EventDesk: @unchecked Sendable {
                          actor: actor, onBehalf: email(), via: via, summary: summary, payload: payload)])
     }
 
+    /// A row of the autopilot engine (OVERSIRE-1099) with a fixed id: a second owner after a home move writes no second row.
+    /// `project` is nil for the `*_all` kinds.
+    func pilot(_ kind: Event.Kind, id: String, item: String?, project: String?, _ summary: String, payload: [String: JSONValue]) {
+        send([EventDraft(id: id, at: now(), kind: kind, item: item, project: project?.lowercased(), machine: machine(), actorType: .system,
+                         actor: "autopilot", onBehalf: email(), via: via, summary: summary, payload: payload)])
+    }
+
     /// ParentGuard moved a Done parent with open sub-items back to an open state (OVERSIRE-397).
     func reopened(_ i: Item, in snap: ProjectSnapshot, to optionId: String, open n: Int) {
         guard let to = snap.option(optionId) else { return }

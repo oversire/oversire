@@ -511,6 +511,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
             actions.append(StatusPill(s))
         } else {
             // A split button: the left part starts with the default agent, the arrow picks another one for one start.
+            // The arrow menu starts with the Start dialog (OVERSIRE-1083), then the agents and the runbooks as before.
             let b = ActionButton("Start in Orca", symbol: "play.fill", style: .primary)
             b.onClick = { [weak self, weak b] in
                 guard let self, let b else { return }
@@ -518,11 +519,19 @@ final class ItemPage: Page, NSTextFieldDelegate {
             }
             let more = ActionButton("", symbol: "chevron.down", style: .primary)
             more.setAccessibilityLabel("Start in Orca with")
-            more.toolTip = "Start in Orca with another agent, or run a runbook"
+            more.toolTip = "Start… shows the steps and the agents of Plan, Ship or One session. Or start with another agent, or run a runbook"
             more.onClick = { [weak self, weak b, weak more] in
                 guard let self, let b, let more else { return }
                 let starts = SessionStartMenu(self.data)
-                let menu = starts.agents(item, snap: snap, at: b)
+                let menu = NSMenu()
+                // The agent items say themselves when they are off, as in the menu of AgentMenu.build.
+                menu.autoenablesItems = false
+                menu.addItem(ClosureItem("Start…") { [weak self, weak b] in
+                    guard let self, let b else { return }
+                    StartDialog(data: self.data, item: item, snap: snap).show(in: b.window)
+                })
+                menu.addItem(.separator())
+                starts.agents(item, snap: snap, at: b).items.forEach { menu.addItem($0) }
                 if self.data.has(.runbooks), RUNBOOKS.run(for: item.key)?.state.isOpen != true {
                     starts.runbooks(into: menu, item, snap: snap, at: b) { [weak self] _ in self?.go(.item(item.key, .runbook)) }
                 }

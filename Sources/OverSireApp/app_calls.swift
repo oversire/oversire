@@ -12,7 +12,7 @@ final class AppCalls: @unchecked Sendable {
     static let allowed: Set<String> = [
         // existing
         "item.get", "item.list", "item.history", "item.markdown", "item.setEpic", "epic.list", "epic.show", "epic.plan", "epic.create", "epic.update", "epic.close", "epic.addItems", "epic.removeItems", "epic.autoClose",
-        "project.northStar", "project.setNorthStar", "project.review", "project.setReview", "project.links", "project.setLinks", "review.openPR", "review.mergePR",
+        "project.northStar", "project.setNorthStar", "project.review", "project.setReview", "project.links", "project.setLinks", "project.runbooks", "project.setRunbooks", "project.sessions", "project.setSessions", "review.openPR", "review.mergePR",
         "project.artifacts", "project.setArtifacts",
         "item.setStatus", "item.setPriority", "item.update", "item.edit", "item.comment", "item.assignMe", "item.assign", "item.start", "item.reopen",
         "item.create", "item.bindWorktree", "item.relate", "item.link", "item.attach", "project.statuses", "project.labels", "project.people", "search.all",
@@ -24,11 +24,12 @@ final class AppCalls: @unchecked Sendable {
         "question.list", "question.answer", "question.dismiss", "session.reveal", "session.history", "session.tail",
         "status.approve", "status.ask", "status.hold", "status.markBlocked", "status.snooze",
         // F-RB runbooks
-        "runbook.list","runbook.get", "runbook.validate", "runbook.status", "runbook.create", "runbook.update", "runbook.setDefault", "runbook.undo",
+        "runbook.list","runbook.get", "runbook.validate", "runbook.status", "runbook.create", "runbook.update", "runbook.fix", "runbook.setDefault", "runbook.undo",
         "runbook.approve", "runbook.pause", "runbook.resume", "runbook.retry", "runbook.skip",
         // F-RT runtimes, workspaces and worktrees
         // F-Q queue and planner
-        "queue.list", "queue.add", "queue.remove", "queue.move", "plan.list", "plan.accept", "plan.dismiss",
+        "queue.list", "queue.add", "queue.remove", "queue.move", "queue.pin", "plan.list", "plan.accept", "plan.dismiss",
+        "autopilot.get", "autopilot.preview", "autopilot.set", "autopilot.pause", "autopilot.resume", "autopilot.skip", "autopilot.list", "autopilot.pauseAll", "autopilot.resumeAll",
         // F-PR pull requests
         "pr.list", "pr.get", "pr.approve", "pr.requestChanges", "pr.comment", "pr.merge", "pr.close", "pr.deleteBranch",
         // F-CI CI, verify and test maps
@@ -48,13 +49,13 @@ final class AppCalls: @unchecked Sendable {
     /// Run from the CLI only when no agent runs the call (`call.agent == nil`).
     static let humanOnly: Set<String> = [
         // F-SES sessions and questions
-        "session.start", "session.send",
+        "session.start", "session.plan", "session.send",
         // F-RB runbooks
         "runbook.delete","runbook.start", "runbook.stop",
         // F-RT runtimes, workspaces and worktrees
         "worktree.remove",
         // F-Q queue and planner
-        "queue.start", "queue.setSlots",
+        "queue.start", "queue.setSlots", "queue.setRules",
         // F-PR pull requests
         // F-CI CI, verify and test maps
         "finding.fix",
@@ -75,6 +76,8 @@ final class AppCalls: @unchecked Sendable {
         "ci.dispatch", "ci.approve",
         // F-PR pull requests
         "pr.approve", "pr.requestChanges", "pr.comment", "pr.merge", "pr.close", "pr.deleteBranch",
+        // F-Q queue and planner: the confirm and the agent right agentsMay of the project
+        "autopilot.set",
     ]
 
     /// An action with no command, and the reason: UI only, member only, a copy of a command, or not safe without a confirm.

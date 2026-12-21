@@ -8,7 +8,7 @@ public final class FakeDaemonRuntimes: @unchecked Sendable {
     private let lock = NSLock()
     private var _runtimes: [DaemonRuntime] = [DaemonRuntime(id: "orca", name: "Orca", installed: true, reachable: true, version: "1.4.223",
                                                             capabilities: ["sessionInput", "sessionTail", "sessionHistory", "hostFiles",
-                                                                           "workspaces", "reveal", "removeWorkspace", "sessionKey", "runbooks"])]
+                                                                           "workspaces", "reveal", "removeWorkspace", "sessionKey", "runbooks", "agentKinds"])]
     private var _repos: [DaemonRepo] = [DaemonRepo(id: "r-towertail", runtime: "orca", name: "towertail", path: "/Users/ada/Projects/towertail", folder: false)]
     private var _workspaces: [DaemonWorkspace] = []
     private var _orders: [WorkOrder] = []
@@ -19,6 +19,8 @@ public final class FakeDaemonRuntimes: @unchecked Sendable {
     private var _files: [[WorkspaceFile]] = []
     private var _reveals: [SessionRef] = []
     private var _fail: [SessionOrder.Op: String] = [:]
+    private var _startNote: String?
+    private var tabs: [String: Int] = [:]   // tab key → the number of the fake tab
     private var made = 0
 
     public init() {}
@@ -40,6 +42,8 @@ public final class FakeDaemonRuntimes: @unchecked Sendable {
     public func history(_ terminal: String, _ text: String) { with { _history[terminal] = text } }
     /// Orders with this op fail with the text.
     public func fail(_ op: SessionOrder.Op, _ error: String?) { with { _fail[op] = error } }
+    /// The note of the result of each start, as the daemon gives it when an agent opens in its own tab (OVERSIRE-1075). nil: no note.
+    public var startNote: String? { get { with { _startNote } } set { with { _startNote = newValue } } }
 
     private func ok<T: Encodable>(_ v: T) throws -> (Int, Data) { (200, try FakeDaemon.encoder.encode(v)) }
     private func error(_ code: Int, _ text: String) -> (Int, Data) {
@@ -122,22 +126,30 @@ public final class FakeDaemonRuntimes: @unchecked Sendable {
             }
             made += 1
             let name = r.workspaceName ?? "session-\(made)"
-            let path = r.inPlace == true ? r.repo : r.repo + "-wt/" + name
+            // A start with a tab is a pane of the main workspace of the repo. Each tab key gets one fake tab.
+            if let t = r.tab, tabs[t.key] == nil { tabs[t.key] = tabs.count + 1 }
+            let tab = r.tab.flatMap { tabs[$0.key] }
+            let main = (r.repo as NSString).lastPathComponent
+            let path = tab != nil || r.inPlace == true ? r.repo : r.repo + "-wt/" + name
             let ws = _workspaces.first { $0.path == path }?.id ?? "r-\(made)::\(path)"
-            let term = DaemonTerminal(id: "term_\(made)", title: r.title ?? r.agent.rawValue, session: "tab-\(made):leaf-1", orphaned: false)
+            let pane = tab.map { "tab-\($0):leaf-\(made)" } ?? "tab-\(made):leaf-1"
+            let term = DaemonTerminal(id: "term_\(made)", title: r.title ?? r.agent.rawValue, session: pane, orphaned: false)
             if let i = _workspaces.firstIndex(where: { $0.id == ws }) {
                 _workspaces[i].terminals = (_workspaces[i].terminals ?? []) + [term]
                 _workspaces[i].liveTerminals += 1
             } else {
-                _workspaces.append(DaemonWorkspace(id: ws, runtime: o.runtime.rawValue, repo: (r.repo as NSString).lastPathComponent, path: path,
-                                                   name: name, comment: r.note ?? r.item?.url.absoluteString, kind: r.inPlace == true ? .folder : .worktree,
-                                                   branch: r.branch ?? name.lowercased(), liveTerminals: 1, lastActivity: o.createdAt, terminals: [term]))
+                _workspaces.append(DaemonWorkspace(id: ws, runtime: o.runtime.rawValue, repo: main, path: path,
+                                                   name: tab != nil ? main : name, comment: r.note ?? r.item?.url.absoluteString,
+                                                   kind: tab != nil ? .main : (r.inPlace == true ? .folder : .worktree),
+                                                   branch: tab != nil ? "main" : (r.branch ?? name.lowercased()), liveTerminals: 1, lastActivity: o.createdAt, terminals: [term]))
             }
-            sessions.append(DaemonSession(id: term.session!, machine: machine, runtime: o.runtime.rawValue, harness: r.agent.rawValue, workspace: ws,
-                                          terminal: term.id, cwd: path, state: .working, prompt: r.prompt, stateSince: o.createdAt, startedAt: o.createdAt,
+            sessions.append(DaemonSession(id: pane, machine: machine, runtime: o.runtime.rawValue, harness: r.agent.rawValue, workspace: ws,
+                                          terminal: term.id, cwd: r.workDir ?? path, state: .working, prompt: r.prompt, stateSince: o.createdAt, startedAt: o.createdAt,
                                           updatedAt: o.createdAt, sources: ["orca"], key: r.key))
             let ref = SessionRef(workspace: WorkspaceRef(account: AccountID(provider: o.runtime, id: "local"), id: ws), id: term.id)
-            return DaemonOrderState(state: .done, result: WorkOrderResult(session: ref, paneKey: term.session, turnStarted: !r.prompt.isEmpty))
+            var result = WorkOrderResult(session: ref, paneKey: term.session, turnStarted: !r.prompt.isEmpty)
+            result.note = _startNote
+            return DaemonOrderState(state: .done, result: result)
         case .send(let s, _, _, _, _):
             guard terminal(s) != nil else { return gone }
             return DaemonOrderState(state: .done, result: WorkOrderResult(turnStarted: true))

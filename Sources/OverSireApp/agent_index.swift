@@ -359,17 +359,47 @@ final class AgentIndex: NSObject {
 
     /// The bound group folder of an item. The binder binds the default when the item has none.
     var groupOf: ((Item) -> String?)?
+    /// The bound group and branch of an item, and the snapshot of its project. They tell the tab and the folder of a start in a tab.
+    var bindingOf: ((Item) -> WorktreeBinding?)?
+    var snapOf: ((Item) -> ProjectSnapshot?)?
+    /// A daemon with no feature launch-tabs: the session opens in an own workspace, and the user gets a note.
+    var noteNoTabs: (String) -> Void = SessionTab.noTabsNote
+    /// A note of the daemon on a start (OVERSIRE-1077): for example why an Orca agent opened in its own tab.
+    var noteLaunch: (String) -> Void = SessionTab.launchNote
 
-    // Opens a Claude session for the item in its Orca workspace, then sends the prompt.
-    func start(_ item: Item, root: String, agent: String? = nil, done: @escaping (Result<Launch, ProviderError>) -> Void) {
-        let (agent, prompt) = PROJECTS_CFG.launch(for: item, agent: agent, group: groupOf?(item))
-        launch(key: item.key, note: item.url, root: root, agent: agent, prompt: prompt, startKey: StartKey.work(item.key), done: done)
+    /// Opens a session for the item, then sends the prompt. In a tab (OVERSIRE-1073) the session is a pane of the tab of its epic,
+    /// else of its parent item, else of the item, and it starts in the group of the item on the branch of the binding.
+    /// `place` nil takes the setting of the project. An own workspace opens when the setting says so, or when no loaded project has the item.
+    /// `model` starts this one time with another model. A note of the launch goes to the user.
+    func start(_ item: Item, root: String, agent: String? = nil, model: String? = nil, place: SessionPlace? = nil, done: @escaping (Result<Launch, ProviderError>) -> Void) {
+        var (agent, prompt) = PROJECTS_CFG.launch(for: item, agent: agent, group: groupOf?(item))
+        if let model, !model.isEmpty { agent.model = model }
+        let done = noted(done)
+        let snap = snapOf?(item)
+        guard let snap, (place ?? PROJECTS_CFG.sessionPlace(snap.summary.identifier)) == .tab else {
+            launch(key: item.key, note: item.url, root: root, agent: agent, prompt: prompt, startKey: StartKey.work(item.key), done: done)
+            return
+        }
+        let binding = bindingOf?(item)
+        launch(key: item.key, note: item.url, root: root, agent: agent, prompt: prompt, title: SessionTab.paneTitle(item.key, agent: agent),
+               startKey: StartKey.work(item.key), tab: SessionTab.of(item, in: snap), workDir: PROJECTS_CFG.workDir(root: root, binding: binding, key: item.key),
+               branch: (binding?.branch).flatMap { $0.isEmpty ? nil : $0 }, done: done)
+    }
+
+    /// The completion of a start: a note of the launch goes to the user after `done`, so that the note is the last toast.
+    private func noted(_ done: @escaping (Result<Launch, ProviderError>) -> Void) -> (Result<Launch, ProviderError>) -> Void {
+        { [weak self] r in
+            done(r)
+            if case .success(let l) = r, let note = l.note { self?.noteLaunch(note) }
+        }
     }
 
     /// Opens a session that the key tracks. `inPlace`: a new terminal in the folder `root`, no worktree.
     /// `startKey`: the daemon gives the live session of this key back in place of a new one.
+    /// `tab`: the session is a pane of that tab of the main workspace, and it starts in `workDir` on `branch`.
     func launch(key: String, note: String?, root: String, agent: AgentLaunch, prompt: String, title: String? = nil,
-                inPlace: Bool = false, startKey: String? = nil, done: @escaping (Result<Launch, ProviderError>) -> Void) {
+                inPlace: Bool = false, startKey: String? = nil, tab: LaunchTab? = nil, workDir: String? = nil, branch: String? = nil,
+                done: @escaping (Result<Launch, ProviderError>) -> Void) {
         let name = key
         let key = key.uppercased()
         guard let rt = runtime() else { done(.failure(.unsupported(.sessionInput))); return }
@@ -383,8 +413,8 @@ final class AgentIndex: NSObject {
                                    profile: agent.profile, model: agent.model, effort: agent.effort)
         publish()
         Task { [weak self] in
-            var req = LaunchRequest(repo: root, name: name, note: note, agent: AgentName(rawValue: agent.cli), prompt: prompt,
-                                    title: title, inPlace: inPlace ? true : nil, key: startKey)
+            var req = LaunchRequest(repo: root, name: name, note: note, branch: branch, agent: AgentName(rawValue: agent.cli), prompt: prompt,
+                                    title: title, inPlace: inPlace ? true : nil, key: startKey, tab: tab, workDir: workDir)
             req.apply(agent)
             let r = await Result(awaiting: { try await rt.launch(req) })
             DispatchQueue.main.async {
@@ -395,6 +425,11 @@ final class AgentIndex: NSObject {
                     let link = AgentLink(key: key, workspace: WorkspaceRef(account: rt.account, id: l.card), pane: l.paneKey, at: self.now())
                     self.links[key] = link
                     self.writes?.put(link)
+                case .failure(.vendor(MachineRuntime.noLaunchTabs, _)) where tab != nil:
+                    // An old daemon: the session opens in an own workspace, and the user gets a note.
+                    self.noteNoTabs(rt.account.id)
+                    self.launch(key: name, note: note, root: root, agent: agent, prompt: prompt, title: title, inPlace: inPlace, startKey: startKey, done: done)
+                    return
                 case .failure(.vendor(MachineRuntime.noLaunchEnv, _)) where agent.hasEnv && agent.envSecrets.isEmpty:
                     self.confirmNoEnv(rt.account.id) { yes in
                         guard yes else {
@@ -664,6 +699,7 @@ final class AgentIndex: NSObject {
     // Item key → the most urgent agent. Agents of closed terminals drop out. An Enhance session is not the agent of its item.
     // An old intake Refine session is the agent of its key only until Refine accepts the item as a work item.
     // A Plan session (plan:<KEY>) is the agent of its item, also after it accepts an intake item.
+    // A Plan session of many items (plan:<KEY>+<KEY>) is the agent of each of its items.
     // A done agent older than a day stays only while its item is open: Session done does not mean the item is done.
     static func index(_ cards: [Workspace], launches: [String: PendingLaunch], links: [String: AgentLink] = [:],
                       open: (String) -> Bool = { _ in false }, tracked: (String) -> Bool = { _ in false }, now: Date) -> [String: AgentSession] {
@@ -685,18 +721,19 @@ final class AgentIndex: NSObject {
             }
             // Enhance and Groom sessions are not the work agent of an item.
             for g in c.agents where g.key?.hasPrefix(EnhanceAgent.keyPrefix) != true && g.key?.hasPrefix(StartKey.groomPrefix) != true {
-                let key: String
+                let plan = StartKey.planItems(g.key)
+                let keys: [String]
                 if let k = StartKey.refineItem(g.key) {
                     if tracked(k) { continue }
-                    key = k
-                } else if let k = StartKey.workItem(g.key) ?? StartKey.planItem(g.key) { key = k }
-                else if named { key = name }
-                else if let k = g.paneKey.flatMap({ byPane[$0] }) { key = k }
+                    keys = [k]
+                } else if let k = StartKey.workItem(g.key) { keys = [k] }
+                else if !plan.isEmpty { keys = plan }
+                else if named { keys = [name] }
+                else if let k = g.paneKey.flatMap({ byPane[$0] }) { keys = [k] }
                 else if let p = g.prompt, let m = browseRE.firstMatch(in: p, range: NSRange(p.startIndex..., in: p)),
-                        let r = Range(m.range(at: 1), in: p) { key = String(p[r]).uppercased() }
+                        let r = Range(m.range(at: 1), in: p) { keys = [String(p[r]).uppercased()] }
                 else { continue }
-                if g.phase == .done && (c.liveTerminals == 0 || (now.timeIntervalSince(g.since) > 86400 && !open(key))) { continue }
-                put(key, g)
+                for key in keys where !(g.phase == .done && (c.liveTerminals == 0 || (now.timeIntervalSince(g.since) > 86400 && !open(key)))) { put(key, g) }
             }
         }
         for (key, l) in launches where out[key] == nil || (out[key]?.phase == .done && l.error == nil && l.card != nil && out[key]?.paneKey != l.paneKey) {

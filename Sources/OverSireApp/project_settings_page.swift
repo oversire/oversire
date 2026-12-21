@@ -5,7 +5,13 @@ enum ProjectSettingsSection: String, CaseIterable {
     case appearance, links, memory, sessions, review, epics, tests, notifications
     case general, workflow, labels, members, features
 
-    var title: String { self == .memory ? "Vision and memory" : rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    var title: String {
+        switch self {
+        case .memory: return "Vision and memory"
+        case .sessions: return "Work"
+        default: return rawValue.prefix(1).uppercased() + rawValue.dropFirst()
+        }
+    }
     var local: Bool { [.appearance, .links, .memory, .sessions, .review, .epics, .tests, .notifications].contains(self) }
 
     var symbol: String {
@@ -165,6 +171,7 @@ final class ProjectSettingsPage: Page {
     private var homeReview: (project: String, state: HomeReview)?
     var testsView: TestMapsView?
     private var testsObserver: Any?
+    private var sessionsObservers: [Any] = []
 
     private var key: String { if case .projectSettings(let k, _) = route { return k }; return "" }
     private var section: ProjectSettingsSection { if case .projectSettings(_, let s) = route { return s }; return .appearance }
@@ -173,7 +180,7 @@ final class ProjectSettingsPage: Page {
     private var local: ProjectLocalSettings { PROJECTS_CFG.local(key) }
 
     override var fillsHeight: Bool { project != nil }
-    override var watches: DataDomains { [.config, .projects] }
+    override var watches: DataDomains { [.config, .projects, .queue] }
     override var shownProjects: Set<String>? { project.map { [$0.ref.storeKey] } }
     override var isEditing: Bool { super.isEditing || !draft.isEmpty || visionDraft != nil || testsView?.isEditing == true }
     override var hasDraft: Bool { testsView?.isEditing == true }
@@ -189,11 +196,19 @@ final class ProjectSettingsPage: Page {
             guard let self, self.section == .tests, !self.isEditing else { return }
             self.reload()
         }
+        // The Model popup fills when the models of the agent come (OVERSIRE-1077).
+        for name in [AgentModelBook.changed, OrcaAgentBook.changed] {
+            sessionsObservers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let self, self.section == .sessions, !self.isEditing else { return }
+                self.reload()
+            })
+        }
     }
 
     deinit {
         iconObserver.map(NotificationCenter.default.removeObserver)
         testsObserver.map(NotificationCenter.default.removeObserver)
+        sessionsObservers.forEach(NotificationCenter.default.removeObserver)
     }
 
     // Opening the Review section reads the home again.
@@ -409,7 +424,17 @@ final class ProjectSettingsPage: Page {
         }
         let choose = ActionButton("Choose…") { [weak self] in self?.chooseRoot() }
         let md = Self.agentRulesState(PROJECTS_CFG.orcaRoot(p), remote: data.agentIndex.remote)
-        c2.add(field("Orca workspace", NSStackView(h: [root, choose], spacing: 6), help: "The folder that Orca opens for new sessions of this project." + (md.map { " Root agent rules: \($0)." } ?? "")))
+        c2.add(field("Orca workspace", NSStackView(h: [root, choose], spacing: 6),
+                     help: "The main workspace of the project. Sessions open as tabs here." + (md.map { " Root agent rules: \($0)." } ?? "")))
+        let places: [(SessionPlace, String)] = [(.tab, "Tab in the main workspace"), (.workspace, "Own Orca workspace")]
+        c2.add(field("Sessions open in",
+                     PopUp(places.map(\.1), selected: places.firstIndex { $0.0 == l.sessionsIn } ?? 0, label: "Sessions open in") { [weak self] i in
+                         self?.setSessions(p, places[i].0)
+                     },
+                     help: l.sessionsIn == .tab
+                         ? "Tab: one tab for each epic in this workspace, one pane for each session. The code goes to the group .wt/{key}. "
+                             + "Orca can show the .wt worktrees of nested repos as cards; `orca repo set --external-worktree-visibility hide` hides them."
+                         : "Own Orca workspace: each session gets its own Orca card, as before. The code goes to the group .wt/{key}."))
         let sample = data.projectStore.snapshot(key)?.items.first
         let branch = TextInput(l.branchTemplate ?? "", placeholder: ProjectLocalSettings.defaultBranch, label: "Branch name", mono: true) { [weak self] v in
             guard let self, v != (self.local.branchTemplate ?? "") else { return }
@@ -454,6 +479,22 @@ final class ProjectSettingsPage: Page {
         PROJECTS_CFG.setOrcaRoot(p, url.path)
         saveConfig()
         reload()
+    }
+
+    /// A change of the card "Agent sessions". It writes the event row, as `oversire project sessions` does.
+    private func saveSessions(_ change: SessionsChange) {
+        guard let p = project else { return }
+        do {
+            try change.save(project: p, events: data.projectStore.events, actor: .user)
+        } catch {
+            note = (.bad, "Could not save the setting: \(error.localizedDescription)")
+        }
+        reload()
+    }
+
+    /// The "Sessions open in" popup.
+    private func setSessions(_ p: ProjectSummary, _ place: SessionPlace) {
+        saveSessions(SessionsChange(openIn: place))
     }
 
     // MARK: Vision and memory
@@ -577,25 +618,130 @@ final class ProjectSettingsPage: Page {
         reload()
     }
 
+    /// The agent of the project: the agents of OverSire, then the agent kinds of Orca under their label (OVERSIRE-1077).
+    private var sessionAgents: [String] {
+        let r = PROJECTS_CFG.runtime
+        OrcaAgentBook.shared.refresh()
+        var agents = r.agents + OrcaAgentBook.shared.pickable(config: r).map { OrcaAgentName.name($0.id) }
+        if let a = local.agent, !agents.contains(a) { agents.append(a) }
+        return agents
+    }
+
+    /// "Plan · 3 steps": a runbook of the Work card.
+    static func runbookTitle(_ b: Runbook) -> String { "\(b.name) · \(b.steps.count) step\(b.steps.count == 1 ? "" : "s")" }
+
+    /// The section Work (OVERSIRE-1082). The card "Work" holds the two runbooks of the project, the agent of one session with its model
+    /// (OVERSIRE-1077), and the rule for an item with no spec. The card "Agent sessions" holds the prompt rows.
     private func sessions(_ body: NSStackView) {
         let l = local
-        let c = card("Agent sessions", local: true)
-        let agents = PROJECTS_CFG.runtime.agents + (l.agent.map { PROJECTS_CFG.runtime.agents.contains($0) ? [] : [$0] } ?? [])
-        let titles = ["App default (\(PROJECTS_CFG.runtime.agent))"] + agents
-        c.add(field("Agent", PopUp(titles, selected: l.agent.flatMap { agents.firstIndex(of: $0) }.map { $0 + 1 } ?? 0, label: "Agent") { [weak self] i in
-            self?.editLocal { $0.agent = i == 0 ? nil : agents[i - 1] }
-        }, help: "The agent CLI that the runtime starts for this project. The app default and the start command of each agent are in Settings › Agents."))
-        c.add(SwitchRow("Use the app default prompt", note: PROJECTS_CFG.runtime.prompt, on: l.prompt == nil) { [weak self] on in
+        let c = card("Work", local: true)
+        let books = PROJECTS_CFG.runtime.runbooks
+        func runbookPopup(_ label: String, _ current: String?, _ arg: String) -> NSView {
+            guard !books.isEmpty else { return NSTextField.text("No runbook", size: 12, color: Palette.dim) }
+            return PopUp(books.map(Self.runbookTitle), selected: books.firstIndex { $0.id == current } ?? 0, label: label) { [weak self] i in
+                self?.setRunbooks([arg: .string(books[i].id)])
+            }
+        }
+        c.add(field("Plan with", runbookPopup("Plan with", PROJECTS_CFG.runbook(for: key, use: .plan)?.id, "plan"), help: "Map › Plan, and items with no spec."))
+        c.add(field("Ship with", runbookPopup("Ship with", PROJECTS_CFG.runbook(for: key)?.id, "ship"), help: "Map › Ship, Start, and the queue."))
+
+        let agents = sessionAgents
+        let titles = ["App default (\(PROJECTS_CFG.runtime.agent))"] + agents.map { OrcaAgentName.id($0).map(OrcaAgentName.label) ?? $0 }
+        c.add(field("One session agent", PopUp(titles, selected: l.agent.flatMap { agents.firstIndex(of: $0) }.map { $0 + 1 } ?? 0, label: "One session agent") { [weak self] i in
+            self?.setAgent(i == 0 ? nil : agents[i - 1])
+        }, help: "The agent that the runtime starts for this project, from Map › One session. An agent of Orca starts through Orca and takes the model below. "
+                     + "The app default and the start command of each OverSire agent are in Settings › Agents."))
+        c.add(field("Model", modelPopup(l.agent ?? PROJECTS_CFG.runtime.agent), help: l.agent.flatMap(OrcaAgentName.id) != nil
+                    ? "The model that Orca gives the agent. Default: Orca picks the model of the agent."
+                    : "The model of the agent for this project. Default: the model of the agent in Settings › Agents."))
+
+        let rules: [(NoSpecRule, String)] = [(.planFirst, "Plan it first, then ship it"), (.hold, "Hold it until I plan it")]
+        c.add(field("An item with no spec", PopUp(rules.map(\.1), selected: rules.firstIndex { $0.0 == PROJECTS_CFG.noSpec(for: key) } ?? 0, label: "An item with no spec") { [weak self] i in
+            self?.setRunbooks(["noSpec": .string(rules[i].0.rawValue)])
+        }, help: "Plan it first: the item goes through Plan with before Ship with. Hold it: the item waits until you plan it."))
+        c.add(NSTextField.text("A new project starts with Plan and Ship.", size: 11, color: Palette.dim))
+        body.addFull(c)
+        if let p = project { body.addFull(autopilot(p)) }
+        body.addFull(agentSessions())
+    }
+
+    /// The card "Autopilot" (OVERSIRE-1101): the switch of the project, the same as in its header, and whether agents may
+    /// turn it on with no question.
+    private func autopilot(_ p: ProjectSummary) -> Card {
+        let c = card("Autopilot", local: true)
+        let sw = AutopilotSwitch.controls(data, p, window: { [weak self] in self?.view.window })
+        c.add(field("Switch", sw, help: "The same switch as the project header. Pause it there for some hours or a day. "
+            + "On: OverSire plans, ships, merges on this Mac and sets Done, in the slots of the project. It never pushes."))
+        c.add(SwitchRow("Let agents turn on autopilot", note: "With no question. Off: the app asks you each time an agent turns it on.",
+                        on: data.pilot.setting(p.ref.storeKey)?.agentsMay == true, saves: false) { [weak self] on in
+            guard let self else { return }
+            // The pilot writes the synced record and the event row, as the autopilot actions do.
+            self.data.pilot.setAgentsMay(on, project: p, by: .user)
+            self.reload()
+        })
+        return c
+    }
+
+    /// The card "Agent sessions" holds the prompt rows.
+    private func agentSessions() -> Card {
+        let s = card("Agent sessions", local: true)
+        s.add(SwitchRow("Use the app default prompt", note: PROJECTS_CFG.runtime.prompt, on: local.prompt == nil) { [weak self] on in
             guard let self else { return }
             self.editLocal { $0.prompt = on ? nil : PROJECTS_CFG.runtime.prompt }
         })
-        if let prompt = l.prompt {
-            c.add(field("Prompt", TextInput(prompt, label: "Prompt template", mono: true, lines: 3) { [weak self] v in
+        if let prompt = local.prompt {
+            s.add(field("Prompt", TextInput(prompt, label: "Prompt template", mono: true, lines: 3) { [weak self] v in
                 guard let self, v != self.local.prompt else { return }
                 self.editLocal { $0.prompt = v }
             }, help: "Placeholders: {url}, {group}, {key}, {title}."))
         }
-        body.addFull(c)
+        return s
+    }
+
+    /// A pick of the Work card goes through project.setRunbooks (OVERSIRE-1079), so Undo on the Runbooks page and the event row apply.
+    /// A refusal shows in the note banner. `then` runs after a pick that worked.
+    private func setRunbooks(_ args: [String: JSONValue], then: (() -> Void)? = nil) {
+        var a = args
+        a["project"] = .string(key)
+        data.actions.run("project.setRunbooks", a) { [weak self] r in
+            guard let self else { return }
+            switch r {
+            case .ok: self.note = nil; then?()
+            case .failed(let m), .notAllowed(let m): self.note = (.bad, "OverSire did not change the setting: \(m)")
+            }
+            self.reload()
+        }
+    }
+
+    /// The agent of one session. Another agent starts with the default model (OVERSIRE-1077).
+    private func setAgent(_ name: String?) {
+        let hadModel = local.agentModel, before = local.agent
+        setRunbooks(["agent": .string(name ?? "")]) { [weak self] in
+            guard let self, hadModel != nil, self.local.agent != before else { return }
+            self.saveSessions(SessionsChange(model: .some(nil)))
+        }
+    }
+
+    /// The Model popup of the Work card (OVERSIRE-1077): the default first, then the models of the agent. An agent kind of Orca lists
+    /// the models that Orca sees, with their efforts. The models of an Orca agent can differ by workspace, so the read names the workspace of the project.
+    private func modelPopup(_ agent: String) -> PopUp {
+        let book = AgentModelBook.shared
+        let orca = OrcaAgentName.id(agent) != nil
+        let key = AgentModelBook.key(agent, PROJECTS_CFG.runtime.profile(agent))
+        if let key { book.load(key, repo: orca ? project.flatMap { PROJECTS_CFG.orcaRoot($0) } : nil) }
+        let list = key.flatMap { book.lists[$0] }
+        var ids = [""]
+        var titles = [orca ? "Orca default" : "Agent default"]
+        for m in list?.models ?? [] where m.id != "default" && !ids.contains(m.id) {
+            ids.append(m.id)
+            titles.append(book.title(m))
+        }
+        if let cur = local.agentModel, !ids.contains(cur) { ids.append(cur); titles.append(cur) }
+        if list == nil, key != nil { ids.append(""); titles.append("Loading the models…") }
+        let sel = local.agentModel.flatMap { ids.firstIndex(of: $0) } ?? 0
+        let popup = PopUp(titles, selected: sel, label: "Model") { [weak self] i in self?.saveSessions(SessionsChange(model: .some(ids[i].isEmpty ? nil : ids[i]))) }
+        popup.isEnabled = key != nil
+        return popup
     }
 
     private func review(_ body: NSStackView) {

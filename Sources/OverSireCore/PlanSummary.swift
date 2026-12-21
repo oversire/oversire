@@ -153,50 +153,6 @@ public struct PlanAway: Equatable, Sendable {
     }
 }
 
-public enum PlanMapMode: String, Sendable {
-    case all, activeAndLinked
-}
-
-/// One epic row of the Map. No geometry.
-public struct PlanMapLane: Equatable, Sendable {
-    public let epic: EpicID
-    /// Columns 1 to 4. Each column goes by slot start, then key.
-    public let columns: [[String]]
-    public let done: [String]
-    public let open: Int
-    /// The open edges between this epic and another epic.
-    public let crossLinks: Int
-}
-
-public enum PlanMap {
-    public static func lanes(_ graph: PlanGraph, schedule: PlanSchedule, epics: [Epic], mode: PlanMapMode) -> [PlanMapLane] {
-        let edges = graph.edges.compactMap { e -> (from: EpicID, to: EpicID)? in
-            guard let a = graph.nodes[e.from]?.epic, let b = graph.nodes[e.to]?.epic else { return nil }
-            return (a, b)
-        }
-        let active = Set(epics.filter { $0.state == .active }.map(\.id))
-        var linked = active
-        for e in edges {
-            if active.contains(e.from) { linked.insert(e.to) }
-            if active.contains(e.to) { linked.insert(e.from) }
-        }
-        return epics.filter { mode == .all || linked.contains($0.id) }.map { epic in
-            let members = graph.members(of: epic.id)
-            var columns: [[String]] = Array(repeating: [], count: 4)
-            for k in members where graph.column(k) > 0 { columns[graph.column(k) - 1].append(k) }
-            columns = columns.map { col in
-                col.sorted { a, b in
-                    let (sa, sb) = (schedule.slots[a]?.start ?? 0, schedule.slots[b]?.start ?? 0)
-                    return sa != sb ? sa < sb : PlanGraph.keyOrder(a, b)
-                }
-            }
-            let done = members.filter { graph.nodes[$0]?.state == .done }
-            return PlanMapLane(epic: epic.id, columns: columns, done: done, open: members.count - done.count,
-                               crossLinks: edges.filter { ($0.from == epic.id) != ($0.to == epic.id) }.count)
-        }
-    }
-}
-
 /// The numbered steps of one epic: the done steps first, then the open steps in `PlanSummary.steps` order.
 public struct PlanSteps: Equatable, Sendable {
     public struct Step: Equatable, Sendable {

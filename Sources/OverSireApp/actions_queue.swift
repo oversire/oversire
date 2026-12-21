@@ -14,15 +14,29 @@ struct QueueActions {
         return [
             ActionSpec(id: "queue.add", title: "Add to queue", help: "Adds the item to the queue lane of its project. The queue starts it when a slot is free. "
                        + "The queue holds an item in Backlog or Triage with \"Plan first\", except with the plan runbook. "
-                       + "`runbook`: a runbook id that runs in place of one session. Leave it out for one session.",
-                       kind: .change, input: ActionSpec.args(["key": key, "runbook": ("string", "A runbook id, for example ship.")], required: ["key"])) { a in
-                await link.item(a) { d, f, done in
-                    guard !d.queue.contains(f.item.key) else { done(.ok(summary: "\(f.item.key) is in the queue.")); return }
+                       + "`runbook`: a runbook id that runs in place of one session. Leave it out for one session. "
+                       + "Give `key` or `keys`. `keys` adds many items and keeps the given order: the first goes to its priority place, each next one "
+                       + "right after it. Keys in the queue stay where they are. Returns {added, queued, unknown}.",
+                       kind: .change, input: Self.addInput) { a in
+                await link.run { d, done in
+                    let one = a.string("key")?.uppercased() ?? "", many = a.list("keys").filter { !$0.isEmpty }
+                    guard one.isEmpty != many.isEmpty else { done(.notAllowed("Give key or keys.")); return }
+                    guard many.count <= 50 else { done(.notAllowed("Give at most 50 keys.")); return }
+                    let keys = one.isEmpty ? many : [one]
                     let id = a.string("runbook").flatMap { $0.isEmpty ? nil : $0 }
                     let book = id.flatMap { PROJECTS_CFG.runtime.runbook($0) }
                     if let id, book == nil { done(.notAllowed(RunbookActions.unknown(id).summary)); return }
-                    d.queue.add(f.item, snap: f.snap, runbook: id)
-                    done(.ok(summary: "\(f.item.key) is in the queue of \(f.snap.summary.identifier)" + (book.map { " with \($0.name)." } ?? ".")))
+                    let r = d.queue.add(keys: keys, runbook: id)
+                    // One queue.added row for each added key (OVERSIRE-1089).
+                    for k in r.added {
+                        guard let f = d.projectStore.item(key: k), let at = d.queue.lane(f.snap.summary.ref.storeKey)?.entries.firstIndex(where: { $0.key == k }) else { continue }
+                        var payload: [String: JSONValue] = ["lane": .string(f.snap.summary.identifier), "position": .int(at), "batch": .int(keys.count)]
+                        if let id { payload["runbook"] = .string(id) }
+                        d.projectStore.events.action(.queueAdded, item: k, project: f.snap.summary.identifier, verb: "add",
+                                                     "Added \(k) to the queue of \(f.snap.summary.identifier)" + (book.map { " with \($0.name)" } ?? ""),
+                                                     payload: payload, actorType: a.caller.actor.type, actor: a.caller.actor.name, via: a.caller.actor.via)
+                    }
+                    done(Self.added(r, project: { k in d.projectStore.item(key: k)?.snap.summary.identifier }, runbook: book?.name))
                 }
             },
             ActionSpec(id: "queue.remove", title: "Remove from queue", help: "Removes the item from its queue lane.", kind: .change,
@@ -33,12 +47,31 @@ struct QueueActions {
                     done(.ok(summary: "\(k) is out of the queue."))
                 }
             },
-            ActionSpec(id: "queue.move", title: "Move in queue", help: "Moves the item up (negative) or down (positive) in its lane.", kind: .change,
+            // OVERSIRE-1091
+            ActionSpec(id: "queue.pin", title: "Pin to the top", help: "Pins the item to the top of the queue of its project, before the map order. The item can be a ready item that is no entry. "
+                        + "`off` true removes the pin.", kind: .change,
+                        input: ActionSpec.args(["key": key, "off": ("boolean", "True: remove the pin.")], required: ["key"])) { a in
+                await link.item(a) { d, f, done in
+                    let k = f.item.key.uppercased()
+                    let on = a.bool("off") != true
+                    d.queue.pin(k, on: on, by: a.caller.actor)
+                    done(.ok(summary: on ? "\(k) is first in the queue of \(f.snap.summary.identifier)." : "\(k) is not pinned."))
+                }
+            },
+            ActionSpec(id: "queue.move", title: "Move in queue", help: "Moves a pinned entry up (negative) or down (positive) among the pins of its lane. "
+                        + "An entry with no pin follows the map order: pin it with queue.pin.", kind: .change,
                        input: ActionSpec.args(["key": key, "by": ("integer", "Steps: -1 is one up, 1 is one down.")], required: ["key", "by"])) { a in
                 await link.run { d, done in
-                    guard let k = a.string("key")?.uppercased(), d.queue.contains(k) else { done(.notAllowed("\(a.string("key") ?? "It") is not in the queue.")); return }
-                    d.queue.move(k, by: a.int("by") ?? 0)
-                    done(.ok(summary: "\(k) moved."))
+                    guard let k = a.string("key")?.uppercased() else { done(.notAllowed("Give the key of an item, for example OVERSIRE-12.")); return }
+                    func place() -> (at: Int, lane: QueueLane)? {
+                        d.queue.lanes.first { $0.pins?.contains(k) == true }.flatMap { l in l.pins?.firstIndex(of: k).map { ($0, l) } }
+                    }
+                    let before = place()
+                    guard d.queue.move(k, by: a.int("by") ?? 0) else {
+                        done(.notAllowed("\(k) follows the map order. Pin it first: oversire queue pin \(k).")); return
+                    }
+                    guard let after = place(), after.at != before?.at else { done(.ok(summary: "\(k) did not move: it is already at that end of the pins.")); return }
+                    done(.ok(summary: "\(k) is pin \(after.at + 1) of \(after.lane.pins?.count ?? 0) in \(after.lane.identifier)."))
                 }
             },
             ActionSpec(id: "queue.start", title: "Start now", help: "Starts the queue entry now, also when no slot is free. `root` sets the Orca workspace of a project that has none.",
@@ -60,6 +93,45 @@ struct QueueActions {
                     // The hub gate reads the slots from the Planner settings.
                     if d.planner.settings(pk).slots != n { d.planner.update(pk) { $0.slots = n } }
                     done(.ok(summary: "\(snap.summary.identifier) runs \(n) session\(n == 1 ? "" : "s") at a time."))
+                }
+            },
+            // OVERSIRE-1092
+            ActionSpec(id: "queue.setRules", title: "Set the queue rules",
+                        help: "Sets the queue rules of a project. `startWhen`: when the queue starts the next item of the lane. It wins over the start condition of each entry. "
+                            + "`afterPlan`: what happens to a plan that passes its review. A missing rule stays as it is.",
+                        kind: .settings,
+                        input: ActionSpec.args(["project": ItemActions.project,
+                                                "startWhen": ("string", "slot, ciPassed, done or tonight."),
+                                                "afterPlan": ("string", "ship: the plan goes on to Ship. stop: the plan stops for the user.")], required: ["project"])) { a in
+                await link.run { d, done in
+                    guard let p = d.projectStore.snapshot(a.string("project") ?? "")?.summary else {
+                        done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
+                    }
+                    guard a.string("startWhen") != nil || a.string("afterPlan") != nil else { done(.notAllowed("Give a rule to set.")); return }
+                    var rules = PROJECTS_CFG.local(p.identifier).queue ?? ProjectQueueSettings()
+                    var fields: [String] = []
+                    if let raw = a.string("startWhen") {
+                        guard let c = QueueEntry.Condition(rawValue: raw) else { done(.notAllowed("startWhen is slot, ciPassed, done or tonight.")); return }
+                        if c != rules.startWhen { rules.startWhen = c; fields.append("startWhen") }
+                    }
+                    if let raw = a.string("afterPlan") {
+                        guard let plan = ProjectQueueSettings.AfterPlan(rawValue: raw) else { done(.notAllowed("afterPlan is ship or stop.")); return }
+                        if plan != rules.afterPlan { rules.afterPlan = plan; fields.append("afterPlan") }
+                    }
+                    let start = rules.startWhen.label
+                    let after = rules.afterPlan == .ship ? "goes on to Ship" : "stops for you"
+                    let line = "\(p.identifier) starts the next item \(start.prefix(1).lowercased())\(start.dropFirst()). A plan that passes its review \(after)."
+                    guard !fields.isEmpty else { done(.ok(summary: line)); return }
+                    var l = PROJECTS_CFG.local(p.identifier)
+                    l.queue = rules
+                    PROJECTS_CFG.setLocal(p.identifier, l)
+                    saveConfig()
+                    ChangeBus.shared.post(.config())
+                    d.projectStore.events.action(.projectSettingsChanged, item: nil, project: p.identifier, verb: "settings",
+                                                 "Settings of \(p.identifier) changed: \(fields.joined(separator: ", "))",
+                                                 payload: ["project": .string(p.identifier), "fields": .array(fields.map(JSONValue.string))],
+                                                 actorType: a.caller.actor.type, actor: a.caller.actor.name, via: a.caller.actor.via)
+                    done(.ok(summary: line))
                 }
             },
             ActionSpec(id: "plan.list", title: "Plan changes", help: "Lists the open Planner plan changes. Each has an id, its project, and its lines with the index that `drop` of plan.accept takes. "
@@ -92,6 +164,41 @@ struct QueueActions {
                 }
             },
         ]
+    }
+
+    /// The schema of `queue.add`: `keys` is an array of 1 to 50 keys.
+    private static let addInput: JSONValue = {
+        guard case .object(var schema) = ActionSpec.args(["key": ItemActions.key, "keys": ("array", "The keys of many items, in the given order. Give key or keys."),
+                                                                    "runbook": ("string", "A runbook id, for example ship.")]),
+              case .object(var props)? = schema["properties"], case .object(var keys)? = props["keys"] else { return .null }
+        keys["minItems"] = .int(1)
+        keys["maxItems"] = .int(50)
+        props["keys"] = .object(keys)
+        schema["properties"] = .object(props)
+        return .object(schema)
+    }()
+
+    /// The answer of `queue.add`. The added keys of each project make one sentence: "A, B and C are in the queue of CAR
+    /// with Ship." Then "D was in it." for the keys that were in the queue, and the keys that no project has.
+    static func added(_ r: QueueAddResult, project: (String) -> String?, runbook name: String?) -> ActionResult {
+        let unknown = "OverSire has no loaded item \(QueueAddResult.line(r.unknown))."
+        var groups: [(project: String, keys: [String])] = []
+        for k in r.added {
+            let p = project(k) ?? ""
+            if let i = groups.firstIndex(where: { $0.project == p }) { groups[i].keys.append(k) } else { groups.append((p, [k])) }
+        }
+        var lines = groups.map { g in
+            "\(QueueAddResult.line(g.keys)) \(g.keys.count == 1 ? "is" : "are") in the queue of \(g.project)" + (name.map { " with \($0)" } ?? "") + "."
+        }
+        if !r.queued.isEmpty {
+            let names = QueueAddResult.line(r.queued), one = r.queued.count == 1
+            lines.append(r.added.isEmpty ? "\(names) \(one ? "is" : "are") in the queue." : "\(names) \(one ? "was" : "were") in it.")
+        }
+        guard !lines.isEmpty else { return .notAllowed(unknown) }
+        if !r.unknown.isEmpty { lines.append(unknown) }
+        return .ok(summary: lines.joined(separator: " "), data: .object([
+            "added": .array(r.added.map(JSONValue.string)), "queued": .array(r.queued.map(JSONValue.string)), "unknown": .array(r.unknown.map(JSONValue.string)),
+        ]))
     }
 
     /// The lines of a plan change, numbered as `PlanDraft.lines` (the indexes of `drop`).

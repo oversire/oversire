@@ -57,6 +57,13 @@ public struct PlanSchedule: Equatable, Sendable {
         return a.critical && b.critical && a.end == b.start
     }
 
+    /// The critical open nodes of the graph, in groups of one start day. The groups are in start order, the keys of a group in key order.
+    public func criticalPath(in graph: PlanGraph) -> [[String]] {
+        let critical = slots.filter { $0.value.critical && graph.nodes[$0.key]?.isOpen == true }
+        let byStart = Dictionary(grouping: critical, by: { $0.value.start })
+        return byStart.keys.sorted().map { byStart[$0]!.map(\.key).sorted(by: PlanGraph.keyOrder) }
+    }
+
     public func forecast(_ epic: Epic, in graph: PlanGraph, today: Date, calendar: Calendar = .current) -> EpicForecast {
         let open = graph.members(of: epic.id).compactMap { slots[$0] }
         let end = open.map(\.end).max()

@@ -7,6 +7,8 @@ public enum StartKey {
     public static let refinePrefix = "refine:"
     public static let groomPrefix = "groom:"
     public static let planPrefix = "plan:"
+    /// Between the item keys of a plan key of many items.
+    public static let manySeparator = "+"
 
     /// work:<ITEM-KEY>, for a queue start and the item Start.
     public static func work(_ item: String) -> String { workPrefix + item.uppercased() }
@@ -16,6 +18,8 @@ public enum StartKey {
     public static func refine(_ item: String) -> String { refinePrefix + item.uppercased() }
     /// plan:<ITEM-KEY>, for the Plan session of an item. Plan comments go to it, code comments to the work session.
     public static func plan(_ item: String) -> String { planPrefix + item.uppercased() }
+    /// plan:<ITEM-KEY>+<ITEM-KEY>, for one Plan session of many items. The plan comments of each item go to it. `items` is not empty.
+    public static func plan(_ items: [String]) -> String { planPrefix + items.map { $0.uppercased() }.joined(separator: manySeparator) }
     /// groom:<PROJECT>, one Groom session for each project.
     public static func groom(_ project: String) -> String { groomPrefix + project.uppercased() }
 
@@ -31,9 +35,14 @@ public enum StartKey {
         return String(key.dropFirst(refinePrefix.count))
     }
 
-    /// The item key of a plan key, else nil.
+    /// The first item key of a plan key, else nil. A key of many items gives its first key; `planItems` gives all.
     public static func planItem(_ key: String?) -> String? {
-        guard let key, key.hasPrefix(planPrefix) else { return nil }
-        return String(key.dropFirst(planPrefix.count))
+        planItems(key).first
+    }
+
+    /// The item keys of a plan key, in the order of the key, with no empty part. Any other key gives [].
+    public static func planItems(_ key: String?) -> [String] {
+        guard let key, key.hasPrefix(planPrefix) else { return [] }
+        return key.dropFirst(planPrefix.count).split(separator: Character(manySeparator), omittingEmptySubsequences: true).map(String.init)
     }
 }

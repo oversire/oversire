@@ -42,6 +42,12 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     let workstreams = WorkstreamIndex()
     let cleaner = Cleaner(defaults: UserDefaults(suiteName: "oversire-uishots")!)
     lazy var queue = WorkQueue(writes: writes, store: projectStore, agents: agentIndex)
+    lazy var pilot = QueuePilot(writes: writes, store: projectStore, queue: queue, reviews: REVIEWS, agents: agentIndex, events: projectStore.events)
+    lazy var queueLog: QueueLogBook = {
+        let b = QueueLogBook()
+        b.reads = false
+        return b
+    }()
     lazy var actions = AppActionCatalog(data: self)
     lazy var memory = ProjectMemory(writes: writes)
     lazy var prLanding = MainActor.assumeIsolated { PRLanding(store: projectStore, events: projectStore.events) }
@@ -103,6 +109,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     var assistant: AssistantController? { assistantOff ? nil : shotAssistant }
     let relay = LiveSync(secrets: SecretStore(service: "com.oversire.app.cloud"), cursors: CursorStore(url: nil))
     private let dir: String
+    /// The output folder, for a scene in another file.
+    var outDir: String { dir }
     struct FixturePR: Decodable { let repo: String; let mine: Bool; let pr: ChangeRequest }
 
     private let paths: [String]
@@ -144,6 +152,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         projectStore.busy = busy
         queue.areaBook = { [unowned self] in UIShots.cloud == true ? self.areas : nil }
         queue.planner = { [unowned self] in UIShots.cloud == true ? self.planner : nil }
+        queue.plan = { [unowned self] in WorkQueue.plan(of: $0, store: self.projectStore) }
         if UIShots.loading { RunPage.source = NeverAnswers() }
     }
 
@@ -224,7 +233,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     static let clientScenes = ["client-waiting", "client-live", "client-needs-update", "client-glance-waiting", "client-glance-live", "machines-client", "machines-client-waiting",
                                "client-offline", "client-app-closed", "client-no-source", "client-moving", "client-glance-offline", "machines-client-offline"]
 
-    // OVERSIRE_UISHOTS_AUTO=away, away-closed or paused: the Queue page tells that auto start runs on mbp, the home,
+    // OVERSIRE_UISHOTS_AUTO=away, away-closed or paused: the Queue page tells that autopilot runs on mbp, the home,
     // waits for OverSire on mbp, or waits for the home daemon.
     static let autoRole: AutomationRole? = {
         switch ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_AUTO"] {
@@ -868,7 +877,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
 
     private func seedPlanner() {
         guard UIShots.planner else { return }
-        AI_CFG.queueOrder = false
         func ref(_ k: String) -> ItemRef? { projectStore.item(key: k).flatMap { $0.item.ref(in: $0.snap.summary.ref) } }
         func rel(_ kind: RelationKind, _ k: String) -> ItemRelation? { ref(k).map { ItemRelation(kind: kind, item: $0) } }
         let rc = projectStore.relations
@@ -1212,7 +1220,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         if !p.hasPrefix("press:") { self.glance?.orderOut(nil); self.glance = nil }
         if p.hasPrefix("press:") {
             let spec = p.dropFirst(6).split(separator: "@", maxSplits: 1).map(String.init)
-            if let root = (self.glance ?? QueuePage.openSheet ?? w.window)?.contentView, !UIShots.press(spec[0], scope: spec.count > 1 ? spec[1] : nil, in: root) {
+            if let root = (self.glance ?? PlanQueuePane.openSheet ?? w.window)?.contentView, !UIShots.press(spec[0], scope: spec.count > 1 ? spec[1] : nil, in: root) {
                 print("UISHOTS no button \(p)")
             }
         } else if p.hasPrefix("sidebar:") {
@@ -1315,6 +1323,9 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
                   let more = w.window?.contentView.flatMap({ $0.descendant { $0.accessibilityLabel() == "Start in Orca with" } }) {
             // startmenu:<KEY>: the agent list of the item page split button.
             self.shootMenu(SessionStartMenu(self).agents(found.item, snap: found.snap, at: more), under: more, name: "\(theme.rawValue)-startmenu")
+        } else if p.hasPrefix("start:") {
+            // start:plan, ship or one: the Start dialog of an item in Backlog on its item page (OVERSIRE-1083).
+            self.startDialogState(String(p.dropFirst(6)), in: w)
         } else if p.hasPrefix("resize:") {
             // resize:<w>x<h>: a window resize between two shots.
             let v = p.dropFirst(7).split(separator: "x").compactMap { Double($0) }
@@ -1337,12 +1348,14 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             }
             w.sidebar.live.set(LiveLineModel(state: state, lastBurst: state == .live ? Date() : nil, pollEvery: POLL_NORMAL,
                                              liveFeeds: UIShots.bigtimer == nil ? 0 : self.relay.liveFeedCount))
-        } else if p == "popover" || p == "popover:offline" {
+        } else if p == "popover" || p == "popover:offline" || p == "popover:autopilot" || p == "popover:all-paused" {
             // popover:offline: the footer of a Mac with no network path (OVERSIRE-431).
+            // popover:autopilot and popover:all-paused: the footer with the autopilot line, from a pilot seeded in memory (OVERSIRE-1101).
             if p == "popover:offline" { NetworkPath.shared.update(satisfied: false) } else if NetworkPath.shared.offlineSince != nil {
                 NetworkPath.shared.update(satisfied: true)
             }
-            self.glance = self.popoverSample()
+            let line = p == "popover:autopilot" || p == "popover:all-paused" ? self.popoverAutopilotLine(allPaused: p == "popover:all-paused") : nil
+            self.glance = self.popoverSample(autopilot: line)
         } else if p == "newitem" {
             // newitem: the New item sheet with the Worktree row (OVERSIRE-586).
             self.glance = self.newItemSample()
@@ -1366,12 +1379,12 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         } else if p.hasPrefix("runbooks:") {
             self.runbooksState(String(p.dropFirst(9)), in: w)
         } else if p.hasPrefix("runbook:") {
-            // runbook:working, history, rounds, gate, paused, needs or lane: a run of Full on OVERSIRE-349 in that state.
-            // runbook:needs: Home with three run cards. runbook:lane: the queue lanes with a working run.
+            // runbook:working, history, rounds, gate, paused or needs: a run of Full on OVERSIRE-349 in that state.
+            // runbook:needs: Home with three run cards. runbook:lane: Plan › Queue of OVERSIRE with a run in a slot (uishots_queue_index.swift).
             let scene = String(p.dropFirst(8))
-            if let k = self.runbookSample(scene) {
-                w.router.go(scene == "needs" ? .home : scene == "lane" ? .work(.lanes) : .item(k, .runbook))
-            } else { print("UISHOTS no runbook sample \(p)") }
+            if scene == "lane" { self.queueLaneScene(in: w) }
+            else if let k = self.runbookSample(scene) { w.router.go(scene == "needs" ? .home : .item(k, .runbook)) }
+            else { print("UISHOTS no runbook sample \(p)") }
         } else if p.hasPrefix("journey:") {
             // journey:full, folded, noai (Status recap) or timeline, real, tip-mark, tip-bar, tip-cut: uishots_journey.swift.
             self.journeyState(String(p.dropFirst(8)), in: w)
@@ -1398,6 +1411,9 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             if let page = w.page as? ItemPage { page.showEpicPicker() } else { print("UISHOTS no item page \(p)") }
         } else if p == "work-epics" {
             self.workEpicsState(in: w)
+        } else if p == "work-queues" {
+            // work-queues: Work › Queues, a run in a slot of OVERSIRE and a second project with entries (uishots_queue_index.swift).
+            self.queueIndexScene(in: w)
         } else if p == "epic-overview-open" || p == "epic-overview-closed" {
             self.epicOverviewState(p, in: w)
         } else if p == "epic-timeline-items" {
@@ -1411,7 +1427,23 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         } else if p == "project-list-epics" || p == "project-list-epics-collapsed" || p == "plan-summary-hover" {
             self.epicListState(p, in: w)
         } else if p.hasPrefix("project-plan") {
+            // project-plan-queue and project-plan-queue-settings: the Queue of the Plan tab (uishots_plan_queue.swift).
+            // A scene with "autopilot" in its name seeds the pilot first (OVERSIRE-1101, uishots_plan.swift).
+            if p.contains("-autopilot") { self.autopilotScene(p) }
             self.planState(p, in: w)
+            if p.hasPrefix("project-plan-queue") { self.planQueueScene(p, in: w) }
+            if p.contains("-autopilot") { self.autopilotQueueScene(p, theme: theme, in: w) }
+        } else if p == "work-pause-all" || p == "work-all-paused" {
+            // work-pause-all and work-all-paused: the header of Work › Items with "Pause all ▾", or the global pause.
+            self.workAutopilotScene(p, in: w)
+        } else if p == "project-settings-autopilot" {
+            // project-settings-autopilot: Settings › Projects › OVERSIRE, the card "Autopilot".
+            self.projectSettingsAutopilotScene(in: w)
+        } else if p == "autopilot-confirm" {
+            // autopilot-confirm: the sheet that asks you to turn autopilot on for an agent, over Plan › Queue.
+            self.planQueueScene("project-plan-queue", in: w)
+            self.planState("project-plan-queue", in: w)
+            self.autopilotConfirmScene(in: w)
         } else if p.hasPrefix("projectreview:") {
             // projectreview:pr or local: Project settings › Review, with the setting seeded in memory.
             // projectreview:client and client-offline: a client of mbp. The home answers, or does not.
@@ -1451,6 +1483,9 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             UIShots.machines(p, in: w)
         } else if p.hasPrefix("artifact-viewer") {
             self.artifactViewerScene(saved: p.hasSuffix("-saved"))
+        } else if p == "settings/runbooks" {
+            // The sample route shows the default runbooks, whatever the scene before changed.
+            self.runbooksState("list", in: w)
         } else if let r = Route(path: p) {
             w.router.go(r)
         } else {
@@ -1469,7 +1504,13 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         snapPanel = nil
         MachineSheets.open?.dismiss()
         GroomSheet.open?.close()
-        if p.hasPrefix("close-guard:") || p == "machines-mode-confirm", let s = w.window?.attachedSheet { w.window?.endSheet(s) }
+        if p.hasPrefix("start:") {
+            self.restoreStrongAgent()
+            if let c = Self.beforeStart { PROJECTS_CFG = c; Self.beforeStart = nil }
+        }
+        if p.hasPrefix("close-guard:") || p == "machines-mode-confirm" || p == "autopilot-confirm", let s = w.window?.attachedSheet { w.window?.endSheet(s) }
+        // The scenes of autopilot seed the pilot in memory (OVERSIRE-1101). The next scene starts with no switch on.
+        if UIShots.autopilotScenes.contains(p) || p.contains("-autopilot") { self.endAutopilotScene() }
         if p.hasPrefix("insights/findings/\(UIShots.progressID)") { RUNBOOKS.set([]) }
         if p == "press:Ignore…", let page = w.page { page.presentedViewControllers?.forEach { page.dismiss($0) } }
         if p.hasPrefix("artifact-viewer") { self.glance?.close(); self.glance = nil }
@@ -1544,8 +1585,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         let panel: Int? = snapPanel?.windowNumber ?? basketPanel?.windowNumber ?? sessionWindow?.windowNumber ?? glance?.windowNumber
-        let popup: Int? = QueuePage.windowNumber ?? GroomSheet.windowNumber ?? MachineSheets.windowNumber ?? CommandPalette.windowNumber
-        let tip: Int? = HoverSummary.windowNumber ?? ExplainPopover.windowNumber ?? EpicPicker.windowNumber
+        let popup: Int? = PlanQueuePane.windowNumber ?? GroomSheet.windowNumber ?? MachineSheets.windowNumber ?? CommandPalette.windowNumber
+        let tip: Int? = HoverSummary.windowNumber ?? ExplainPopover.windowNumber ?? EpicPicker.windowNumber ?? QueueSettingsPopover.windowNumber
         p.arguments = ["-x", "-o", "-l", "\(panel ?? popup ?? tip ?? num)", out]
         try? p.run()
         p.waitUntilExit()
@@ -1825,9 +1866,11 @@ extension UIShots {
         return g
     }
 
-    private func popoverSample() -> NSWindow {
-        let f = Footer(POP_W, updated: Date(), problems: openProblems)
+    /// The footer of the popover in a plain window, with the problem line and the autopilot line when there is one.
+    private func popoverSample(autopilot: AutopilotPauseAll.Line? = nil) -> NSWindow {
+        let f = Footer(POP_W, updated: Date(), problems: openProblems, autopilot: autopilot)
         let g = NSWindow(contentRect: NSRect(x: 1360, y: 200, width: POP_W, height: f.frame.height), styleMask: [.borderless], backing: .buffered, defer: false)
+        g.appearance = NSApp.appearance
         g.contentView = f
         g.orderFrontRegardless()
         return g
@@ -2639,11 +2682,34 @@ extension UIShots {
         ])
     }
 
-    /// runbooks:<state>: list, open (the Implement step), problem (two problems on the check line) or assistant (an assistant change).
-    /// Each state starts from the default runbooks.
+    /// The agent claude-max of the config, while a scene hides it (`runbooks:fix`, `start:*`).
+    private static var hiddenStrong: (command: String?, profile: AgentProfile?, def: AgentDef?)?
+
+    /// Puts the agent claude-max back after a scene that hid it.
+    private func restoreStrongAgent() {
+        guard let kept = Self.hiddenStrong else { return }
+        PROJECTS_CFG.runtime.commands[Runbook.strongAgent] = kept.command
+        PROJECTS_CFG.runtime.profiles[Runbook.strongAgent] = kept.profile
+        RuntimeConfig.shared.defs[Runbook.strongAgent] = kept.def
+        Self.hiddenStrong = nil
+    }
+
+    /// Hides the agent claude-max: a step that names it runs the default agent.
+    private func hideStrongAgent() {
+        restoreStrongAgent()
+        Self.hiddenStrong = (PROJECTS_CFG.runtime.commands[Runbook.strongAgent], PROJECTS_CFG.runtime.profiles[Runbook.strongAgent],
+                             RuntimeConfig.shared.defs[Runbook.strongAgent])
+        PROJECTS_CFG.runtime.remove(Runbook.strongAgent)
+        RuntimeConfig.shared.defs[Runbook.strongAgent] = nil
+    }
+
+    /// runbooks:<state>: list, open (the Implement step), problem (an error and a warning on the check line), fix (unknown agent
+    /// names with Fix buttons) or assistant (an assistant change). Each state starts from the default runbooks.
     func runbooksState(_ state: String, in w: AppWindow) {
+        if state != "fix" { restoreStrongAgent() }
         PROJECTS_CFG.runtime.runbooks = PROJECTS_CFG.runtime.defaultRunbooks
         let e = SettingsPage.runbookEditor
+        e.orcaAgents = { nil }
         e.select(Runbook.shipID)
         switch state {
         case "list":
@@ -2651,18 +2717,33 @@ extension UIShots {
         case "open":
             e.open = "implement"
         case "problem":
+            // An agent that does not exist (a warning) and a fix step before its review (an error).
             e.open = "review"
-            RUNBOOK_UNDO.change("Change Ship") { c in
-                guard let i = c.runtime.runbooks.firstIndex(where: { $0.id == Runbook.shipID }) else { return }
+            var c = PROJECTS_CFG
+            if let i = c.runtime.runbooks.firstIndex(where: { $0.id == Runbook.shipID }) {
                 c.runtime.runbooks[i].steps[0].agent = "gpt-max"
                 c.runtime.runbooks[i].steps[1].review?.fix = "plan-fixes"
             }
+            PROJECTS_CFG = c
+        case "fix":
+            // No claude-max agent: Plan step 1 and Ship steps 3 and 4 run the default agent. Ship step 1 has a typo.
+            hideStrongAgent()
+            var c = PROJECTS_CFG
+            if let i = c.runtime.runbooks.firstIndex(where: { $0.id == Runbook.planID }) { c.runtime.runbooks[i].steps[0].agent = Runbook.strongAgent }
+            if let i = c.runtime.runbooks.firstIndex(where: { $0.id == Runbook.shipID }) {
+                c.runtime.runbooks[i].steps.insert(RunbookStep(id: "tests", name: "Write Tests", agent: "codex", prompt: Runbook.Prompt.implement), at: 1)
+                c.runtime.runbooks[i].steps[0].agent = "clause-sonnet"
+                c.runtime.runbooks[i].steps[2].agent = Runbook.strongAgent
+                c.runtime.runbooks[i].steps[3].agent = Runbook.strongAgent
+            }
+            PROJECTS_CFG = c
+            e.orcaAgents = { ["claude", "opencode", "omp"] }
         case "assistant":
             break
         default:
             print("UISHOTS bad runbooks state \(state)")
         }
-        w.router.go(.settings(.agents, tab: .runbooks))
+        w.router.go(.settings(.runbooks))
         bus.post(.config())
         w.gate.flushNow()
         guard state == "assistant" else { w.hideAssistant(); return }
@@ -2672,6 +2753,40 @@ extension UIShots {
         p.newChat()
         p.composer.textView.string = Self.assistantPrompts["runbooks"]!
         p.composer.submit()
+    }
+
+    /// The config before a `start:*` scene changed it. `shootReset` puts it back.
+    private static var beforeStart: ProjectsConfig?
+
+    /// start:<run>: plan, ship or one. The Start dialog of the fake item CAR-901 in Backlog (OVERSIRE-1083), open on its item page.
+    /// The key is high, so no real item of the project has it: the page is the fake one.
+    /// Plan step 1 names claude-max and no agent claude-max exists, so its row shows ▲ and the agent that runs in its place.
+    /// The config changes in memory only: a shot never saves config.json.
+    func startDialogState(_ run: String, in w: AppWindow) {
+        guard let pick = StartDialogModel.Run(rawValue: run) else { print("UISHOTS bad start state \(run)"); return }
+        restoreStrongAgent()
+        Self.beforeStart = PROJECTS_CFG
+        // The agents and the model lists of the pickers of One session, with no daemon call.
+        if pick == .one { Self.seedAgents() }
+        hideStrongAgent()
+        var c = PROJECTS_CFG
+        if let i = c.runtime.runbooks.firstIndex(where: { $0.id == Runbook.planID }) { c.runtime.runbooks[i].steps[0].agent = Runbook.strongAgent }
+        PROJECTS_CFG = c
+        // A fake project with one item in Backlog, in one epic. The tab of the epic is the tab of the session.
+        let ref = ProjectRef(account: AccountID(provider: "plane", id: "ocral"), id: "p-start", key: "CAR")
+        let car = ProjectSummary(ref: ref, identifier: "CAR", title: "Carromator", url: "", closed: false)
+        let epic = Epic(id: "e-dis", key: "DIS", title: "Discovery v0", state: .active, url: "", project: ref)
+        let item = Item(id: "i-901", key: "CAR-901", title: "Add a Start dialog for one item", url: "https://app.plane.so/ocral/browse/CAR-901/",
+                        statusOptionId: "backlog", fields: [:], assignees: ["flarco"], labels: ["ui"], author: "flarco", updatedBy: "flarco",
+                        updatedAt: Date(), activityAt: Date(), commentCount: 0, lastComment: nil, mentionsMe: false, epicId: epic.id)
+        let snap = ProjectSnapshot(summary: car, statusOptions: [StatusOption(id: "backlog", name: "Backlog", color: "#94A3B8", group: "backlog"),
+                                                                  StatusOption(id: "todo", name: "Todo", color: "#3B82F6", group: "unstarted")],
+                                   items: [item], fetchedAt: Date(), epics: [epic])
+        projectStore.seed(snap)
+        // The folder of the project: the first call names it.
+        PROJECTS_CFG.setOrcaRoot(car, "/Users/fritz/Projects/carromator")
+        w.router.go(.item(item.key, .overview))
+        StartDialog(data: self, item: item, snap: snap, run: pick).show(in: w.window)
     }
 
     /// assistant:<state>: closed, setup, new, attach, working, nav, approve, machines, chats, problems.

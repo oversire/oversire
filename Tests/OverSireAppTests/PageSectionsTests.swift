@@ -104,11 +104,42 @@ final class PageSectionsTests: XCTestCase {
         XCTAssertFalse(session.watches.contains(.relations))
     }
 
-    func testQueuePageEmptyHasStableRows() {
-        let page = QueuePage(.work(.lanes), data: TestAppData(), router: Router())
+    func testQueueIndexEmptyHasStableRows() {
+        let page = QueueIndexPage(.work(.lanes), data: TestAppData(), router: Router())
         let a = page.sections()!, b = page.sections()!
         XCTAssertEqual(PageSection.fingerprint(a), PageSection.fingerprint(b))
-        XCTAssertTrue(ids(a).contains("queue/empty"))
+        XCTAssertTrue(ids(a).contains("queues/empty"))
+    }
+
+    /// OVERSIRE-1095: a row of Work › Queues opens Plan › Queue of its project.
+    @MainActor
+    func testQueueIndexRowOpensPlanQueue() throws {
+        _ = NSApplication.shared
+        let d = TestAppData()
+        let ref = ProjectRef(account: AccountID(provider: "plane", id: "ws"), id: "p1", key: "SLING")
+        let todo = StatusOption(id: "todo", name: "Todo", color: "", group: "unstarted")
+        let items = (1...3).map { n in
+            Item(id: "i\(n)", key: "SLING-\(n)", title: "Item \(n)", url: "", statusOptionId: todo.id, fields: [:], assignees: [], labels: [],
+                 author: nil, updatedBy: nil, updatedAt: Date(), activityAt: Date(), commentCount: 0, lastComment: nil, mentionsMe: false)
+        }
+        let snap = ProjectSnapshot(summary: ProjectSummary(ref: ref, identifier: "SLING", title: "Sling", url: "", closed: false),
+                                   statusOptions: [todo], items: items, fetchedAt: Date())
+        d.projectStore.seed(snap)
+        d.projectStore.track([snap.summary], live: [])
+        let saved = AGENTS
+        defer { AGENTS = saved; ProjectPage.pending = [:] }
+        for i in items.prefix(2) { d.queue.add(i, snap: snap) }
+        AGENTS.slots[ref.storeKey] = 2
+        let router = Router()
+        let page = QueueIndexPage(.work(.lanes), data: d, router: router)
+        let sections = page.sections()!
+        XCTAssertEqual(ids(sections), ["top/header", "queues/list"], "one list with the projects that have a queue")
+        let list = try XCTUnwrap(listRows(page, section: "queues", row: "list"))
+        let row = try XCTUnwrap((list.make() as? ListCard)?.list.arrangedSubviews.first as? Row)
+        XCTAssertEqual(row.accessibilityLabel(), "SLING: 0 of 2 slots busy, 3 up next. Opens Plan › Queue")
+        XCTAssertTrue(row.accessibilityPerformPress(), "Return and Space open the row")
+        XCTAssertEqual(router.current, .project("SLING"))
+        XCTAssertEqual(ProjectPage.pending["SLING"], PlanFocus(segment: .queue, key: nil, epic: nil), "the project page opens on Plan › Queue")
     }
 
     func testProjectPageMissingProject() {

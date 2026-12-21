@@ -512,12 +512,17 @@ final class NewSessionPanel: NSPanel, NSTextFieldDelegate, NSTextViewDelegate, Q
         if m == .session && firstResponder === titleField.currentEditor() { makeFirstResponder(promptView) }
     }
 
-    /// "claude-max · Opus 5.5 · Max ⌄". A click opens the agent menu. A warning mark tells that the model can fail.
+    /// "claude-max · Opus 5.5 · Max ⌄", or "opencode (Orca) · DeepSeek V4.1 Flash ⌄". A click opens the agent menu. A warning mark tells that the model can fail.
     private func agentChip() -> NSView {
-        let book = AgentModelBook.shared, a = model.agent, p = PROJECTS_CFG.runtime.profile(a)
-        if let c = p.cli, !p.model.isEmpty { book.load(c) }
+        let book = AgentModelBook.shared, a = model.agent
+        var p = PROJECTS_CFG.runtime.profile(a)
+        // The model of the project for its agent (OVERSIRE-1077) is the model of this start.
+        if let s = model.selection, let m = PROJECTS_CFG.projectModel(s.key, agent: a) { p.model = m }
+        if let c = AgentModelBook.key(a, p), !p.model.isEmpty { book.load(c) }
+        // The agent kinds of Orca (OVERSIRE-1077) are read before the menu opens.
+        OrcaAgentBook.shared.refresh()
         let on = MACHINES.sessions ?? (NSApp?.delegate as? AppData)?.agentPlaces.this ?? ""
-        let warn = PROJECTS_CFG.runtime.refusal(a, on: on) ?? book.warning(p)
+        let warn = PROJECTS_CFG.runtime.refusal(a, on: on) ?? book.warning(p, agent: a)
         let chip = ActionButton((warn == nil ? "" : "△ ") + book.label(a, p) + "  ⌄")
         chip.isEnabled = !model.isStarting
         chip.onClick = { [weak self, weak chip] in
@@ -531,7 +536,7 @@ final class NewSessionPanel: NSPanel, NSTextFieldDelegate, NSTextViewDelegate, Q
         }
         chip.toolTip = warn ?? (p.cli == nil ? "No base CLI. Only a terminal runtime (Orca) can start it." : "The agent of this start. Settings › Agents has the default.")
         let effort = p.hasEffort ? ", effort \(AgentProfile.effortName(p.effort))" : ""
-        chip.setAccessibilityLabel("Agent \(a), model \(p.cli == nil ? "terminal only" : p.model.isEmpty ? "Auto" : book.name(p.model, cli: p.cli!))\(effort)")
+        chip.setAccessibilityLabel("Agent \(OrcaAgentName.id(a).map(OrcaAgentName.label) ?? a), model \(p.cli == nil ? "terminal only" : p.model.isEmpty ? "Auto" : book.name(p.model, cli: AgentModelBook.key(a, p)!))\(effort)")
         if let warn { chip.setAccessibilityHelp(warn) }
         return chip
     }

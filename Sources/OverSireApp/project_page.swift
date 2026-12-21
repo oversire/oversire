@@ -197,7 +197,7 @@ enum ProjectTab: String, CaseIterable {
 
 // One project: the plan, a list grouped by status, or a board.
 final class ProjectPage: Page, PlanHost {
-    override var fillsHeight: Bool { tab == .list || (tab == .plan && plan.segment != .summary) }
+    override var fillsHeight: Bool { tab == .list || (tab == .plan && plan.segment != .summary && plan.segment != .queue) }
     private(set) var tab = UIShots.shooting ? .plan : ProjectTab.stored() {
         didSet { if !UIShots.shooting { UserDefaults.standard.set(tab.rawValue, forKey: ProjectTab.key) } }
     }
@@ -233,6 +233,15 @@ final class ProjectPage: Page, PlanHost {
 
     static func foldKey(_ ident: String) -> String { "projectFoldedEpics.\(ident)" }
 
+    /// The autopilot state of the header row: the phase, the slots and the minute of the end of the pause.
+    static func pilotKey(_ pilot: QueuePilot, _ p: ProjectSummary, slots: Int) -> String {
+        switch pilot.phase(p.ref.storeKey) {
+        case .on: return "on|\(slots)"
+        case .off: return "off|\(slots)"
+        case .paused(let until, let all): return "paused|\(all)|\(Int(until.timeIntervalSince1970 / 60))|\(slots)"
+        }
+    }
+
     /// All ids folded give none folded. Else all ids are folded.
     static func toggleAll(_ ids: [String], folded: Set<String>) -> Set<String> {
         !ids.isEmpty && folded.isSuperset(of: ids) ? [] : Set(ids)
@@ -252,7 +261,7 @@ final class ProjectPage: Page, PlanHost {
         reload()
     }
 
-    override var watches: DataDomains { [.projects, .intake, .agents, .runs, .summaries, .config, .relations, .questions] }
+    override var watches: DataDomains { [.projects, .intake, .agents, .runs, .summaries, .config, .relations, .questions, .queue, .runbooks, .events] }
     override var parts: [PagePart] { data.projectStore.key(identifier: projectKey).map { [data.projectStore.part([$0])] } ?? [] }
 
     override func viewed() {
@@ -260,6 +269,8 @@ final class ProjectPage: Page, PlanHost {
         if let f = Self.pending.removeValue(forKey: projectKey) { show(plan: f.segment, focus: f.key, epic: f.epic) }
         // The page builds before it shows, so a new visit builds again with its `since`.
         if tab == .plan, enterPlan() { reload(reason: "plan visit") }
+        // The Queue page reads the event rows of today of the project.
+        if tab == .plan, plan.segment == .queue { data.queueLog.load(projectKey) }
         memoryWatch = memoryWatch ?? NotificationCenter.default.addObserver(forName: ProjectMemory.changed, object: nil, queue: .main) { [weak self] _ in
             guard let self, self.tab == .plan else { return }
             self.reload(reason: "north star")
@@ -275,7 +286,7 @@ final class ProjectPage: Page, PlanHost {
 
     @discardableResult
     private func enterPlan() -> Bool {
-        data.projectStore.key(identifier: projectKey).map(data.projectStore.loadPlan)
+        snapshot.map { $0.summary.ref.storeKey }.map(data.projectStore.loadPlan)
         return PlanVisits.shared.enter(projectKey)
     }
 
@@ -319,7 +330,9 @@ final class ProjectPage: Page, PlanHost {
         let hasEpics = snap.epics != nil
         let byEpic = Self.groupsByEpic(snap: snap, board: board, preferred: groupByEpic)
         let shown = tab
-        let header = PageRow("header", snap.summary.title, snap.summary.url, open, intake, shown, hasEpics, groupByEpic) { [weak self] in
+        // The header builds again when the autopilot state changes (OVERSIRE-1101).
+        let pilotKey = Self.pilotKey(data.pilot, snap.summary, slots: AGENTS.slots(snap.summary.ref.storeKey))
+        let header = PageRow("header", snap.summary.title, snap.summary.url, open, intake, shown, hasEpics, groupByEpic, pilotKey) { [weak self] in
             var actions: [NSView] = []
             if intake > 0 {
                 actions.append(ActionButton("\(intake) intake", symbol: "tray.and.arrow.down") { self?.go(.intake(key)) })
@@ -330,6 +343,7 @@ final class ProjectPage: Page, PlanHost {
                 group.setAccessibilityLabel("Group by")
                 actions.append(group)
             }
+            if let data = self?.data { actions.append(AutopilotSwitch.controls(data, snap.summary, window: { [weak self] in self?.view.window })) }
             let seg = NSSegmentedControl(labels: ProjectTab.allCases.map(\.title), trackingMode: .selectOne, target: self, action: #selector(ProjectPage.layoutChanged(_:)))
             seg.selectedSegment = ProjectTab.allCases.firstIndex(of: shown) ?? 0
             seg.setAccessibilityLabel("Project view")
@@ -349,8 +363,10 @@ final class ProjectPage: Page, PlanHost {
             gear.toolTip = "Project settings (⌘,)"
             gear.setAccessibilityLabel("Project settings")
             actions.append(gear)
-            return PageHeader(snap.summary.title, updated: { [weak store] in store?.snapshot(ident)?.fetchedAt },
-                              caption: { "\(open) open · updated \($0)" }, actions: actions)
+            // The caption gives way first when the header is tight: then the autopilot state, and the title stays whole.
+            let caption = RelativeTimeLabel({ [weak store] in store?.snapshot(ident)?.fetchedAt }, size: 12, lines: 2, format: { "\(open) open · updated \($0)" })
+            caption.setContentCompressionResistancePriority(.init(240), for: .horizontal)
+            return PageHeader(snap.summary.title, captionView: caption, actions: actions)
         }
         let flags = [onlyMine, onlyAgent, onlyFailing, showSubItems, showDone]
         let epicIds = byEpic ? shownEpicGroups(snap, items).map(\.group.id) : []
@@ -374,10 +390,13 @@ final class ProjectPage: Page, PlanHost {
             return NSStackView(h: chips + [Spacer(), NSTextField.text(caption, size: 12, color: Palette.dim)], spacing: 6)
         }
         if shown == .plan {
+            store.ensurePlan(snap.summary.ref.storeKey)
             let model = PlanModel.build(data: data, snap: snap, controls: plan)
             let controls = plan
+            // The Queue segment of the toolbar shows the count of Up next: a change builds the plan again.
+            let print = PageRow.hash([model.fingerprint, PlanQueuePane.upNextCount(model, host: self)])
             return [PageSection("top", pinned: true, rows: [header]), PageSection("plan", rows: [
-                PageRow("plan", hash: model.fingerprint, update: { ($0 as? PlanView)?.show(model) }) { [weak self] in
+                PageRow("plan", hash: print, update: { ($0 as? PlanView)?.show(model) }) { [weak self] in
                     self.map { PlanView(model, controls: controls, host: $0) } ?? NSView()
                 },
             ])]

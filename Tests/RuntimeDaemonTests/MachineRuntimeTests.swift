@@ -147,7 +147,8 @@ final class MachineRuntimeTests: XCTestCase {
         let rt = local(d)
         XCTAssertEqual(rt.capabilities, [.questions], "no read of /v1/runtimes yet")
         try await rt.refresh()
-        XCTAssertEqual(rt.capabilities, [.questions, .sessionInput, .sessionTail, .sessionHistory, .hostFiles, .reveal, .removeWorkspace, .sessionKey, .runbooks])
+        XCTAssertEqual(rt.capabilities, [.questions, .sessionInput, .sessionTail, .sessionHistory, .hostFiles, .reveal, .removeWorkspace, .sessionKey, .runbooks,
+                                        .agentKinds])
 
         d.runtime.runtimes = try contract(DaemonRuntimesPage.self, "daemon-runtimes-page", "orca-down").runtimes
         try await rt.refresh()
@@ -592,6 +593,140 @@ final class MachineRuntimeTests: XCTestCase {
             return (try? DaemonClient.decode(Data(f.utf8)) as Frame).map(\.run)
         }
         XCTAssertEqual(runs.map(\.state), [.running, .stopped])
+    }
+
+    // MARK: Tabs (OVERSIRE-1073)
+
+    func testLaunchWithTabNeedsTheFeature() async throws {
+        let d = FakeDaemon()
+        let rt = local(d)
+        let tab = LaunchTab(key: "item:TOWERTAIL-2", title: "TOWERTAIL-2")
+        let inTab = LaunchRequest(repo: repo, name: "TOWERTAIL-2", agent: .claude, prompt: "work", key: "work:TOWERTAIL-2", tab: tab, workDir: repo + "/.wt/towertail-2")
+        for r in [inTab, LaunchRequest(repo: repo, name: "TOWERTAIL-3", agent: .claude, prompt: "work", workDir: repo + "/.wt/towertail-3")] {
+            do {
+                _ = try await rt.launch(r)
+                XCTFail("no error")
+            } catch ProviderError.vendor(let code, let message) {
+                XCTAssertEqual(code, MachineRuntime.noLaunchTabs)
+                XCTAssertEqual(message, "Update oversire on mba to open sessions as tabs.")
+            }
+        }
+        XCTAssertTrue(d.runtime.orders.isEmpty, "an old daemon gets no order with a tab or a work dir")
+        // A request with neither goes to an old daemon as before.
+        _ = try await rt.launch(LaunchRequest(repo: repo, name: "TOWERTAIL-4", agent: .claude, prompt: "work", key: "work:TOWERTAIL-4"))
+        XCTAssertEqual(d.runtime.orders.count, 1)
+        var info = d.info
+        info.features = [DaemonInfo.launchTabs]
+        d.info = info
+        let l = try await rt.launch(inTab)
+        XCTAssertEqual(l.card, "r-2::" + repo, "the pane is in the main workspace")
+        XCTAssertEqual(d.sessions.first { $0.key == "work:TOWERTAIL-2" }?.cwd, inTab.workDir)
+    }
+
+    func testStartRunbookWithTabNeedsTheFeature() async throws {
+        let d = FakeDaemon()
+        let rt = local(d)
+        let s = try contract(RunbookStart.self, "runbook-start", "tab")
+        do {
+            _ = try await rt.startRunbook(s)
+            XCTFail("no error")
+        } catch ProviderError.vendor(let code, _) {
+            XCTAssertEqual(code, MachineRuntime.noLaunchTabs)
+        }
+        XCTAssertTrue(d.runbooks.all.isEmpty, "an old daemon gets no run in a tab")
+        var own = s
+        own.place = .workspace
+        own.tab = nil
+        own.workDir = nil
+        _ = try await rt.startRunbook(own)
+        XCTAssertEqual(d.runbooks.all.count, 1, "a run in an own workspace goes to an old daemon")
+        let d2 = FakeDaemon()
+        var info = d2.info
+        info.features = [DaemonInfo.launchTabs]
+        d2.info = info
+        let run = try await local(d2).startRunbook(s)
+        XCTAssertEqual(run.place, .tab)
+        XCTAssertEqual(run.tab, s.tab)
+        XCTAssertEqual(run.workDir, s.workDir)
+    }
+
+    // MARK: Agent kinds (OVERSIRE-1077)
+
+    func testCapabilitiesKeepAgentKinds() async throws {
+        let d = FakeDaemon()
+        let rt = local(d)
+        try await rt.refresh()
+        XCTAssertTrue(rt is any RuntimeAgentListing, "the capability and the protocol go together")
+        XCTAssertTrue(rt.capabilities.contains(.agentKinds))
+        // A runtime that lists no kinds: the app does not say that it can.
+        d.runtime.runtimes = [DaemonRuntime(id: "orca", name: "Orca", installed: true, reachable: true,
+                                            capabilities: ["sessionInput", "workspaces", "runbooks"])]
+        try await rt.refresh()
+        XCTAssertFalse(rt.capabilities.contains(.agentKinds))
+        do {
+            _ = try await rt.runtimeAgents()
+            XCTFail("no runtime lists kinds")
+        } catch ProviderError.unsupported(let cap) {
+            XCTAssertEqual(cap, .agentKinds)
+        }
+    }
+
+    func testRuntimeAgentsReadsTheDaemon() async throws {
+        let d = FakeDaemon()
+        d.runtimeAgents["orca"] = try contract(RuntimeAgentsPage.self, "runtime-agents-page", "orca")
+        let rt = local(d)
+        let agents = try await rt.runtimeAgents()
+        XCTAssertEqual(agents, [RuntimeAgent(id: "claude", name: "Claude Code"), RuntimeAgent(id: "opencode", name: "OpenCode"), RuntimeAgent(id: "omp", name: "Oh My Pi", isDefault: true)])
+        XCTAssertEqual(d.calls, ["GET /v1/runtimes", "GET /v1/runtimes/orca/agents"], "the runtimes first, then the kinds of the runtime that lists them")
+        // Orca is off: an empty page with its reason.
+        d.runtimeAgents["orca"] = try contract(RuntimeAgentsPage.self, "runtime-agents-page", "empty")
+        let none = try await rt.runtimeAgents()
+        XCTAssertTrue(none.isEmpty)
+    }
+
+    func testModelsWithRuntime() async throws {
+        let d = FakeDaemon()
+        d.runtimeModels["orca/opencode"] = try contract(AgentModels.self, "agent-models", "orca-opencode")
+        let rt = local(d)
+        let m = try await rt.models(agent: "opencode", runtime: "orca", repo: "/Users/me/Projects/carromator")
+        XCTAssertEqual(m.source, "orca")
+        XCTAssertEqual(m.models.map(\.id), ["opencode-go/deepseek-v4.1-flash", "opencode-go/claude-sonnet-5-5"])
+        XCTAssertEqual(m.models.first?.efforts, ["low", "high", "max", "default"], "the efforts that Orca lists come with the model")
+        XCTAssertEqual(d.calls.last, "GET /v1/runtimes/orca/agents/opencode/models")
+        XCTAssertEqual(d.requests.last?.url?.query, "repo=/Users/me/Projects/carromator", "the workspace goes in the query")
+        _ = try await rt.models(agent: "opencode", runtime: "orca", repo: nil)
+        XCTAssertNil(d.requests.last?.url?.query, "no workspace, no query")
+        do {
+            _ = try await rt.models(agent: "nope", runtime: "orca", repo: nil)
+            XCTFail("an unknown kind is a 404")
+        } catch {}
+    }
+
+    func testLaunchCopiesTheNote() async throws {
+        let d = FakeDaemon()
+        let rt = local(d)
+        let r = LaunchRequest(repo: repo, name: "CAR-153", agent: AgentName(rawValue: "opencode"), prompt: "work", model: "opencode-go/deepseek-v4.1-flash",
+                              effort: "high", profile: "orca:opencode", runtimeAgent: "opencode")
+        d.runtime.startNote = "opencode opens in its own tab: OverSire cannot give it the effort high."
+        let l = try await rt.launch(r)
+        XCTAssertEqual(l.note, "opencode opens in its own tab: OverSire cannot give it the effort high.")
+        guard case .start(let sent) = try XCTUnwrap(d.runtime.orders.first).order else { return XCTFail() }
+        XCTAssertEqual([sent.agent.rawValue, sent.runtimeAgent, sent.profile, sent.model, sent.effort], ["opencode", "opencode", "orca:opencode", "opencode-go/deepseek-v4.1-flash", "high"])
+        // A start with no note.
+        d.runtime.startNote = nil
+        let plain = try await rt.launch(r)
+        XCTAssertNil(plain.note)
+    }
+
+    func testARuntimeAgentGoesToARuntimeWithAgentKinds() async throws {
+        let d = FakeDaemon()
+        d.runtime.runtimes = [DaemonRuntime(id: "first", name: "First", installed: true, reachable: true, capabilities: ["sessionInput", "workspaces"]),
+                              DaemonRuntime(id: "kinds", name: "Kinds", installed: true, reachable: true, capabilities: ["sessionInput", "workspaces", "agentKinds"])]
+        let rt = local(d)
+        _ = try await rt.launch(LaunchRequest(repo: repo, name: "TOWERTAIL-2", agent: .claude, prompt: "work"))
+        XCTAssertEqual(d.runtime.orders.last?.runtime.rawValue, "first", "a start of an OverSire agent takes the first runtime with workspaces")
+        _ = try await rt.launch(LaunchRequest(repo: repo, name: "TOWERTAIL-3", agent: AgentName(rawValue: "omp"), prompt: "work", runtimeAgent: "omp"))
+        XCTAssertEqual(d.runtime.orders.last?.runtime.rawValue, "kinds", "a start of a kind takes a runtime that lists kinds")
     }
 
     private final class Frames: @unchecked Sendable {

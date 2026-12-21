@@ -55,11 +55,11 @@ final class HomeSettingsTests: XCTestCase {
         shared.pollMinutes = 9
         other.projects = shared
         var a = AgentsConfig()
-        a.autoStart = false
+        a.enhanceVague = false
         other.agents = a
         apply(homeSettings(from: other), to: &c)
         XCTAssertEqual(c.repos, ["c/d"])
-        XCTAssertEqual(c.agents?.autoStart, false)
+        XCTAssertEqual(c.agents?.enhanceVague, false)
         XCTAssertEqual(c.projects?.pollMinutes, 9)
         XCTAssertEqual(c.general, g)
         XCTAssertEqual(c.mode, .client)
@@ -69,7 +69,7 @@ final class HomeSettingsTests: XCTestCase {
 
     func testChangedSectionsByHash() {
         let before = homeSettings(from: currentConfig())
-        AGENTS.autoStart.toggle()
+        AGENTS.enhanceVague.toggle()
         XCTAssertEqual(homeSettings(from: currentConfig()).changed(since: before), [.agents])
         AGENTS = agents
         GENERAL.openWindowAtLaunch.toggle()
@@ -78,7 +78,7 @@ final class HomeSettingsTests: XCTestCase {
 
     func testClientMergeKeepsSharedFromFile() {
         let file = currentConfig()
-        AGENTS.autoStart.toggle()
+        AGENTS.enhanceVague.toggle()
         GENERAL.openWindowAtLaunch.toggle()
         let memory = currentConfig()
         let merged = memory.clientMerge(file: file)
@@ -100,11 +100,11 @@ final class HomeSettingsTests: XCTestCase {
         var a = AppConfig(repos: ["a/a"])
         var b = AppConfig(repos: ["b/b"])
         var ag = AgentsConfig()
-        ag.autoStart = false
+        ag.enhanceVague = false
         b.agents = ag
         let merged = homeSettings(from: a).adopting(.agents, from: homeSettings(from: b))
         XCTAssertEqual(merged.repos, ["a/a"])
-        XCTAssertEqual(merged.agents.autoStart, false)
+        XCTAssertEqual(merged.agents.enhanceVague, false)
         XCTAssertEqual(merged.changed(since: homeSettings(from: a)), [.agents])
         a.agents = ag
         XCTAssertEqual(merged.hashes, homeSettings(from: a).adopting(.repos, from: homeSettings(from: AppConfig(repos: ["a/a"]))).hashes)
@@ -127,13 +127,29 @@ final class HomeSettingsTests: XCTestCase {
         XCTAssertTrue(c.titleAndFields, "the other switches apply")
     }
 
+    /// OVERSIRE-1095: the app has no "Queue order" switch. The wire type keeps the field, so an older client still reads it.
+    func testAIJobsKeepsQueueOrderForOldClients() throws {
+        XCTAssertTrue(AIJobs(AIConfig()).queueOrder, "the default of an app with no switch")
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(AIJobs(AIConfig()))) as? [String: Any])
+        XCTAssertEqual(obj["queueOrder"] as? Bool, true, "the field stays in the body")
+
+        // An older home sends false. The value stays, so the hash of the section is the same on both Macs.
+        var old = obj
+        old["queueOrder"] = false
+        let legacy = try JSONDecoder().decode(AIJobs.self, from: try JSONSerialization.data(withJSONObject: old))
+        XCTAssertFalse(legacy.queueOrder)
+        old.removeValue(forKey: "queueOrder")
+        let bare = try JSONDecoder().decode(AIJobs.self, from: try JSONSerialization.data(withJSONObject: old))
+        XCTAssertTrue(bare.queueOrder, "a body with no field gets the default")
+    }
+
     func testKeysOfASection() {
         let old = homeSettings(from: AppConfig(repos: []))
         var c = AppConfig(repos: [])
         var a = AgentsConfig()
-        a.autoStart = false
+        a.enhanceVague = false
         a.quietMinutes = 20
         c.agents = a
-        XCTAssertEqual(homeSettings(from: c).keys(of: .agents, since: old), ["autoStart", "quietMinutes"])
+        XCTAssertEqual(homeSettings(from: c).keys(of: .agents, since: old), ["enhanceVague", "quietMinutes"])
     }
 }

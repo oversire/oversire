@@ -91,6 +91,7 @@ final class ContractTests: XCTestCase {
         "session-ask": roundTrip(SessionAsk.self),
         "session-handover": roundTrip(SessionHandover.self),
         "daemon-runtimes-page": roundTrip(DaemonRuntimesPage.self),
+        "runtime-agents-page": roundTrip(RuntimeAgentsPage.self),
         "runtime-pair": roundTrip(RuntimePair.self),
         "daemon-repos-page": roundTrip(DaemonReposPage.self),
         "daemon-workspaces-page": roundTrip(DaemonWorkspacesPage.self),
@@ -141,6 +142,7 @@ final class ContractTests: XCTestCase {
         "pr-update-result": roundTrip(PRUpdateResult.self),
         "project-review": roundTrip(ProjectReview.self),
         "project-links": roundTrip(ProjectLinks.self),
+        "project-runbooks": roundTrip(ProjectRunbooks.self),
         "plan-doc": roundTrip(PlanDoc.self),
         "review-event": roundTrip(ReviewEvent.self),
         "event": roundTrip(Event.self),
@@ -294,6 +296,12 @@ final class ContractTests: XCTestCase {
         "artifact-created": roundTrip(ArtifactCreated.self),
         "artifact-install": roundTrip(ArtifactInstall.self),
         "artifact-settings": roundTrip(ArtifactSettings.self),
+        "queue-autopilot": roundTrip(QueueAutopilot.self),
+        "queue-autopilot-item": roundTrip(QueueAutopilotItem.self),
+        "queue-autopilot-global": roundTrip(QueueAutopilotGlobal.self),
+        "autopilot-status": roundTrip(QueueAutopilotStatus.self),
+        "autopilot-preview": roundTrip(QueueAutopilotPreview.self),
+        "autopilot-overview": roundTrip(QueueAutopilotOverview.self),
         "arbor-state": roundTrip(ArborState.self),
         "arbor-settings": roundTrip(ArborSettings.self),
     ]
@@ -414,6 +422,21 @@ final class ContractTests: XCTestCase {
         XCTAssertEqual(type, "sequence")
     }
 
+    /// The fixture of a Plan session of many items decodes, and its key matches the key pattern of the contract (OVERSIRE-1087).
+    func testPlanManyKeyMatchesTheContractPattern() throws {
+        let data = try Data(contentsOf: Self.root.appendingPathComponent("fixtures/launch-request/plan-many.json"))
+        let key = try XCTUnwrap(JSONDecoder().decode(LaunchRequest.self, from: data).key)
+        XCTAssertEqual(key, "plan:CAR-165+CAR-166+CAR-167+CAR-168")
+        for (file, type) in [("actions.json", "LaunchRequest"), ("daemon.json", "DaemonSession")] {
+            let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: Self.root.appendingPathComponent("schema/\(file)"))) as? [String: Any])
+            let defs = try XCTUnwrap(obj["$defs"] as? [String: Any])
+            let props = try XCTUnwrap((defs[type] as? [String: Any])?["properties"] as? [String: Any])
+            let pattern = try XCTUnwrap((props["key"] as? [String: Any])?["pattern"] as? String, file)
+            let re = try NSRegularExpression(pattern: "^(?:" + pattern + ")$")
+            XCTAssertNotNil(re.firstMatch(in: key, range: NSRange(key.startIndex..., in: key)), file)
+        }
+    }
+
     func testPlanFixtureLines() throws {
         let url = Self.root.appendingPathComponent("fixtures/suggestion/plan.json")
         let dec = JSONDecoder()
@@ -478,7 +501,7 @@ final class ContractTests: XCTestCase {
         let catalog = try EventCatalog.load(contract: Self.root)
         let dir = Self.root.appendingPathComponent("fixtures/event")
         let names = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".json") }
-        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json", "wait.started-turn-end.json", "agent.changed-cli.json", "account.changed-imported.json", "secret.resolved-account.json", "session.started-defined-account.json", "price.changed-account.json", "price.changed-removed.json", "account.changed-vendor.json", "account.removed-vendor.json", "account.changed-cloud.json", "settings.changed-cloud.json", "artifact.saved-draft.json", "hooks.repaired-added.json", "settings.changed-arbor.json"]
+        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json", "wait.started-turn-end.json", "agent.changed-cli.json", "account.changed-imported.json", "secret.resolved-account.json", "session.started-defined-account.json", "price.changed-account.json", "price.changed-removed.json", "account.changed-vendor.json", "account.removed-vendor.json", "account.changed-cloud.json", "settings.changed-cloud.json", "artifact.saved-draft.json", "hooks.repaired-added.json", "project.settings_changed-runbooks.json", "runbook.changed-fixed.json", "autopilot.turned_on-agent.json", "autopilot.turned_off-scope-done.json", "autopilot.resumed-pause-ended.json", "autopilot.resumed_all-pause-ended.json", "queue.added-batch.json", "plan.started-together.json", "settings.changed-arbor.json"]
         XCTAssertEqual(Set(names).subtracting(special), Set(catalog.kinds.keys.map { "\($0).json" }), "one fixture for each kind")
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
@@ -488,6 +511,85 @@ final class ContractTests: XCTestCase {
             if !special.contains(name) { XCTAssertEqual("\(e.kind.rawValue).json", name) }
         }
         XCTAssertFalse(catalog.problems(EventDraft(id: "x:1", at: Date(), kind: "made.up", actorType: .human, actor: "a", via: "cli", summary: "")).isEmpty)
+    }
+
+    /// OVERSIRE-1080: a runbook change and its fix. Each one follows the catalog.
+    func testRunbookChangedFixtures() throws {
+        let catalog = try EventCatalog.load(contract: Self.root)
+        let dir = Self.root.appendingPathComponent("fixtures/event")
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let cases: [(name: String, action: String, actor: ActorType, summary: String, fields: [String]?, fix: String?)] = [
+            ("runbook.changed", "saved", .human, "Runbook ship saved: steps", ["steps"], nil),
+            ("runbook.changed-fixed", "fixed", .agent, "Runbook ship fixed: Use claude-sonnet (steps)", ["steps"], "Use claude-sonnet"),
+        ]
+        for c in cases {
+            let e = try dec.decode(Event.self, from: Data(contentsOf: dir.appendingPathComponent(c.name + ".json")))
+            XCTAssertEqual(e.kind, .runbookChanged, c.name)
+            XCTAssertEqual(catalog.problems(e.draft), [], c.name)
+            XCTAssertEqual(e.draft.actorType, c.actor, c.name)
+            XCTAssertEqual(e.draft.summary, c.summary, c.name)
+            XCTAssertEqual(e.draft.payload?["runbook"]?.string, "ship", c.name)
+            XCTAssertEqual(e.draft.payload?["action"]?.string, c.action, c.name)
+            XCTAssertEqual(e.draft.payload?["fields"]?.array?.compactMap(\.string), c.fields, c.name)
+            XCTAssertEqual(e.draft.payload?["fix"]?.string, c.fix, c.name)
+        }
+    }
+
+    /// OVERSIRE-1091: a lane with pins, and the row of a pin. The old fixtures of a lane have no `pins` key.
+    func testQueuePinnedFixtures() throws {
+        let catalog = try EventCatalog.load(contract: Self.root)
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let dir = Self.root.appendingPathComponent("fixtures")
+        let lane = try dec.decode(QueueLane.self, from: Data(contentsOf: dir.appendingPathComponent("queue-lane/pinned.json")))
+        XCTAssertEqual(lane.pins, ["TOWERTAIL-5", "TOWERTAIL-3"], "the first pin names an item that is no entry")
+        XCTAssertEqual(lane.entries.map(\.key), ["TOWERTAIL-3"])
+        for name in ["empty.json", "runbook-entry.json", "two-entries.json"] {
+            let json = try JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent("queue-lane/\(name)"))) as? [String: Any]
+            XCTAssertNil(json?["pins"], name)
+        }
+        let e = try dec.decode(Event.self, from: Data(contentsOf: dir.appendingPathComponent("event/queue.pinned.json")))
+        XCTAssertEqual(e.kind, .queuePinned)
+        XCTAssertEqual(catalog.problems(e.draft), [])
+        XCTAssertEqual(e.draft.payload?["on"], .bool(true))
+        XCTAssertEqual(e.project, "oversire")
+        XCTAssertEqual(e.draft.actorType, .human)
+        let kinds = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: Self.root.appendingPathComponent("schema/event-kinds.json"))) as? [String: Any])
+        let entry = try XCTUnwrap((kinds["kinds"] as? [[String: Any]])?.first { $0["kind"] as? String == "queue.pinned" })
+        XCTAssertEqual(entry["domain"] as? String, "human")
+        XCTAssertEqual((entry["actorTypes"] as? [String])?.sorted(), ["agent", "human"])
+        XCTAssertEqual((entry["payload"] as? [String: Any])?["required"] as? [String], ["on"])
+    }
+
+    /// OVERSIRE-1089: a row for each item that `queue.add` puts in a lane, alone or in a batch.
+    func testQueueAddedFixtures() throws {
+        let catalog = try EventCatalog.load(contract: Self.root)
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let dir = Self.root.appendingPathComponent("fixtures/event")
+        let one = try dec.decode(Event.self, from: Data(contentsOf: dir.appendingPathComponent("queue.added.json")))
+        XCTAssertEqual(one.kind, .queueAdded)
+        XCTAssertEqual(catalog.problems(one.draft), [])
+        XCTAssertEqual(one.draft.payload, ["lane": .string("OVERSIRE"), "position": .int(1), "batch": .int(1)])
+        XCTAssertEqual(one.draft.actorType, .human)
+        let batch = try dec.decode(Event.self, from: Data(contentsOf: dir.appendingPathComponent("queue.added-batch.json")))
+        XCTAssertEqual(batch.kind, .queueAdded)
+        XCTAssertEqual(catalog.problems(batch.draft), [])
+        XCTAssertEqual(batch.draft.payload, ["lane": .string("OVERSIRE"), "runbook": .string("ship"), "position": .int(1), "batch": .int(4)])
+        XCTAssertEqual(batch.draft.actorType, .human)
+        let kinds = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: Self.root.appendingPathComponent("schema/event-kinds.json"))) as? [String: Any])
+        let entry = try XCTUnwrap((kinds["kinds"] as? [[String: Any]])?.first { $0["kind"] as? String == "queue.added" })
+        XCTAssertEqual(entry["domain"] as? String, "human")
+        XCTAssertEqual((entry["actorTypes"] as? [String])?.sorted(), ["agent", "human"])
+        let payload = try XCTUnwrap(entry["payload"] as? [String: Any])
+        XCTAssertEqual(payload["additionalProperties"] as? Bool, false)
+        XCTAssertEqual(payload["required"] as? [String], ["lane", "position", "batch"])
+        XCTAssertEqual((payload["properties"] as? [String: Any])?.keys.sorted(), ["batch", "lane", "position", "runbook"])
+        // A row with a field that is not in the catalog fails.
+        let bad = EventDraft(id: "app:mba:OVERSIRE-1:add:1", at: Date(), kind: .queueAdded, item: "OVERSIRE-1", project: "oversire", actorType: .human, actor: "a",
+                             via: "app@mba", summary: "Added OVERSIRE-1 to the queue of OVERSIRE", payload: ["lane": .string("OVERSIRE"), "batch": .int(1), "keys": .int(1)])
+        XCTAssertEqual(catalog.problems(bad), ["queue.added: payload fields [\"keys\"]", "queue.added: payload needs [\"position\"]"])
     }
 
     func testAlertRequestKeepsAnUnknownValue() throws {

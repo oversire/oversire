@@ -50,7 +50,7 @@ public final class FakeRunbookEngine: @unchecked Sendable {
             var r = RunbookRun(id: RunbookRunID(rawValue: String(format: "rb_%08x", made)), item: s.item, title: s.title, machine: machine,
                                runtime: s.runtime ?? runtime, repo: s.repo, runbook: s.runbook, agents: s.agents, notes: s.notes,
                                state: .running, steps: s.runbook.steps.map { StepRun(step: $0.id, state: .waits) },
-                               started: at, updated: at)
+                               started: at, updated: at, place: s.place, tab: s.tab, workDir: s.workDir)
             let first = s.startAt.flatMap { s.runbook.index(of: $0) } ?? 0
             for st in s.runbook.steps.prefix(first) { set(&r, st.id) { $0.state = .skipped } }
             enter(&r, first, approved: s.startAt != nil)

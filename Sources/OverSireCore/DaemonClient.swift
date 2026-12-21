@@ -216,6 +216,19 @@ public final class DaemonClient: Sendable {
         return try Self.decode(try await send(r))
     }
 
+    /// The agent kinds that a runtime detects. 404: an unknown runtime. 501: the runtime does not list agent kinds.
+    public func runtimeAgents(runtime id: String) async throws -> RuntimeAgentsPage {
+        try await runtimeGet("/v1/runtimes/\(Self.escape(id))/agents")
+    }
+
+    /// The models of an agent kind of a runtime. Orca probes for the list, so the call takes more time.
+    /// `repo`: the models can differ by workspace. 404: an unknown runtime or agent kind. 501: the runtime does not list agent kinds.
+    public func models(agent: String, runtime id: String, repo: String?) async throws -> AgentModels {
+        var r = request("/v1/runtimes/\(Self.escape(id))/agents/\(Self.escape(agent))/models" + Self.query(["repo": repo]))
+        r.timeoutInterval = 40
+        return try Self.decode(try await send(r))
+    }
+
     public func workspaces() async throws -> DaemonWorkspacesPage { try await runtimeGet("/v1/workspaces") }
 
     /// The daemon asks each runtime. Orca under load, or with many workspaces, takes more than the default timeout.
@@ -485,6 +498,18 @@ public final class DaemonClient: Sendable {
         var c = URLComponents()
         c.queryItems = q.queryItems
         return try await get("/v1/items/\(Self.escape(q.item))/events?" + (c.percentEncodedQuery ?? ""))
+    }
+
+    /// The rows of the events table after `after`, oldest first (GET /v1/events/rows). `kinds` is a comma list, `project`
+    /// has no case, and `since` is the oldest `at`. Member route. Errors: `vendor` with code "400" for a bad `since`.
+    /// An old daemon ignores `project` and `since`, and gives all the rows.
+    public func eventRows(kinds: [String], project: String? = nil, since: Date? = nil, after: Int64 = 0,
+                          limit: Int? = nil) async throws -> Event.Page {
+        let from = since.map { ISO8601DateFormatter().string(from: $0) }
+        let filter: String? = kinds.isEmpty ? nil : kinds.joined(separator: ",")
+        let cursor: String? = after > 0 ? String(after) : nil
+        return try await get("/v1/events/rows" + Self.query(["kinds": filter, "project": project, "since": from,
+                                                             "after": cursor, "limit": limit.map(String.init)]))
     }
 
     package static func query(_ items: KeyValuePairs<String, String?>) -> String {

@@ -1,6 +1,11 @@
 import Cocoa
 import OverSireCore
 
+/// The epics that the Timeline shows.
+enum PlanTimelineMode: String {
+    case all, activeAndLinked
+}
+
 /// The geometry of the Timeline segment: one row for each epic, one row for each open item, the blocker arrows and the calendar.
 /// x 0 is the left edge of the label column. y 0 is the top of the header.
 struct PlanGanttModel: Equatable {
@@ -96,6 +101,19 @@ struct PlanGanttModel: Equatable {
     static func x(_ day: PlanDay, firstDay: PlanDay, zoom: Zoom) -> CGFloat { label + CGFloat(day - firstDay) * zoom.dayW }
 
     func row(key: String) -> Row? { rows.first { $0.key == key.uppercased() } }
+
+    /// The epics of the Timeline: all of them, or the active epics and each epic with a direct link to an active one.
+    static func shownEpics(_ graph: PlanGraph, epics: [OverSireCore.Epic], mode: PlanTimelineMode) -> Set<EpicID> {
+        guard mode == .activeAndLinked else { return Set(epics.map(\.id)) }
+        let active = Set(epics.filter { $0.state == .active }.map(\.id))
+        var linked = active
+        for e in graph.edges {
+            guard let a = graph.nodes[e.from]?.epic, let b = graph.nodes[e.to]?.epic else { continue }
+            if active.contains(a) { linked.insert(b) }
+            if active.contains(b) { linked.insert(a) }
+        }
+        return linked
+    }
 
     /// The days to show: from a Monday at least 2 weeks before today, to 2 weeks after the last end or due date. At least 9 weeks.
     static func range(schedule: PlanSchedule, epics: [OverSireCore.Epic], forecasts: [EpicID: EpicForecast], today: Date,

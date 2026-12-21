@@ -201,6 +201,24 @@ final class EventDeskTests: XCTestCase {
         XCTAssertEqual(EventCatalog.repo.problems(r[0]), [])
     }
 
+    /// OVERSIRE-1099: a row of the autopilot engine keeps its fixed id, so a second owner writes no second row.
+    func testPilotKeepsTheFixedId() async {
+        let o = Outlet()
+        let d = desk(o) { self.start }
+        d.pilot(.autopilotResumed, id: "autopilot:oversire:resumed:1797862320", item: nil, project: "OVERSIRE", "Autopilot of OVERSIRE resumed: the pause ended",
+                payload: ["project": .string("OVERSIRE"), "reason": .string("pause-ended")])
+        d.pilot(.autopilotResumedAll, id: "autopilot:all:resumed:1797930000", item: nil, project: nil, "All projects resumed: the pause ended",
+                payload: ["reason": .string("pause-ended")])
+        let r = await rows(o, count: 2)
+        XCTAssertEqual(r.map(\.id), ["autopilot:oversire:resumed:1797862320", "autopilot:all:resumed:1797930000"])
+        XCTAssertEqual(r.map(\.actorType), [.system, .system])
+        XCTAssertEqual(r.map(\.actor), ["autopilot", "autopilot"])
+        XCTAssertEqual(r.map(\.via), ["app@mba", "app@mba"])
+        XCTAssertEqual(r.map(\.project), ["oversire", nil])
+        XCTAssertEqual(r.map(\.onBehalf), ["fritz@example.com", "fritz@example.com"])
+        for x in r { XCTAssertEqual(EventCatalog.repo.problems(x), []) }
+    }
+
     func testEpicsSendsBackfillOnce() async {
         let o = Outlet()
         let d = desk(o) { self.start }

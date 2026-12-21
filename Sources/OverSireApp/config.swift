@@ -115,8 +115,8 @@ struct AgentPRRights: Codable, Equatable {
 }
 
 // The queue, the AI checks of agents, the intake agent and the write-back to Plane.
+// Autopilot is a switch of each project (QueuePilot), not a field here (OVERSIRE-1101). An old `autoStart` key is ignored.
 struct AgentsConfig: Codable, Equatable {
-    var autoStart = true                // the queue starts the next item when its condition holds
     var slots: [String: Int] = [:]      // project ref key → agents at the same time
     var startLabel = "agent"            // a Plane label that adds the item to the queue
     var botUser = ""                    // a Plane assignee that adds the item to the queue
@@ -139,7 +139,6 @@ struct AgentsConfig: Codable, Equatable {
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        autoStart = try c.decodeIfPresent(Bool.self, forKey: .autoStart) ?? true
         slots = try c.decodeIfPresent([String: Int].self, forKey: .slots) ?? [:]
         startLabel = try c.decodeIfPresent(String.self, forKey: .startLabel) ?? "agent"
         botUser = try c.decodeIfPresent(String.self, forKey: .botUser) ?? ""
@@ -391,12 +390,34 @@ struct ProjectsConfig: Codable {
 
     func local(_ key: String) -> ProjectLocalSettings { settings[key.uppercased()] ?? ProjectLocalSettings() }
 
-    /// The default runbook of a project. A removed runbook falls back to Ship, then to the first runbook.
-    func runbook(for key: String) -> Runbook? {
-        local(key).runbook.flatMap(runtime.runbook) ?? runtime.runbook(Runbook.shipID) ?? runtime.runbooks.first
+    /// The runbook of a project for a role. `.ship`: "Ship with", then Ship, then the first runbook.
+    /// `.plan`: "Plan with", then Plan. A removed runbook gives nil; Plan does not fall back to Ship.
+    func runbook(for key: String, use: RunbookRole = .ship) -> Runbook? {
+        switch use {
+        case .ship: return local(key).runbook.flatMap(runtime.runbook) ?? runtime.runbook(Runbook.shipID) ?? runtime.runbooks.first
+        case .plan: return local(key).planRunbook.flatMap(runtime.runbook) ?? runtime.runbook(Runbook.planID)
+        }
+    }
+
+    /// What happens to an item of the project that has no spec. No value: plan it first.
+    func noSpec(for key: String) -> NoSpecRule { local(key).noSpec ?? .planFirst }
+
+    /// The read model of project.runbooks: the Plan and Ship runbooks of a project as ids, and the rule for an item with no spec.
+    func runbooks(of p: ProjectSummary) -> ProjectRunbooks {
+        ProjectRunbooks(project: p.identifier, plan: runbook(for: p.identifier, use: .plan)?.id, ship: runbook(for: p.identifier)?.id,
+                        noSpec: noSpec(for: p.identifier).rawValue, agent: local(p.identifier).agent.flatMap { $0.isEmpty ? nil : $0 })
     }
 
     mutating func setLocal(_ key: String, _ s: ProjectLocalSettings) { settings[key.uppercased()] = s }
+
+    /// Where the sessions of a project open (OVERSIRE-1073). Tab is the default.
+    func sessionPlace(_ key: String) -> SessionPlace { local(key).sessionsIn }
+
+    /// The folder where the agent of an item starts in a tab: the bound group of the item, else `.wt/<key>` under the root.
+    func workDir(root: String, binding: WorktreeBinding?, key: String) -> String {
+        guard let binding else { return (root as NSString).appendingPathComponent(WorktreeBinding.defaultGroup(key)) }
+        return binding.group.hasPrefix("/") ? binding.dir : (root as NSString).appendingPathComponent(binding.group)
+    }
 
     // The notification settings of a project. Nil when the project is muted.
     func notifications(for key: String) -> ProjectNotificationSettings? {
@@ -423,8 +444,15 @@ struct ProjectsConfig: Codable {
         var r = runtime
         if let p = l.prompt, !p.isEmpty { r.prompt = p }
         let a = agent ?? defaultAgent(item.key)
-        let start = r.launch(a, name: item.key, key: item.key, title: item.title).withArtifactAccount(artifactTarget(project)?.raw)
+        var start = r.launch(a, name: item.key, key: item.key, title: item.title).withArtifactAccount(artifactTarget(project)?.raw)
+        if let m = projectModel(project, agent: a) { start.model = m }
         return (start, SessionPrompt.withSubItemsRule(r.prompt(for: item, group: group)))
+    }
+
+    /// The model of the project for its agent (OVERSIRE-1077): nil when the project has none, or when the start names another agent.
+    func projectModel(_ key: String, agent: String) -> String? {
+        guard agent == defaultAgent(key), let m = local(key).agentModel, !m.isEmpty else { return nil }
+        return m
     }
 
     /// The agent of the project of a key ("ENG-4" or "ENG"), else the default agent.
@@ -586,6 +614,37 @@ extension ProjectsConfig {
     }
 }
 
+/// The role of a runbook of a project (OVERSIRE-1079): the runbook that plans an item, or the runbook that ships it.
+enum RunbookRole: String, Codable, CaseIterable {
+    case plan, ship
+}
+
+/// What happens to an item of a project that has no spec: plan it first, or hold it.
+enum NoSpecRule: String, Codable, CaseIterable {
+    case planFirst = "plan"
+    case hold
+}
+
+/// The queue rules of a project (OVERSIRE-1092). The start rule applies to the whole lane and wins over the condition of each entry.
+struct ProjectQueueSettings: Codable, Equatable {
+    /// What happens to a plan that passes its review: it goes on to Ship, or it stops for the user.
+    enum AfterPlan: String, Codable, CaseIterable { case ship, stop }
+
+    var startWhen: QueueEntry.Condition = .slot
+    var afterPlan: AfterPlan = .ship
+
+    init(startWhen: QueueEntry.Condition = .slot, afterPlan: AfterPlan = .ship) {
+        self.startWhen = startWhen
+        self.afterPlan = afterPlan
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        startWhen = (try? c.decodeIfPresent(QueueEntry.Condition.self, forKey: .startWhen)) ?? .slot
+        afterPlan = (try? c.decodeIfPresent(AfterPlan.self, forKey: .afterPlan)) ?? .ship
+    }
+}
+
 // Project settings that stay on this Mac. They work the same for each tracker.
 struct ProjectLocalSettings: Codable, Equatable {
     var icon = IconChoice.auto
@@ -593,9 +652,19 @@ struct ProjectLocalSettings: Codable, Equatable {
     var github: [String] = []         // "org" or "owner/repo"
     var orcaRoot: String?
     var branchTemplate: String?       // {key}, {KEY}, {slug}, {title}
+    /// The agent of one session of the project. Nil: the default agent of the app.
     var agent: String?
+    /// The model of that agent (OVERSIRE-1077), for example a model of an Orca agent. Nil: the model of the agent.
+    var agentModel: String?
     var prompt: String?
-    var runbook: String?              // the default Runbook id; nil: full
+    /// "Ship with": the runbook that ships an item. Nil: the runbook Ship, then the first runbook.
+    var runbook: String?
+    /// "Plan with": the runbook that plans an item. Nil: the runbook Plan.
+    var planRunbook: String?
+    /// What happens to an item with no spec. Nil: plan it first.
+    var noSpec: NoSpecRule?
+    /// Where the sessions of the project open (OVERSIRE-1073): a pane of a tab in the main workspace, or an own Orca workspace.
+    var sessionsIn = SessionPlace.tab
     var notifications: ProjectNotificationSettings?   // nil uses the app default
     var categories: [String: StatusCategory] = [:]   // status id → category
     var hidden = false
@@ -608,6 +677,8 @@ struct ProjectLocalSettings: Codable, Equatable {
     var review = ProjectReviewSettings()
     /// Where the new artifacts of the project go (OVERSIRE-700): mac or claude:<name>. Nil: This Mac.
     var artifacts: String?
+    /// The queue rules of the project (OVERSIRE-1092). Nil: the defaults.
+    var queue: ProjectQueueSettings?
 
     static let defaultBranch = "{key}/{slug}"
 
@@ -621,8 +692,17 @@ struct ProjectLocalSettings: Codable, Equatable {
         orcaRoot = try c.decodeIfPresent(String.self, forKey: .orcaRoot)
         branchTemplate = try c.decodeIfPresent(String.self, forKey: .branchTemplate)
         agent = try c.decodeIfPresent(String.self, forKey: .agent)
+        agentModel = try c.decodeIfPresent(String.self, forKey: .agentModel)
         prompt = try c.decodeIfPresent(String.self, forKey: .prompt)
         runbook = try c.decodeIfPresent(String.self, forKey: .runbook)
+        planRunbook = try c.decodeIfPresent(String.self, forKey: .planRunbook)
+        noSpec = try c.decodeIfPresent(NoSpecRule.self, forKey: .noSpec)
+        sessionsIn = (try? c.decodeIfPresent(SessionPlace.self, forKey: .sessionsIn)) ?? .tab
+        // Before OVERSIRE-1079 a project had one default. A user who set Plan (or Plan only) gets Plan to plan and Ship to ship.
+        if planRunbook == nil, let old = runbook, ["plan", "plan-only"].contains(old) {
+            planRunbook = old
+            runbook = nil
+        }
         notifications = try c.decodeIfPresent(ProjectNotificationSettings.self, forKey: .notifications)
         categories = try c.decodeIfPresent([String: StatusCategory].self, forKey: .categories) ?? [:]
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
@@ -631,6 +711,7 @@ struct ProjectLocalSettings: Codable, Equatable {
         closeDoneEpics = try c.decodeIfPresent(Bool.self, forKey: .closeDoneEpics) ?? true
         review = try c.decodeIfPresent(ProjectReviewSettings.self, forKey: .review) ?? ProjectReviewSettings()
         artifacts = try c.decodeIfPresent(String.self, forKey: .artifacts)
+        queue = try? c.decodeIfPresent(ProjectQueueSettings.self, forKey: .queue)
     }
 
     // The branch name of an item: {key} lowercase, {KEY}, {slug} from the title, {title}.
@@ -798,6 +879,9 @@ struct AgentLaunch: Equatable {
     var runsOn: [String]?   // nil: any machine
     var definedAccount: String?   // the AgentAccountDef id; home adds its env at the start
     var mode: String?
+    /// An agent kind of the runtime (OVERSIRE-1077), for example opencode in Orca. The runtime starts the kind itself, so the
+    /// launch has no command, no env and no account. `cli` holds the same id.
+    var runtimeAgent: String?
 
     /// Only the terminal runtime can start an agent with no base CLI.
     var terminalOnly: Bool { RuntimeConfig.baseCLI(cli) == nil }
@@ -815,7 +899,8 @@ struct AgentLaunch: Equatable {
     /// The runbook form of the start. `command` is the resolved command of the step.
     func spec(command: String?) -> AgentLaunchSpec {
         AgentLaunchSpec(cli: cli, command: command, model: model, effort: effort, profile: profile,
-                        definedAccount: definedAccount, mode: mode, env: env.isEmpty ? nil : env, envSecrets: envSecrets.isEmpty ? nil : envSecrets)
+                        definedAccount: definedAccount, mode: mode, env: env.isEmpty ? nil : env, envSecrets: envSecrets.isEmpty ? nil : envSecrets,
+                        runtimeAgent: runtimeAgent)
     }
 
     /// The same start with the Claude account of the artifact target of the project (OVERSIRE-701).
@@ -840,6 +925,7 @@ extension LaunchRequest {
         model = l.model
         effort = l.effort
         profile = l.profile
+        runtimeAgent = l.runtimeAgent
         if let c = l.command { command = c }
         applyEnv(l)
     }
@@ -938,8 +1024,10 @@ struct RuntimeConfig: Codable, Equatable {
     /// A built-in CLI is its own agent with Auto values. An agent from before OVERSIRE-317 has no profile:
     /// the first word of its command gives the base CLI. The first edit saves the profile.
     /// A local entry wins over a shared agent of the same name.
+    /// An agent kind of Orca (`orca:<id>`, OVERSIRE-1077) has the kind as its base CLI.
     func profile(_ agent: String) -> AgentProfile {
         if let p = profiles[agent] { return p }
+        if let id = OrcaAgentName.id(agent) { return AgentProfile(cli: id) }
         if let d = sharedDef(agent) { return AgentProfile(cli: d.cli, model: d.model ?? "", effort: d.effort ?? "") }
         return AgentProfile(cli: Self.baseCLI(agent) ?? Self.baseCLI(command(for: agent).program))
     }
@@ -1005,6 +1093,7 @@ struct RuntimeConfig: Codable, Equatable {
     /// The agent with its resolved command and env. A bad template gives a nil command, as before.
     /// `device` is the secret scope of an agent of this Mac only.
     func launch(_ agent: String, name: String, key: String, title: String, device: String = AppEnvironment.appDevice) -> AgentLaunch {
+        if let id = OrcaAgentName.id(agent) { return Self.orcaLaunch(id, model: profile(agent).model) }
         let p = profile(agent)
         let c = command(for: agent)
         let shared = sharedDef(agent)
@@ -1016,6 +1105,12 @@ struct RuntimeConfig: Codable, Equatable {
                            command: try? c.resolve(name: name, key: key, title: title),
                            env: e.env, envSecrets: e.secrets, runsOn: shared?.runsOn ?? runsOn[agent],
                            definedAccount: shared?.account, mode: shared?.mode?.rawValue)
+    }
+
+    /// The start of an agent kind of Orca (OVERSIRE-1077): Orca starts the kind itself with the model, so the launch has no
+    /// command, no env and no account.
+    static func orcaLaunch(_ id: String, model: String) -> AgentLaunch {
+        AgentLaunch(profile: OrcaAgentName.name(id), cli: id, model: model.isEmpty ? nil : model, runtimeAgent: id)
     }
 
     func command(for agent: String) -> LaunchCommand {
@@ -1063,6 +1158,17 @@ struct RuntimeConfig: Codable, Equatable {
         let names = Array(commands.keys) + Array(profiles.keys) + Array(Self.shared.defs.keys) + [agent]
         for k in names.sorted() where k != Self.intakeKey && !out.contains(k) { out.append(k) }
         return out
+    }
+
+    /// The agents that the user added or that home shares (OVERSIRE-1077): the agents with no built-in CLI of the same name.
+    var addedAgents: Set<String> { Set(agents).subtracting(Self.baseCLIs) }
+
+    /// True when an agent of OverSire starts the name with a model (OVERSIRE-1077): an agent that the user added, or a built-in CLI
+    /// with a model flag. The agent kind of Orca with the same name adds nothing, so the pickers do not list it under "From Orca".
+    /// opencode stays there: its CLI has no model flag, so only Orca gives it a model.
+    static func startsWithModel(_ name: String, added: Set<String>) -> Bool {
+        if added.contains(name) { return true }
+        return baseCLIs.contains(name) && AgentProfile(cli: name, model: "m").flags(for: LaunchCommand(name)).contains { AgentProfile.modelFlags.contains($0) }
     }
 
     // A hand-edited bad template falls back to the default.
@@ -1161,7 +1267,6 @@ struct AIConfig: Codable, Equatable {
     var pickProject = true
     // Features for agents and CI. Each is a switch in Settings › AI.
     var agentChecks = true              // "looks done" and "looks stuck"
-    var queueOrder = true
     var intakeAgent = true
     var sessionSummary = true
     var ciExplain = true                // a short cause of a failed run that no agent watches
@@ -1193,7 +1298,7 @@ struct AIConfig: Codable, Equatable {
         tidy = try c.decodeIfPresent(Bool.self, forKey: .tidy) ?? true
         pickProject = try c.decodeIfPresent(Bool.self, forKey: .pickProject) ?? true
         agentChecks = try c.decodeIfPresent(Bool.self, forKey: .agentChecks) ?? true
-        queueOrder = try c.decodeIfPresent(Bool.self, forKey: .queueOrder) ?? true
+        // The old "queueOrder" key has no setting now: the map gives the order (OVERSIRE-1095). The decoder ignores the key.
         intakeAgent = try c.decodeIfPresent(Bool.self, forKey: .intakeAgent) ?? true
         sessionSummary = try c.decodeIfPresent(Bool.self, forKey: .sessionSummary) ?? true
         ciExplain = try c.decodeIfPresent(Bool.self, forKey: .ciExplain) ?? true

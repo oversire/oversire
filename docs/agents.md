@@ -30,7 +30,8 @@ OverSire has three levels for coding agents (OVERSIRE-881). The page Settings �
 | Accounts  | One card for each account, the editor, the limit steps (Warn at and High at).                              |
 | Queue     | The queue, worktrees, CI, pull requests, the intake agent and the planner.                                  |
 | Approvals | The approval rules.                                                                                         |
-| Runbooks  | The runbooks.                                                                                               |
+
+The runbooks have their own page, Settings › Runbooks (OVERSIRE-1081). See [runbooks.md](runbooks.md).
 
 The prices of the accounts come later (OVERSIRE-902). There is no Prices tab yet.
 
@@ -41,6 +42,17 @@ The prices of the accounts come later (OVERSIRE-902). There is no Prices tab yet
 - A row with no secret value on home shows a warning with a text. A color alone never marks it.
 - The editor shows the command that OverSire starts. A secret shows only as a key.
 - Test session runs one short turn with the env of the agent and its account.
+- When Orca does not list a base CLI of an agent, for example `codex`, the row shows "⚠ Orca on <machine> does not list codex." and the link "Show in Orca".
+  The link opens Orca. Turn the agent on in Orca Settings › Agents. When Orca gives no list (Orca is off), the row shows no warning.
+
+### Agents of Orca (OVERSIRE-1077)
+
+- An agent kind that Orca detects on the sessions machine shows under "From Orca" when no agent of OverSire starts it with a model: `opencode (Orca)`, `omp (Orca)`.
+  `claude` stays out: OverSire starts it with a model.
+- The pickers are the session menu, "One session agent" on the card "Work" of the project settings (OVERSIRE-1082) and the agent of a runbook step.
+- The name in the app is `orca:<id>`, for example `orca:opencode`. The runtime starts the kind itself, so the start sends no command.
+- The card "Work" shows the Model popup under "One session agent", and the popup follows the agent. `oversire project sessions P --agent orca:opencode --model M` sets both.
+- When Orca opens the agent in its own tab, because OverSire cannot give it the model or the effort, the toast of the start says why.
 
 ### Accounts tab
 
