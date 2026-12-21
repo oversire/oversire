@@ -61,10 +61,11 @@ public struct AgentLaunchSpec: Codable, Hashable, Sendable {
     public var mode: String?
     public var env: [String: String]?
     public var envSecrets: [String: AgentSecretRef]?
+    public var runtimeAgent: String?     // an agent kind of the runtime: the runtime starts that kind itself
 
     public init(cli: String, command: String? = nil, model: String? = nil, effort: String? = nil, profile: String,
                 definedAccount: String? = nil, mode: String? = nil,
-                env: [String: String]? = nil, envSecrets: [String: AgentSecretRef]? = nil) {
+                env: [String: String]? = nil, envSecrets: [String: AgentSecretRef]? = nil, runtimeAgent: String? = nil) {
         self.cli = cli
         self.command = command
         self.model = model
@@ -74,6 +75,7 @@ public struct AgentLaunchSpec: Codable, Hashable, Sendable {
         self.mode = mode
         self.env = env
         self.envSecrets = envSecrets
+        self.runtimeAgent = runtimeAgent
     }
 }
 

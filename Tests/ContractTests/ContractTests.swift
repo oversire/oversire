@@ -91,6 +91,7 @@ final class ContractTests: XCTestCase {
         "session-ask": roundTrip(SessionAsk.self),
         "session-handover": roundTrip(SessionHandover.self),
         "daemon-runtimes-page": roundTrip(DaemonRuntimesPage.self),
+        "runtime-agents-page": roundTrip(RuntimeAgentsPage.self),
         "runtime-pair": roundTrip(RuntimePair.self),
         "daemon-repos-page": roundTrip(DaemonReposPage.self),
         "daemon-workspaces-page": roundTrip(DaemonWorkspacesPage.self),
