@@ -500,6 +500,18 @@ public final class DaemonClient: Sendable {
         return try await get("/v1/items/\(Self.escape(q.item))/events?" + (c.percentEncodedQuery ?? ""))
     }
 
+    /// The rows of the events table after `after`, oldest first (GET /v1/events/rows). `kinds` is a comma list, `project`
+    /// has no case, and `since` is the oldest `at`. Member route. Errors: `vendor` with code "400" for a bad `since`.
+    /// An old daemon ignores `project` and `since`, and gives all the rows.
+    public func eventRows(kinds: [String], project: String? = nil, since: Date? = nil, after: Int64 = 0,
+                          limit: Int? = nil) async throws -> Event.Page {
+        let from = since.map { ISO8601DateFormatter().string(from: $0) }
+        let filter: String? = kinds.isEmpty ? nil : kinds.joined(separator: ",")
+        let cursor: String? = after > 0 ? String(after) : nil
+        return try await get("/v1/events/rows" + Self.query(["kinds": filter, "project": project, "since": from,
+                                                             "after": cursor, "limit": limit.map(String.init)]))
+    }
+
     package static func query(_ items: KeyValuePairs<String, String?>) -> String {
         var c = URLComponents()
         c.queryItems = items.compactMap { k, v in v.map { URLQueryItem(name: k, value: $0) } }

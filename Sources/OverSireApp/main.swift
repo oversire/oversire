@@ -141,6 +141,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     let workstreams = WorkstreamIndex()
     let cleaner = Cleaner()
     lazy var queue = WorkQueue(writes: STORE_WRITES, store: projectStore, agents: agentIndex)
+    lazy var queueLog = QueueLogBook()
     lazy var ciOps = CIOps(accounts: ENV, rights: { AGENTS.ci }, tracked: { Set(REPOS) }, desk: { EVENTS },
                            refresh: { [weak self] repo in
                                await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
