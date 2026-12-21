@@ -167,7 +167,7 @@ struct SessionStartMenu {
             if let root { s.root = { _ in root } }
             Task {
                 do {
-                    let run = try await s.start(book, item: item, in: snap.summary, at: step)
+                    let run = try await s.start(book, item: item, in: snap.summary, at: step, snap: snap)
                     await MainActor.run { started(run) }
                 } catch {
                     let info = (error as? ProviderError)?.message ?? error.localizedDescription

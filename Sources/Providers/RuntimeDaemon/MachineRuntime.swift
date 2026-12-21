@@ -112,6 +112,7 @@ public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, Workspace
     /// Starts the session on the first reachable runtime with workspaces, else on the first reachable runtime.
     public func launch(_ r: LaunchRequest) async throws -> Launch {
         try await checkEnv(plain: r.env?.isEmpty == false, secrets: r.envSecrets?.isEmpty == false)
+        try await checkTabs(r.tab != nil || r.workDir != nil)
         var r = r
         if try await !acceptsDefs(agent: r.profile ?? r.agent.rawValue, account: r.definedAccount, mode: r.mode) { r.mode = nil }
         let rts = try await refresh().filter(\.reachable)
@@ -126,8 +127,9 @@ public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, Workspace
         return Launch(card: s.workspace.id, handle: s.id, paneKey: res.paneKey ?? "", turnStarted: res.turnStarted ?? false, reused: res.reused ?? false)
     }
 
-    /// The error codes of a start with env on an old daemon.
+    /// The error codes of a start with env, or of a start in a tab, on an old daemon.
     public static let noLaunchEnv = "no_launch_env"
+    public static let noLaunchTabs = "no_launch_tabs"
     public static let noAgentSecrets = "no_agent_secrets"
     public static let noKeepGoing = "no_keep_going"
     public static let noAgentDefs = "no_agent_defs"
@@ -141,6 +143,14 @@ public class MachineRuntime: AgentRuntime, SessionIO, HostFileWriting, Workspace
         }
         if !me.has(DaemonInfo.launchEnv) {
             throw ProviderError.vendor(code: Self.noLaunchEnv, message: "\(machine) does not know agent env. Update oversire on \(machine).")
+        }
+    }
+
+    /// An old daemon refuses a request with a tab or a work dir (HTTP 400). A start in a tab asks for the feature first (OVERSIRE-1073).
+    func checkTabs(_ tab: Bool) async throws {
+        guard tab else { return }
+        guard try await client.whoami().has(DaemonInfo.launchTabs) else {
+            throw ProviderError.vendor(code: Self.noLaunchTabs, message: "Update oversire on \(machine) to open sessions as tabs.")
         }
     }
 

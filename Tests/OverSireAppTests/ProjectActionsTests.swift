@@ -367,4 +367,67 @@ final class ProjectActionsTests: XCTestCase {
         let rows = await rig.outlet.rows.filter { $0.kind == .projectSettingsChanged }
         XCTAssertTrue(rows.isEmpty)
     }
+
+    // OVERSIRE-1073
+    private func sessions(_ rig: EpicRig, _ id: String, _ args: [String: JSONValue]) async -> ActionResult {
+        let spec = ProjectActions(link: ActionLink(rig.d)).specs.first { $0.id == id }!
+        return await spec.perform(ActionArgs(.object(args), caller: .cli(agent: "codex s1")))
+    }
+
+    func testSessionsReadsTheSetting() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        var l = ProjectLocalSettings()
+        l.orcaRoot = "~/Projects/fake"
+        PROJECTS_CFG.setLocal("FAKE", l)
+        let rig = try await EpicRig()
+        let tab = JSONValue.object(["project": .string("FAKE"), "openIn": .string("tab"), "root": .string("~/Projects/fake"), "group": .string(".wt/{key}")])
+        let r = await sessions(rig, "project.sessions", ["project": .string("FAKE")])
+        XCTAssertEqual(r, .ok(summary: "FAKE sessions open as tabs in ~/Projects/fake: one tab for each epic. Code goes to .wt/{key}.", data: tab))
+        // An item key finds the project. A project with no workspace says so.
+        let byKey = await sessions(rig, "project.sessions", ["key": .string("fake-1")])
+        guard case .ok(_, let data, _) = byKey else { return XCTFail("\(byKey)") }
+        XCTAssertEqual(data?["project"], .string("FAKE"))
+        let p = try await rig.summary
+        XCTAssertEqual(PROJECTS_CFG.sessions(of: p).line, "FAKE sessions open as tabs in ~/Projects/fake: one tab for each epic. Code goes to .wt/{key}.")
+        let miss = await sessions(rig, "project.sessions", ["project": .string("NOPE")])
+        XCTAssertEqual(miss, .failed("No project matches NOPE. Pass --project."))
+        let folder = await sessions(rig, "project.sessions", ["dirs": .array([.string("/nowhere")])])
+        XCTAssertEqual(folder, .failed("No project matches /nowhere. Pass --project."))
+    }
+
+    func testSetSessionsWritesTheEvent() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        let rig = try await EpicRig()
+        let r = await sessions(rig, "project.setSessions", ["project": .string("fake"), "openIn": .string("workspace")])
+        XCTAssertEqual(r, .ok(summary: "FAKE sessions open in an own Orca workspace for each item. Code goes to .wt/{key}.",
+                              data: .object(["project": .string("FAKE"), "openIn": .string("workspace"), "group": .string(".wt/{key}")])))
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").sessionsIn, .workspace)
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").planRunbook, nil, "the other settings stay")
+        let row = await rig.row(.projectSettingsChanged)
+        XCTAssertEqual(row?.payload?["fields"], .array([.string("sessionsIn")]))
+        XCTAssertEqual(row?.payload?["project"], .string("FAKE"))
+        XCTAssertEqual(row?.project, "fake")
+        XCTAssertEqual(row?.actorType, .agent)
+        XCTAssertEqual(row?.actor, "codex s1")
+        XCTAssertEqual(row.map { EventCatalog.repo.problems($0) }, [])
+
+        // The same value makes no row. A bad value changes nothing.
+        let same = await sessions(rig, "project.setSessions", ["project": .string("FAKE"), "openIn": .string("workspace")])
+        guard case .ok = same else { return XCTFail("\(same)") }
+        await rig.d.projectStore.events.settled()
+        let rows = await rig.outlet.rows.filter { $0.kind == .projectSettingsChanged }
+        XCTAssertEqual(rows.count, 1, "no change, no row")
+        let bad = await sessions(rig, "project.setSessions", ["project": .string("FAKE"), "openIn": .string("card")])
+        XCTAssertEqual(bad, .failed("openIn is tab or workspace."))
+        let none = await sessions(rig, "project.setSessions", ["project": .string("FAKE")])
+        XCTAssertEqual(none, .notAllowed("Give a change."))
+        let miss = await sessions(rig, "project.setSessions", ["project": .string("NOPE"), "openIn": .string("tab")])
+        XCTAssertEqual(miss, .notAllowed("OverSire has no loaded project NOPE."))
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").sessionsIn, .workspace)
+        let back = await sessions(rig, "project.setSessions", ["project": .string("FAKE"), "openIn": .string("Tab")])
+        XCTAssertEqual(back.summary, "FAKE sessions open as tabs: one tab for each epic. Code goes to .wt/{key}.", "the key is not case-sensitive")
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").sessionsIn, .tab)
+    }
 }

@@ -1,14 +1,20 @@
 import Foundation
 import OverSireCore
+import RuntimeDaemon
 
 /// Starts a runbook run on the sessions machine. The run keeps a copy of the runbook and of the resolved agents.
 struct RunbookStarter {
     var runtime: () -> (any RunbookRunning)? = { ENV.runtime as? any RunbookRunning }
     var root: (ProjectSummary) -> String? = { PROJECTS_CFG.orcaRoot($0) }
     var cfg: () -> ProjectsConfig = { PROJECTS_CFG }
+    /// A daemon with no feature launch-tabs: the run opens in an own workspace, and the user gets a note.
+    var noteNoTabs: (String) -> Void = SessionTab.noTabsNote
 
     /// The body of the start. Each agent of the steps resolves as a Work start of the item: the command name is the item key.
-    func request(_ book: Runbook, item: Item, in summary: ProjectSummary, at step: String? = nil) throws -> RunbookStart {
+    /// `place` nil takes the setting of the project. With `snap`, the place tab names the tab of the epic, the parent item or the item.
+    /// The daemon makes the title of each step pane. Plan has no work dir: its steps read the repo in place.
+    func request(_ book: Runbook, item: Item, in summary: ProjectSummary, at step: String? = nil, place: SessionPlace? = nil,
+                 snap: ProjectSnapshot? = nil) throws -> RunbookStart {
         guard let repo = root(summary), !repo.isEmpty else { throw SessionStartError.noRoot(summary.identifier) }
         let rt = cfg().runtime
         let problems = book.validate(agents: rt.runbookAgents)
@@ -16,7 +22,13 @@ struct RunbookStarter {
         var agents: [String: AgentLaunchSpec] = [:]
         for name in Set(book.steps.map(\.agent)) { agents[name] = try spec(name, key: item.key, title: item.title) }
         let ref = ItemRef(project: summary.ref, id: item.id, key: item.key, url: URL(string: item.url) ?? URL(string: "about:blank")!)
-        return RunbookStart(item: ref, title: item.title, repo: repo, runbook: book, agents: agents, startAt: step)
+        var s = RunbookStart(item: ref, title: item.title, repo: repo, runbook: book, agents: agents, startAt: step)
+        if let snap, (place ?? cfg().sessionPlace(summary.identifier)) == .tab {
+            s.place = .tab
+            s.tab = SessionTab.of(item, in: snap)
+            if book.id != Runbook.planID { s.workDir = cfg().workDir(root: repo, binding: nil, key: item.key) }
+        }
+        return s
     }
 
     /// One agent as a start of the item resolves it. A step patch of a run uses it too.
@@ -31,8 +43,9 @@ struct RunbookStarter {
         return l.spec(command: command)
     }
 
-    func start(_ book: Runbook, item: Item, in summary: ProjectSummary, at step: String? = nil) async throws -> RunbookRun {
-        let s = try request(book, item: item, in: summary, at: step)
+    func start(_ book: Runbook, item: Item, in summary: ProjectSummary, at step: String? = nil, place: SessionPlace? = nil,
+               snap: ProjectSnapshot? = nil) async throws -> RunbookRun {
+        let s = try request(book, item: item, in: summary, at: step, place: place, snap: snap)
         guard let rt = runtime() else { throw SessionStartError.noRuntime }
         guard rt.capabilities.contains(.runbooks) else { throw SessionStartError.noRunbooks }
         for name in Set(book.steps.map(\.agent)).sorted() {
@@ -40,7 +53,18 @@ struct RunbookStarter {
                 throw SessionStartError.runsOn(why)
             }
         }
-        let run = try await rt.startRunbook(s)
+        let run: RunbookRun
+        do {
+            run = try await rt.startRunbook(s)
+        } catch ProviderError.vendor(MachineRuntime.noLaunchTabs, _) where s.place == .tab {
+            // An old daemon: the run opens in an own workspace, and the user gets a note.
+            await MainActor.run { noteNoTabs(rt.account.id) }
+            var own = s
+            own.place = nil
+            own.tab = nil
+            own.workDir = nil
+            run = try await rt.startRunbook(own)
+        }
         await MainActor.run { RUNBOOKS.apply(run) }
         return run
     }

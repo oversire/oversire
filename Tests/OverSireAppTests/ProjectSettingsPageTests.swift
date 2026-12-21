@@ -396,4 +396,37 @@ final class ProjectSettingsPageTests: XCTestCase {
     private func segmented(_ v: NSView) -> [NSSegmentedControl] {
         ((v as? NSSegmentedControl).map { [$0] } ?? []) + v.subviews.flatMap(segmented)
     }
+
+    // OVERSIRE-1073
+    private func popups(_ v: NSView) -> [PopUp] { ((v as? PopUp).map { [$0] } ?? []) + v.subviews.flatMap(popups) }
+
+    @MainActor
+    func testSessionsOpenInPopupSaves() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        PROJECTS_CFG.setLocal("SLING", ProjectLocalSettings())
+        let data = TestAppData(trackers: NoTrackers())
+        let summary = ProjectSummary(ref: ref, identifier: "SLING", title: "Sling", url: "", closed: false)
+        data.projectStore.seed(ProjectSnapshot(summary: summary, statusOptions: [], items: [], fetchedAt: Date()))
+        data.projectStore.track([summary], live: [])
+        let page = ProjectSettingsPage(.projectSettings("SLING", .links), data: data, router: Router())
+        _ = page.view
+        let t = texts(page.view)
+        XCTAssertTrue(t.contains("Sessions open in"), "\(t)")
+        XCTAssertTrue(t.contains { $0.contains("orca repo set --external-worktree-visibility hide") }, "the help names the command for the nested .wt cards")
+        XCTAssertTrue(t.contains { $0.contains("Sessions open as tabs here") }, "the workspace field says where the tabs open")
+        let pop = try XCTUnwrap(popups(page.view).first { $0.accessibilityLabel() == "Sessions open in" })
+        XCTAssertEqual(pop.itemTitles, ["Tab in the main workspace", "Own Orca workspace"])
+        XCTAssertEqual(pop.indexOfSelectedItem, 0, "tab is the default")
+        XCTAssertTrue(pop.isEnabled, "a pop-up button takes the keyboard")
+        pop.selectItem(at: 1)
+        pop.sendAction(pop.action, to: pop.target)
+        let stored = await Wait.until(timeout: .seconds(3)) { await MainActor.run { PROJECTS_CFG.local("SLING").sessionsIn == .workspace } }
+        XCTAssertTrue(stored, "the popup saves the setting")
+        let own = await Wait.until(timeout: .seconds(3)) {
+            await MainActor.run { self.texts(page.view).contains { $0.hasPrefix("Own Orca workspace: each session") } }
+        }
+        XCTAssertTrue(own, "the help follows the choice: \(texts(page.view))")
+        XCTAssertEqual(popups(page.view).first { $0.accessibilityLabel() == "Sessions open in" }?.indexOfSelectedItem, 1)
+    }
 }

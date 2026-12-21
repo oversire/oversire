@@ -172,9 +172,11 @@ struct RunbookActions {
         let link = link, runtime = runtime, book = book
         return ActionSpec(id: "runbook.start", title: "Run runbook", help: "Starts a runbook run on the item, on the sessions machine. "
                             + "`id`: the runbook (default: the default of the project). `at`: the first step; the steps before are skipped.",
-                          kind: .outward, input: ActionSpec.args(["key": ItemActions.key, "id": Self.id, "at": ("string", "A step id.")], required: ["key"]),
+                          kind: .outward,
+                          input: ActionSpec.args(["key": ItemActions.key, "id": Self.id, "at": ("string", "A step id."),
+                                                  "in": ("string", "tab or workspace. Empty: the project setting.")], required: ["key"]),
                           capability: .runbooks) { a in
-            typealias Picked = (book: Runbook, item: Item, summary: ProjectSummary)
+            typealias Picked = (book: Runbook, item: Item, snap: ProjectSnapshot)
             let picked: Result<Picked, ActionError> = await link.main(.failure(ActionError("The app is closing."))) { d, done in
                 guard let key = a.string("key")?.uppercased(), let f = d.projectStore.item(key: key) else {
                     done(.failure(ActionError("OverSire has no loaded item \(a.string("key") ?? "")."))); return
@@ -187,16 +189,21 @@ struct RunbookActions {
                     done(.failure(ActionError(Self.unknown(id).summary))); return
                 }
                 if let at = a.string("at"), b.step(at) == nil { done(.failure(ActionError("\(b.name) has no step \(at)."))); return }
-                done(.success((b, f.item, f.snap.summary)))
+                done(.success((b, f.item, f.snap)))
             }
             guard case .success(let p) = picked else {
                 if case .failure(let e) = picked { return .notAllowed(e.text) }
                 return .failed("The app is closing.")
             }
+            let place: SessionPlace?
+            switch SessionTab.place(a.string("in")) {
+            case .success(let v): place = v
+            case .failure(let e): return .failed(e.message)
+            }
             var starter = RunbookStarter()
             starter.runtime = runtime
             do {
-                let r = try await starter.start(p.book, item: p.item, in: p.summary, at: a.string("at"))
+                let r = try await starter.start(p.book, item: p.item, in: p.snap.summary, at: a.string("at"), place: place, snap: p.snap)
                 await link.run { _, done in book.apply(r); done(.ok(summary: "")) }
                 return .ok(summary: Self.line(r), data: r.brief)
             } catch { return .failed(Self.why(error)) }

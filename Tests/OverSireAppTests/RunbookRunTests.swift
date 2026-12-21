@@ -1,5 +1,6 @@
 import OverSireCore
 import OverSireTestKit
+import RuntimeDaemon
 import XCTest
 @testable import OverSireApp
 
@@ -119,6 +120,75 @@ final class RunbookRunTests: XCTestCase {
         _ = try rt.runbooks.start(try starter(rt, cfg: cfg).request(cfg.runtime.runbooks[1], item: item, in: summary))
         await book.refresh()
         XCTAssertTrue(book.open.isEmpty)
+    }
+
+    // MARK: Tabs (OVERSIRE-1073)
+
+    /// The snapshot of the item: it sits in one epic.
+    private func snapshot() -> ProjectSnapshot {
+        let epic = Epic(id: "e1", key: "DIS", title: "Discovery v0", state: .active, url: "", project: summary.ref)
+        var it = item
+        it.epicId = epic.id
+        return ProjectSnapshot(summary: summary, statusOptions: [], items: [it], fetchedAt: Date(), epics: [epic])
+    }
+
+    private final class Notes: @unchecked Sendable { var machines: [String] = [] }
+
+    func testTabStartSendsPlaceTabAndWorkDir() async throws {
+        let cfg = config()
+        let rt = FakeRuntime()
+        let snap = snapshot()
+        let ship = try XCTUnwrap(cfg.runtime.runbook("ship"))
+        let run = try await starter(rt, cfg: cfg).start(ship, item: snap.items[0], in: summary, snap: snap)
+        XCTAssertEqual(run.place, .tab, "tab is the default")
+        XCTAssertEqual(run.tab, LaunchTab(key: "epic:e1", title: "DIS · Discovery v0"))
+        XCTAssertEqual(run.workDir, "/src/oversire-workspace/.wt/oversire-341")
+        XCTAssertTrue(rt.launches.isEmpty, "the app sends no launch: the daemon makes each step pane")
+        // The setting of the project, or the `in` arg, gives an own workspace: the request of before.
+        var own = cfg
+        var l = own.local("OVERSIRE")
+        l.sessionsIn = .workspace
+        own.setLocal("OVERSIRE", l)
+        let asBefore = try starter(nil, cfg: own).request(ship, item: snap.items[0], in: summary, snap: snap)
+        XCTAssertNil(asBefore.place)
+        XCTAssertNil(asBefore.tab)
+        XCTAssertNil(asBefore.workDir)
+        let arg = try starter(nil, cfg: cfg).request(ship, item: snap.items[0], in: summary, place: .workspace, snap: snap)
+        XCTAssertNil(arg.place, "the arg wins over the setting")
+        let noSnap = try starter(nil, cfg: cfg).request(ship, item: item, in: summary)
+        XCTAssertNil(noSnap.place, "a start that knows no snapshot opens as before")
+    }
+
+    func testPlanInATabHasNoWorkDir() throws {
+        let cfg = config()
+        let snap = snapshot()
+        let plan = try XCTUnwrap(cfg.runtime.runbook("plan"))
+        let s = try starter(nil, cfg: cfg).request(plan, item: snap.items[0], in: summary, snap: snap)
+        XCTAssertEqual(s.place, .tab)
+        XCTAssertEqual(s.tab?.key, "epic:e1")
+        XCTAssertNil(s.workDir, "Plan reads the repo in place")
+    }
+
+    func testOldDaemonRunsInOwnWorkspace() async throws {
+        let d = FakeDaemon()
+        let rt = LocalMachineRuntime(machine: "mba", client: DaemonClient(base: DaemonClient.loopback, token: nil, http: d), pause: { _ in })
+        try await rt.refresh()
+        let notes = Notes()
+        var s = RunbookStarter()
+        s.runtime = { rt }
+        s.root = { _ in "/src/oversire-workspace" }
+        s.cfg = { self.config() }
+        s.noteNoTabs = { notes.machines.append($0) }
+        let snap = snapshot()
+        let ship = try XCTUnwrap(config().runtime.runbook("ship"))
+        let run = try await s.start(ship, item: snap.items[0], in: summary, snap: snap)
+        XCTAssertEqual(run.place, nil, "the run opens in an own workspace")
+        XCTAssertNil(run.tab)
+        XCTAssertNil(run.workDir)
+        XCTAssertEqual(d.runbooks.all.count, 1)
+        let starts = d.requests.filter { $0.httpMethod == "POST" && $0.url?.path == "/v1/runbook-runs" }
+        XCTAssertEqual(starts.count, 1, "the daemon that refuses tabs gets one start, with no tab fields")
+        XCTAssertEqual(notes.machines, ["mba"], "the user gets a note")
     }
 
     /// A time that moves 1 s on each read.
