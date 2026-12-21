@@ -9,11 +9,12 @@ struct SessionStartMenu {
     init(_ data: AppData) { self.data = data }
 
     /// Starts in the saved workspace of the project. Without one, a menu at `anchor` asks for it.
-    func start(_ item: Item, snap: ProjectSnapshot, at anchor: NSView, agent: String? = nil) {
+    /// `model` starts this one time with another model. `place` nil takes the setting of the project (OVERSIRE-1073).
+    func start(_ item: Item, snap: ProjectSnapshot, at anchor: NSView, agent: String? = nil, model: String? = nil, place: SessionPlace? = nil) {
         let window = anchor.window
         shipGate(item, snap: snap, in: window) { [weak anchor] in
             guard let anchor else { return }
-            self.pickRoot(snap, at: anchor, key: item.key) { root in self.run(item, root: root, agent: agent, in: window) }
+            self.pickRoot(snap, at: anchor, key: item.key) { root in self.run(item, root: root, agent: agent, model: model, place: place, in: window) }
         }
     }
 
@@ -115,16 +116,19 @@ struct SessionStartMenu {
         return menu
     }
 
-    /// "Run a runbook": the runbooks with the project default first, and "Start at a step".
+    /// "Run a runbook": the Plan runbook of the project first, then its Ship runbook, then the other runbooks, and "Start at a step".
+    /// The marks "(plans)" and "(ships)" tell the two roles of a project (OVERSIRE-1079).
     func runbooks(into menu: NSMenu, _ item: Item, snap: ProjectSnapshot, at anchor: NSView, started: @escaping (RunbookRun) -> Void) {
         let books = PROJECTS_CFG.runtime.runbooks
         guard !books.isEmpty else { return }
-        let first = PROJECTS_CFG.runbook(for: snap.summary.identifier)
-        let sorted = books.filter { $0.id == first?.id } + books.filter { $0.id != first?.id }
+        let plan = PROJECTS_CFG.runbook(for: snap.summary.identifier, use: .plan)?.id
+        let ship = PROJECTS_CFG.runbook(for: snap.summary.identifier)?.id
+        let sorted = books.filter { $0.id == plan } + books.filter { $0.id == ship } + books.filter { $0.id != plan && $0.id != ship }
         menu.addItem(.separator())
         menu.addItem(withTitle: "Run a runbook", action: nil, keyEquivalent: "").isEnabled = false
         for b in sorted {
-            let mi = ClosureItem(b.id == first?.id ? "\(b.name) (default)" : b.name) { [weak anchor] in
+            let mark = b.id == plan ? " (plans)" : b.id == ship ? " (ships)" : ""
+            let mi = ClosureItem(b.name + mark) { [weak anchor] in
                 guard let anchor else { return }
                 self.runbook(b, item, snap: snap, at: anchor, started: started)
             }
@@ -152,13 +156,14 @@ struct SessionStartMenu {
 
     /// Starts a runbook on the sessions machine. Without a saved Orca workspace, a menu at `anchor` asks for it.
     /// A runbook other than Plan asks first when the item is not planned. A start at a later step does not ask.
+    /// `place` nil takes the setting of the project (OVERSIRE-1073).
     func runbook(_ book: Runbook, _ item: Item, snap: ProjectSnapshot, at anchor: NSView, step: String? = nil, asked: Bool = false,
-                 started: @escaping (RunbookRun) -> Void) {
+                 place: SessionPlace? = nil, started: @escaping (RunbookRun) -> Void) {
         let window = anchor.window
         guard asked || book.id == Runbook.planID || step != nil || snap.unplanned(item) == nil else {
             shipGate(item, snap: snap, in: window) { [weak anchor] in
                 guard let anchor else { return }
-                self.runbook(book, item, snap: snap, at: anchor, asked: true, started: started)
+                self.runbook(book, item, snap: snap, at: anchor, asked: true, place: place, started: started)
             }
             return
         }
@@ -167,7 +172,7 @@ struct SessionStartMenu {
             if let root { s.root = { _ in root } }
             Task {
                 do {
-                    let run = try await s.start(book, item: item, in: snap.summary, at: step, snap: snap)
+                    let run = try await s.start(book, item: item, in: snap.summary, at: step, place: place, snap: snap)
                     await MainActor.run { started(run) }
                 } catch {
                     let info = (error as? ProviderError)?.message ?? error.localizedDescription
@@ -177,11 +182,13 @@ struct SessionStartMenu {
         }
     }
 
-    // A failure shows its reason: the pill alone is easy to miss.
-    private func run(_ item: Item, root: String?, agent: String?, in window: NSWindow?) {
+    // A failure shows its reason: the pill alone is easy to miss. `in` is the one-time place of the start.
+    private func run(_ item: Item, root: String?, agent: String?, model: String?, place: SessionPlace?, in window: NSWindow?) {
         var args: [String: JSONValue] = ["key": .string(item.key)]
         if let root { args["root"] = .string(root) }
         if let agent { args["agent"] = .string(agent) }
+        if let model, !model.isEmpty { args["model"] = .string(model) }
+        if let place { args["in"] = .string(place.rawValue) }
         data.actions.click("session.start", args, in: window, asked: true)
     }
 }

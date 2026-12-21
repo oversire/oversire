@@ -1321,6 +1321,9 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
                   let more = w.window?.contentView.flatMap({ $0.descendant { $0.accessibilityLabel() == "Start in Orca with" } }) {
             // startmenu:<KEY>: the agent list of the item page split button.
             self.shootMenu(SessionStartMenu(self).agents(found.item, snap: found.snap, at: more), under: more, name: "\(theme.rawValue)-startmenu")
+        } else if p.hasPrefix("start:") {
+            // start:plan, ship or one: the Start dialog of an item in Backlog on its item page (OVERSIRE-1083).
+            self.startDialogState(String(p.dropFirst(6)), in: w)
         } else if p.hasPrefix("resize:") {
             // resize:<w>x<h>: a window resize between two shots.
             let v = p.dropFirst(7).split(separator: "x").compactMap { Double($0) }
@@ -1480,6 +1483,10 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         snapPanel = nil
         MachineSheets.open?.dismiss()
         GroomSheet.open?.close()
+        if p.hasPrefix("start:") {
+            self.restoreStrongAgent()
+            if let c = Self.beforeStart { PROJECTS_CFG = c; Self.beforeStart = nil }
+        }
         if p.hasPrefix("close-guard:") || p == "machines-mode-confirm", let s = w.window?.attachedSheet { w.window?.endSheet(s) }
         if p.hasPrefix("insights/findings/\(UIShots.progressID)") { RUNBOOKS.set([]) }
         if p == "press:Ignore…", let page = w.page { page.presentedViewControllers?.forEach { page.dismiss($0) } }
@@ -2646,18 +2653,31 @@ extension UIShots {
         ])
     }
 
-    /// The agent claude-max of the config, while the fix state hides it.
+    /// The agent claude-max of the config, while a scene hides it (`runbooks:fix`, `start:*`).
     private static var hiddenStrong: (command: String?, profile: AgentProfile?, def: AgentDef?)?
+
+    /// Puts the agent claude-max back after a scene that hid it.
+    private func restoreStrongAgent() {
+        guard let kept = Self.hiddenStrong else { return }
+        PROJECTS_CFG.runtime.commands[Runbook.strongAgent] = kept.command
+        PROJECTS_CFG.runtime.profiles[Runbook.strongAgent] = kept.profile
+        RuntimeConfig.shared.defs[Runbook.strongAgent] = kept.def
+        Self.hiddenStrong = nil
+    }
+
+    /// Hides the agent claude-max: a step that names it runs the default agent.
+    private func hideStrongAgent() {
+        restoreStrongAgent()
+        Self.hiddenStrong = (PROJECTS_CFG.runtime.commands[Runbook.strongAgent], PROJECTS_CFG.runtime.profiles[Runbook.strongAgent],
+                             RuntimeConfig.shared.defs[Runbook.strongAgent])
+        PROJECTS_CFG.runtime.remove(Runbook.strongAgent)
+        RuntimeConfig.shared.defs[Runbook.strongAgent] = nil
+    }
 
     /// runbooks:<state>: list, open (the Implement step), problem (an error and a warning on the check line), fix (unknown agent
     /// names with Fix buttons) or assistant (an assistant change). Each state starts from the default runbooks.
     func runbooksState(_ state: String, in w: AppWindow) {
-        if let kept = Self.hiddenStrong, state != "fix" {
-            PROJECTS_CFG.runtime.commands[Runbook.strongAgent] = kept.command
-            PROJECTS_CFG.runtime.profiles[Runbook.strongAgent] = kept.profile
-            RuntimeConfig.shared.defs[Runbook.strongAgent] = kept.def
-            Self.hiddenStrong = nil
-        }
+        if state != "fix" { restoreStrongAgent() }
         PROJECTS_CFG.runtime.runbooks = PROJECTS_CFG.runtime.defaultRunbooks
         let e = SettingsPage.runbookEditor
         e.orcaAgents = { nil }
@@ -2678,10 +2698,8 @@ extension UIShots {
             PROJECTS_CFG = c
         case "fix":
             // No claude-max agent: Plan step 1 and Ship steps 3 and 4 run the default agent. Ship step 1 has a typo.
+            hideStrongAgent()
             var c = PROJECTS_CFG
-            Self.hiddenStrong = (c.runtime.commands[Runbook.strongAgent], c.runtime.profiles[Runbook.strongAgent], RuntimeConfig.shared.defs[Runbook.strongAgent])
-            c.runtime.remove(Runbook.strongAgent)
-            RuntimeConfig.shared.defs[Runbook.strongAgent] = nil
             if let i = c.runtime.runbooks.firstIndex(where: { $0.id == Runbook.planID }) { c.runtime.runbooks[i].steps[0].agent = Runbook.strongAgent }
             if let i = c.runtime.runbooks.firstIndex(where: { $0.id == Runbook.shipID }) {
                 c.runtime.runbooks[i].steps.insert(RunbookStep(id: "tests", name: "Write Tests", agent: "codex", prompt: Runbook.Prompt.implement), at: 1)
@@ -2706,6 +2724,40 @@ extension UIShots {
         p.newChat()
         p.composer.textView.string = Self.assistantPrompts["runbooks"]!
         p.composer.submit()
+    }
+
+    /// The config before a `start:*` scene changed it. `shootReset` puts it back.
+    private static var beforeStart: ProjectsConfig?
+
+    /// start:<run>: plan, ship or one. The Start dialog of the fake item CAR-901 in Backlog (OVERSIRE-1083), open on its item page.
+    /// The key is high, so no real item of the project has it: the page is the fake one.
+    /// Plan step 1 names claude-max and no agent claude-max exists, so its row shows ▲ and the agent that runs in its place.
+    /// The config changes in memory only: a shot never saves config.json.
+    func startDialogState(_ run: String, in w: AppWindow) {
+        guard let pick = StartDialogModel.Run(rawValue: run) else { print("UISHOTS bad start state \(run)"); return }
+        restoreStrongAgent()
+        Self.beforeStart = PROJECTS_CFG
+        // The agents and the model lists of the pickers of One session, with no daemon call.
+        if pick == .one { Self.seedAgents() }
+        hideStrongAgent()
+        var c = PROJECTS_CFG
+        if let i = c.runtime.runbooks.firstIndex(where: { $0.id == Runbook.planID }) { c.runtime.runbooks[i].steps[0].agent = Runbook.strongAgent }
+        PROJECTS_CFG = c
+        // A fake project with one item in Backlog, in one epic. The tab of the epic is the tab of the session.
+        let ref = ProjectRef(account: AccountID(provider: "plane", id: "ocral"), id: "p-start", key: "CAR")
+        let car = ProjectSummary(ref: ref, identifier: "CAR", title: "Carromator", url: "", closed: false)
+        let epic = Epic(id: "e-dis", key: "DIS", title: "Discovery v0", state: .active, url: "", project: ref)
+        let item = Item(id: "i-901", key: "CAR-901", title: "Add a Start dialog for one item", url: "https://app.plane.so/ocral/browse/CAR-901/",
+                        statusOptionId: "backlog", fields: [:], assignees: ["flarco"], labels: ["ui"], author: "flarco", updatedBy: "flarco",
+                        updatedAt: Date(), activityAt: Date(), commentCount: 0, lastComment: nil, mentionsMe: false, epicId: epic.id)
+        let snap = ProjectSnapshot(summary: car, statusOptions: [StatusOption(id: "backlog", name: "Backlog", color: "#94A3B8", group: "backlog"),
+                                                                  StatusOption(id: "todo", name: "Todo", color: "#3B82F6", group: "unstarted")],
+                                   items: [item], fetchedAt: Date(), epics: [epic])
+        projectStore.seed(snap)
+        // The folder of the project: the first call names it.
+        PROJECTS_CFG.setOrcaRoot(car, "/Users/fritz/Projects/carromator")
+        w.router.go(.item(item.key, .overview))
+        StartDialog(data: self, item: item, snap: snap, run: pick).show(in: w.window)
     }
 
     /// assistant:<state>: closed, setup, new, attach, working, nav, approve, machines, chats, problems.
