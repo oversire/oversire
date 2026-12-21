@@ -226,13 +226,13 @@ final class TestMapBookTests: XCTestCase {
         }
     }
 
-    /// A save from the Tests page sends the whole settings: the pins of the repo stay.
+    /// A save from the Tests page sends the whole settings: the pins and the systems of the repo stay.
     func testTheVerifyCardKeepsThePins() throws {
         let http = RecordedHTTP()
         http.on("GET", base + "/v1/whoami", 200, info(["verify", "test-maps", TestMapsView.attestFeature]))
         http.on("GET", base + "/v1/test-maps?repo=oversire/cli", 200, #"{"maps":[]}"#)
         http.on("GET", base + "/v1/verify/settings?repo=oversire/cli", 200,
-                #"{"repo":"oversire/cli","pushCheck":"warn","jobs":[{"workflow":"CI","job":"*","commands":[]}],"pins":["golangci-lint@2.14.0","npm:@biomejs/biome@1.9.4"]}"#)
+                #"{"repo":"oversire/cli","pushCheck":"warn","jobs":[{"workflow":"CI","job":"*","commands":[]}],"pins":["golangci-lint@2.14.0","npm:@biomejs/biome@1.9.4"],"os":["linux","mac"]}"#)
         http.on("GET", base + "/v1/ci/workflows?repo=oversire/cli", 404, "")
         let b = book(http)
         load(b, ["oversire/cli"])
@@ -249,6 +249,7 @@ final class TestMapBookTests: XCTestCase {
         let put = try XCTUnwrap(http.requests.first { $0.httpMethod == "PUT" })
         let sent = try JSONDecoder().decode(VerifyRepoSettings.self, from: try XCTUnwrap(put.httpBody))
         XCTAssertEqual(sent.pins, ["golangci-lint@2.14.0", "npm:@biomejs/biome@1.9.4"])
+        XCTAssertEqual(sent.os, ["linux", "mac"])
     }
 
     func testDiffCountsTheChanges() {

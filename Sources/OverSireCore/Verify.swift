@@ -443,11 +443,14 @@ public struct VerifyRepoSettings: Codable, Hashable, Sendable {
     public var pins: [String]?
     /// Test scripts of the repo, as paths from the repo root. The Verify gate refuses them like a test command.
     public var wrappers: [String]?
+    /// The systems on which a pass counts for all of them.
+    public var os: [String]?
     public var updatedAt: Date?
 
     public init(repo: String, pushCheck: VerifyPushCheck, jobs: [VerifyJobCover], env: [String]? = nil,
                 links: [String]? = nil, runOn: String? = nil, prepare: String? = nil, pins: [String]? = nil,
-                wrappers: [String]? = nil, updatedAt: Date? = nil) {
+                wrappers: [String]? = nil, os: [String]? = nil,
+                updatedAt: Date? = nil) {
         self.repo = repo
         self.pushCheck = pushCheck
         self.jobs = jobs
@@ -457,6 +460,7 @@ public struct VerifyRepoSettings: Codable, Hashable, Sendable {
         self.prepare = prepare
         self.pins = pins
         self.wrappers = wrappers
+        self.os = os
         self.updatedAt = updatedAt
     }
 }
