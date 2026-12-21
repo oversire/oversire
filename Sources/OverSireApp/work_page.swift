@@ -249,12 +249,12 @@ final class WorkPage: Page {
         let q = data.queue
         let entries = q.lanes.flatMap { l in l.entries.map { (l, $0) } }
         guard !entries.isEmpty else { return [] }
-        // The Planner plan changes show on the lane board.
+        // The Planner plan changes show on Plan › Queue of each project.
         let plans = hasCloud ? data.suggestions.openPlans().count : 0
         let fold = fold(.upNext)
         var rows = [StickyListCard.group(Section.upNext.rawValue, "Up next", count: entries.count, extra: plans, fold: fold) { [] } trailing: { [weak self] in [
             NSTextField.text("Starts in this order when a slot frees", size: 12, color: Palette.dim),
-            ActionButton(plans > 0 ? "Lane board · \(plans) plan change\(plans == 1 ? "" : "s")" : "Lane board", style: .link) {
+            ActionButton(plans > 0 ? "Queues · \(plans) plan change\(plans == 1 ? "" : "s")" : "Queues", style: .link) {
                 self?.go(.work(.lanes))
             },
         ] }]

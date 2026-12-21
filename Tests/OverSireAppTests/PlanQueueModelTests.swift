@@ -63,9 +63,10 @@ final class PlanQueueModelTests: XCTestCase {
 
     private func build(_ plan: PlanModel, lane: QueueLane? = nil, running: [String] = ["ENG-7"], runs: [String: RunbookRun] = [:], human: Set<String> = ["ENG-4"],
                        slots: Int = 3, questions: [String: String]? = nil, rows: [Event] = [], pick: QueueLane.Pick? = nil,
-                       sessions: [String: PlanQueueModel.Session] = [:], runbookName: @escaping (String) -> String? = { $0 == "ship" ? "Ship" : nil }) -> PlanQueueModel {
+                       sessions: [String: PlanQueueModel.Session] = [:], runbookName: @escaping (String) -> String? = { $0 == "ship" ? "Ship" : nil },
+                       pins: [String]? = nil) -> PlanQueueModel {
         PlanQueueModel.build(plan: plan, lane: lane, running: running, runs: runs, human: human, slots: slots, questions: questions ?? plan.signals.input, rows: rows,
-                             runbookName: runbookName, now: now, pick: pick, sessions: sessions)
+                             runbookName: runbookName, now: now, pick: pick, sessions: sessions, pins: pins)
     }
 
     private func world(_ busy: Int) -> QueueWorld { QueueWorld(busy: { _ in busy }, slots: { _ in 3 }, ciPassed: { _ in true }, done: { _ in false }, now: now) }
@@ -94,6 +95,21 @@ final class PlanQueueModelTests: XCTestCase {
         XCTAssertEqual(m.next.map(\.pinned), [true, false, false])
         XCTAssertEqual(m.next.map(\.queued), [false, true, true], "the pin names an item that is no entry")
         XCTAssertEqual(build(plan, lane: lane([entry(3)])).next.map(\.queued), [false, false, false], "an entry that waits on a blocker is not in Up next")
+    }
+
+    /// OVERSIRE-1095: "With suggestions" on the Queue page shows the queue as after Apply. The order lines of the draft become the pins.
+    func testTheOrderLinesOfADraftPreviewAsPins() {
+        let plan = rig()
+        let l = lane([entry(2), entry(1, runbook: "ship")], pins: ["ENG-5"])
+        let draft = PlanDraft(order: [.init(item: itemRef(1), lane: ref.storeKey, after: nil, reason: ""),
+                                      .init(item: itemRef(2), lane: ref.storeKey, after: itemRef(1), reason: "")])
+        let pins = draft.order(l.entries.map(\.key))
+        XCTAssertEqual(pins, ["ENG-1", "ENG-2"])
+        let m = build(plan, lane: l, pins: pins)
+        XCTAssertEqual(m.next.map(\.key), ["ENG-1", "ENG-2", "ENG-5"], "the entries come first in the order of the draft, then the map order")
+        XCTAssertEqual(m.next.map(\.pinned), [true, true, false], "the pins of the preview take the place of the pins of the lane")
+        XCTAssertEqual(m.ready, 3, "a preview changes the order only")
+        XCTAssertEqual(m.next.map(\.run), ["Ship", "Ship", "Plan → Ship"], "the entry keeps its runbook")
     }
 
     func testRunTagUsesTheRunbookOfTheEntry() {

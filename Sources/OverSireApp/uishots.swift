@@ -874,7 +874,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
 
     private func seedPlanner() {
         guard UIShots.planner else { return }
-        AI_CFG.queueOrder = false
         func ref(_ k: String) -> ItemRef? { projectStore.item(key: k).flatMap { $0.item.ref(in: $0.snap.summary.ref) } }
         func rel(_ kind: RelationKind, _ k: String) -> ItemRelation? { ref(k).map { ItemRelation(kind: kind, item: $0) } }
         let rc = projectStore.relations
@@ -1218,7 +1217,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         if !p.hasPrefix("press:") { self.glance?.orderOut(nil); self.glance = nil }
         if p.hasPrefix("press:") {
             let spec = p.dropFirst(6).split(separator: "@", maxSplits: 1).map(String.init)
-            if let root = (self.glance ?? QueuePage.openSheet ?? w.window)?.contentView, !UIShots.press(spec[0], scope: spec.count > 1 ? spec[1] : nil, in: root) {
+            if let root = (self.glance ?? PlanQueuePane.openSheet ?? w.window)?.contentView, !UIShots.press(spec[0], scope: spec.count > 1 ? spec[1] : nil, in: root) {
                 print("UISHOTS no button \(p)")
             }
         } else if p.hasPrefix("sidebar:") {
@@ -1372,12 +1371,12 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         } else if p.hasPrefix("runbooks:") {
             self.runbooksState(String(p.dropFirst(9)), in: w)
         } else if p.hasPrefix("runbook:") {
-            // runbook:working, history, rounds, gate, paused, needs or lane: a run of Full on OVERSIRE-349 in that state.
-            // runbook:needs: Home with three run cards. runbook:lane: the queue lanes with a working run.
+            // runbook:working, history, rounds, gate, paused or needs: a run of Full on OVERSIRE-349 in that state.
+            // runbook:needs: Home with three run cards. runbook:lane: Plan › Queue of OVERSIRE with a run in a slot (uishots_queue_index.swift).
             let scene = String(p.dropFirst(8))
-            if let k = self.runbookSample(scene) {
-                w.router.go(scene == "needs" ? .home : scene == "lane" ? .work(.lanes) : .item(k, .runbook))
-            } else { print("UISHOTS no runbook sample \(p)") }
+            if scene == "lane" { self.queueLaneScene(in: w) }
+            else if let k = self.runbookSample(scene) { w.router.go(scene == "needs" ? .home : .item(k, .runbook)) }
+            else { print("UISHOTS no runbook sample \(p)") }
         } else if p.hasPrefix("journey:") {
             // journey:full, folded, noai (Status recap) or timeline, real, tip-mark, tip-bar, tip-cut: uishots_journey.swift.
             self.journeyState(String(p.dropFirst(8)), in: w)
@@ -1404,6 +1403,9 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             if let page = w.page as? ItemPage { page.showEpicPicker() } else { print("UISHOTS no item page \(p)") }
         } else if p == "work-epics" {
             self.workEpicsState(in: w)
+        } else if p == "work-queues" {
+            // work-queues: Work › Queues, a run in a slot of OVERSIRE and a second project with entries (uishots_queue_index.swift).
+            self.queueIndexScene(in: w)
         } else if p == "epic-overview-open" || p == "epic-overview-closed" {
             self.epicOverviewState(p, in: w)
         } else if p == "epic-timeline-items" {
@@ -1555,7 +1557,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
         let panel: Int? = snapPanel?.windowNumber ?? basketPanel?.windowNumber ?? sessionWindow?.windowNumber ?? glance?.windowNumber
-        let popup: Int? = QueuePage.windowNumber ?? GroomSheet.windowNumber ?? MachineSheets.windowNumber ?? CommandPalette.windowNumber
+        let popup: Int? = PlanQueuePane.windowNumber ?? GroomSheet.windowNumber ?? MachineSheets.windowNumber ?? CommandPalette.windowNumber
         let tip: Int? = HoverSummary.windowNumber ?? ExplainPopover.windowNumber ?? EpicPicker.windowNumber ?? QueueSettingsPopover.windowNumber
         p.arguments = ["-x", "-o", "-l", "\(panel ?? popup ?? tip ?? num)", out]
         try? p.run()
