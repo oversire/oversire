@@ -78,6 +78,43 @@ final class DaemonClientTests: XCTestCase {
         XCTAssertEqual(http.requests.last?.url?.absoluteString, path)
     }
 
+    /// OVERSIRE-1144: the pace page of home. `account` goes in the query. An old home gives 404; a member keeps the home text.
+    func testPaceReadsThePageAndSendsTheAccount() async throws {
+        let http = RecordedHTTP()
+        let page = try fixture("pace-page", "mixed")
+        http.on("GET", base + "/v1/pace", 200, page)
+        http.on("GET", base + "/v1/pace?account=opencode-9c4e7a1b3d5f2ad8", 200, page)
+        let c = DaemonClient(base: DaemonClient.loopback, token: nil, http: http)
+        let all = try await c.pace()
+        XCTAssertEqual(all.accounts.map(\.state), [.atReserve, .ahead, .ahead, .unread])
+        XCTAssertEqual(all.settings, PaceSettings.defaults)
+        XCTAssertNil(http.requests.last?.url?.query)
+        _ = try await c.pace(account: "opencode-9c4e7a1b3d5f2ad8")
+        XCTAssertEqual(http.requests.last?.url?.query, "account=opencode-9c4e7a1b3d5f2ad8")
+
+        var out = PaceSettings.defaults
+        out.on = false
+        out.revision = 1
+        out.via = "app@mbp"
+        let enc = JSONEncoder()
+        enc.outputFormatting = .sortedKeys
+        http.on("PUT", base + "/v1/pace/settings", 200, String(decoding: try enc.encode(out), as: UTF8.self))
+        let saved = try await c.setPaceSettings(out)
+        XCTAssertEqual(saved, out)
+        XCTAssertEqual(try DaemonClient.decode(http.requests.last!.httpBody!) as PaceSettings, out)
+
+        for (status, body, check) in [(404, "", { (e: ProviderError) in e == .notFound }),
+                                      (409, #"{"error":"mini is home"}"#, { (e: ProviderError) in e == .vendor(code: "409", message: "mini is home") })] {
+            http.on("GET", base + "/v1/pace", status, body)
+            do {
+                _ = try await c.pace()
+                XCTFail("no error for \(status)")
+            } catch let e as ProviderError {
+                XCTAssertTrue(check(e), "\(e)")
+            }
+        }
+    }
+
     /// OVERSIRE-1099: the log of autopilot reads the `autopilot.*` rows of the home daemon. A cursor of 0 sends no `after`.
     func testEventRowsReadsTheAutopilotKinds() async throws {
         let http = RecordedHTTP()
