@@ -130,6 +130,11 @@ final class PlanView: NSStackView {
         views.append(NSTextField.text("\(n) epic\(n == 1 ? "" : "s") · \(open) open item\(open == 1 ? "" : "s")", size: 12, color: Palette.dim))
         let bar = NSStackView(h: views, spacing: 12)
         bar.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
-        return bar
+        // The controls of a segment go in a second row. One row does not hold them in the window of the default size.
+        guard !extra.isEmpty else { return bar }
+        let tools = NSStackView(h: extra + [Spacer()], spacing: 12)
+        let rows = NSStackView(v: [bar, tools], spacing: 8)
+        NSLayoutConstraint.activate([bar.widthAnchor.constraint(equalTo: rows.widthAnchor), tools.widthAnchor.constraint(equalTo: rows.widthAnchor)])
+        return rows
     }
 }

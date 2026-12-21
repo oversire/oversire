@@ -25,6 +25,18 @@ struct PlanItemFacts {
     /// Nil when the item is not on the critical path, or the toolbar hides the path.
     let critical: String?
     let epicWhy: String?
+    /// "◆ critical" or "slack 3 d". Empty when the item has no slot.
+    let slack: String
+    /// "part of 433" for a sub-item.
+    let parent: String?
+    /// "Dec 20 – Dec 21": the forecast span, in the app date format.
+    let forecast: String
+    /// The items that wait on this item through other items.
+    let unblocksLater: Int
+    /// The items of other projects that wait on this item.
+    let unblocksOutside: [Link]
+    /// The item waits on an item of another project. The forecast does not count that item.
+    let waitsOutside: Bool
 
     init?(key raw: String, model m: PlanModel, showCritical: Bool) {
         let k = raw.uppercased()
@@ -44,6 +56,9 @@ struct PlanItemFacts {
         } else {
             dates = n.state == .done ? "Done" : "Not scheduled"
         }
+        // The span of the forecast. Its start can be before today for a started item.
+        forecast = slot.map { "\(m.date($0.start)) – \(m.date($0.end - 1))" } ?? dates
+        slack = slot.map { $0.critical ? "◆ critical" : "slack \($0.slack) d" } ?? ""
         question = n.state == .input ? m.signals.input[k].flatMap { $0.isEmpty ? nil : $0 } : nil
 
         func link(_ x: String) -> Link {
@@ -55,6 +70,12 @@ struct PlanItemFacts {
         }
         waits = (n.blockers + n.external).map(link)
         blocks = deps.map(link)
+        unblocksOutside = n.outsideDependents.map {
+            Link(key: $0, label: m.short($0) + (m.outsideTitle($0).map { " " + $0 } ?? ""), sub: "other project · " + m.outsideState($0))
+        }
+        parent = n.parent.map { "part of " + m.short($0) }
+        unblocksLater = max(0, m.graph.downstream(of: k).count - deps.count)
+        waitsOutside = !n.external.isEmpty
 
         let epics = Set(deps.compactMap { m.graph.nodes[$0]?.epic })
         var why = deps.isEmpty ? "Nothing waits on it."
@@ -94,6 +115,46 @@ struct PlanItemFacts {
         }
         if n.hasOpenBlocker { return ("⏸ Waits for " + (n.blockers + n.external).map(m.short).joined(separator: ", "), color) }
         return n.state == .nospec ? ("◌ No spec yet. Plan it first.", color) : ("○ Ready to start", color)
+    }
+}
+
+/// The facts of an item of another project on the Map: a blocker or a dependent of an item of the project.
+struct PlanOutsideFacts {
+    /// The text of the callout of an item that waits on another project.
+    static let waitsNote = "Waits on another project. The forecast does not count it."
+
+    let key: String
+    /// The title of the project, or the prefix of the key when no snapshot is loaded.
+    let project: String
+    let title: String?
+    /// The status name, or "state unknown".
+    let state: String
+    /// A loaded snapshot holds the item.
+    let watched: Bool
+    /// The nodes of the project that wait on the item.
+    let blocks: [String]
+    /// The nodes of the project that the item waits on.
+    let waitsOn: [String]
+
+    /// Nil for a node of the project, or for a key that has no link to the project.
+    init?(key: String, model m: PlanModel) {
+        let k = key.uppercased()
+        guard m.graph.nodes[k] == nil else { return nil }
+        blocks = m.graph.order.filter { m.graph.nodes[$0]?.external.contains(k) == true }
+        waitsOn = m.graph.order.filter { m.graph.nodes[$0]?.outsideDependents.contains(k) == true }
+        let found = m.outsideItem(k)
+        guard found != nil || !blocks.isEmpty || !waitsOn.isEmpty else { return nil }
+        self.key = k
+        project = found?.snap.summary.title ?? String(k.prefix { $0 != "-" })
+        title = found?.item.title
+        state = m.outsideState(k)
+        watched = found != nil
+    }
+
+    /// A link to a node of the project, for the tip: "433 Conflict rules · Cloud store · ⏸ waits for 432".
+    func link(_ x: String, _ m: PlanModel) -> PlanItemFacts.Link {
+        let n = m.graph.nodes[x]!
+        return PlanItemFacts.Link(key: x, label: m.short(x) + " " + n.title, sub: (n.epic.map { m.name($0) + " · " } ?? "") + m.state(x).text)
     }
 }
 
@@ -163,10 +224,27 @@ enum PlanItemKit {
     }
 
     static func wrap(_ s: String, size: CGFloat, weight: NSFont.Weight = .regular, color: NSColor = Palette.fg, width: CGFloat) -> NSTextField {
-        let t = NSTextField.text(s, size: size, weight: weight, color: color, lines: 0)
+        wrap(NSAttributedString(string: s, attributes: [.font: NSFont.systemFont(ofSize: size, weight: weight), .foregroundColor: color]), width: width)
+    }
+
+    static func wrap(_ s: NSAttributedString, width: CGFloat) -> NSTextField {
+        let t = NSTextField.text("", size: 12, color: Palette.fg, lines: 0)
+        t.attributedStringValue = s
         t.preferredMaxLayoutWidth = width
         t.setContentCompressionResistancePriority(.required, for: .vertical)
         return t
+    }
+
+    /// The forecast line of the tip: "Dec 20 – Dec 21 · slack 3 d". A critical item shows "◆ critical" in the color of the path.
+    static func forecast(_ f: PlanItemFacts, width: CGFloat) -> NSView {
+        let font = NSFont.systemFont(ofSize: 12)
+        let line = NSMutableAttributedString(string: f.forecast, attributes: [.font: font, .foregroundColor: Palette.fg])
+        if !f.slack.isEmpty {
+            line.append(NSAttributedString(string: " · ", attributes: [.font: font, .foregroundColor: Palette.dim]))
+            line.append(NSAttributedString(string: f.slack, attributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold),
+                                                                          .foregroundColor: f.slack.hasPrefix("◆") ? PlanColor.critical : Palette.fg]))
+        }
+        return wrap(line, width: width)
     }
 
     /// The ◆ box or the ▲ box: a glyph and the text on a tint.
@@ -188,8 +266,8 @@ enum PlanItemKit {
         return box
     }
 
-    /// The Waits for or Blocks list. A click on a link jumps to that item.
-    static func links(_ links: [PlanItemFacts.Link], none: String, width: CGFloat, jump: @escaping (String) -> Void) -> NSView {
+    /// The Waits for or Blocks list. A click on a link jumps to that item. `later` adds "+N later" for the items that wait through other items.
+    static func links(_ links: [PlanItemFacts.Link], none: String, width: CGFloat, later: Int = 0, jump: @escaping (String) -> Void) -> NSView {
         guard !links.isEmpty else { return wrap(none, size: 12, color: Palette.mut, width: width) }
         let col = NSStackView(v: [], spacing: 2)
         for l in links {
@@ -204,14 +282,18 @@ enum PlanItemKit {
             b.setAccessibilityLabel("Go to \(l.key) \(l.label), \(l.sub)")
             col.addArrangedSubview(b)
         }
+        if later > 0 { col.addArrangedSubview(wrap("+\(later) later", size: 12, color: Palette.dim, width: width)) }
         return col
     }
 }
 
-/// The tip of a plan item or a group (the done items, an epic bar). It stays open while the pointer is on it.
+/// The tip of a plan item, an item of another project or a group (the done items, an epic bar). It stays open while the
+/// pointer is on it.
 final class PlanItemTip: Box {
     enum Content: Equatable {
         case item(String)
+        /// A blocker or a dependent of the project, by key.
+        case outside(String)
         /// An epic chip, a progress text, a title, a body and one labeled row.
         case group(epic: String, progress: String, title: String, body: String, row: String, value: String, valueColor: NSColor)
     }
@@ -234,26 +316,46 @@ final class PlanItemTip: Box {
         }()
         let w = Self.width - 28
         let col = NSStackView(v: [], spacing: 8)
-        switch content {
-        case .item(let key):
-            guard let f = PlanItemFacts(key: key, model: model, showCritical: showCritical) else { break }
-            var head: [NSView] = [PlanKeyButton(f.key)]
-            if let e = f.epicName { head.append(PlanItemKit.epicChip(e)) }
-            col.addArrangedSubview(NSStackView(h: head + [Spacer()], spacing: 8))
-            col.addArrangedSubview(PlanItemKit.wrap(f.title, size: 14, weight: .bold, width: w))
-            col.addArrangedSubview(PlanItemKit.row("State", PlanItemKit.wrap(f.stateText, size: 12, color: f.stateColor, width: w - 72), width: w))
-            col.addArrangedSubview(PlanItemKit.row("Dates", PlanItemKit.wrap(f.dates, size: 12, width: w - 72), width: w))
-            if let q = f.question { col.addArrangedSubview(PlanItemKit.callout("▲", q, color: Palette.warn, width: w)) }
-            col.addArrangedSubview(PlanItemKit.row("Waits for", PlanItemKit.links(f.waits, none: "Nothing. It can start now.", width: w - 72, jump: jump), width: w))
-            col.addArrangedSubview(PlanItemKit.row("Blocks", PlanItemKit.links(f.blocks, none: "Nothing.", width: w - 72, jump: jump), width: w))
-            col.addArrangedSubview(PlanItemKit.row("Why", PlanItemKit.wrap(f.why, size: 12, width: w - 72), width: w))
-            if let c = f.critical { col.addArrangedSubview(PlanItemKit.callout("◆", c, color: PlanColor.critical, width: w)) }
+        /// The rule and the hint at the end of an item tip.
+        func footer() {
             let rule = Box(fill: Palette.line, border: nil, radius: 0)
             rule.heightAnchor.constraint(equalToConstant: 1).isActive = true
             rule.widthAnchor.constraint(equalToConstant: w).isActive = true
             col.addArrangedSubview(rule)
             col.addArrangedSubview(PlanItemKit.wrap("Click the key to copy it. Click a link to go to that item.", size: 11, color: Palette.dim, width: w))
-            setAccessibilityLabel("\(f.key), \(f.title). \(f.stateText). \(f.why)")
+        }
+        switch content {
+        case .item(let key):
+            guard let f = PlanItemFacts(key: key, model: model, showCritical: showCritical) else { break }
+            var head: [NSView] = [PlanKeyButton(f.key)]
+            if let e = f.epicName { head.append(PlanItemKit.epicChip(e)) }
+            if let p = f.parent { head.append(NSTextField.text(p, size: 12, color: Palette.mut)) }
+            col.addArrangedSubview(NSStackView(h: head + [Spacer()], spacing: 8))
+            col.addArrangedSubview(PlanItemKit.wrap(f.title, size: 14, weight: .bold, width: w))
+            col.addArrangedSubview(PlanItemKit.row("State", PlanItemKit.wrap(f.stateText, size: 12, color: f.stateColor, width: w - 72), width: w))
+            col.addArrangedSubview(PlanItemKit.row("Forecast", PlanItemKit.forecast(f, width: w - 72), width: w))
+            if let q = f.question { col.addArrangedSubview(PlanItemKit.callout("▲", q, color: Palette.warn, width: w)) }
+            col.addArrangedSubview(PlanItemKit.row("Waits for", PlanItemKit.links(f.waits, none: "Nothing. It can start now.", width: w - 72, jump: jump), width: w))
+            col.addArrangedSubview(PlanItemKit.row("Blocks", PlanItemKit.links(f.blocks + f.unblocksOutside, none: "Nothing.", width: w - 72, later: f.unblocksLater, jump: jump), width: w))
+            if f.waitsOutside { col.addArrangedSubview(PlanItemKit.callout("▲", PlanOutsideFacts.waitsNote, color: Palette.warn, width: w)) }
+            if let c = f.critical { col.addArrangedSubview(PlanItemKit.callout("◆", c, color: PlanColor.critical, width: w)) }
+            footer()
+            setAccessibilityLabel("\(f.key), \(f.title). \(f.stateText). \(f.forecast), \(f.slack). \(f.why)")
+        case .outside(let key):
+            guard let f = PlanOutsideFacts(key: key, model: model) else { break }
+            let none = "No item of \(model.ident.uppercased())."
+            col.addArrangedSubview(NSStackView(h: [PlanKeyButton(f.key), Chiplet("↗ " + f.project, color: Palette.mut), Spacer()], spacing: 8))
+            col.addArrangedSubview(PlanItemKit.wrap(f.title ?? "Item of another project", size: 14, weight: .bold, width: w))
+            col.addArrangedSubview(PlanItemKit.row("State", PlanItemKit.wrap(f.state, size: 12, color: f.watched ? Palette.fg : Palette.dim, width: w - 72), width: w))
+            col.addArrangedSubview(PlanItemKit.row("Blocks", PlanItemKit.links(f.blocks.map { f.link($0, model) }, none: none, width: w - 72, jump: jump), width: w))
+            col.addArrangedSubview(PlanItemKit.row("Waits on", PlanItemKit.links(f.waitsOn.map { f.link($0, model) }, none: none, width: w - 72, jump: jump), width: w))
+            // An external blocker ends today, so the forecast of the project does not wait for it.
+            if !f.blocks.isEmpty {
+                col.addArrangedSubview(PlanItemKit.callout("↗", "The forecast of \(model.ident.uppercased()) does not wait for this item of another project. It counts it as done today.",
+                                                           color: Palette.mut, width: w))
+            }
+            footer()
+            setAccessibilityLabel("\(f.key), \(f.title ?? "item"), \(f.project), \(f.state)")
         case let .group(epic, progress, title, body, row, value, valueColor):
             col.addArrangedSubview(NSStackView(h: [PlanItemKit.epicChip(epic), NSTextField.text(progress, size: 11, color: Palette.dim), Spacer()], spacing: 8))
             col.addArrangedSubview(PlanItemKit.wrap(title, size: 14, weight: .bold, width: w))
