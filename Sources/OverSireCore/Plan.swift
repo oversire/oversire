@@ -53,6 +53,9 @@ public enum PlanScope: String, Sendable {
     /// A sub-item takes the epic of its nearest ancestor with one. A parent with open sub-items is not a node:
     /// each of its links applies to its open leaves.
     case project
+    /// The open leaves at any depth under the item `root`, in any open state (Backlog too) and in any epic.
+    /// As `project`, a parent with open leaves under it is not a node: each of its links applies to its open leaves.
+    case under
 }
 
 public struct PlanNode: Equatable, Sendable {
@@ -130,13 +133,14 @@ public struct PlanGraph: Equatable, Sendable {
     private let blockersMap: [String: [String]]
     private let dependentsMap: [String: [String]]
 
-    /// `scope` picks the nodes. `outside` tells if a key that no snapshot of this app holds is done.
+    /// `scope` picks the nodes. `root` is the key of the parent item of `.under`: with no root, that graph is empty.
+    /// `outside` tells if a key that no snapshot of this app holds is done.
     public static func build(_ snap: ProjectSnapshot, epics: [Epic], relations: [String: [ItemRelation]], signals: PlanSignals,
                              today: Date, calendar: Calendar = .current, defaultDays: Int = PlanGraph.defaultDays,
-                             outside: (String) -> Bool? = { _ in nil }, scope: PlanScope = .openEpics) -> PlanGraph {
+                             outside: (String) -> Bool? = { _ in nil }, scope: PlanScope = .openEpics, root: String? = nil) -> PlanGraph {
         let open = epics.filter { !$0.state.isClosed }
         let finished = finishedKeys(snap)
-        let sel = PlanSelection.select(scope, snap: snap, open: Set(open.map(\.id)), finished: finished)
+        let sel = PlanSelection.select(scope, snap: snap, open: Set(open.map(\.id)), finished: finished, root: root)
         let items = sel.items
         let keys = items.keys.sorted(by: keyOrder)
 
@@ -231,13 +235,14 @@ public struct PlanGraph: Equatable, Sendable {
         return PlanGraph(nodes: nodes, epics: open, dropped: dropped)
     }
 
-    /// The keys whose relations the `.project` graph reads: the open nodes and the parents that fold into their leaves,
-    /// in epic order, then the keys with no epic.
-    public static func scopeKeys(_ snap: ProjectSnapshot, epics: [Epic]) -> [String] {
+    /// The keys whose relations a plan graph reads: the open nodes and the parents that fold into their leaves,
+    /// in epic order, then the keys with no epic. With a `root`, the keys under it, in key order.
+    public static func scopeKeys(_ snap: ProjectSnapshot, epics: [Epic], root: String? = nil) -> [String] {
         let open = epics.filter { !$0.state.isClosed }
         let finished = finishedKeys(snap)
-        let sel = PlanSelection.select(.project, snap: snap, open: Set(open.map(\.id)), finished: finished)
+        let sel = PlanSelection.select(root == nil ? .project : .under, snap: snap, open: Set(open.map(\.id)), finished: finished, root: root)
         let keys = Set(sel.leaves.keys).union(sel.items.keys.filter { finished[$0] != true })
+        if root != nil { return keys.sorted(by: keyOrder) }
         let byEpic = Dictionary(grouping: keys, by: { sel.epic[$0] })
         return open.flatMap { byEpic[$0.id, default: []].sorted(by: keyOrder) } + byEpic[nil, default: []].sorted(by: keyOrder)
     }
@@ -393,8 +398,9 @@ struct PlanSelection {
     /// Node key → the parents that fold above it, nearest first.
     var folded: [String: [String]] = [:]
 
-    /// `open`: the ids of the open epics. `finished`: key → closed, with no open sub-item.
-    static func select(_ scope: PlanScope, snap: ProjectSnapshot, open: Set<EpicID>, finished: [String: Bool]) -> PlanSelection {
+    /// `open`: the ids of the open epics. `finished`: key → closed, with no open sub-item. `root`: the key of the parent item
+    /// of `.under`. A `.under` scope with no root is empty.
+    static func select(_ scope: PlanScope, snap: ProjectSnapshot, open: Set<EpicID>, finished: [String: Bool], root: String?) -> PlanSelection {
         var sel = PlanSelection()
         switch scope {
         case .openEpics:
@@ -404,7 +410,9 @@ struct PlanSelection {
                 sel.epic[k] = i.epicId
             }
         case .project:
-            sel = project(snap, open: open, finished: finished)
+            sel = project(snap, open: open, finished: finished, root: nil)
+        case .under:
+            if let root { sel = project(snap, open: open, finished: finished, root: root) }
         }
         return sel
     }
@@ -414,21 +422,35 @@ struct PlanSelection {
     /// A leaf is a node when it is in an open epic, or when it has no epic, is open and is not in Backlog or Triage.
     /// A parent with open leaf nodes under it folds into them. A parent with no open leaf node under it stays a node,
     /// because the index holds sub-items that the snapshot does not load.
-    private static func project(_ snap: ProjectSnapshot, open: Set<EpicID>, finished: [String: Bool]) -> PlanSelection {
+    /// With a `root` (`.under`), only the items under the root count: each open leaf is a node, also in Backlog and in a closed epic.
+    private static func project(_ snap: ProjectSnapshot, open: Set<EpicID>, finished: [String: Bool], root: String?) -> PlanSelection {
         var sel = PlanSelection()
         var kids: [String: [Item]] = [:]
         for i in snap.items { if let p = i.parentId { kids[p, default: []].append(i) } }
         let byId = Dictionary(snap.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let isDone = { (i: Item) in finished[i.key.uppercased()] ?? false }
+        // The root and the items under it, at any depth.
+        var below: Set<String> = []
+        if let root {
+            var stack = snap.items.filter { $0.key.uppercased() == root.uppercased() }.map(\.id)
+            while let id = stack.popLast() {
+                guard below.insert(id).inserted else { continue }
+                stack += kids[id]?.map(\.id) ?? []
+            }
+        }
 
         var place: [String: Place] = [:]
         var epic: [String: EpicID] = [:]
         for i in snap.items {
+            if root != nil, !below.contains(i.id) { continue }
             let e = snap.epicSource(of: i.id)?.epicId
-            if let e, !open.contains(e) { continue }
-            guard e != nil || snap.unplanned(i) == nil else { continue }
+            if root == nil {
+                if let e, !open.contains(e) { continue }
+                guard e != nil || snap.unplanned(i) == nil else { continue }
+            }
             if snap.openSubItems(of: i.id) == 0 {
-                guard e != nil || !isDone(i) else { continue }
+                // Under a root, only an open leaf is a node. In the project plan, a done item of an open epic is a node too.
+                guard !isDone(i) || (root == nil && e != nil) else { continue }
                 place[i.id] = .node
             } else {
                 place[i.id] = .folds

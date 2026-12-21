@@ -343,4 +343,39 @@ final class PlanGraphTests: XCTestCase {
         f.item(6, "z", F.done)
         XCTAssertEqual(PlanGraph.scopeKeys(f.snap, epics: f.epics), [1, 2, 3, 4].map(F.key), "the parent and the leaves, in epic order, then the no-epic key")
     }
+
+    // MARK: Under scope
+
+    /// 1 is the parent, 2 a child parent with the Backlog leaves 3 and 4, 5 a done leaf and 9 a leaf outside.
+    func testUnderHoldsTheOpenLeavesOfAParent() {
+        var f = F()
+        f.scope = .under
+        f.root = F.key(1)
+        f.epic("e")
+        f.item(1, nil)
+        f.item(2, nil, parent: F.key(1))
+        f.item(3, "e", F.backlog, parent: F.key(2))
+        f.item(4, nil, F.backlog, parent: F.key(2))
+        f.item(5, nil, F.done, parent: F.key(1))
+        f.item(9, "e")
+        f.block(2, by: 9)
+        f.block(3, by: 4)
+        let g = f.graph
+        XCTAssertEqual(g.order, [F.key(4), F.key(3)], "the Backlog leaves are nodes, with or without an epic. The done leaf is not.")
+        XCTAssertEqual(g.nodes[F.key(3)]?.parent, F.key(2))
+        XCTAssertEqual(g.nodes[F.key(3)]?.blockers, [F.key(4)], "a blocker in the scope")
+        XCTAssertEqual(g.nodes[F.key(4)]?.external, [F.key(9)], "the link of a folded parent applies to its leaves. 9 is outside the scope.")
+        XCTAssertEqual(PlanGraph.scopeKeys(f.snap, epics: f.epics, root: F.key(1)), [1, 2, 3, 4].map(F.key), "the leaves and the folded parents")
+    }
+
+    func testUnderWithNoRootIsEmpty() {
+        var f = F()
+        f.scope = .under
+        f.epic("e")
+        f.item(1, "e")
+        f.item(2, nil, F.backlog)
+        XCTAssertEqual(f.graph.nodes, [:])
+        f.root = F.key(1)
+        XCTAssertEqual(Set(f.graph.nodes.keys), [F.key(1)], "a root with no open sub-item is its own node")
+    }
 }

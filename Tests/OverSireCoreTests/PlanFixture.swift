@@ -21,6 +21,8 @@ struct PlanFixture {
     var signals = PlanSignals()
     var outside: (String) -> Bool? = { _ in nil }
     var scope: PlanScope = .openEpics
+    /// The key of the parent item of the `.under` scope.
+    var root: String? = nil
     var index: [ItemStub]? = nil
 
     static func key(_ n: Int) -> String { "OVERSIRE-\(n)" }
@@ -71,7 +73,7 @@ struct PlanFixture {
 
     var graph: PlanGraph {
         PlanGraph.build(snap, epics: epics, relations: relations, signals: signals, today: Self.today, calendar: Self.calendar,
-                        outside: outside, scope: scope)
+                        outside: outside, scope: scope, root: root)
     }
 
     var schedule: PlanSchedule { PlanSchedule.build(graph) }
