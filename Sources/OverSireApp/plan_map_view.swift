@@ -5,7 +5,7 @@ import OverSireCore
 // One graph of the project on a canvas (OVERSIRE-1064). The user zooms and pans. The ruler stays on top and the gutter
 // on the left. Each state has a glyph and each edge kind a line style, so color is never the only signal.
 
-/// The Map segment of the Plan tab: the canvas in a framed box and the legend.
+/// The Map segment of the Plan tab: the critical strip, the canvas in a framed box and the legend.
 final class PlanMapPane: NSView, PlanToolbarProviding {
     /// For `--uishots`: the key whose tip stays open.
     static var preset: String?
@@ -18,6 +18,8 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
     private let geometry: PlanMapModel
     private let map: PlanMapView
     private let box = Box(fill: Palette.bg, border: Palette.line, radius: 10)
+    /// Nil when no node is critical.
+    private var strip: PlanCriticalStrip?
     private var tips: PlanTipPresenter!
     private weak var percent: ActionButton?
     private var placed = false
@@ -49,8 +51,13 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
         translatesAutoresizingMaskIntoConstraints = false
         setContentHuggingPriority(.init(1), for: .vertical)
         tips = PlanTipPresenter(container: self)
+        let path = model.schedule.criticalPath(in: model.graph)
+        if !path.isEmpty {
+            strip = PlanCriticalStrip(path: path, days: model.schedule.end, end: model.endText(model.schedule.end) ?? "", onPick: { [weak self] in self?.jump($0) })
+        }
 
         map.selected = PlanSelection.keys[ident].flatMap { geometry.node($0) != nil ? $0 : nil }
+        strip?.selected = map.selected
         map.criticalOnly = controls.criticalOnly
         map.onSelect = { [weak self] k in self?.select(k) }
         map.onHover = { [weak self] target, rect in self?.hover(target, rect) }
@@ -59,15 +66,21 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
 
         box.addSubview(map)
         let legend = Self.legend()
-        for v in [box, legend] as [NSView] { addSubview(v) }
+        var views: [NSView] = [box, legend]
+        if let strip { views.insert(strip, at: 0) }
+        for v in views { addSubview(v) }
+        // With no critical node there is no strip, and the box goes to the top.
         NSLayoutConstraint.activate([
-            box.topAnchor.constraint(equalTo: topAnchor), box.leadingAnchor.constraint(equalTo: leadingAnchor),
+            box.topAnchor.constraint(equalTo: strip?.bottomAnchor ?? topAnchor, constant: strip == nil ? 0 : 8),
+            box.leadingAnchor.constraint(equalTo: leadingAnchor),
             box.trailingAnchor.constraint(equalTo: trailingAnchor), box.heightAnchor.constraint(greaterThanOrEqualToConstant: 320),
             map.topAnchor.constraint(equalTo: box.topAnchor, constant: 1), map.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -1),
             map.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 1), map.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -1),
             legend.topAnchor.constraint(equalTo: box.bottomAnchor, constant: 10), legend.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 2),
             legend.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor), legend.bottomAnchor.constraint(equalTo: bottomAnchor),
-        ])
+            strip?.topAnchor.constraint(equalTo: topAnchor), strip?.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 10),
+            strip?.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -10),
+        ].compactMap { $0 })
         setAccessibilityElement(false)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -92,7 +105,7 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
 
     // MARK: Toolbar
 
-    /// "Epic lanes | One graph", "◆ Critical only", then −, the percent, + and Fit.
+    /// "Epic lanes | One graph", "◆ Critical only", the Find field, "Links N + M external", then −, the percent, + and Fit.
     func toolbarViews() -> [NSView] {
         let c = controls
         let grouping = Segmented(["Epic lanes", "One graph"], selected: c.grouping == .epicLanes ? 0 : 1, label: "Map grouping", saves: false) { [weak self] i in
@@ -103,6 +116,12 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
             c.criticalOnly.toggle()
             self?.host?.planChanged()
         }
+        let find = PlanFindField(placeholder: "Find · 432 or SLING-940", label: "Find an item on the map") { [weak self] text in
+            guard let self, self.find(text) != nil else { return }
+            // The map takes the focus, so the arrow keys continue from the found node.
+            DispatchQueue.main.async { self.window?.makeFirstResponder(self.map) }
+        }
+        let links = Self.links(geometry)
         let out = Self.small("−", "Zoom out") { [weak self] in self?.map.zoom(by: 1 / 1.25) }
         let percent = Self.small(Self.percentText(map.transform.k), "Zoom to 100 %") { [weak self] in self?.map.zoomTo(1) }
         // A fixed width, so the toolbar does not move at each zoom. Under the compression resistance: a wider title still wins.
@@ -112,7 +131,7 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
         self.percent = percent
         let zoomIn = Self.small("+", "Zoom in") { [weak self] in self?.map.zoom(by: 1.25) }
         let fit = Self.small("Fit", "Fit the map in the view") { [weak self] in self?.map.fit() }
-        return [grouping, only, out, percent, zoomIn, fit]
+        return [grouping, only, find, links, out, percent, zoomIn, fit]
     }
 
     private static func small(_ title: String, _ label: String, _ run: @escaping () -> Void) -> ActionButton {
@@ -125,6 +144,19 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
 
     private static func percentText(_ k: CGFloat) -> String { "\(Int((k * 100).rounded())) %" }
 
+    /// "Links 14 + 2 external": the drawn edges between the items of the project, then the links to other projects.
+    private static func links(_ g: PlanMapModel) -> NSTextField {
+        let outer = g.edges.filter { $0.line == .outside }.count
+        let inner = g.edges.count - outer
+        let text = "Links \(inner)" + (outer > 0 ? " + \(outer) external" : "")
+        let spoken = "\(inner) links between the items of this project"
+            + (outer > 0 ? ", \(outer) links to items of other projects. The links through other items do not draw." : "")
+        let t = NSTextField.text(text, size: 12, color: Palette.dim)
+        t.toolTip = spoken
+        t.setAccessibilityLabel(spoken)
+        return t
+    }
+
     private func transformed(_ t: PlanCanvasTransform) {
         Self.views[model.ident] = t
         percent?.title = Self.percentText(t.k)
@@ -135,6 +167,19 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
     private func select(_ key: String?) {
         PlanSelection.keys[model.ident] = key
         map.selected = key
+        strip?.selected = key
+    }
+
+    /// "432" selects OVERSIRE-432. "SLING-940" selects the node with that key, also in another project.
+    /// An unknown key changes nothing. The node comes into the middle of the canvas.
+    @discardableResult
+    func find(_ text: String) -> String? {
+        let t = text.trimmingCharacters(in: .whitespaces).uppercased()
+        guard !t.isEmpty else { return nil }
+        let key = t.allSatisfy(\.isNumber) ? model.ident.uppercased() + "-" + t : t
+        guard geometry.node(key) != nil else { return nil }
+        jump(key)
+        return key
     }
 
     private func open(_ key: String, inTracker: Bool) {
@@ -156,9 +201,14 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
     }
 
     private func hover(_ target: PlanMapView.Target?, _ rect: CGRect) {
-        guard case .node(let k)? = target, model.graph.nodes[k] != nil else { tips.release(); return }
+        guard case .node(let k)? = target, model.graph.nodes[k] != nil || PlanOutsideFacts(key: k, model: model) != nil else {
+            tips.release()
+            return
+        }
         let rect = map.convert(rect, to: self)
-        tips.show(.item(k), model: model, showCritical: true, near: rect, jump: { [weak self] k in self?.jump(k) })
+        // A node of another project has its own tip: the project, the state and its links to this project.
+        let content: PlanItemTip.Content = model.graph.nodes[k] != nil ? .item(k) : .outside(k)
+        tips.show(content, model: model, showCritical: true, near: rect, jump: { [weak self] k in self?.jump(k) })
     }
 
     // MARK: Legend
@@ -176,9 +226,10 @@ final class PlanMapPane: NSView, PlanToolbarProviding {
             entry([NSTextField.text(glyph, size: 12, color: Palette.mut), NSTextField.text(word, size: 12, color: Palette.mut)], word)
         }
         return Wrap([
-            part(.blocks, "blocks"), part(.crosses, "crosses epics"), part(.outside, "other project"), part(.critical, "critical path"),
+            part(.blocks, "blocks"), part(.crosses, "crosses epics"), part(.outside, "link to another project"), part(.critical, "critical path"),
             part(.noSpec, "no spec: dashed"),
-            mark("●", "runs"), mark("◇", "planning"), mark("◐", "you"), mark("○", "ready"), mark("◌", "waits"), mark("▲", "needs your answer"),
+            mark("↗", "item of another project"), mark("●", "runs"), mark("◇", "planning"), mark("◐", "you"), mark("○", "ready"),
+            mark("◌", "waits"), mark("▲", "needs your answer"), mark("▲", "in the corner: waits on another project"),
             NSTextField.text("Double-click opens the item · ⌥ double-click opens the tracker · ⌃scroll or pinch zooms · drag pans",
                              size: 12, color: Palette.dim),
         ])
@@ -219,6 +270,122 @@ private final class MapSwatch: NSView {
             if kind == .outside { p.setLineDash([1.5, 3.5], count: 2, phase: 0) }
             (kind == .critical ? PlanColor.critical : PlanMapView.edgeColor).setStroke()
             p.stroke()
+        }
+    }
+}
+
+/// The chain of the critical path under the toolbar: "◆ Critical path · 14 days · ends Jan 2", then one button for each
+/// key. A "→" joins two start days. A long chain wraps to the next line. A click selects the key and brings its node into view.
+final class PlanCriticalStrip: NSView {
+    private static let semi = NSFont.systemFont(ofSize: 12, weight: .semibold)
+    /// "◆ Critical path · 14 days · ends Jan 2".
+    let text: String
+    /// The keys of the buttons, in group order.
+    private(set) var keys: [String] = []
+    var onPick: (String) -> Void
+    private var chips: [String: StripKey] = [:]
+    /// The selected key on the map. Its chip shows a tint and the accent border.
+    var selected: String? {
+        didSet { for (k, c) in chips { c.on = k == selected } }
+    }
+
+    init(path: [[String]], days: Int, end: String, onPick: @escaping (String) -> Void) {
+        self.onPick = onPick
+        let span = "\(days) day\(days == 1 ? "" : "s")"
+        text = "◆ Critical path · \(span) · ends \(end)"
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        setAccessibilityElement(true)
+        setAccessibilityRole(.group)
+        setAccessibilityLabel("Critical path, \(span), ends \(end)")
+
+        let title = NSMutableAttributedString(string: "◆ Critical path", attributes: [.font: Self.semi, .foregroundColor: PlanColor.critical])
+        title.append(NSAttributedString(string: " · \(span) · ends \(end)", attributes: [.font: NSFont.systemFont(ofSize: 12), .foregroundColor: Palette.dim]))
+        let label = NSTextField.text("", size: 12, color: Palette.fg)
+        label.attributedStringValue = title
+        label.setAccessibilityElement(false)
+        var views: [NSView] = [label, Spacer(8)]
+        for (i, group) in path.enumerated() {
+            if i > 0 {
+                let arrow = NSTextField.text("→", size: 12, color: Palette.dim)
+                arrow.setAccessibilityElement(false)
+                views.append(arrow)
+            }
+            for k in group {
+                let chip = StripKey(k) { [weak self] in self?.onPick(k) }
+                chip.toolTip = "Show \(k) in the middle of the map"
+                chip.setAccessibilityHelp("Shows the item in the middle of the map")
+                chips[k] = chip
+                keys.append(k)
+                views.append(chip)
+            }
+        }
+        let row = Wrap(views)
+        addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: topAnchor), row.bottomAnchor.constraint(equalTo: bottomAnchor),
+            row.leadingAnchor.constraint(equalTo: leadingAnchor), row.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ])
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    /// Presses the button of the key. False when the strip has no such key.
+    @discardableResult
+    func press(_ key: String) -> Bool {
+        guard let c = chips[key] else { return false }
+        c.onClick?()
+        return true
+    }
+}
+
+/// One key of the critical strip. It takes key focus, so Tab reaches each key of the chain.
+private final class StripKey: Chiplet {
+    var on = false {
+        didSet {
+            fill = on ? Palette.acc.withAlphaComponent(0.18) : Palette.raise
+            border = on ? Palette.acc : Palette.line
+            setAccessibilityValue(on ? "selected" : nil)
+        }
+    }
+
+    init(_ key: String, _ pick: @escaping () -> Void) {
+        super.init(key, color: Palette.fg, mono: true, onClick: pick)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+}
+
+/// The Find field of the Map toolbar. Return starts the find. A click elsewhere does not start one, so a click on the
+/// canvas never moves the canvas under the pointer. Esc clears the field.
+final class PlanFindField: NSTextField, NSTextFieldDelegate {
+    private let onFind: (String) -> Void
+
+    init(placeholder: String, label: String, _ onFind: @escaping (String) -> Void) {
+        self.onFind = onFind
+        super.init(frame: .zero)
+        placeholderString = placeholder
+        font = .systemFont(ofSize: 12)
+        translatesAutoresizingMaskIntoConstraints = false
+        setAccessibilityLabel(label)
+        delegate = self
+        usesSingleLineMode = true
+        setContentHuggingPriority(.init(1), for: .horizontal)
+        // A fixed width. It gives way only to a required constraint.
+        let w = widthAnchor.constraint(equalToConstant: 168)
+        w.priority = .init(999)
+        w.isActive = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+        switch sel {
+        case #selector(NSResponder.insertNewline(_:)):
+            textView.insertNewlineIgnoringFieldEditor(nil)
+            onFind(stringValue)
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            stringValue = ""
+            return true
+        default: return false
         }
     }
 }
@@ -488,7 +655,8 @@ final class PlanMapView: NSView {
         for n in model.nodes where weak(n) { drawNode(n, alpha: 0.18) }
         for n in model.nodes where !weak(n) { drawNode(n, alpha: 1) }
         // The marks go on top of all the nodes: a node of the next day can cover the end of the one before it.
-        for n in model.nodes where n.critical { drawMark("◆", PlanColor.critical, size: 9, of: n, alpha: weak(n) ? 0.18 : 1) }
+        for n in model.nodes where n.critical { drawMark("◆", PlanColor.critical, size: 9, of: n, alpha: weak(n) ? 0.18 : 1, left: false) }
+        for n in model.nodes where n.waitsOutside { drawMark("▲", Palette.warn, size: 8, of: n, alpha: weak(n) ? 0.18 : 1, left: true) }
     }
 
     /// The glyph of a state, so color is never the only signal.
@@ -549,11 +717,11 @@ final class PlanMapView: NSView {
         draw(line, at: r.minX + 20 + max(0, (room - line.size().width) / 2), midY: r.midY)
     }
 
-    /// A small mark at the top right corner of a node.
-    private func drawMark(_ mark: String, _ color: NSColor, size: CGFloat, of n: Node, alpha: CGFloat) {
+    /// A small mark at a top corner of a node: ◆ at the right, ▲ at the left. The mark of the left sits above the state glyph.
+    private func drawMark(_ mark: String, _ color: NSColor, size: CGFloat, of n: Node, alpha: CGFloat, left: Bool) {
         let s = NSAttributedString(string: mark, attributes: [.font: NSFont.systemFont(ofSize: size, weight: .bold), .foregroundColor: color.withAlphaComponent(alpha)])
         let w = s.size()
-        s.draw(at: NSPoint(x: n.frame.maxX - w.width - 3, y: n.frame.minY + 1))
+        s.draw(at: NSPoint(x: left ? n.frame.minX + 2 : n.frame.maxX - w.width - 3, y: n.frame.minY + 1))
     }
 
     /// The mono font of a text that fits `width`, at most `max` points and at least 5.
