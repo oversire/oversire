@@ -1,6 +1,6 @@
 # Runbooks
 
-A runbook takes one item through fixed steps (OVERSIRE-349). Each runbook ends at a review gate in Work › Review (OVERSIRE-365). The agent of a runbook step does not merge. (Only the `ship` command of the `oversire` skill merges. See [review.md](review.md).) You review the diff or the plan, and you merge from OverSire. Each step is a new agent session in the workspace of the item. The daemon of the sessions machine (Settings › Machines › Run sessions on) runs the steps. You answer the questions and approve the gates in Needs you.
+A runbook takes one item through fixed steps (OVERSIRE-349). Each runbook ends at a review gate in Work › Review (OVERSIRE-365). The agent of a runbook step does not merge. (Only the `ship` command of the `oversire` skill merges, and the app for autopilot. See [review.md](review.md).) You review the diff or the plan, and you merge from OverSire. Each step is a new agent session in the workspace of the item. The daemon of the sessions machine (Settings › Machines › Run sessions on) runs the steps. You answer the questions and approve the gates in Needs you.
 
 The daemon side (routes, the engine, `oversire step done`) is in the README of the CLI, section "Runbooks". The wire bodies are in `Contract/schema/runbook.json`.
 
@@ -89,6 +89,8 @@ Add to queue asks for the runbook: Run <runbook> or One session. The queue start
 The queue does not ship an item in the Plane state groups `backlog` or `triage`. It waits in its lane with **◇ Plan first · Backlog**. Approve its plan, or set it to Todo, and the queue takes it. An item in Todo or In Progress ships. An entry with the Plan runbook starts in each state.
 
 A run holds a queue slot only while a step starts, works or asks. A run at a gate or paused frees its slot. The running card of the lane shows a step bar: a filled square for each done step, a ring on the current step, and "n/N · step name".
+
+With autopilot on, the queue starts the next entry when a slot is free. An item with no spec gets Plan, then Ship. A plan that passes its review goes on to Ship (a setting of the project). With autopilot off, paused or all paused, a free slot stays free: you start an entry with **Start**. See [autopilot.md](autopilot.md).
 
 ## Settings › Runbooks
 
