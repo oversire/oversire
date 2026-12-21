@@ -65,6 +65,17 @@ enum SessionPrompt {
           oversire review ready --key {key} --kind plan --plan .oversire/plans/{key}.md --note "<one line>"
         The review comes back to this session. Answer each comment, change the plan, and run the same command again.
         """
+    /// The head of the first message of Plan N together (OVERSIRE-1088). `planTogether(keys:project:why:)` adds the steps of each item.
+    /// It is not a setting.
+    static let planTogether = """
+        Plan {keys} together, in this order. {why}Do not write code. Ask me when a decision is mine.
+        The items of {project}, in the order of the plan:
+        {list}
+        The items share decisions. Settle each decision once, for all the items.
+        Write one plan for each item to .oversire/plans/<KEY>.md, in this order. Start each part with a ## heading:
+        logic flow, files and interfaces, test plan, order.
+        For each item, in this order:
+        """
     /// The intake default of OVERSIRE-373 to OVERSIRE-574, with `plane-cli`. A saved copy of it moves to `intakeDefault`.
     static let intakePlaneCLI = """
         {text}
@@ -164,6 +175,36 @@ enum SessionPrompt {
             at = m.range.location + m.range.length
         }
         return out + ns.substring(from: at)
+    }
+
+    /// The first message of Plan N together (OVERSIRE-1088): the keys, the items, then the plan steps of each item.
+    /// `why` is one sentence before "Do not write code", or nil.
+    static func planTogether(keys: [(key: String, title: String, url: String)], project: String, why: String?) -> String {
+        let list = keys.map { "  \($0.key): \($0.title) \($0.url)" }.joined(separator: "\n")
+        let head = resolve(planTogether, ["keys": and(keys.map(\.key)), "list": list, "project": project, "why": why.map { $0 + " " } ?? ""])
+        return head + "\n" + keys.map { planTogetherSteps($0.key) }.joined(separator: "\n")
+            + "\nStop when each plan is handed off. The review of each item comes back to this session. "
+            + "Answer each comment, change the plan, and run the same command again.\n"
+    }
+
+    /// The plan steps of one item of Plan N together: `planSteps` with the key of the item.
+    static func planTogetherSteps(_ key: String) -> String {
+        """
+        \(key):
+          Replace the description of \(key) with the refined details:
+            oversire item edit \(key) --body-file <file>
+          Do not edit the OverSire block in the description.
+          For a sizeable item, add sub-items in a sensible order, each with the same detail,
+          and set the "blocked by" relations. Post the plan as a comment on \(key).
+          Then hand off the plan for review:
+            oversire review ready --key \(key) --kind plan --plan .oversire/plans/\(key).md --note "<one line>"
+        """
+    }
+
+    /// "CAR-165, CAR-166, CAR-167 and CAR-168".
+    static func and(_ words: [String]) -> String {
+        guard words.count > 1 else { return words.first ?? "" }
+        return words.dropLast().joined(separator: ", ") + " and " + words[words.count - 1]
     }
 }
 

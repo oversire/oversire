@@ -124,7 +124,7 @@ final class AppCallsTests: XCTestCase {
             XCTAssertTrue(AppCalls.allowed.contains(id), id)
             XCTAssertFalse(AppCalls.humanOnly.contains(id), id)
         }
-        for id in ["session.start", "session.send"] {
+        for id in ["session.start", "session.plan", "session.send"] {
             XCTAssertTrue(AppCalls.humanOnly.contains(id), id)
             XCTAssertFalse(AppCalls.allowed.contains(id), id)
         }
