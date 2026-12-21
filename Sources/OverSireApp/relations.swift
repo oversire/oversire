@@ -168,6 +168,17 @@ final class RelationCache {
         }
     }
 
+    /// The keys with no read: no value, no busy read, no place in the plan queue and no failed read that waits for its retry.
+    func unread(_ keys: [String]) -> [String] {
+        let queued = Set(planQueue.map(\.key))
+        return keys.map { $0.uppercased() }.filter { k in
+            if queued.contains(k) { return false }
+            guard let r = reads[k] else { return true }
+            if case .busy = r.state { return false }
+            return r.value == nil && r.last.retry(now: now()) == nil
+        }
+    }
+
     /// Loaded keys of `keys` and their count, for the "Relations k of n" part. A key with no ref counts as not loaded.
     func progress(_ keys: [String]) -> (loaded: Int, total: Int, failed: Int) {
         let ks = Set(keys.map { $0.uppercased() })

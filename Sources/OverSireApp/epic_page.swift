@@ -189,6 +189,7 @@ final class EpicPage: Page {
             ])]
         }
         let r = snap.rollup(epic, blocked: blocked(snap), now: Date())
+        data.projectStore.ensurePlan(snap.summary.ref.storeKey)
         let plan = EpicPlan(snap, epic: epic, data: data)
         var top = [headRow(snap, r, plan)]
         if let note { top.append(PageRow("note", "\(note.0.word)", note.1) { Banner(note.0, title: note.1) }) }

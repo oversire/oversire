@@ -1903,11 +1903,18 @@ final class ProjectStore {
         return PlanGraph.scopeKeys(snap, epics: snap.epics ?? [])
     }
 
+    /// Loads the plan relations when a plan key has no read. Cheap when each key has one.
+    func ensurePlan(_ project: String) {
+        guard !relations.unread(planKeys(project)).isEmpty else { return }
+        loadPlan(project)
+    }
+
     /// Shows the disk relations of the plan keys, then loads the missing and stale keys.
+    /// `project` is a store key or an identifier, so an untracked disk snapshot loads too.
     func loadPlan(_ project: String) {
-        guard let snap = snapshots[project] else { return }
+        guard let snap = snapshot(project) else { return }
         let at = Dictionary(snap.items.map { ($0.key.uppercased(), $0.updatedAt) }, uniquingKeysWith: { a, _ in a })
-        relations.loadPlan(planKeys(project), updatedAt: { at[$0.uppercased()] })
+        relations.loadPlan(planKeys(snap.summary.ref.storeKey), updatedAt: { at[$0.uppercased()] })
     }
 
     /// The open blocker keys of an item, from the relation cache.
