@@ -186,4 +186,25 @@ final class ProjectLocalSettingsTests: XCTestCase {
         XCTAssertEqual(ship.runbook, "full", "a Ship default stays")
         XCTAssertNil(ship.planRunbook)
     }
+
+    // OVERSIRE-1092
+    func testQueueSettingsDecodeWithDefaults() throws {
+        XCTAssertNil(try decode(#"{"settings":{"CAR":{"muted":true}}}"#).local("CAR").queue, "no queue key gives nil")
+        XCTAssertNil(try decode(#"{"settings":{"CAR":{"queue":"later"}}}"#).local("CAR").queue, "a value of the wrong type gives nil")
+        let empty = try decode(#"{"settings":{"CAR":{"queue":{}}}}"#).local("CAR").queue
+        XCTAssertEqual(empty, ProjectQueueSettings())
+        XCTAssertEqual(empty?.startWhen, .slot)
+        XCTAssertEqual(empty?.afterPlan, .ship)
+        let unknown = try decode(#"{"settings":{"CAR":{"queue":{"startWhen":"later","afterPlan":"maybe"}}}}"#).local("CAR").queue
+        XCTAssertEqual(unknown, ProjectQueueSettings(), "an unknown value gives the default")
+        let set = try decode(#"{"settings":{"CAR":{"queue":{"startWhen":"done","afterPlan":"stop"}}}}"#).local("CAR").queue
+        XCTAssertEqual(set, ProjectQueueSettings(startWhen: .done, afterPlan: .stop))
+        XCTAssertEqual(ProjectQueueSettings.AfterPlan.allCases.map(\.rawValue), ["ship", "stop"])
+        var c = ProjectsConfig()
+        var l = ProjectLocalSettings()
+        l.queue = ProjectQueueSettings(startWhen: .tonight, afterPlan: .stop)
+        c.setLocal("CAR", l)
+        let back = try JSONDecoder().decode(ProjectsConfig.self, from: JSONEncoder().encode(c))
+        XCTAssertEqual(back.local("car").queue, l.queue)
+    }
 }

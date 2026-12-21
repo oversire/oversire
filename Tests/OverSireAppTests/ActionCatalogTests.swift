@@ -120,6 +120,75 @@ final class ActionCatalogTests: XCTestCase {
         guard case .notAllowed = none else { return XCTFail("\(none)") }
     }
 
+    // OVERSIRE-1092
+    func testQueueSetRulesWritesTheProjectSettingAndAnEvent() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        let rig = try await EpicRig()
+        let args = ActionArgs(.object(["project": .string("fake"), "startWhen": .string("done"), "afterPlan": .string("stop")]), caller: .cli(agent: "codex s1"))
+        let line = "FAKE starts the next item after the one above is done. A plan that passes its review stops for you."
+        let r = await rig.d.actions.run("queue.setRules", args)
+        XCTAssertEqual(r, .ok(summary: line), "the project key is not case-sensitive")
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").queue, ProjectQueueSettings(startWhen: .done, afterPlan: .stop))
+        let row = await rig.row(.projectSettingsChanged)
+        XCTAssertEqual(row?.payload?["fields"], .array([.string("startWhen"), .string("afterPlan")]))
+        XCTAssertEqual(row?.payload?["project"], .string("FAKE"))
+        XCTAssertEqual(row?.project, "fake")
+        XCTAssertEqual(row?.actorType, .agent)
+        XCTAssertEqual(row?.actor, "codex s1")
+        XCTAssertEqual(row.map { EventCatalog.repo.problems($0) }, [])
+
+        // The same value makes no row. A rule that stays makes no field.
+        let same = await rig.d.actions.run("queue.setRules", ActionArgs(.object(["project": .string("FAKE"), "startWhen": .string("done")])))
+        XCTAssertEqual(same, .ok(summary: line))
+        await rig.d.projectStore.events.settled()
+        let rows = await rig.outlet.rows.filter { $0.kind == .projectSettingsChanged }
+        XCTAssertEqual(rows.count, 1, "no change, no row")
+        let one = await rig.d.actions.run("queue.setRules", ActionArgs(.object(["project": .string("FAKE"), "afterPlan": .string("ship")])))
+        XCTAssertEqual(one, .ok(summary: "FAKE starts the next item after the one above is done. A plan that passes its review goes on to Ship."))
+        await rig.d.projectStore.events.settled()
+        let after = await rig.outlet.rows.filter { $0.kind == .projectSettingsChanged }
+        XCTAssertEqual(after.count, 2)
+        XCTAssertEqual(after.last?.payload?["fields"], .array([.string("afterPlan")]))
+        XCTAssertEqual(PROJECTS_CFG.local("FAKE").queue, ProjectQueueSettings(startWhen: .done, afterPlan: .ship), "the other rule stays")
+
+        // queue.list shows the rules of the lane.
+        _ = await rig.d.actions.run("queue.add", ActionArgs(.object(["key": .string("fake-1")])))
+        let list = await rig.d.actions.run("queue.list", ActionArgs(.object(["project": .string("FAKE")])))
+        guard case .ok(_, let data?, _) = list else { return XCTFail("\(list)") }
+        let lanes = try XCTUnwrap(data["lanes"]?.array)
+        XCTAssertEqual(lanes.count, 1)
+        XCTAssertEqual(lanes.first?["project"], .string("FAKE"))
+        XCTAssertEqual(lanes.first?["startWhen"], .string("done"))
+        XCTAssertEqual(lanes.first?["afterPlan"], .string("ship"))
+    }
+
+    func testQueueSetRulesRefusesAnUnknownValue() async {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        actor Outlet: EventOutlet {
+            var rows: [EventDraft] = []
+            func append(_ drafts: [EventDraft]) async { rows += drafts }
+            func link(_ links: [ItemLink]) async {}
+        }
+        let d = seeded()
+        let outlet = Outlet()
+        d.projectStore.events = EventDesk(outlet: outlet)
+        let before = PROJECTS_CFG.local("SLING")
+        let start = await d.actions.run("queue.setRules", ActionArgs(.object(["project": .string("SLING"), "startWhen": .string("later")])))
+        XCTAssertEqual(start, .notAllowed("startWhen is slot, ciPassed, done or tonight."))
+        let plan = await d.actions.run("queue.setRules", ActionArgs(.object(["project": .string("SLING"), "afterPlan": .string("later")])))
+        XCTAssertEqual(plan, .notAllowed("afterPlan is ship or stop."))
+        let none = await d.actions.run("queue.setRules", ActionArgs(.object(["project": .string("SLING")])))
+        XCTAssertEqual(none, .notAllowed("Give a rule to set."))
+        let miss = await d.actions.run("queue.setRules", ActionArgs(.object(["project": .string("NOPE"), "startWhen": .string("done")])))
+        XCTAssertEqual(miss, .notAllowed("OverSire has no loaded project NOPE."))
+        XCTAssertEqual(PROJECTS_CFG.local("SLING"), before, "nothing changes")
+        await d.projectStore.events.settled()
+        let rows = await outlet.rows
+        XCTAssertTrue(rows.isEmpty, "a refusal writes no row")
+    }
+
     func testItemActionsExplainBadArgs() async {
         let d = seeded()
         let missing = await d.actions.run("item.setStatus", ActionArgs(.object(["status": .string("Done")])))

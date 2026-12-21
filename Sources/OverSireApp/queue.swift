@@ -28,6 +28,8 @@ struct QueueWorld {
     var busyAreas: (QueueLane) -> [String: String] = { _ in [:] }   // area → the key that runs in it (cloud)
     var sharable: (QueueLane, String) -> Bool = { _, _ in false }   // a feature area that two items can hold (cloud)
     var unplanned: (String) -> String? = { _ in nil }   // the state name of a key in Backlog or Triage, else nil (OVERSIRE-373)
+    /// The start rule of the project of the lane. It wins over the condition of the entry. Nil: the entry sets it.
+    var startWhen: (QueueLane) -> QueueEntry.Condition? = { _ in nil }
 }
 
 // Why the queue skips an entry.
@@ -119,6 +121,7 @@ extension QueueLane {
 
     /// An item in Backlog or Triage does not ship. A Plan entry starts in each state.
     /// The first entry with no open blocker and no busy area starts when a slot is free and its condition holds.
+    /// The start rule of the project wins over the condition of the entry.
     /// The condition keeps the lane order: a later entry does not pass the next entry because of it. Pure.
     func pick(state: QueueLaneState?, world: QueueWorld) -> Pick {
         var p = Pick(holds: [:])
@@ -131,7 +134,7 @@ extension QueueLane {
         guard let first = entries.first(where: { $0.key == p.next }), world.busy(self) < world.slots(self) else { return p }
         let above = state?.lastStarted
         let holds: Bool
-        switch first.condition {
+        switch world.startWhen(self) ?? first.condition {
         case .slot: holds = true
         case .ciPassed: holds = above.map(world.ciPassed) ?? true
         case .done: holds = above.map(world.done) ?? true
@@ -301,7 +304,8 @@ final class WorkQueue {
             areas: { [unowned self] k in self.areaBook()?.areas(key: k) ?? [] },
             busyAreas: { [unowned self] lane in self.areaBook()?.busy(running: self.running(lane)) ?? [:] },
             sharable: { [unowned self] lane, a in self.planner()?.sharable(a, project: lane.project) ?? false },
-            unplanned: { [unowned self] k in self.store.item(key: k).flatMap { $0.snap.unplanned($0.item) } })
+            unplanned: { [unowned self] k in self.store.item(key: k).flatMap { $0.snap.unplanned($0.item) } },
+            startWhen: { lane in PROJECTS_CFG.local(lane.identifier).queue?.startWhen })
     }
 
     // Adds items from Plane triggers, then starts what is due. Call it after each data change.

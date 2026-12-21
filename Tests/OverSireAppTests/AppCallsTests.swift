@@ -236,7 +236,7 @@ final class AppCallsTests: XCTestCase {
             XCTAssertTrue(AppCalls.allowed.contains(id), id)
             XCTAssertNil(AppCalls.excluded[id], id)
         }
-        for id in ["queue.start", "queue.setSlots"] {
+        for id in ["queue.start", "queue.setSlots", "queue.setRules"] {
             XCTAssertTrue(AppCalls.humanOnly.contains(id), id)
             XCTAssertFalse(AppCalls.allowed.contains(id), id)
             XCTAssertNil(AppCalls.excluded[id], id)
@@ -248,6 +248,21 @@ final class AppCallsTests: XCTestCase {
         let r = await posted.results
         XCTAssertEqual(r.map(\.status), [.notAllowed])
         XCTAssertEqual(r.last?.summary, "An agent cannot run queue.setSlots. Ask the user to run it.")
+    }
+
+    // OVERSIRE-1092
+    func testQueueSetRulesIsHumanOnly() async {
+        XCTAssertTrue(AppCalls.humanOnly.contains("queue.setRules"))
+        XCTAssertFalse(AppCalls.allowed.contains("queue.setRules"))
+        XCTAssertNil(AppCalls.excluded["queue.setRules"])
+        let posted = Posted()
+        let spec = ActionSpec(id: "queue.setRules", title: "Rules", help: "", kind: .settings) { _ in .ok(summary: "ran") }
+        let calls = AppCalls(catalog: ActionList([spec])) { await posted.add($0) }
+        await calls.handle(AppCall(id: "h", action: "queue.setRules", args: .object([:])))
+        await calls.handle(AppCall(id: "a", action: "queue.setRules", args: .object([:]), agent: "claude s1"))
+        let r = await posted.results
+        XCTAssertEqual(r.map(\.status), [.ok, .notAllowed])
+        XCTAssertEqual(r.last?.summary, "An agent cannot run queue.setRules. Ask the user to run it.")
     }
 
     func testRemoteCLIActor() {

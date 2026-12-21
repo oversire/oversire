@@ -619,6 +619,26 @@ enum NoSpecRule: String, Codable, CaseIterable {
     case hold
 }
 
+/// The queue rules of a project (OVERSIRE-1092). The start rule applies to the whole lane and wins over the condition of each entry.
+struct ProjectQueueSettings: Codable, Equatable {
+    /// What happens to a plan that passes its review: it goes on to Ship, or it stops for the user.
+    enum AfterPlan: String, Codable, CaseIterable { case ship, stop }
+
+    var startWhen: QueueEntry.Condition = .slot
+    var afterPlan: AfterPlan = .ship
+
+    init(startWhen: QueueEntry.Condition = .slot, afterPlan: AfterPlan = .ship) {
+        self.startWhen = startWhen
+        self.afterPlan = afterPlan
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        startWhen = (try? c.decodeIfPresent(QueueEntry.Condition.self, forKey: .startWhen)) ?? .slot
+        afterPlan = (try? c.decodeIfPresent(AfterPlan.self, forKey: .afterPlan)) ?? .ship
+    }
+}
+
 // Project settings that stay on this Mac. They work the same for each tracker.
 struct ProjectLocalSettings: Codable, Equatable {
     var icon = IconChoice.auto
@@ -649,6 +669,8 @@ struct ProjectLocalSettings: Codable, Equatable {
     var review = ProjectReviewSettings()
     /// Where the new artifacts of the project go (OVERSIRE-700): mac or claude:<name>. Nil: This Mac.
     var artifacts: String?
+    /// The queue rules of the project (OVERSIRE-1092). Nil: the defaults.
+    var queue: ProjectQueueSettings?
 
     static let defaultBranch = "{key}/{slug}"
 
@@ -680,6 +702,7 @@ struct ProjectLocalSettings: Codable, Equatable {
         closeDoneEpics = try c.decodeIfPresent(Bool.self, forKey: .closeDoneEpics) ?? true
         review = try c.decodeIfPresent(ProjectReviewSettings.self, forKey: .review) ?? ProjectReviewSettings()
         artifacts = try c.decodeIfPresent(String.self, forKey: .artifacts)
+        queue = try? c.decodeIfPresent(ProjectQueueSettings.self, forKey: .queue)
     }
 
     // The branch name of an item: {key} lowercase, {KEY}, {slug} from the title, {title}.

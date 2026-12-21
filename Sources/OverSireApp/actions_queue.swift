@@ -62,6 +62,45 @@ struct QueueActions {
                     done(.ok(summary: "\(snap.summary.identifier) runs \(n) session\(n == 1 ? "" : "s") at a time."))
                 }
             },
+            // OVERSIRE-1092
+            ActionSpec(id: "queue.setRules", title: "Set the queue rules",
+                        help: "Sets the queue rules of a project. `startWhen`: when the queue starts the next item of the lane. It wins over the start condition of each entry. "
+                            + "`afterPlan`: what happens to a plan that passes its review. A missing rule stays as it is.",
+                        kind: .settings,
+                        input: ActionSpec.args(["project": ItemActions.project,
+                                                "startWhen": ("string", "slot, ciPassed, done or tonight."),
+                                                "afterPlan": ("string", "ship: the plan goes on to Ship. stop: the plan stops for the user.")], required: ["project"])) { a in
+                await link.run { d, done in
+                    guard let p = d.projectStore.snapshot(a.string("project") ?? "")?.summary else {
+                        done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
+                    }
+                    guard a.string("startWhen") != nil || a.string("afterPlan") != nil else { done(.notAllowed("Give a rule to set.")); return }
+                    var rules = PROJECTS_CFG.local(p.identifier).queue ?? ProjectQueueSettings()
+                    var fields: [String] = []
+                    if let raw = a.string("startWhen") {
+                        guard let c = QueueEntry.Condition(rawValue: raw) else { done(.notAllowed("startWhen is slot, ciPassed, done or tonight.")); return }
+                        if c != rules.startWhen { rules.startWhen = c; fields.append("startWhen") }
+                    }
+                    if let raw = a.string("afterPlan") {
+                        guard let plan = ProjectQueueSettings.AfterPlan(rawValue: raw) else { done(.notAllowed("afterPlan is ship or stop.")); return }
+                        if plan != rules.afterPlan { rules.afterPlan = plan; fields.append("afterPlan") }
+                    }
+                    let start = rules.startWhen.label
+                    let after = rules.afterPlan == .ship ? "goes on to Ship" : "stops for you"
+                    let line = "\(p.identifier) starts the next item \(start.prefix(1).lowercased())\(start.dropFirst()). A plan that passes its review \(after)."
+                    guard !fields.isEmpty else { done(.ok(summary: line)); return }
+                    var l = PROJECTS_CFG.local(p.identifier)
+                    l.queue = rules
+                    PROJECTS_CFG.setLocal(p.identifier, l)
+                    saveConfig()
+                    ChangeBus.shared.post(.config())
+                    d.projectStore.events.action(.projectSettingsChanged, item: nil, project: p.identifier, verb: "settings",
+                                                 "Settings of \(p.identifier) changed: \(fields.joined(separator: ", "))",
+                                                 payload: ["project": .string(p.identifier), "fields": .array(fields.map(JSONValue.string))],
+                                                 actorType: a.caller.actor.type, actor: a.caller.actor.name, via: a.caller.actor.via)
+                    done(.ok(summary: line))
+                }
+            },
             ActionSpec(id: "plan.list", title: "Plan changes", help: "Lists the open Planner plan changes. Each has an id, its project, and its lines with the index that `drop` of plan.accept takes. "
                        + "Returns {plans}.", kind: .read) { _ in
                 await link.run { d, done in
