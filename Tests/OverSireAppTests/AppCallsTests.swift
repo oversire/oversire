@@ -38,6 +38,16 @@ final class AppCallsTests: XCTestCase {
         for id in ["project.artifacts", "project.setArtifacts"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
     }
 
+    // OVERSIRE-1079
+    func testProjectRunbooksAllowed() {
+        for id in ["project.runbooks", "project.setRunbooks"] {
+            XCTAssertTrue(AppCalls.allowed.contains(id), id)
+            XCTAssertFalse(AppCalls.humanOnly.contains(id), id)
+            XCTAssertFalse(AppCalls.guarded.contains(id), id)
+            XCTAssertNil(AppCalls.excluded[id], id)
+        }
+    }
+
     // OVERSIRE-667
     func testHumanOnlyRefusesAgent() async {
         let posted = Posted()

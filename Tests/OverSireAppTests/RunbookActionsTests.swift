@@ -177,6 +177,72 @@ final class RunbookActionsTests: XCTestCase {
         XCTAssertEqual(PROJECTS_CFG.runtime.runbooks[0].name, "Full 4")
     }
 
+    // OVERSIRE-1079
+    private func projectActions() -> ProjectActions { ProjectActions(link: ActionLink(d), undo: actions.undo) }
+
+    func testUndoRestoresTheFourValues() async {
+        let p = projectActions()
+        let set = { (args: [String: JSONValue]) async -> ActionResult in
+            var a = args
+            a["project"] = .string("SLING")
+            return await p.specs.first { $0.id == "project.setRunbooks" }!.perform(ActionArgs(.object(a)))
+        }
+        let none = ProjectRunbookDefaults()
+        XCTAssertEqual(ProjectRunbookDefaults(PROJECTS_CFG.local("SLING")), none)
+        _ = await call("runbook.setDefault", ["project": .string("SLING"), "id": .string("small")])
+        _ = await set(["ship": .string("full"), "noSpec": .string("hold")])
+        XCTAssertEqual(PROJECTS_CFG.runbook(for: "SLING")?.id, "full")
+        XCTAssertEqual(PROJECTS_CFG.local("SLING").noSpec, .hold)
+        _ = await set(["plan": .string("plan-only"), "agent": .string("codex")])
+        XCTAssertEqual(PROJECTS_CFG.local("SLING").planRunbook, "plan-only")
+        XCTAssertEqual(PROJECTS_CFG.local("SLING").agent, "codex")
+        await expectSummary("runbook.undo", "Undid: Runbooks of SLING.")
+        XCTAssertEqual(ProjectRunbookDefaults(PROJECTS_CFG.local("SLING")), ProjectRunbookDefaults(ship: "full", noSpec: .hold))
+        await expectSummary("runbook.undo", "Undid: Runbooks of SLING.")
+        XCTAssertEqual(ProjectRunbookDefaults(PROJECTS_CFG.local("SLING")), ProjectRunbookDefaults(ship: "small"), "the default of setDefault is back")
+        await expectSummary("runbook.undo", "Undid: Default of SLING.")
+        XCTAssertEqual(ProjectRunbookDefaults(PROJECTS_CFG.local("SLING")), none, "each of the four values is back to the default")
+    }
+
+    func testSetDefaultWritesASettingsEvent() async {
+        let outlet = EpicRig.Outlet()
+        let desk = EventDesk(outlet: outlet)
+        d.projectStore.events = desk
+        _ = await call("runbook.setDefault", ["project": .string("SLING"), "id": .string("small")])
+        _ = await call("runbook.setDefault", ["project": .string("SLING"), "id": .string("small")])
+        await desk.settled()
+        let rows = await outlet.rows
+        XCTAssertEqual(rows.map(\.kind), [.projectSettingsChanged], "a second call with the same runbook changes nothing")
+        XCTAssertEqual(rows.first?.payload?["fields"], .array([.string("shipRunbook")]))
+        XCTAssertEqual(rows.first?.payload?["project"], .string("SLING"))
+        XCTAssertEqual(rows.first?.project, "sling")
+        XCTAssertEqual(rows.first?.summary, "Settings of SLING changed: shipRunbook")
+        XCTAssertEqual(rows.first?.actorType, .human)
+    }
+
+    func testDeleteClearsPlanAndShip() async {
+        PROJECTS_CFG.runtime.runbooks = PROJECTS_CFG.runtime.defaultRunbooks
+        let p = projectActions()
+        let set = await p.specs.first { $0.id == "project.setRunbooks" }!.perform(ActionArgs(.object([
+            "project": .string("SLING"), "plan": .string("fix"), "ship": .string("fix"),
+        ])))
+        guard case .ok = set else { return XCTFail("\(set)") }
+        XCTAssertEqual(PROJECTS_CFG.runbook(for: "SLING", use: .plan)?.id, "fix")
+        XCTAssertEqual(PROJECTS_CFG.runbook(for: "SLING")?.id, "fix")
+        var other = ProjectLocalSettings()
+        other.planRunbook = "plan"
+        other.runbook = "fix"
+        PROJECTS_CFG.settings["OTHER"] = other
+        let deleted = await call("runbook.delete", ["id": .string("fix")])
+        XCTAssertNil(refused(deleted), deleted.summary)
+        XCTAssertNil(PROJECTS_CFG.local("SLING").planRunbook)
+        XCTAssertNil(PROJECTS_CFG.local("SLING").runbook)
+        XCTAssertEqual(PROJECTS_CFG.runbook(for: "SLING", use: .plan)?.id, "plan", "Plan with goes back to the default")
+        XCTAssertEqual(PROJECTS_CFG.runbook(for: "SLING")?.id, "ship", "Ship with goes back to the default")
+        XCTAssertEqual(PROJECTS_CFG.local("OTHER").planRunbook, "plan", "a project that uses the runbook for Ship only keeps its Plan runbook")
+        XCTAssertNil(PROJECTS_CFG.local("OTHER").runbook)
+    }
+
     // MARK: Runs
 
     func testStartAndDriveARun() async throws {

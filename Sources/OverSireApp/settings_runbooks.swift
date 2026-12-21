@@ -211,10 +211,13 @@ final class RunbookEditor {
 }
 
 extension ProjectsConfig {
-    /// The default runbook of a project. Nil goes back to Full.
-    mutating func setRunbook(_ id: String?, for key: String) {
+    /// Sets the runbook of a project for a role ("Ship with", or "Plan with"). Nil goes back to the default of the role.
+    mutating func setRunbook(_ id: String?, for key: String, use: RunbookRole = .ship) {
         var l = local(key)
-        l.runbook = id
+        switch use {
+        case .ship: l.runbook = id
+        case .plan: l.planRunbook = id
+        }
         setLocal(key, l)
     }
 }
