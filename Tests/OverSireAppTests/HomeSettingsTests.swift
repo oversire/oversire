@@ -127,6 +127,22 @@ final class HomeSettingsTests: XCTestCase {
         XCTAssertTrue(c.titleAndFields, "the other switches apply")
     }
 
+    /// OVERSIRE-1095: the app has no "Queue order" switch. The wire type keeps the field, so an older client still reads it.
+    func testAIJobsKeepsQueueOrderForOldClients() throws {
+        XCTAssertTrue(AIJobs(AIConfig()).queueOrder, "the default of an app with no switch")
+        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(AIJobs(AIConfig()))) as? [String: Any])
+        XCTAssertEqual(obj["queueOrder"] as? Bool, true, "the field stays in the body")
+
+        // An older home sends false. The value stays, so the hash of the section is the same on both Macs.
+        var old = obj
+        old["queueOrder"] = false
+        let legacy = try JSONDecoder().decode(AIJobs.self, from: try JSONSerialization.data(withJSONObject: old))
+        XCTAssertFalse(legacy.queueOrder)
+        old.removeValue(forKey: "queueOrder")
+        let bare = try JSONDecoder().decode(AIJobs.self, from: try JSONSerialization.data(withJSONObject: old))
+        XCTAssertTrue(bare.queueOrder, "a body with no field gets the default")
+    }
+
     func testKeysOfASection() {
         let old = homeSettings(from: AppConfig(repos: []))
         var c = AppConfig(repos: [])

@@ -101,10 +101,11 @@ struct PlanQueueModel: Equatable {
     ///   - runbookName: the name of a runbook id, for the run tag of an entry.
     ///   - pick: what `QueueLane.pick` starts now. Nil: no entry is next. The auto start switch plays no part.
     ///   - sessions: the live sessions by item key, for the group and the time of a Running row.
+    ///   - pins: the pins in place of those of the lane. A preview of a plan change gives the order of its lines.
     static func build(plan: PlanModel, lane: QueueLane?, running: [String], runs: [String: RunbookRun], human: Set<String>, slots: Int,
                       questions: [String: String], rows: [Event], runbookName: (String) -> String?, now: Date,
-                      pick: QueueLane.Pick? = nil, sessions: [String: Session] = [:]) -> PlanQueueModel {
-        let graph = plan.graph, schedule = plan.schedule, pins = lane?.pins ?? []
+                      pick: QueueLane.Pick? = nil, sessions: [String: Session] = [:], pins: [String]? = nil) -> PlanQueueModel {
+        let graph = plan.graph, schedule = plan.schedule, pins = pins ?? lane?.pins ?? []
         let holders = running.map { $0.uppercased() }.sorted(by: PlanGraph.keyOrder)
         let mine = Self.startedByYou(running: [], human: human, graph: graph)
         func runningRow(_ k: String, inSlot: Bool) -> Running {
@@ -117,7 +118,7 @@ struct PlanQueueModel: Equatable {
             return Running(key: k, title: plan.title(k), epic: graph.nodes[k]?.epic, step: step, group: s?.group, since: r?.started ?? s?.since, inSlot: inSlot)
         }
         let entries = Dictionary((lane?.entries ?? []).map { ($0.key.uppercased(), $0) }, uniquingKeysWith: { a, _ in a })
-        let next = Self.upNext(plan: plan, lane: lane, running: holders, human: human).enumerated().map { i, k in
+        let next = Self.upNext(plan: plan, lane: lane, running: holders, human: human, pins: pins).enumerated().map { i, k in
             let book = entries[k]?.runbook
             return Next(number: i + 1, key: k, title: plan.title(k), epic: graph.nodes[k]?.epic,
                         why: QueueOrder.why(k, graph: graph, schedule: schedule, pins: pins),
@@ -158,10 +159,11 @@ struct PlanQueueModel: Equatable {
     }
 
     /// The keys of Up next: the ready items of the map in map order, without the items that run and those that you started.
-    static func upNext(plan: PlanModel, lane: QueueLane?, running: [String], human: Set<String> = []) -> [String] {
+    /// `pins`: the pins in place of those of the lane.
+    static func upNext(plan: PlanModel, lane: QueueLane?, running: [String], human: Set<String> = [], pins: [String]? = nil) -> [String] {
         var out = Set(running.map { $0.uppercased() })
         out.formUnion(startedByYou(running: [], human: human, graph: plan.graph))
-        return QueueOrder.ready(graph: plan.graph, schedule: plan.schedule, pins: lane?.pins ?? [], excluding: out)
+        return QueueOrder.ready(graph: plan.graph, schedule: plan.schedule, pins: pins ?? lane?.pins ?? [], excluding: out)
     }
 
     /// The label of the Queue segment: "Queue 6".

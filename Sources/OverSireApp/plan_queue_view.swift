@@ -6,6 +6,8 @@ import OverSireAssistant
 // The page of the queue of one project: a status strip, RUNNING and UP NEXT · MAP ORDER on the left, NEEDS YOU,
 // MERGED TODAY and LOG on the right. The top line stays while the page shows the segment: the settings popover
 // opens from its button. The body builds again on each change of the queue, the agents, the runs and the events.
+// With OverSire Cloud, the line of an open plan change of the Planner sits under the strip, the rows show the code
+// areas with their clashes, and the work orders that the hub holds close the left card (OVERSIRE-1095).
 
 /// Runs a catalog action and gives its result on the main thread. The app gives `AppActionCatalog`; a test gives a fake.
 protocol QueueActionRunning: AnyObject {
@@ -27,20 +29,35 @@ extension QueueWhy {
 }
 
 final class PlanQueuePane: NSStackView {
+    /// The open review sheet of a plan change, for `--uishots`.
+    static weak var openSheet: NSWindow?
+    static var windowNumber: Int? { openSheet?.windowNumber }
+
     private let model: PlanModel
+    private let controls: PlanControls
     private weak var host: PlanHost?
     private let body = NSStackView(v: [], spacing: 14)
     private var watch: ChangeBus.Observation?
     private var popover: QueueSettingsPopover?
+    private var sheet: NSWindow?
+    /// A plan change was accepted in this pane.
+    private var updated = false
+    /// The work orders that the hub holds for the items of the project, the oldest first (cloud).
+    private var held: [WorkOrder] = []
+    /// The code areas of each shown item and its clash: the other item and the shared area (cloud).
+    private var areas: [String: [String]] = [:]
+    private var clashes: [String: (other: String, area: String)] = [:]
+    private var areaKind: (String) -> AreaKind = { _ in .feature }
     /// The model of the last build.
     private(set) var queue: PlanQueueModel
 
     /// A change of these domains builds the body again.
-    static let watches: DataDomains = [.projects, .agents, .queue, .relations, .questions, .config, .runbooks, .events]
+    static let watches: DataDomains = [.projects, .agents, .queue, .relations, .questions, .config, .runbooks, .events, .planner]
     private static let sideWidth: CGFloat = 340
 
     init(_ model: PlanModel, controls: PlanControls, host: PlanHost) {
         self.model = model
+        self.controls = controls
         self.host = host
         queue = Self.build(model, host: host)
         super.init(frame: .zero)
@@ -66,8 +83,16 @@ final class PlanQueuePane: NSStackView {
         if window == nil { popover?.close() }
     }
 
-    /// The model of the segment from the data of the app.
-    static func build(_ model: PlanModel, host: PlanHost?) -> PlanQueueModel {
+    private var storeKey: String { model.snap.summary.ref.storeKey }
+
+    /// The Planner and the held work orders need a cloud account.
+    private var hasCloud: Bool { host.map { UIShots.cloud ?? $0.data.relay.canRun } ?? false }
+
+    /// The open plan change of the Planner for this project (cloud).
+    private var openPlan: Suggestion? { hasCloud ? host?.data.suggestions.openPlan(lane: storeKey) : nil }
+
+    /// The model of the segment from the data of the app. `pins`: the pins in place of those of the lane, for a preview.
+    static func build(_ model: PlanModel, host: PlanHost?, pins: [String]? = nil) -> PlanQueueModel {
         guard let data = host?.data else {
             return PlanQueueModel.build(plan: model, lane: nil, running: [], runs: [:], human: [], slots: 1, questions: [:], rows: [], runbookName: { _ in nil }, now: Date())
         }
@@ -85,19 +110,23 @@ final class PlanQueuePane: NSStackView {
         return PlanQueueModel.build(plan: model, lane: lane, running: running,
                                     runs: Dictionary(RUNBOOKS.open.map { ($0.item.key.uppercased(), $0) }, uniquingKeysWith: { a, _ in a }),
                                     human: Self.started(model.graph), slots: AGENTS.slots(storeKey), questions: model.signals.input, rows: data.queueLog.rows(model.ident) ?? [],
-                                    runbookName: { PROJECTS_CFG.runtime.runbook($0)?.name }, now: Date(), pick: pick, sessions: sessions)
+                                    runbookName: { PROJECTS_CFG.runtime.runbook($0)?.name }, now: Date(), pick: pick, sessions: sessions, pins: pins)
     }
 
     /// The items of the plan with a started state. The model keeps those that have no agent.
     private static func started(_ graph: PlanGraph) -> Set<String> { Set(graph.order.filter { graph.nodes[$0]?.started == true }) }
 
-    /// The count of Up next, for the label of the Queue segment.
-    static func upNextCount(_ model: PlanModel, host: PlanHost?) -> Int {
-        guard let data = host?.data else { return 0 }
+    /// The count of Up next, for the label of the Queue segment and for the row of a project on Work › Queues.
+    static func upNextCount(_ model: PlanModel, data: AppData) -> Int {
         let storeKey = model.snap.summary.ref.storeKey
         let lane = data.queue.lane(storeKey)
         let running = data.queue.running(lane ?? QueueLane(project: storeKey, identifier: model.ident))
         return PlanQueueModel.upNext(plan: model, lane: lane, running: running, human: started(model.graph)).count
+    }
+
+    static func upNextCount(_ model: PlanModel, host: PlanHost?) -> Int {
+        guard let data = host?.data else { return 0 }
+        return upNextCount(model, data: data)
     }
 
     // MARK: Layout
@@ -117,11 +146,18 @@ final class PlanQueuePane: NSStackView {
         return NSStackView(h: [note, Spacer(), settings], spacing: 12)
     }
 
-    /// Builds the strip and the two cards again from the data of now.
+    /// Builds the strip, the Planner line and the two cards again from the data of now.
     private func render() {
-        queue = Self.build(model, host: host)
+        let draft = openPlan?.plan
+        // "With suggestions" shows the queue as after Apply: the order lines of the plan change become the pins of the lane.
+        let entries = host?.data.queue.lane(storeKey)?.entries.map(\.key) ?? []
+        let preview = controls.queuePreview ? draft?.order(entries) : nil
+        queue = Self.build(model, host: host, pins: preview.flatMap { $0.isEmpty ? nil : $0 })
+        setCloud(draft: controls.queuePreview ? draft : nil)
         body.clear()
         body.addFull(strip())
+        if let line = plannerLine() { body.addFull(line) }
+        else if updated { body.addFull(Banner(.ok, title: "✓ Plan updated.")) }
         let left = NSStackView(v: [], spacing: 0)
         left.setHuggingPriority(.init(1), for: .horizontal)
         let right = NSStackView(v: [], spacing: 0)
@@ -134,6 +170,131 @@ final class PlanQueuePane: NSStackView {
         right.addFull(rc)
         leftCard(lc)
         rightCard(rc)
+    }
+
+    // MARK: Planner (cloud)
+
+    /// The code areas of the shown items with their clashes, and the work orders that the hub holds for the project.
+    /// A draft changes the areas and gives the kind of its new areas.
+    private func setCloud(draft: PlanDraft?) {
+        areas = [:]
+        clashes = [:]
+        held = []
+        guard let data = host?.data, hasCloud else { return }
+        let key = storeKey, book = data.queue.areaBook()
+        areaKind = { draft?.kinds?[$0] ?? data.planner.kind($0, project: key) }
+        for k in queue.running.map(\.key) + queue.next.map(\.key) {
+            areas[k] = draft.map { $0.areas(of: k, base: book?.areas(key: k) ?? []) } ?? book?.areas(key: k) ?? []
+        }
+        // Cards that run at the same time and share an area.
+        let cards = queue.running.map { PlanBoard.Card(key: $0.key, areas: areas[$0.key] ?? [], running: true) }
+            + queue.next.map { PlanBoard.Card(key: $0.key, areas: areas[$0.key] ?? []) }
+        clashes = PlanBoard(cards: cards, slots: queue.slots).clashes(kind: areaKind)
+        let prefix = model.ident.uppercased() + "-"
+        held = CloudAIRecords.load(STORE_WRITES).orders.filter { $0.state == .held && $0.itemKey?.uppercased().hasPrefix(prefix) == true }
+            .sorted { $0.createdAt < $1.createdAt }
+    }
+
+    /// The area chips of an item, and the chip of its clash with another item that runs at the same time.
+    private func areaChips(_ key: String) -> [NSView] {
+        var views: [NSView] = (areas[key] ?? []).map { AreaChip($0, kind: areaKind($0)) }
+        if let c = clashes[key] { views.append(Chiplet("▲ Same area as \(c.other) (\(c.area))", color: Palette.bad)) }
+        return views
+    }
+
+    // A slim line for an open plan change of the Planner. "With suggestions" shows the queue as after Apply.
+    private func plannerLine() -> NSView? {
+        guard let data = host?.data, let s = openPlan, let draft = s.plan else { return nil }
+        let n = draft.lines.count
+        var text = "\(n) suggestion\(n == 1 ? "" : "s")"
+        if let o = draft.overlaps { text += ". They \(o.phrase)." }
+        let t = NSTextField.text(text, size: 12.5, color: Palette.mut)
+        t.lineBreakMode = .byTruncatingTail
+        t.setContentCompressionResistancePriority(.init(1), for: .horizontal)
+        let chip = Chiplet("Planner order", symbol: "arrow.triangle.branch", color: Palette.intake)
+        let preview = ToggleChip("With suggestions", on: controls.queuePreview) { [weak self] in
+            guard let self else { return }
+            self.controls.queuePreview.toggle()
+            self.render()
+        }
+        preview.toolTip = "Show the queue as after Apply. The order lines become the pins."
+        let content = NSStackView(h: [chip, t, Spacer(), preview, ActionButton("Apply", style: .primary) { [weak self] in self?.apply(s, draft) },
+                                     ActionButton("Review") { [weak self] in self?.review(s, draft) },
+                                     ActionButton("Dismiss") { [weak self] in self?.dismiss(s) }, PlannerCard.cloudMark()], spacing: 8)
+        content.setAccessibilityElement(true)
+        content.setAccessibilityRole(.group)
+        content.setAccessibilityLabel("Planner order: \(text)")
+        let box = Box(fill: Palette.intake.withAlphaComponent(0.06), border: Palette.intake.withAlphaComponent(0.4), radius: 8)
+        let pad = Padded(content, vertical: 7, side: 10)
+        box.addSubview(pad)
+        NSLayoutConstraint.activate([
+            pad.leadingAnchor.constraint(equalTo: box.leadingAnchor), pad.trailingAnchor.constraint(equalTo: box.trailingAnchor),
+            pad.topAnchor.constraint(equalTo: box.topAnchor), pad.bottomAnchor.constraint(equalTo: box.bottomAnchor),
+        ])
+        return box
+    }
+
+    /// Apply accepts the plan change. The order lines become the pins of the lane first, so the queue follows the accepted order.
+    private func apply(_ s: Suggestion, _ draft: PlanDraft) {
+        guard let data = host?.data else { return }
+        pin(draft, data: data)
+        data.suggestions.accept(s.id, drop: [], by: Self.device)
+        updated = true
+        controls.queuePreview = false
+        render()
+    }
+
+    private func dismiss(_ s: Suggestion) {
+        host?.data.suggestions.dismiss(s.id, by: Self.device)
+        updated = false
+        controls.queuePreview = false
+        render()
+    }
+
+    private static var device: String? { RELAY.deviceID.isEmpty ? nil : RELAY.deviceID }
+
+    /// The order lines of a plan change that the user accepts become the pins of the lane (decision Q12 of OVERSIRE-1090).
+    private func pin(_ draft: PlanDraft, data: AppData) {
+        let keys = draft.order(data.queue.lane(storeKey)?.entries.map(\.key) ?? [])
+        if !keys.isEmpty { data.queue.reorder(storeKey, keys: keys) }
+    }
+
+    /// The review of the plan change, in a sheet on the window. Accept and Dismiss write the decision through the store.
+    private func review(_ s: Suggestion, _ draft: PlanDraft) {
+        guard let data = host?.data, let win = window, sheet == nil else { return }
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 200), styleMask: [.titled, .docModalWindow], backing: .buffered, defer: false)
+        let close = { [weak self, weak win, weak w] in
+            guard let self, let w else { return }
+            win?.endSheet(w)
+            self.sheet = nil
+        }
+        let cancel = ActionButton("Close", key: "\u{1b}") { close() }
+        let card = Card(title: "Review the plan change", trailing: [cancel], padding: 18, border: .clear)
+        card.add(NSTextField.text("Clear a line to keep it out. Nothing changes before you accept.", size: 12, color: Palette.dim, lines: 2))
+        card.add(planReview(s, draft, data: data) { [weak self] decided in
+            close()
+            if decided { self?.updated = true }
+            self?.controls.queuePreview = false
+            self?.render()
+        })
+        w.contentView = card
+        card.widthAnchor.constraint(equalToConstant: 540).isActive = true
+        sheet = w
+        win.beginSheet(w)
+        Self.openSheet = w
+    }
+
+    /// The review of a plan change, as the item page shows it. `decided`: the user accepted the checked lines.
+    private func planReview(_ s: Suggestion, _ draft: PlanDraft, data: AppData, decided: @escaping (Bool) -> Void) -> PlanReviewView {
+        let book = data.suggestions, device = Self.device, project = s.lane ?? ""
+        let planner = data.planner
+        return PlanReviewView(s, draft: draft, store: data.projectStore, kind: { planner.kind($0, project: project) },
+                              accept: { [weak self] drop in
+                                  self?.pin(draft.dropping(drop), data: data)
+                                  book.accept(s.id, drop: drop, by: device)
+                                  decided(true)
+                              },
+                              dismiss: { book.dismiss(s.id, by: device); decided(false) })
     }
 
     /// "● 1 of 3 slots busy · ◉ 2 merged today · ▲ 1 needs you · Forecast ends ◆ Dec 28".
@@ -184,6 +345,18 @@ final class PlanQueuePane: NSStackView {
         for n in q.next { c.add(nextRow(n)) }
         if q.next.isEmpty { c.add(note("Nothing is ready. The items that wait on a blocker join when the blocker merges.")) }
         c.add(note("\(q.ready) ready · \(q.waiting) wait\(q.waiting == 1 ? "s" : "") on a blocker. They join when their last blocker merges."))
+        // The hub holds these work orders (cloud).
+        if !held.isEmpty {
+            c.add(Self.line())
+            c.add(caption("Held by the cloud", held.count, trailing: [PlannerCard.cloudMark()]))
+            for o in held {
+                guard let key = o.itemKey else { continue }
+                let title = model.title(key)
+                c.add(HeldRow(key: key, title: title == key ? nil : title, note: o.hold.flatMap(QueueBoard.note) ?? "Held") { [weak self] in
+                    self?.host?.go(.item(key, .overview))
+                })
+            }
+        }
     }
 
     private func rightCard(_ c: Card) {
@@ -204,7 +377,7 @@ final class PlanQueuePane: NSStackView {
     // MARK: Rows
 
     /// A slot holder: ●, key, epic tag, title, the step bar of the run, the group and the time.
-    /// An item that you started shows "you · not in a slot" in place of the step.
+    /// An item that you started shows "you · not in a slot" in place of the step. With a cloud account, the areas and their clash follow.
     private func runningRow(_ r: PlanQueueModel.Running) -> NSView {
         let key = NSTextField.text(r.key, size: 12, color: Palette.dim, mono: true)
         key.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -215,17 +388,33 @@ final class PlanQueuePane: NSStackView {
         var stateText = state.0
         if stateText.hasPrefix("● ") { stateText.removeFirst(2) }
         let status: NSView = bar ?? NSTextField.text(stateText, size: 12, color: state.1)
-        var views: [NSView] = [Self.mark("●", r.inSlot ? Palette.run : Palette.mut), key, epicTag(r.epic), title, status]
+        var views: [NSView] = [Self.mark("●", r.inSlot ? Palette.run : Palette.mut), key, epicTag(r.epic), title, status] + areaChips(r.key)
+        // A running item whose claim could not grow.
+        if let claim = claimText(r.key) { views.append(Chiplet(claim, color: Palette.warn)) }
         if let g = r.group {
             let group = NSTextField.text((g as NSString).lastPathComponent, size: 11.5, color: Palette.dim, mono: true)
             group.toolTip = g
             views.append(group)
         }
         if let since = r.since { views.append(RelativeTimeLabel.since(since)) }
-        let parts = ["\(r.key) \(r.title)", r.step?.text, r.inSlot ? "in a slot" : "you, not in a slot", r.group.map { "group \($0)" }]
-        let row = Row(views, height: 40, inset: 14, label: parts.compactMap { $0 }.joined(separator: ", ")) { [weak self] in self?.host?.go(.item(r.key, .session)) }
+        let clash = clashes[r.key].map { "same area as \($0.other)" }
+        let parts = ["\(r.key) \(r.title)", r.step?.text, r.inSlot ? "in a slot" : "you, not in a slot", r.group.map { "group \($0)" }, clash,
+                     areaLabel(r.key)].compactMap { $0 }
+        let row = Row(views, height: 40, inset: 14, label: parts.joined(separator: ", ")) { [weak self] in self?.host?.go(.item(r.key, .session)) }
         if let s = r.step { row.toolTip = "\(s.text) · \(stateText)" }
         return row
+    }
+
+    // A running item whose claim could not grow.
+    private func claimText(_ key: String) -> String? {
+        guard let b = host?.data.planner.claim(key: key)?.blocked?.first, let by = b.by else { return nil }
+        return "⊘ Area used by \(by.key) (\(b.area))"
+    }
+
+    /// "areas a, b" for the label of a row, or nil with no area.
+    private func areaLabel(_ key: String) -> String? {
+        let a = areas[key] ?? []
+        return a.isEmpty ? nil : "areas " + a.joined(separator: ", ")
     }
 
     /// One empty slot box for each free slot, at the left of the line.
@@ -237,7 +426,8 @@ final class PlanQueuePane: NSStackView {
     }
 
     /// An Up next row. The first line: number, key, epic tag and title. The second line: the why tag, the run tag, then
-    /// "queued" and "Starts next" when they hold. ⤒ and Start show over the trailing edge on hover or focus.
+    /// "queued" and "Starts next" when they hold, and the code areas with a clash (cloud). ⤒ and Start show over the trailing
+    /// edge on hover or focus.
     private func nextRow(_ n: PlanQueueModel.Next) -> NSView {
         let num = NSTextField.text("\(n.number)", size: 12, weight: .semibold, color: Palette.dim, mono: true)
         num.alignment = .right
@@ -247,6 +437,7 @@ final class PlanQueuePane: NSStackView {
         var tags: [NSView] = [Chiplet(n.why.tag.text, color: n.why.tag.color), Chiplet(n.run, color: Palette.mut)]
         if n.queued { tags.append(Chiplet("queued", symbol: "list.bullet", color: Palette.acc)) }
         if n.isNext { tags.append(Chiplet("Starts next", symbol: "checkmark", color: Palette.ok)) }
+        tags += areaChips(n.key)
         let head = NSStackView(h: [num, key, epicTag(n.epic), Self.growing(n.title)], spacing: 10)
         let line = NSStackView(h: tags, spacing: 6)
         line.edgeInsets = NSEdgeInsets(top: 0, left: 30, bottom: 0, right: 0)
@@ -254,7 +445,9 @@ final class PlanQueuePane: NSStackView {
         content.setHuggingPriority(.init(1), for: .horizontal)
         content.addFull(head)
         content.addFull(line)
-        let parts = ["Number \(n.number): \(n.key), \(n.title), \(n.why.tag.text), \(n.run)", n.queued ? "queued" : nil, n.isNext ? "starts next" : nil]
+        let clash = clashes[n.key].map { "same area as \($0.other)" }
+        let parts = ["Number \(n.number): \(n.key), \(n.title), \(n.why.tag.text), \(n.run)", n.queued ? "queued" : nil, n.isNext ? "starts next" : nil,
+                     clash, areaLabel(n.key)]
         let row = Row([content], height: 0, inset: 14, label: parts.compactMap { $0 }.joined(separator: ", ")) { [weak self] in self?.host?.go(.item(n.key, .overview)) }
         row.stack.distribution = .fill
         row.hoverViews = [pinButton(n), startButton(n)]
@@ -262,6 +455,7 @@ final class PlanQueuePane: NSStackView {
     }
 
     /// ⤒ pins the item to the top, or removes the pin. A toggle: its value says pressed or not.
+    /// A preview shows the pins that Apply makes, so the button waits for Apply or Dismiss.
     private func pinButton(_ n: PlanQueueModel.Next) -> ActionButton {
         let b = ActionButton("⤒", style: n.pinned ? .plain : .ghost).follows("queue.pin")
         b.setAccessibilityRole(.checkBox)
@@ -269,6 +463,10 @@ final class PlanQueuePane: NSStackView {
         b.setAccessibilityValueDescription(n.pinned ? "pressed" : "not pressed")
         b.setAccessibilityLabel(n.pinned ? "Unpin \(n.key)" : "Pin \(n.key) to the top")
         b.toolTip = n.pinned ? "Remove the pin. \(n.key) follows the map order again." : "Pin \(n.key) to the top of the queue."
+        if controls.queuePreview, openPlan != nil {
+            b.isEnabled = false
+            b.toolTip = "The plan change sets these pins. Apply or dismiss it to change them."
+        }
         b.onClick = { [weak self, weak b] in
             guard let self else { return }
             self.host?.data.actions.click("queue.pin", ["key": .string(n.key), "off": .bool(n.pinned)], in: b?.window)

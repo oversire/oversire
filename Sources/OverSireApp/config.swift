@@ -1268,7 +1268,6 @@ struct AIConfig: Codable, Equatable {
     var pickProject = true
     // Features for agents and CI. Each is a switch in Settings › AI.
     var agentChecks = true              // "looks done" and "looks stuck"
-    var queueOrder = true
     var intakeAgent = true
     var sessionSummary = true
     var ciExplain = true                // a short cause of a failed run that no agent watches
@@ -1300,7 +1299,7 @@ struct AIConfig: Codable, Equatable {
         tidy = try c.decodeIfPresent(Bool.self, forKey: .tidy) ?? true
         pickProject = try c.decodeIfPresent(Bool.self, forKey: .pickProject) ?? true
         agentChecks = try c.decodeIfPresent(Bool.self, forKey: .agentChecks) ?? true
-        queueOrder = try c.decodeIfPresent(Bool.self, forKey: .queueOrder) ?? true
+        // The old "queueOrder" key has no setting now: the map gives the order (OVERSIRE-1095). The decoder ignores the key.
         intakeAgent = try c.decodeIfPresent(Bool.self, forKey: .intakeAgent) ?? true
         sessionSummary = try c.decodeIfPresent(Bool.self, forKey: .sessionSummary) ?? true
         ciExplain = try c.decodeIfPresent(Bool.self, forKey: .ciExplain) ?? true

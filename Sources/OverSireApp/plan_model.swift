@@ -28,6 +28,8 @@ final class PlanControls {
     /// The north star editor: open, and the text that is not saved.
     var editingNorthStar = false
     var northStarDraft: String?
+    /// The Queue segment shows the order of the open plan change of the Planner, as after Apply (cloud).
+    var queuePreview = false
 
     var hash: Int {
         PageRow.hash([segment.rawValue, folded.map(\.rawValue).sorted(), mode.rawValue, critical, grouping.rawValue, criticalOnly, zoom.rawValue,

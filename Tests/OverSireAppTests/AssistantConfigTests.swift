@@ -32,6 +32,16 @@ final class AssistantConfigTests: XCTestCase {
         XCTAssertEqual(part.source, .jobs)
     }
 
+    /// OVERSIRE-1095: the map gives the order. An old config.json still has the key.
+    func testOldQueueOrderKeyIsIgnored() throws {
+        let old = try JSONDecoder().decode(AIConfig.self, from: Data(#"{"enabled":true,"queueOrder":false,"agentChecks":false}"#.utf8))
+        XCTAssertTrue(old.enabled)
+        XCTAssertFalse(old.agentChecks, "the keys around it still decode")
+        XCTAssertEqual(old, try JSONDecoder().decode(AIConfig.self, from: Data(#"{"enabled":true,"agentChecks":false}"#.utf8)), "the old key changes nothing")
+        let back = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as? [String: Any])
+        XCTAssertNil(back["queueOrder"], "the app does not write the old key again")
+    }
+
     func testSourcePicksTheEngine() {
         var a = AssistantConfig()
         XCTAssertEqual(a.engine(jobs: .localCLI), .localCLI)

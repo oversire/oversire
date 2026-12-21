@@ -1381,23 +1381,23 @@ final class MachinesLoadingTests: XCTestCase {
     }
 }
 
-// OVERSIRE-412: the Queue page tells why auto start does not run on this Mac.
+// OVERSIRE-412: Work › Queues tells why auto start does not run on this Mac.
 final class AutoStartNoteTests: XCTestCase {
     func testNote() {
-        let held = QueuePage.autoStartNote(.away(home: "mbp", holder: "mbp"), device: "app-mba")
+        let held = QueueIndexPage.autoStartNote(.away(home: "mbp", holder: "mbp"), device: "app-mba")
         XCTAssertEqual(held?.title, "Auto start runs on mbp, the home.")
         XCTAssertNil(held?.action)
-        let closed = QueuePage.autoStartNote(.away(home: "mbp", holder: nil), device: "app-mba")
+        let closed = QueueIndexPage.autoStartNote(.away(home: "mbp", holder: nil), device: "app-mba")
         XCTAssertEqual(closed?.title, "Auto start waits for OverSire on mbp.")
         XCTAssertNil(closed?.action)
-        XCTAssertEqual(QueuePage.autoStartNote(.away(home: "", holder: nil), device: "app-mba")?.title, "Auto start waits for OverSire on the home Mac.",
+        XCTAssertEqual(QueueIndexPage.autoStartNote(.away(home: "", holder: nil), device: "app-mba")?.title, "Auto start waits for OverSire on the home Mac.",
                        "before the first read of the holder")
-        XCTAssertEqual(QueuePage.autoStartNote(.paused("devbox"), device: "app-mbp")?.action, "Retry")
-        XCTAssertEqual(QueuePage.autoStartNote(.paused(""), device: "app-mbp")?.title, "Auto start waits for the home Mac.")
+        XCTAssertEqual(QueueIndexPage.autoStartNote(.paused("devbox"), device: "app-mbp")?.action, "Retry")
+        XCTAssertEqual(QueueIndexPage.autoStartNote(.paused(""), device: "app-mbp")?.title, "Auto start waits for the home Mac.")
         let lease = Lease(name: AutomationOwner.leaseName, holder: "app-mba", holderName: "mba", epoch: 3, until: Date())
-        XCTAssertNil(QueuePage.autoStartNote(.owner(lease), device: "app-mba"))
-        XCTAssertNil(QueuePage.autoStartNote(.solo, device: "app-mba"))
-        XCTAssertNil(QueuePage.autoStartNote(nil, device: "app-mba"))
+        XCTAssertNil(QueueIndexPage.autoStartNote(.owner(lease), device: "app-mba"))
+        XCTAssertNil(QueueIndexPage.autoStartNote(.solo, device: "app-mba"))
+        XCTAssertNil(QueueIndexPage.autoStartNote(nil, device: "app-mba"))
     }
 }
 

@@ -41,6 +41,7 @@ struct AccountSummary: Codable, Equatable {
 /// The switches of Settings › AI › Use AI for. The engine and the keys stay on each Mac.
 struct AIJobs: Codable, Equatable {
     var agentChecks: Bool
+    /// The old "Queue order" switch. The map gives the order now (OVERSIRE-1095). The field stays for an older client.
     var queueOrder: Bool
     var intakeAgent: Bool
     var sessionSummary: Bool
@@ -55,7 +56,7 @@ struct AIJobs: Codable, Equatable {
 
     init(_ c: AIConfig) {
         agentChecks = c.agentChecks
-        queueOrder = c.queueOrder
+        queueOrder = true
         intakeAgent = c.intakeAgent
         sessionSummary = c.sessionSummary
         itemSummary = false
@@ -68,9 +69,29 @@ struct AIJobs: Codable, Equatable {
         pickProject = c.pickProject
     }
 
+    /// `queueOrder` has no setting in the app, so it stays as it is. A body with no field gets the default.
+    private enum CodingKeys: String, CodingKey {
+        case agentChecks, queueOrder, intakeAgent, sessionSummary, itemSummary, ciExplain, flaky, digest, digestHour, titleAndFields, tidy, pickProject
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        agentChecks = try c.decode(Bool.self, forKey: .agentChecks)
+        queueOrder = try c.decodeIfPresent(Bool.self, forKey: .queueOrder) ?? true
+        intakeAgent = try c.decode(Bool.self, forKey: .intakeAgent)
+        sessionSummary = try c.decode(Bool.self, forKey: .sessionSummary)
+        itemSummary = try c.decode(Bool.self, forKey: .itemSummary)
+        ciExplain = try c.decode(Bool.self, forKey: .ciExplain)
+        flaky = try c.decode(Bool.self, forKey: .flaky)
+        digest = try c.decode(Bool.self, forKey: .digest)
+        digestHour = try c.decode(Int.self, forKey: .digestHour)
+        titleAndFields = try c.decode(Bool.self, forKey: .titleAndFields)
+        tidy = try c.decode(Bool.self, forKey: .tidy)
+        pickProject = try c.decode(Bool.self, forKey: .pickProject)
+    }
+
     func apply(to c: inout AIConfig) {
         c.agentChecks = agentChecks
-        c.queueOrder = queueOrder
         c.intakeAgent = intakeAgent
         c.sessionSummary = sessionSummary
         c.ciExplain = ciExplain
