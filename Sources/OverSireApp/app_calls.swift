@@ -54,7 +54,7 @@ final class AppCalls: @unchecked Sendable {
         // F-RT runtimes, workspaces and worktrees
         "worktree.remove",
         // F-Q queue and planner
-        "queue.start", "queue.setSlots",
+        "queue.start", "queue.setSlots", "queue.setRules",
         // F-PR pull requests
         // F-CI CI, verify and test maps
         "finding.fix",

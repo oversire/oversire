@@ -327,8 +327,10 @@ struct ReadActions {
                 let only = a.string("project").flatMap { $0.isEmpty ? nil : $0.uppercased() }
                 let shown = q.lanes.filter { only == nil || $0.identifier.uppercased() == only }
                 let lanes: [JSONValue] = shown.map { lane in
+                    let rules = PROJECTS_CFG.local(lane.identifier).queue ?? ProjectQueueSettings()
                     var o: [String: JSONValue] = ["project": .string(lane.identifier), "slots": .int(world.slots(lane)),
-                                                  "running": .array(q.running(lane).sorted().map(JSONValue.string))]
+                                                  "running": .array(q.running(lane).sorted().map(JSONValue.string)),
+                                                  "startWhen": .string(rules.startWhen.rawValue), "afterPlan": .string(rules.afterPlan.rawValue)]
                     if let e = q.state(lane.project)?.error { o["error"] = .string(e) }
                     o["entries"] = .array(lane.entries.map { e in
                         var x: [String: JSONValue] = ["key": .string(e.key), "title": .string(e.title), "condition": .string(e.condition.rawValue),

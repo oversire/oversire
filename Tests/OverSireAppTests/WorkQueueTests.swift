@@ -153,4 +153,41 @@ final class WorkQueueTests: XCTestCase {
             XCTAssertEqual(q.state(ref.storeKey)?.error, "Choose an Orca workspace for OVERSIRE: use Start now once.")
         }
     }
+
+    // OVERSIRE-1092
+    func testStartRuleOfTheProjectWinsOverTheEntry() {
+        let started = QueueLaneState(project: lane.project, lastStarted: "OVERSIRE-1", updatedAt: Date())
+        let entry = QueueEntry(key: "OVERSIRE-2", title: "Two", added: Date())   // the condition of the entry is .slot
+        let l = QueueLane(project: lane.project, identifier: "OVERSIRE", entries: [entry])
+        var w = world(ciPassed: false)
+        XCTAssertEqual(l.pick(state: started, world: w).entry?.key, "OVERSIRE-2", "with no project rule the condition of the entry holds")
+        w.startWhen = { _ in .done }
+        w.done = { _ in false }
+        let waiting = l.pick(state: started, world: w)
+        XCTAssertNil(waiting.entry, "the project rule waits while the one above runs")
+        XCTAssertEqual(waiting.next, "OVERSIRE-2", "the entry is still the next one")
+        w.done = { _ in true }
+        XCTAssertEqual(l.pick(state: started, world: w).entry?.key, "OVERSIRE-2", "the one above is done")
+    }
+
+    // OVERSIRE-1092: the world of the queue reads the rule by the identifier of the lane, not by its store key.
+    func testWorldReadsTheStartRuleOfTheProject() async throws {
+        let saved = PROJECTS_CFG
+        defer { PROJECTS_CFG = saved }
+        var l = ProjectLocalSettings()
+        l.queue = ProjectQueueSettings(startWhen: .ciPassed)
+        PROJECTS_CFG.setLocal("oversire", l)
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("oversire-tests-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = LocalStore(dir: dir)
+        await MainActor.run {
+            let writes = StoreWrites(store: store)
+            let projects = ProjectStore(trackers: ENV, notifier: ProjectNotifier(),
+                                        statePath: dir.path + "/state.json", activityPath: dir.path + "/activity.jsonl")
+            let q = WorkQueue(writes: writes, store: projects, agents: AgentIndex(writes: writes))
+            let world = q.world(workstreams: nil)
+            XCTAssertEqual(world.startWhen(lane), .ciPassed)
+            XCTAssertNil(world.startWhen(QueueLane(project: "plane:ocral:p2", identifier: "SLING")), "a project with no rule gives nil")
+        }
+    }
 }
