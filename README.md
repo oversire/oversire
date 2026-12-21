@@ -100,6 +100,7 @@ OverSire can start a coding agent on a Plane item in an [Orca](https://github.co
 - **Status recap and Timeline** — the Status card of an item tells what changed since your last look: the board of the sub-items, the next action, the counts and a short AI recap. The **Timeline** tab shows one lane for each sub-item, with the agent turns, the waits, CI, merges and releases. Both read the events table of the home daemon. See [docs/events.md](docs/events.md)
 - **Notifications** — "Agent needs input" and "Agent done". Turn them on or off in Settings › Notifications › Agents and mentions. A project can override them
 - **The agent does the work** — ▶ does not change the Plane item. The agent sets In progress, does the work and closes the item. The default prompt is `work on {url} in worktree group .wt/{key}`
+- **Autopilot** — a switch in the project header runs the queue of a project with no stops: plan, ship, merge, close, next. Pause it for an hour or until Monday. See [docs/autopilot.md](docs/autopilot.md)
 
 To set it up:
 
@@ -305,7 +306,7 @@ A release build (from the [releases page](https://github.com/oversire/oversire/r
 
 The [oversire CLI](https://github.com/oversire/cli) runs a daemon on each machine with agents. The daemon owns the agent runtimes of its machine: it runs the local Orca, watches the agent sessions (agent hooks and Orca), finds their questions, and sends live events to the app on loopback or over Tailscale. The app talks only to the daemons, never to Orca. The machines of one user make one group ("My machines"). The app finds the members of the group, and no machine name must be typed. Without a daemon, the trackers, code hosts and CI still poll, and the app shows "Install the OverSire daemon to see agent sessions".
 
-With two or more Macs in the group, only the app on the home Mac runs the automatic actions: auto start, Enhance, cleanup, Plane write-back and the AI jobs. The home daemon gives the lease to that app only. Each other app reads who has it. When the app on the home is closed, the automations pause. Settings › Machines › Automations shows which Mac runs them, or that they pause. To move them, make another Mac the home. See [docs/automations.md](docs/automations.md).
+With two or more Macs in the group, only the app on the home Mac runs the automatic actions: autopilot, Enhance, cleanup, Plane write-back and the AI jobs. The home daemon gives the lease to that app only. Each other app reads who has it. When the app on the home is closed, the automations pause. Settings › Machines › Automations shows which Mac runs them, or that they pause. To move them, make another Mac the home. See [docs/automations.md](docs/automations.md), and [docs/autopilot.md](docs/autopilot.md) for autopilot.
 
 | Free (self-hosted daemon) | Paid (cloud hub) |
 |---|---|
