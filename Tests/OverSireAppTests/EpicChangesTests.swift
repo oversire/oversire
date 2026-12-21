@@ -107,6 +107,25 @@ final class EpicChangesTests: XCTestCase {
         XCTAssertEqual(list.first?.state, EpicChanges.State.none)
     }
 
+    func testArborParts() {
+        let own = entries(["A-1": review("A-1", .ready)], members: ["A-1"])
+        let p1 = EpicChanges.arborParts(own)
+        XCTAssertEqual(p1.count, 1)
+        XCTAssertEqual(p1.first?.summary.key, "A-1")
+        XCTAssertNil(p1.first?.part)
+        let s = folded([("A-1-1", .ready, 0, nil), ("A-1", .ready, 0, nil)])
+        let held = entries([:], folded: ["A-1": s, "A-1-1": s], subs: ["A-1": ["A-1-1"]], members: ["A-1"])
+        XCTAssertEqual(EpicChanges.arborParts(held).map(\.part), ["A-1", "A-1-1"])
+        XCTAssertTrue(EpicChanges.arborParts(entries(["A-1": review("A-1", .merged)], members: ["A-1"])).isEmpty)
+        var merged = folded([("A-1-1", .merged, 0, nil), ("A-1", .merged, 0, nil)])
+        merged.state = .merged
+        XCTAssertTrue(EpicChanges.arborParts(entries(["A-1": merged], members: ["A-1"])).isEmpty)
+        let withWhole = folded([("A-1-1", .ready, 0, nil), ("A-1", .ready, 0, nil)])
+        let mixed = entries([:], folded: ["A-1": withWhole, "A-1-1": withWhole], subs: ["A-1": ["A-1-1"]], members: ["A-1"])
+        let once = EpicChanges.arborParts([EpicChanges.Entry(key: "A-1", title: "t", review: withWhole, part: nil)] + mixed)
+        XCTAssertEqual(once.map(\.part), [nil])
+    }
+
     // MARK: Ticket tree
 
     func testTicketMarks() {

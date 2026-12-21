@@ -2052,7 +2052,7 @@ extension MachinesSnapshot {
                                          "machines-mode-full", "machines-mode-disabled", "machines-mode-confirm", "machines-mode-client",
                                          "machines-auto-client", "machines-auto-client-none", "machines-client-offline", "machines-two-clients",
                                          "machines-verify", "machines-verify-full", "machines-verify-hooks", "machines-stale-copy", "machines-update-failed",
-                                         "machines-devices"]
+                                         "machines-devices", "machines-arbor"]
 
     /// The scenes where this Mac is a client of mbp, as mba.
     static let clientScenes: Set<String> = ["machines-mode-client", "machines-auto-client", "machines-auto-client-none", "machines-client-offline"]
@@ -2174,6 +2174,10 @@ extension MachinesSnapshot {
             s.sessions["mini"] = []
             s.features["mini"] = []
             s.updates["mini"] = DaemonUpdate(checkedAt: now.addingTimeInterval(-600), latest: "0.4.1", error: "update: no write access to /usr/local/bin", fix: .move)
+        case "machines-arbor":
+            // This Mac mbp and the linked machine mba run Arbor.
+            s.info?.arbor = ArborInfo(state: .running, version: "0.3.0", loopback: "http://127.0.0.1:7691", tailnet: "http://mbp.tail1234.ts.net:7691")
+            s.arbor["mba"] = ArborInfo(state: .running, version: "0.3.0", loopback: "http://127.0.0.1:7691", tailnet: "http://mba.tail1234.ts.net:7691")
         case "machines-devices":
             // mba has no daemon: its app and its CLI pair with mbp (OVERSIRE-932).
             s.group?.members.removeAll { $0.machine == "mba" }

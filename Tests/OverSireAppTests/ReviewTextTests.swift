@@ -27,6 +27,13 @@ final class ReviewTextTests: XCTestCase {
         XCTAssertEqual(ReviewDesk(detail: ReviewDetail(summary: bare)).absolutePath(f), "/src/ws/cli/core/a.go")
     }
 
+    func testTheAbsolutePathUsesTheRepoPath() {
+        let repo = ReviewRepo(name: "app", branch: "a-1", base: "main", ahead: 1, path: "/src/ws/.wt/a-1")
+        let s = ReviewSummary(key: "A-1", kind: .code, machine: "mba", state: .ready, root: "/src/ws", group: ".wt/a-1", repos: [repo], updatedAt: Date())
+        let f = ReviewFile(repo: "app", path: "core/a.go", status: .modified, added: 1, removed: 0)
+        XCTAssertEqual(ReviewDesk(detail: ReviewDetail(summary: s)).absolutePath(f), "/src/ws/.wt/a-1/core/a.go")
+    }
+
     func testReadOnlyBar() {
         let t0 = Date(timeIntervalSince1970: 1_793_000_000)
         let s = ReviewSummary(key: "FRITZ-21", kind: .code, machine: "mba", state: .merged, round: 2, root: "/src", updatedAt: t0)

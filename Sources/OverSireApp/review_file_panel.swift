@@ -413,6 +413,23 @@ final class FilePanel: NSObject, NSSearchFieldDelegate {
                 item("Reveal in Finder", "folder.badge.gearshape") { NSWorkspace.shared.activateFileViewerSelecting([url]) },
             ]
         }
+        if desk.arbor != nil || desk.arborRefusal != nil {
+            let line = desk.arborLine(f)
+            let url = desk.arbor.flatMap { ArborLinks.file(f, in: desk.summary, base: $0, line: line?.line, side: line?.side ?? .new) }
+            let arbor = item("Open in Arbor", "safari") {
+                if let url { NSWorkspace.shared.open(url) }
+            }
+            if let refusal = desk.arborRefusal {
+                arbor.isEnabled = false
+                arbor.toolTip = refusal
+            } else if let url {
+                arbor.toolTip = url.absoluteString
+            } else {
+                arbor.isEnabled = false
+                arbor.toolTip = "Arbor has no link for this file."
+            }
+            out.append(arbor)
+        }
         return out
     }
 

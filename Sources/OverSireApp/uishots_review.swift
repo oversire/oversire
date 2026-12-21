@@ -5,6 +5,13 @@ import OverSireCore
 // Sample reviews on two machines (OVERSIRE-371, OVERSIRE-372). The app does not link the test kit,
 // so the samples go straight into REVIEWS, with no daemon reads.
 
+/// A fake Arbor host for the samples. The hubs of the shots do not run.
+struct ShotArborHost: ArborHosting {
+    let base: ArborBase?
+    let refusal: String?
+    func arbor() async -> (base: ArborBase?, refusal: String?) { (base, refusal) }
+}
+
 extension UIShots {
     /// review:list, changes, select, menu, split, wrap, plan, submit, approve, merge, conflict or empty.
     /// max: the large view with the file panel (OVERSIRE-440, OVERSIRE-461). max-nofiles: the large view with the file panel hidden.
@@ -24,6 +31,31 @@ extension UIShots {
     /// merged-pr: the Changes tab of a merged pull request review, with the files from GitHub (OVERSIRE-676).
     func reviewState(_ scene: String, in w: AppWindow) {
         if scene.hasPrefix("fold-") { return foldState(scene, in: w) }
+        if scene == "arbor" || scene == "arbor-off" {
+            Self.seedFold(on: true)
+            let base = ArborBase(machine: "mba", url: URL(string: "http://127.0.0.1:7691")!)
+            if let d = REVIEWS.review("OVERSIRE-589", kind: .code).flatMap({ REVIEWS.desk($0) }) {
+                if scene == "arbor" {
+                    d.arbor = base
+                    d.arborHost = ShotArborHost(base: base, refusal: nil)
+                } else {
+                    d.arborRefusal = "Arbor is off on mba."
+                    d.arborHost = ShotArborHost(base: nil, refusal: "Arbor is off on mba.")
+                }
+            }
+            w.router.go(.item("OVERSIRE-589", .changes))
+            return
+        }
+        if scene == "merged-arbor" {
+            Self.seedMerged()
+            let base = ArborBase(machine: "mba", url: URL(string: "http://127.0.0.1:7691")!)
+            if let d = REVIEWS.review("FRITZ-21", kind: .code).flatMap({ REVIEWS.desk($0) }) {
+                d.arbor = base
+                d.arborHost = ShotArborHost(base: base, refusal: nil)
+            }
+            w.router.go(.item("FRITZ-21", .changes))
+            return
+        }
         if scene == "merged-pr" {
             Self.seedMergedPR()
             w.router.go(.item("FRITZ-22", .changes))
