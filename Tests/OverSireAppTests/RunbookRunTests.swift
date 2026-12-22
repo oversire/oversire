@@ -45,6 +45,20 @@ final class RunbookRunTests: XCTestCase {
         XCTAssertEqual(s.runbook, full)
     }
 
+    /// OVERSIRE-1147: the autopilot marks its starts. The daemon paces the steps of a marked run.
+    func testRequestSetsTheOrigin() async throws {
+        let cfg = config()
+        let book = try XCTUnwrap(cfg.runtime.runbook("ship"))
+        let marked = try starter(nil, cfg: cfg).request(book, item: item, in: summary, origin: "autopilot")
+        XCTAssertEqual(marked.origin, "autopilot")
+        XCTAssertNil(try starter(nil, cfg: cfg).request(book, item: item, in: summary).origin, "a start by hand has no origin")
+        // The engine keeps the origin of the start on the run.
+        let rt = FakeRuntime()
+        let run = try await starter(rt, cfg: cfg).start(book, item: item, in: summary, origin: "autopilot")
+        XCTAssertEqual(run.origin, "autopilot")
+        XCTAssertEqual(rt.runbooks.all.map(\.origin), ["autopilot"])
+    }
+
     func testTheStartRefusesABadRunbookAndNoRoot() throws {
         let cfg = config()
         var book = try XCTUnwrap(cfg.runtime.runbook("ship"))

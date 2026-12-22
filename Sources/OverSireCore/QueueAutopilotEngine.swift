@@ -101,14 +101,45 @@ public enum QueueAutopilotSignal: Equatable, Sendable {
     case planReady, codeReady, conflict, merged, done
 }
 
-/// One agent at its account limit (level `reached`). `resetsAt` nil: the reset time is not known.
+/// Why a new start waits for an agent. The account is at its limit (layer 4), or the pace holds it (OVERSIRE-1145).
+public enum QueueAutopilotHoldWhy: String, Codable, Sendable {
+    case limit, ahead, reserve, failed
+
+    /// The state of the pace that gives the hold, as the `pace.held` row names it.
+    public var paceState: String { self == .reserve ? "at_reserve" : rawValue }
+
+    /// The sentence of a hold, as the status note and the queue page show it. `until` is the end of the hold, or nil.
+    public func text(_ agents: String, until: String?) -> String {
+        let t = until.map { " until \($0)" } ?? ""
+        let reset = until.map { " until the reset at \($0)" } ?? ""
+        switch self {
+        case .limit: return "\(agents) is at its account limit\(t). A new start that uses it waits for the reset."
+        case .ahead: return "\(agents) is ahead of the pace\(t). A new start that uses it waits."
+        case .reserve: return "\(agents) is at your reserve\(reset). A new start that uses it waits."
+        case .failed: return "OverSire cannot read the pace of \(agents). A new start that uses it waits."
+        }
+    }
+}
+
+/// One agent that holds the new starts. Its account is at its limit, or the pace holds it. `resetsAt` is the end of
+/// the hold: the reset, or the time when the account is back on pace. Nil: the time is not known.
 public struct QueueAutopilotLimit: Equatable, Sendable {
     public var agent: String
     public var resetsAt: Date?
+    public var why: QueueAutopilotHoldWhy
+    public var account: AgentAccountID?
+    /// The harness and the window of the pace, for the `pace.held` row.
+    public var harness: String?
+    public var window: String?
 
-    public init(agent: String, resetsAt: Date? = nil) {
+    public init(agent: String, resetsAt: Date? = nil, why: QueueAutopilotHoldWhy = .limit, account: AgentAccountID? = nil,
+                harness: String? = nil, window: String? = nil) {
         self.agent = agent
         self.resetsAt = resetsAt
+        self.why = why
+        self.account = account
+        self.harness = harness
+        self.window = window
     }
 }
 
@@ -168,8 +199,9 @@ public enum QueueAutopilotAction: Equatable, Sendable {
     case waits(key: String)
     /// The item is merged or Done.
     case finish(key: String)
-    /// A runbook waits for the reset of an agent at its limit. No write: the status shows it.
-    case holds(step: QueueAutopilotStep, agents: [String], until: Date?)
+    /// A runbook waits for the end of a hold on one of its agents. No write: the status shows it. `key` is the first
+    /// item in the map order that the hold stops, or the item of a held plan approval, for the `pace.held` row.
+    case holds(step: QueueAutopilotStep, agents: [String], until: Date?, key: String?)
     case turnOff(reason: String)
 }
 
@@ -185,10 +217,13 @@ public enum QueueAutopilotEngine {
         let tracked = Dictionary(input.items.map { ($0.key.uppercased(), $0) }, uniquingKeysWith: { a, _ in a })
         let limited = Set(input.limited.map(\.agent))
         var held: [QueueAutopilotStep: Set<String>] = [:]
-        func hold(_ step: QueueAutopilotStep) -> Bool {
+        // The first item that each hold stops, for the pace.held row.
+        var heldKey: [QueueAutopilotStep: String] = [:]
+        func hold(_ step: QueueAutopilotStep, _ key: String) -> Bool {
             let agents = input.runbookAgents[step, default: []].intersection(limited)
             guard !agents.isEmpty else { return false }
             held[step, default: []].formUnion(agents)
+            heldKey[step] = heldKey[step] ?? key
             return true
         }
 
@@ -214,7 +249,7 @@ public enum QueueAutopilotEngine {
                 if plans == .review {
                     out.append(.stop(key: k, step: item.step, reason: .planReview, note: "The plan waits for your review"))
                 } else if live {
-                    if !hold(.ship) { out.append(.approvePlan(key: k)) }
+                    if !hold(.ship, k) { out.append(.approvePlan(key: k)) }
                 }
             case .codeReady:
                 if live { out.append(.merge(key: k)) }
@@ -255,7 +290,7 @@ public enum QueueAutopilotEngine {
                 if let p = c.parent?.uppercased(), let rec = tracked[p], rec.state != .merged { continue }
                 guard c.hasSpec || input.noSpec == .plan else { continue }
                 let step: QueueAutopilotStep = c.hasSpec ? .ship : .plan
-                if hold(step) { continue }
+                if hold(step, c.key) { continue }
                 guard live, free > 0 else { continue }
                 out.append(.start(key: c.key, step: step, why: c.why))
                 free -= 1
@@ -263,7 +298,7 @@ public enum QueueAutopilotEngine {
         }
         for (step, agents) in held.sorted(by: { $0.key.rawValue < $1.key.rawValue }) {
             let limits = input.limited.filter { agents.contains($0.agent) }
-            out.append(.holds(step: step, agents: agents.sorted(), until: limits.compactMap(\.resetsAt).max()))
+            out.append(.holds(step: step, agents: agents.sorted(), until: limits.compactMap(\.resetsAt).max(), key: heldKey[step]))
         }
 
         // 6. A scope that is done turns autopilot off. A global pause keeps the switches as they are.

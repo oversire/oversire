@@ -815,6 +815,111 @@ public struct ArtifactLinkNote: Codable, Hashable, Sendable {
     }
 }
 
+/// The state of the delivery of a batch of comments (artifact.json ArtifactDelivery.state). Open set.
+public struct ArtifactDeliveryState: RawRepresentable, Codable, Hashable, Sendable, ExpressibleByStringLiteral, CustomStringConvertible {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public init(from decoder: Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+    public var description: String { rawValue }
+
+    public static let queued: ArtifactDeliveryState = "queued"
+    /// A feedback wait will take the batch.
+    public static let reserved: ArtifactDeliveryState = "reserved"
+    public static let sending: ArtifactDeliveryState = "sending"
+    public static let delivered: ArtifactDeliveryState = "delivered"
+}
+
+/// How the agent got a batch of comments (artifact.json ArtifactDelivery.path). Open set.
+public struct ArtifactDeliveryPath: RawRepresentable, Codable, Hashable, Sendable, ExpressibleByStringLiteral, CustomStringConvertible {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public init(from decoder: Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+    public var description: String { rawValue }
+
+    public static let wait: ArtifactDeliveryPath = "wait"
+    public static let runtime: ArtifactDeliveryPath = "runtime"
+    public static let plugin: ArtifactDeliveryPath = "plugin"
+    /// A Claude hook gave the batch at the end of a turn.
+    public static let stop: ArtifactDeliveryPath = "stop"
+    /// A Claude hook added the batch to the next prompt.
+    public static let prompt: ArtifactDeliveryPath = "prompt"
+}
+
+/// Where a batch of comments is on its way to the agent (artifact.json ArtifactDelivery).
+public struct ArtifactDelivery: Codable, Hashable, Sendable {
+    public var state: ArtifactDeliveryState
+    public var path: ArtifactDeliveryPath?
+    /// The id in the session book of the session that got the batch.
+    public var session: String?
+    public var at: Date?
+    /// Why the last try failed.
+    public var error: String?
+    /// One line for a person.
+    public var label: String
+
+    public init(state: ArtifactDeliveryState, path: ArtifactDeliveryPath? = nil, session: String? = nil, at: Date? = nil,
+                error: String? = nil, label: String) {
+        self.state = state
+        self.path = path
+        self.session = session
+        self.at = at
+        self.error = error
+        self.label = label
+    }
+}
+
+/// One batch of comments on an artifact, with its delivery (artifact.json ArtifactFeedback). message holds the text of the comments, so it is private.
+public struct ArtifactFeedback: Codable, Hashable, Sendable {
+    public var batch: String
+    public var artifact: String
+    public var name: String
+    public var version: Int
+    public var count: Int
+    public var message: String
+    public var delivery: ArtifactDelivery
+
+    public init(batch: String, artifact: String, name: String, version: Int, count: Int, message: String, delivery: ArtifactDelivery) {
+        self.batch = batch
+        self.artifact = artifact
+        self.name = name
+        self.version = version
+        self.count = count
+        self.message = message
+        self.delivery = delivery
+    }
+}
+
+/// The answer of the feedback routes (artifact.json ArtifactFeedbackPage): zero or more batches.
+public struct ArtifactFeedbackPage: Codable, Hashable, Sendable {
+    public var batches: [ArtifactFeedback]
+
+    public init(batches: [ArtifactFeedback]) { self.batches = batches }
+}
+
+/// The body of POST /v1/artifacts/{id}/feedback/wait (artifact.json ArtifactFeedbackWait).
+public struct ArtifactFeedbackWait: Codable, Hashable, Sendable {
+    public var session: String?
+    public var harness: String?
+    /// A Go duration, for example "25s".
+    public var max: String?
+
+    public init(session: String? = nil, harness: String? = nil, max: String? = nil) {
+        self.session = session
+        self.harness = harness
+        self.max = max
+    }
+}
+
 /// Where the Claude account of a Claude session comes from (artifact.json SessionAccount).
 public enum SessionAccountSource: String, Codable, Hashable, Sendable {
     case cli

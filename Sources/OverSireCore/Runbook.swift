@@ -92,10 +92,12 @@ public struct RunbookStart: Codable, Hashable, Sendable {
     public var place: SessionPlace?     // nil: workspace
     public var tab: LaunchTab?
     public var workDir: String?         // only with the place tab
+    public var origin: String?          // autopilot: the autopilot started the run. nil: you.
 
     public init(item: ItemRef, title: String? = nil, repo: String, runtime: String? = nil, runbook: Runbook,
                 agents: [String: AgentLaunchSpec], startAt: String? = nil, notes: String? = nil,
-                place: SessionPlace? = nil, tab: LaunchTab? = nil, workDir: String? = nil) {
+                place: SessionPlace? = nil, tab: LaunchTab? = nil, workDir: String? = nil, origin: String? = nil) {
+        self.origin = origin
         self.item = item
         self.title = title
         self.repo = repo
@@ -183,11 +185,13 @@ public struct RunbookRun: Codable, Hashable, Sendable, Identifiable {
     public var place: SessionPlace?     // nil: workspace
     public var tab: LaunchTab?
     public var workDir: String?         // only with the place tab
+    public var origin: String?          // autopilot: the autopilot started the run. nil: you.
 
     public init(id: RunbookRunID, item: ItemRef, title: String? = nil, machine: MachineName, runtime: String, repo: String,
                 runbook: Runbook, agents: [String: AgentLaunchSpec], notes: String? = nil, state: State, reason: String? = nil,
                 current: String? = nil, steps: [StepRun], started: Date, updated: Date,
-                place: SessionPlace? = nil, tab: LaunchTab? = nil, workDir: String? = nil) {
+                place: SessionPlace? = nil, tab: LaunchTab? = nil, workDir: String? = nil, origin: String? = nil) {
+        self.origin = origin
         self.id = id
         self.item = item
         self.title = title
