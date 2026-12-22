@@ -329,11 +329,12 @@ final class LiveSync {
                 DispatchQueue.main.async { [weak self] in self?.group?.frame(text, from: machine) }
                 switch DaemonFrame.parse(text) {
                 case .runbookRun(let r)?: DispatchQueue.main.async { RUNBOOKS.apply(r) }
+                case .conductRun(let r)?: DispatchQueue.main.async { MainActor.assumeIsolated { CONDUCT.apply(r) } }
                 case .review(let e)?: Task { await REVIEWS.apply(e, from: machine) }
                 case .event(let e)?:
                     DispatchQueue.main.async {
                         EVENTS.received(e); JOURNAL.received(e); EPIC_BURNUPS.received(e)
-                        MainActor.assumeIsolated { LIMITS.received(e); PRICES.received(e); USAGE.received(e); TIME.received(e) }
+                        MainActor.assumeIsolated { LIMITS.received(e); PRICES.received(e); USAGE.received(e); TIME.received(e); CONDUCT.received(e) }
                     }
                 case .mirror?:
                     // hub.frame runs only for the local link, so a frame of a remote home needs this branch.

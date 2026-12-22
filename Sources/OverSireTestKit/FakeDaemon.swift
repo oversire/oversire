@@ -45,6 +45,8 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     private var _pace: PacePage?
     private var _agentAckRequests: [AgentAccountAckRequest] = []
     private var _agentList: AgentList?
+    private var _conductRuns: [ConductRun]? = []
+    private var _conductPreview: ConductPreview?
     private var _agentDefs: [String: AgentDef]?
     private var _accountDefs: [String: AgentAccountDef] = [:]
     private var _agentCheck: AgentAccountCheck?
@@ -143,6 +145,11 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     public var pace: PacePage? { get { with { _pace } } set { with { _pace = newValue } } }
     /// GET /v1/agents. nil gives 404, like a daemon with no feature agent-defs.
     public var agentList: AgentList? { get { with { _agentList } } set { with { _agentList = newValue } } }
+    /// The conductor runs of a home: GET /v1/runs[?open=1], GET /v1/runs/{id} and the routes that pause, resume and stop.
+    /// nil gives 404, like an old home.
+    public var conductRuns: [ConductRun]? { get { with { _conductRuns } } set { with { _conductRuns = newValue } } }
+    /// The answer of POST /v1/runs with a dry run. nil gives 404, like an old home.
+    public var conductPreview: ConductPreview? { get { with { _conductPreview } } set { with { _conductPreview = newValue } } }
     /// The agents of a home with feature agent-defs (with the record `*`). Set it to serve GET, PUT and DELETE
     /// /v1/agents[/{name}], the PUT and DELETE of /v1/agent-accounts/{id}, and `defined` in GET /v1/agent-accounts.
     /// nil: GET /v1/agents gives `agentList`. A put stamps `updatedAt` with `now` and adds an event row, as home does.
@@ -315,6 +322,7 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
         case ("GET", ["v1", "pace"]): return try _pace.map(ok) ?? missing
         case ("PUT", ["v1", "pace", "settings"]): return try putPace(body)
         case ("GET", ["v1", "agents"]): return try _agentList.map(ok) ?? missing
+        case (_, let p) where p.count >= 2 && p[1] == "runs": return try runsRoute(method, p, url: url, body: body)
         case ("GET", ["v1", "prices"]): return try _prices.map(ok) ?? missing
         case ("GET", ["v1", "usage"]): return try usageRoute(url)
         case (_, let p) where p.count == 4 && p[1] == "prices" && p[2] == "cards": return try priceCard(method, p[3], url, body: body)
@@ -555,6 +563,49 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
         page.settings = saved
         _pace = page
         return try ok(saved)
+    }
+
+    // Runs under the lock. The /v1/runs routes of a home, as cli/conduct: a dry run and a launch make no run.
+    private func runsRoute(_ method: String, _ p: [String], url: URL, body: Data?) throws -> (Int, Data) {
+        func refuse(_ code: Int, _ text: String) throws -> (Int, Data) { (code, try JSONSerialization.data(withJSONObject: ["error": text])) }
+        guard var runs = _conductRuns else { return missing }
+        let id = p.count > 2 ? ConductRunID(rawValue: p[2]) : nil
+        switch (method, p.count) {
+        case ("GET", 2):
+            let open = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.contains { $0.name == "open" && $0.value == "1" } ?? false
+            return try ok(runs.filter { !open || $0.state.isOpen })
+        case ("GET", 3):
+            guard let r = runs.first(where: { $0.id == id }) else { return missing }
+            return try ok(r)
+        case ("POST", 2):
+            let s = try Self.decoder.decode(ConductStart.self, from: body ?? Data())
+            if s.dryRun == true { return try _conductPreview.map(ok) ?? missing }
+            guard s.launch == true else { return try refuse(400, "A dry run does not launch the conductor.") }
+            let name = (s.scope.kind == .epic ? s.scope.shortID ?? s.scope.key ?? s.scope.epic ?? "" : s.scope.key ?? "").lowercased()
+            return (202, try Self.encoder.encode(ConductLaunched(scope: s.scope, machine: s.machine, key: "conduct:r-\(name)")))
+        case ("POST", 4):
+            guard let a = ConductAction(rawValue: p[3]), let i = runs.firstIndex(where: { $0.id == id }) else { return missing }
+            let state = runs[i].state
+            switch a {
+            case .pause:
+                guard state == .running else { return try refuse(409, "Only a running run can pause. The run is \(state.rawValue).") }
+                runs[i].state = .paused
+                runs[i].reason = "Paused by you."
+            case .resume:
+                guard state == .paused else { return try refuse(409, "The run is not paused. It is \(state.rawValue).") }
+                runs[i].state = .running
+                runs[i].reason = nil
+            case .stop:
+                runs[i].state = .stopped
+                runs[i].reason = "Stopped by you."
+                runs[i].ended = now()
+            }
+            runs[i].updated = now()
+            _conductRuns = runs
+            return try ok(runs[i])
+        default:
+            return missing
+        }
     }
 
     // Runs under the lock. One ack for each window at Warn or higher, at the level of the request. An undo removes them.

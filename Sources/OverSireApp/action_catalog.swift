@@ -25,7 +25,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
             + CIActions(link: link, jobs: { await MainActor.run { link.data?.ciJobs } }, reader: REPO_CLIENT, ops: ops).specs + FindingActions(link: link).specs
             + MemberActions(link: link).specs + AppStartupActions(link: link).specs + SettingsActions(link: link).specs + ReadActions(link: link).specs + AlertActions(link: link).specs + PageActions(link: link).specs + PeopleActions(link: link, people: people).specs
             + LimitActions(link: link).specs + PriceActions(link: link).specs + AgentActions(link: link).specs + TimeActions(link: link).specs
-            + AutopilotActions(link: link).specs
+            + AutopilotActions(link: link).specs + ConductActions(link: link).specs
             + VendorAccountActions(link: link, desk: { ACCOUNT_DESK }).specs + CloudActions(link: link, control: { CLOUD_CONTROL }).specs + extra
         byId = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
@@ -228,7 +228,8 @@ extension Route {
         case .intake(let key): return (["intake"], key.map { ["project": .string($0)] } ?? [:])
         case .intakeItem(let key, let id): return (["intake"], ["project": .string(key), "id": .string(id)])
         case .run(let repo, let id): return (["run"], ["repo": .string(repo), "runId": .string(id)])
-        case .epic(let p, let id, _): return (["epic"], ["project": .string(p), "epic": .string(id)])
+        case .epic(let p, let id, _): return (["epic", "conduct"], ["project": .string(p), "epic": .string(id)])
+        case .conductRun(let id): return (["conduct"], ["run": .string(id)])
         case .work(.epics): return (["epic"], [:])
         case .work(.lanes): return (["queue", "plan"], [:])
         case .work: return (["worktree"], [:])

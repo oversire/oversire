@@ -127,6 +127,7 @@ extension PlanModel {
     func scopeJSON(epic: Epic?, shortID: String, parent: Item?, graph: PlanGraph, relations: (loaded: Int, total: Int, failed: Int)) -> JSONValue {
         let items = Dictionary(snap.items.map { ($0.key.uppercased(), $0) }, uniquingKeysWith: { a, _ in a })
         let leaves = scopeLeaves(epic: epic, graph: graph)
+        let leafSet = Set(leaves)
         let parents = leaves.compactMap { graph.nodes[$0]?.parent }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
         var o: [String: JSONValue] = [
             "kind": .string(epic == nil ? "parent" : "epic"), "project": .string(ident),
@@ -134,10 +135,12 @@ extension PlanModel {
             "relations": .object(["loaded": .int(relations.loaded), "total": .int(relations.total), "failed": .int(relations.failed)]),
             "leaves": .array(leaves.compactMap { k -> JSONValue? in
                 guard let n = graph.nodes[k] else { return nil }
+                // A blocker of the plan that is not a leaf of the run waits outside the run.
                 var row: [String: JSONValue] = [
                     "key": .string(k), "title": .string(n.title), "state": .string(n.state.rawValue),
                     "status": .string(items[k].flatMap { snap.statusName($0.statusOptionId) } ?? ""),
-                    "blockers": .array(n.blockers.map(JSONValue.string)), "external": .array(n.external.map(JSONValue.string)),
+                    "blockers": .array(n.blockers.filter(leafSet.contains).map(JSONValue.string)),
+                    "external": .array((n.blockers.filter { !leafSet.contains($0) } + n.external).map(JSONValue.string)),
                     "unknown": .array(n.unknown.map(JSONValue.string)),
                 ]
                 if let p = n.parent { row["parent"] = .string(p) }

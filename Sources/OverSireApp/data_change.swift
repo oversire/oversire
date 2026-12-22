@@ -27,8 +27,9 @@ struct DataDomains: OptionSet, Sendable, Hashable {
     static let verify = DataDomains(rawValue: 1 << 17)
     static let limits = DataDomains(rawValue: 1 << 18)
     static let usage = DataDomains(rawValue: 1 << 19)
+    static let conduct = DataDomains(rawValue: 1 << 20)
 
-    static let all = DataDomains(rawValue: (1 << 20) - 1)
+    static let all = DataDomains(rawValue: (1 << 21) - 1)
 
     /// The domains whose keys are repos, store keys or item keys.
     static let byRepo: DataDomains = [.runs, .prs]
@@ -40,7 +41,7 @@ struct DataDomains: OptionSet, Sendable, Hashable {
                                             (.relations, "relations"), (.stats, "stats"), (.questions, "questions"), (.intake, "intake"),
                                             (.summaries, "summaries"), (.planner, "planner"), (.logs, "logs"), (.connection, "connection"),
                                             (.config, "config"), (.runbooks, "runbooks"), (.reviews, "reviews"), (.events, "events"),
-                                            (.verify, "verify"), (.limits, "limits"), (.usage, "usage")]
+                                            (.verify, "verify"), (.limits, "limits"), (.usage, "usage"), (.conduct, "conduct")]
         return all.filter { contains($0.0) }.map(\.1)
     }
 }
