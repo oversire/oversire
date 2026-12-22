@@ -114,14 +114,42 @@ final class DaemonClientArtifactTests: XCTestCase {
         XCTAssertEqual(try sent(http), try fixture("artifact-targets", "projects"))
     }
 
-    func testAnOldDaemonIsNotFound() async throws {
+    /// OVERSIRE-1124: GET reads the link page. POST sends one of session, here or clear. A 409 keeps the message of the daemon.
+    func testSessionRoutes() async throws {
         let http = RecordedHTTP()
-        http.on("GET", base + "/v1/artifacts", 404, #"{"error":"not_found"}"#)
+        http.on("GET", base + "/v1/artifacts/ui-preview-7k2q/session", 200, try body("artifact-session-page", "linked-live"))
+        let page = try await client(http).artifactSession("ui-preview-7k2q")
+        XCTAssertEqual(page.link.state, .live)
+        XCTAssertEqual(page.sessions.count, 2)
+
+        http.on("POST", base + "/v1/artifacts/ui-preview-7k2q/session", 200, try body("artifact-session-page", "linked-live"))
+        _ = try await client(http).setArtifactSession("ui-preview-7k2q", ArtifactSessionSet(session: "tab-1:leaf-1"))
+        XCTAssertEqual(http.requests.last?.httpMethod, "POST")
+        XCTAssertEqual(try sent(http), try fixture("artifact-session-set", "set"))
+
+        http.on("POST", base + "/v1/artifacts/ui-preview-7k2q/session", 409, #"{"error":"The session s-1 ended. Link a running session."}"#)
         do {
-            _ = try await client(http).artifacts()
+            _ = try await client(http).setArtifactSession("ui-preview-7k2q", ArtifactSessionSet(clear: true))
             XCTFail("no error")
         } catch let e as ProviderError {
-            XCTAssertEqual(e, .notFound)
+            XCTAssertEqual(e, .vendor(code: "409", message: "The session s-1 ended. Link a running session."))
+        }
+    }
+
+    func testAnOldDaemonIsNotFound() async throws {
+        let reads: [(String, (DaemonClient) async throws -> Void)] = [
+            ("/v1/artifacts", { _ = try await $0.artifacts() }),
+            ("/v1/artifacts/ui-preview-7k2q/session", { _ = try await $0.artifactSession("ui-preview-7k2q") }),
+        ]
+        for (path, read) in reads {
+            let http = RecordedHTTP()
+            http.on("GET", base + path, 404, #"{"error":"not_found"}"#)
+            do {
+                try await read(client(http))
+                XCTFail("no error")
+            } catch let e as ProviderError {
+                XCTAssertEqual(e, .notFound)
+            }
         }
     }
 }

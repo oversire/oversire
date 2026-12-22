@@ -10,12 +10,13 @@ final class ArtifactRowModelTests: XCTestCase {
     private func model(_ name: String, kind: String, machine: String = "mbp", target: String = "claude:btd", state: ArtifactCopyState = .published,
                        version: Int = 1, url: String? = "https://claude.ai/public/artifacts/9f2c", isStatic: Bool? = nil, isPrivate: Bool? = nil,
                        isUnchecked: Bool? = nil, reason: String? = nil, comments: Int = 0, thisMachine: String = "mba",
-                       accounts: [AgentAccountDef]? = nil) -> ArtifactRowModel {
+                       accounts: [AgentAccountDef]? = nil, session: ArtifactSessionLink? = nil) -> ArtifactRowModel {
         let copy = ArtifactCopy(target: target, state: state, version: version, url: url, isStatic: isStatic, isPrivate: isPrivate,
                                 isUnchecked: isUnchecked, reason: reason, at: at)
         let path = "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.\(name)/\(version)"
         let row = ArtifactRow(id: "acme-142.\(name)", name: name, tickets: ["ACME-142"], machine: machine, kind: kind, tier: "A", latest: version, target: target, copy: copy,
-                              local: "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef", path: path, comments: comments, updatedAt: at)
+                              local: "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef", path: path, comments: comments, updatedAt: at,
+                              session: session)
         return ArtifactRowModel(row, thisMachine: thisMachine, targets: ArtifactsPopupModel(current: target, accounts: accounts ?? [btd]))
     }
 
@@ -153,6 +154,41 @@ final class ArtifactRowModelTests: XCTestCase {
         XCTAssertEqual(m.menu, [.moveTo([.init(target: "claude:btd", title: "Claude · BTD")]), .publishAgain, .showVersions])
         XCTAssertEqual(m.kindGlyph, "")
         XCTAssertEqual(m.copyPath, "")
+    }
+
+    // MARK: The link of a session (OVERSIRE-1124)
+
+    /// Each state of the link has its own symbol and its own words, with a session and without one.
+    func testLinkChipForEachState() {
+        let s = ArtifactSession(id: "tab-1:leaf-1", harness: "claude", title: "plan OVERSIRE-1012", folder: "/Users/dev/code/oversire")
+        let cases: [(ArtifactSessionLink, String, String)] = [
+            (ArtifactSessionLink(state: .live, session: s), "circle.fill", "Linked · claude · “plan OVERSIRE-1012” · live"),
+            (ArtifactSessionLink(state: .queued, session: s), "circle.lefthalf.filled", "Linked · claude · “plan OVERSIRE-1012” · queued"),
+            (ArtifactSessionLink(state: .broken, session: s, reason: "The session ended."), "xmark.circle", "Link broken · claude · “plan OVERSIRE-1012”"),
+            (ArtifactSessionLink(state: .none, session: s), "circle", "Not linked"),
+            (ArtifactSessionLink(state: .live), "circle.fill", "Linked · live"),
+            (ArtifactSessionLink(state: .queued), "circle.lefthalf.filled", "Linked · queued"),
+            (ArtifactSessionLink(state: .broken), "xmark.circle", "Link broken"),
+        ]
+        for (link, symbol, text) in cases {
+            let chip = ArtifactRowModel.link(link)
+            XCTAssertEqual(chip.symbol, symbol, text)
+            XCTAssertEqual(chip.text, text)
+        }
+        let four = cases.prefix(4).map { ArtifactRowModel.link($0.0) }
+        XCTAssertEqual(Set(four.map(\.symbol)).count, 4, "each state has its own symbol")
+        XCTAssertEqual(Set(four + four).count, 4, "the states differ, and equal chips hash the same")
+    }
+
+    func testMenuHasLinkSession() {
+        XCTAssertTrue(model("x", kind: "html", session: ArtifactSessionLink(state: .none)).menu.contains(.linkSession))
+        XCTAssertFalse(model("x", kind: "html").menu.contains(.linkSession), "a row of a daemon before the link has no picker")
+    }
+
+    func testAccessibilityLabelHasTheLink() {
+        let m = model("x", kind: "html", session: ArtifactSessionLink(state: .live, session: ArtifactSession(id: "s", harness: "claude", title: "plan X")))
+        XCTAssertEqual(m.accessibilityLabel, "x, HTML, Claude · BTD, Published · v1 · shared with the org, Linked · claude · “plan X” · live")
+        XCTAssertNil(model("x", kind: "html").link)
     }
 }
 

@@ -52,4 +52,22 @@ final class ArtifactRowDecodeTests: XCTestCase {
         XCTAssertNil(row.path)
         XCTAssertNil(row.kind)
     }
+
+    /// OVERSIRE-1121: the link of a row and its state (Contract/fixtures/artifact-row/linked-queued.json).
+    func testRowWithSession() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let json = try String(contentsOf: root.appendingPathComponent("Contract/fixtures/artifact-row/linked-queued.json"), encoding: .utf8)
+        let row = try decode(json)
+        XCTAssertEqual(row.session?.state, .queued)
+        XCTAssertEqual(row.session?.session?.id, "tab-1:leaf-1")
+    }
+
+    /// A daemon before the link sends no session.
+    func testRowOfAnOldDaemon() throws {
+        let row = try decode(#"""
+        {"id":"login-flow-7k2q","name":"login-flow","tickets":[],"machine":"mbp","latest":0,
+         "target":"mac","local":"http://127.0.0.1:7690/artifacts/t","comments":0,"updatedAt":"2026-12-18T10:00:00Z"}
+        """#)
+        XCTAssertNil(row.session)
+    }
 }

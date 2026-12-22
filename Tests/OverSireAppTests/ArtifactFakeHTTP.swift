@@ -29,6 +29,11 @@ final class ArtifactFakeHTTP: HTTPTransport, @unchecked Sendable {
     /// host → the status of POST /v1/artifacts/{key}/{name}/shares with its error text. 0: 200 with `shares[host]`.
     var shareStatus: [String: Int] = [:]
     var shareError: [String: String] = [:]
+    /// host → the answer of GET and POST /v1/artifacts/{id}/session. Nil: 404 (a daemon before the link).
+    var session: [String: ArtifactSessionPage] = [:]
+    /// host → the status of POST /v1/artifacts/{id}/session with its error text. Nil: 200 with `session[host]`.
+    var sessionStatus: [String: Int] = [:]
+    var sessionError: [String: String] = [:]
 
     private let enc: JSONEncoder = {
         let e = JSONEncoder()
@@ -73,6 +78,16 @@ final class ArtifactFakeHTTP: HTTPTransport, @unchecked Sendable {
             status = getStatus[host] ?? 200
             if status == 200 { out = try enc.encode(ArtifactsPage(artifacts: rows[host] ?? [])) }
             else { out = Data(#"{"error":"The daemon is busy"}"#.utf8) }
+        case (_, _) where path.hasSuffix("/session"):
+            if method == "POST", let code = sessionStatus[host] {
+                status = code
+                out = try JSONSerialization.data(withJSONObject: ["error": sessionError[host] ?? ""])
+            } else if let p = session[host] {
+                status = 200
+                out = try enc.encode(p)
+            } else {
+                status = 404
+            }
         case ("GET", _) where path.hasPrefix("/v1/artifacts/"):
             if let d = detail[host] { status = 200; out = try enc.encode(d) } else { status = 404 }
         case ("POST", _) where path.hasSuffix("/publish"):

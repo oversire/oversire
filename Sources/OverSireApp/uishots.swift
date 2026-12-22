@@ -826,7 +826,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         if mode == "open" { book.toggle(ref) }
     }
 
-    /// The five rows of the design page of OVERSIRE-702 on the item page of FRITZ-17, with no read.
+    /// The five rows of the design page of OVERSIRE-702 on the item page of FRITZ-17, with no read. The rows show the
+    /// four states of the session link (OVERSIRE-1124), and one row of a daemon before the link.
     @MainActor private func seedArtifacts() {
         guard UIShots.artifacts else { return }
         let at = Date().addingTimeInterval(-3600)
@@ -834,17 +835,27 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
                   isPrivate: Bool? = nil, reason: String? = nil) -> ArtifactCopy {
             ArtifactCopy(target: target, state: state, version: v, url: url, isStatic: isStatic, isPrivate: isPrivate, reason: reason, at: at)
         }
-        func row(_ name: String, _ kind: String, _ target: String, _ copy: ArtifactCopy, comments: Int = 0) -> ArtifactRow {
+        func link(_ state: ArtifactSessionState, _ title: String?) -> ArtifactSessionLink {
+            ArtifactSessionLink(state: state, session: title.map { ArtifactSession(id: "tab-1:leaf-1", harness: "claude", title: $0, lastTurn: at) },
+                                reason: state == .broken ? "The session ended." : nil, linkedAt: at, by: "claude", cause: "put")
+        }
+        func row(_ name: String, _ kind: String, _ target: String, _ copy: ArtifactCopy, comments: Int = 0,
+                 session: ArtifactSessionLink? = nil) -> ArtifactRow {
             ArtifactRow(id: "fritz-17.\(name)", name: name, tickets: ["FRITZ-17"], machine: "mbp", kind: kind, tier: "A",
                         latest: copy.version, target: target, copy: copy,
                         local: "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
-                        path: "/Users/fritz/.local/share/oversire/artifacts/store/fritz-17.\(name)/\(copy.version)", comments: comments, updatedAt: at)
+                        path: "/Users/fritz/.local/share/oversire/artifacts/store/fritz-17.\(name)/\(copy.version)", comments: comments, updatedAt: at,
+                        session: session)
         }
         let rows = [
-            row("ui-preview", "html", "claude:btd", copy("claude:btd", .published, 3, url: "https://claude.ai/public/artifacts/9f2c1a7e5b3d4c6a8e0f1b2c3d4e5f6a"), comments: 2),
-            row("plan", "doc", "claude:btd", copy("claude:btd", .published, 2, url: "https://claude.ai/public/artifacts/77ab01c2d3e4f5a6b7c8d9e0f1a2b3c4", isStatic: true)),
-            row("flow", "canvas", "claude:btd", copy("claude:btd", .waiting, 1, reason: "a Codex session saved it")),
-            row("export-dialog", "html", "claude:btd", copy("claude:btd", .published, 1, url: "https://claude.ai/public/artifacts/aa11bb22cc33dd44ee55ff6677889900", isPrivate: true)),
+            row("ui-preview", "html", "claude:btd", copy("claude:btd", .published, 3, url: "https://claude.ai/public/artifacts/9f2c1a7e5b3d4c6a8e0f1b2c3d4e5f6a"), comments: 2,
+                session: link(.live, "plan OVERSIRE-1012")),
+            row("plan", "doc", "claude:btd", copy("claude:btd", .published, 2, url: "https://claude.ai/public/artifacts/77ab01c2d3e4f5a6b7c8d9e0f1a2b3c4", isStatic: true),
+                session: link(.queued, "Add the daemon schema to the contract")),
+            row("flow", "canvas", "claude:btd", copy("claude:btd", .waiting, 1, reason: "a Codex session saved it"),
+                session: link(.broken, "Fix the export of a canvas")),
+            row("export-dialog", "html", "claude:btd", copy("claude:btd", .published, 1, url: "https://claude.ai/public/artifacts/aa11bb22cc33dd44ee55ff6677889900", isPrivate: true),
+                session: link(.none, nil)),
             row("notes", "doc", "mac", copy("mac", .published, 5, url: "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef")),
         ]
         ARTIFACTS.reads = false
@@ -852,21 +863,23 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         // The Recent rows of the Artifacts page (OVERSIRE-977): three machines, a draft, a row with no ticket, a refused
         // row, and one read error.
         let draftAt = Date().addingTimeInterval(-90)
-        func recent(_ machine: String, _ name: String, _ kind: String, _ copy: ArtifactCopy?, draft: Date? = nil) -> ArtifactRow {
+        func recent(_ machine: String, _ name: String, _ kind: String, _ copy: ArtifactCopy?, draft: Date? = nil,
+                    session: ArtifactSessionLink? = nil) -> ArtifactRow {
             ArtifactRow(id: "\(name)-7k2q", name: name, tickets: name == "login-flow" ? [] : ["FRITZ-17"], machine: machine, kind: kind, tier: "A",
                         latest: copy?.version ?? 0, target: copy?.target ?? "mac", copy: copy,
                         local: "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
                         path: "/Users/fritz/.local/share/oversire/artifacts/store/\(name)/\(copy?.version ?? 1)", comments: 0,
                         updatedAt: draftAt.addingTimeInterval(600),
                         draft: draft.map { ArtifactDraft(files: 3, bytes: 2048, at: $0) },
-                        live: draft == nil ? nil : "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef")
+                        live: draft == nil ? nil : "http://127.0.0.1:7690/artifacts/0123456789abcdef0123456789abcdef",
+                        session: session)
         }
         let recentRows: [String: [ArtifactRow]] = [
-            "mbp": [recent("mbp", "ui-preview", "html", copy("claude:btd", .published, 3)),
-                    recent("mbp", "plan", "doc", copy("claude:btd", .published, 2, isStatic: true)),
-                    recent("mbp", "board", "canvas", nil, draft: draftAt)],
+            "mbp": [recent("mbp", "ui-preview", "html", copy("claude:btd", .published, 3), session: link(.live, "plan OVERSIRE-1012")),
+                    recent("mbp", "plan", "doc", copy("claude:btd", .published, 2, isStatic: true), session: link(.queued, "Fix the login form")),
+                    recent("mbp", "board", "canvas", nil, draft: draftAt, session: link(.none, nil))],
             "mba": [recent("mba", "notes", "doc", copy("mac", .published, 5)),
-                    recent("mba", "export-dialog", "html", copy("claude:btd", .published, 1, isPrivate: true))],
+                    recent("mba", "export-dialog", "html", copy("claude:btd", .published, 1, isPrivate: true), session: link(.broken, "Fix the export of a canvas"))],
             "mini": [recent("mini", "login-flow", "html", nil),
                      recent("mini", "report", "report", copy("claude:btd", .refused, 2, reason: "the target refused it")),
                      recent("mini", "onboarding", "doc", copy("mac", .published, 1))],

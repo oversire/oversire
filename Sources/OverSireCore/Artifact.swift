@@ -105,16 +105,18 @@ public struct ArtifactRow: Codable, Hashable, Sendable {
     public var draft: ArtifactDraft?
     public var live: String?
     public var systems: [String]?
+    /// The link of the artifact to one agent session, with its state. Nil on a daemon before the link.
+    public var session: ArtifactSessionLink?
 
     enum CodingKeys: String, CodingKey {
-        case id, name, title, tickets, project, machine, kind, tier, uses, latest, target, copy, local, path, comments, updatedAt, draft, live, systems
+        case id, name, title, tickets, project, machine, kind, tier, uses, latest, target, copy, local, path, comments, updatedAt, draft, live, systems, session
         case key
     }
 
     public init(id: String, name: String, title: String? = nil, tickets: [String], project: String? = nil, machine: String,
                 kind: String? = nil, tier: String? = nil, uses: [String]? = nil, latest: Int, target: String,
                 copy: ArtifactCopy? = nil, local: String, path: String? = nil, comments: Int, updatedAt: Date,
-                draft: ArtifactDraft? = nil, live: String? = nil, systems: [String]? = nil) {
+                draft: ArtifactDraft? = nil, live: String? = nil, systems: [String]? = nil, session: ArtifactSessionLink? = nil) {
         self.id = id
         self.name = name
         self.title = title
@@ -134,6 +136,7 @@ public struct ArtifactRow: Codable, Hashable, Sendable {
         self.draft = draft
         self.live = live
         self.systems = systems
+        self.session = session
     }
 
     /// Reads a row of the new daemon, or a row of an old daemon (schema 1 or 2) that still has a key.
@@ -164,6 +167,7 @@ public struct ArtifactRow: Codable, Hashable, Sendable {
         draft = try c.decodeIfPresent(ArtifactDraft.self, forKey: .draft)
         live = try c.decodeIfPresent(String.self, forKey: .live)
         systems = try c.decodeIfPresent([String].self, forKey: .systems)
+        session = try c.decodeIfPresent(ArtifactSessionLink.self, forKey: .session)
     }
 
     /// Writes the row of the new contract: no key.
@@ -188,6 +192,7 @@ public struct ArtifactRow: Codable, Hashable, Sendable {
         try c.encodeIfPresent(draft, forKey: .draft)
         try c.encodeIfPresent(live, forKey: .live)
         try c.encodeIfPresent(systems, forKey: .systems)
+        try c.encodeIfPresent(session, forKey: .session)
     }
 }
 
@@ -205,9 +210,12 @@ public struct ArtifactNew: Codable, Hashable, Sendable {
     public var session: String?
     public var harness: String?
     public var agent: String?
+    /// The agent session of the caller. The daemon links the artifact to it when the artifact has no link, or its link is broken.
+    public var caller: MergeCaller?
 
     public init(name: String? = nil, title: String? = nil, tickets: [String]? = nil, project: String? = nil,
-                kind: String? = nil, noSystem: Bool? = nil, session: String? = nil, harness: String? = nil, agent: String? = nil) {
+                kind: String? = nil, noSystem: Bool? = nil, session: String? = nil, harness: String? = nil, agent: String? = nil,
+                caller: MergeCaller? = nil) {
         self.name = name
         self.title = title
         self.tickets = tickets
@@ -217,6 +225,7 @@ public struct ArtifactNew: Codable, Hashable, Sendable {
         self.session = session
         self.harness = harness
         self.agent = agent
+        self.caller = caller
     }
 }
 
@@ -240,11 +249,14 @@ public struct ArtifactCreated: Codable, Hashable, Sendable {
     public var artifact: ArtifactRow
     public var draft: String
     public var live: String
+    /// What the call did to the link of the artifact.
+    public var sessionLink: ArtifactLinkNote?
 
-    public init(artifact: ArtifactRow, draft: String, live: String) {
+    public init(artifact: ArtifactRow, draft: String, live: String, sessionLink: ArtifactLinkNote? = nil) {
         self.artifact = artifact
         self.draft = draft
         self.live = live
+        self.sessionLink = sessionLink
     }
 }
 
@@ -427,9 +439,12 @@ public struct ArtifactPut: Codable, Hashable, Sendable {
     public var session: String?
     public var harness: String?
     public var agent: String?
+    /// The agent session of the caller. The daemon links the artifact to it when the artifact has no link, or its link is broken.
+    public var caller: MergeCaller?
 
     public init(id: String? = nil, dir: String? = nil, name: String? = nil, title: String? = nil, tickets: [String]? = nil,
-                project: String? = nil, to: String? = nil, session: String? = nil, harness: String? = nil, agent: String? = nil) {
+                project: String? = nil, to: String? = nil, session: String? = nil, harness: String? = nil, agent: String? = nil,
+                caller: MergeCaller? = nil) {
         self.id = id
         self.dir = dir
         self.name = name
@@ -440,6 +455,7 @@ public struct ArtifactPut: Codable, Hashable, Sendable {
         self.session = session
         self.harness = harness
         self.agent = agent
+        self.caller = caller
     }
 }
 
@@ -539,13 +555,17 @@ public struct ArtifactAnswer: Codable, Hashable, Sendable {
     public var warnings: [String]?
     /// True when the files had no change. No version was made, and `version` is the newest version.
     public var unchanged: Bool?
+    /// What the call did to the link of the artifact. Nil when the call did not try to link.
+    public var sessionLink: ArtifactLinkNote?
 
-    public init(artifact: ArtifactRow, version: Int, next: ArtifactNext, warnings: [String]? = nil, unchanged: Bool? = nil) {
+    public init(artifact: ArtifactRow, version: Int, next: ArtifactNext, warnings: [String]? = nil, unchanged: Bool? = nil,
+                sessionLink: ArtifactLinkNote? = nil) {
         self.artifact = artifact
         self.version = version
         self.next = next
         self.warnings = warnings
         self.unchanged = unchanged
+        self.sessionLink = sessionLink
     }
 }
 
@@ -641,9 +661,11 @@ public struct ArtifactPull: Codable, Hashable, Sendable {
     public var dir: String?
     public var session: String?
     public var harness: String?
+    /// The agent session of the caller. The daemon links the artifact to it when the artifact has no link, or its link is broken.
+    public var caller: MergeCaller?
 
     public init(link: String, id: String? = nil, tickets: [String]? = nil, name: String? = nil, dir: String? = nil,
-                session: String? = nil, harness: String? = nil) {
+                session: String? = nil, harness: String? = nil, caller: MergeCaller? = nil) {
         self.link = link
         self.id = id
         self.tickets = tickets
@@ -651,6 +673,7 @@ public struct ArtifactPull: Codable, Hashable, Sendable {
         self.dir = dir
         self.session = session
         self.harness = harness
+        self.caller = caller
     }
 }
 
@@ -662,6 +685,238 @@ public struct ArtifactTickets: Codable, Hashable, Sendable {
     public init(add: [String]? = nil, remove: [String]? = nil) {
         self.add = add
         self.remove = remove
+    }
+}
+
+/// The state of the link of an artifact to one agent session (artifact.json ArtifactSessionState). Open set.
+public struct ArtifactSessionState: RawRepresentable, Codable, Hashable, Sendable, ExpressibleByStringLiteral, CustomStringConvertible {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public init(from decoder: Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+    public var description: String { rawValue }
+
+    /// The session is at rest, and the daemon can type into it.
+    public static let live: ArtifactSessionState = "live"
+    /// The session works, waits or is limited, or the daemon cannot type into it.
+    public static let queued: ArtifactSessionState = "queued"
+    /// The session ended or failed, or the daemon does not see it.
+    public static let broken: ArtifactSessionState = "broken"
+    public static let none: ArtifactSessionState = "none"
+}
+
+/// An agent session of the daemon: the linked session of an artifact, or one that a person can pick (artifact.json ArtifactSession).
+public struct ArtifactSession: Codable, Hashable, Sendable {
+    public var id: String
+    public var machine: String?
+    public var harness: String?
+    public var runtime: String?
+    public var harnessSession: String?
+    public var title: String?
+    public var folder: String?
+    public var lastTurn: Date?
+
+    public init(id: String, machine: String? = nil, harness: String? = nil, runtime: String? = nil, harnessSession: String? = nil,
+                title: String? = nil, folder: String? = nil, lastTurn: Date? = nil) {
+        self.id = id
+        self.machine = machine
+        self.harness = harness
+        self.runtime = runtime
+        self.harnessSession = harnessSession
+        self.title = title
+        self.folder = folder
+        self.lastTurn = lastTurn
+    }
+}
+
+/// The link of an artifact to one agent session, as the daemon reads it now (artifact.json ArtifactSessionLink).
+public struct ArtifactSessionLink: Codable, Hashable, Sendable {
+    public var state: ArtifactSessionState
+    public var session: ArtifactSession?
+    /// One line for a person.
+    public var reason: String?
+    public var linkedAt: Date?
+    public var by: String?
+    public var cause: String?
+
+    public init(state: ArtifactSessionState, session: ArtifactSession? = nil, reason: String? = nil, linkedAt: Date? = nil,
+                by: String? = nil, cause: String? = nil) {
+        self.state = state
+        self.session = session
+        self.reason = reason
+        self.linkedAt = linkedAt
+        self.by = by
+        self.cause = cause
+    }
+}
+
+/// One link in the history of an artifact (artifact.json ArtifactSessionLinkEntry). until is set when a new link or a clear closed it.
+public struct ArtifactSessionLinkEntry: Codable, Hashable, Sendable {
+    public var session: ArtifactSession
+    public var linkedAt: Date
+    public var until: Date?
+    public var by: String?
+    public var cause: String?
+    /// The latest version of the artifact at the link.
+    public var version: Int
+
+    public init(session: ArtifactSession, linkedAt: Date, until: Date? = nil, by: String? = nil, cause: String? = nil, version: Int) {
+        self.session = session
+        self.linkedAt = linkedAt
+        self.until = until
+        self.by = by
+        self.cause = cause
+        self.version = version
+    }
+}
+
+/// The answer of GET and POST /v1/artifacts/{id}/session (artifact.json ArtifactSessionPage).
+public struct ArtifactSessionPage: Codable, Hashable, Sendable {
+    public var artifact: String
+    public var link: ArtifactSessionLink
+    public var history: [ArtifactSessionLinkEntry]
+    /// The running sessions that a person can pick, the newest first.
+    public var sessions: [ArtifactSession]
+
+    public init(artifact: String, link: ArtifactSessionLink, history: [ArtifactSessionLinkEntry] = [], sessions: [ArtifactSession] = []) {
+        self.artifact = artifact
+        self.link = link
+        self.history = history
+        self.sessions = sessions
+    }
+}
+
+/// The body of POST /v1/artifacts/{id}/session (artifact.json ArtifactSessionSet). Send one of the three.
+public struct ArtifactSessionSet: Codable, Hashable, Sendable {
+    public var session: String?
+    public var here: MergeCaller?
+    public var clear: Bool?
+
+    public init(session: String? = nil, here: MergeCaller? = nil, clear: Bool? = nil) {
+        self.session = session
+        self.here = here
+        self.clear = clear
+    }
+}
+
+/// What a new, a put or a pull did to the link of an artifact (artifact.json ArtifactLinkNote).
+/// result is linked, same, other or none.
+public struct ArtifactLinkNote: Codable, Hashable, Sendable {
+    public var result: String
+    public var link: ArtifactSessionLink
+
+    public init(result: String, link: ArtifactSessionLink) {
+        self.result = result
+        self.link = link
+    }
+}
+
+/// The state of the delivery of a batch of comments (artifact.json ArtifactDelivery.state). Open set.
+public struct ArtifactDeliveryState: RawRepresentable, Codable, Hashable, Sendable, ExpressibleByStringLiteral, CustomStringConvertible {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public init(from decoder: Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+    public var description: String { rawValue }
+
+    public static let queued: ArtifactDeliveryState = "queued"
+    /// A feedback wait will take the batch.
+    public static let reserved: ArtifactDeliveryState = "reserved"
+    public static let sending: ArtifactDeliveryState = "sending"
+    public static let delivered: ArtifactDeliveryState = "delivered"
+}
+
+/// How the agent got a batch of comments (artifact.json ArtifactDelivery.path). Open set.
+public struct ArtifactDeliveryPath: RawRepresentable, Codable, Hashable, Sendable, ExpressibleByStringLiteral, CustomStringConvertible {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public init(from decoder: Decoder) throws { rawValue = try decoder.singleValueContainer().decode(String.self) }
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+    public var description: String { rawValue }
+
+    public static let wait: ArtifactDeliveryPath = "wait"
+    public static let runtime: ArtifactDeliveryPath = "runtime"
+    public static let plugin: ArtifactDeliveryPath = "plugin"
+    /// A Claude hook gave the batch at the end of a turn.
+    public static let stop: ArtifactDeliveryPath = "stop"
+    /// A Claude hook added the batch to the next prompt.
+    public static let prompt: ArtifactDeliveryPath = "prompt"
+}
+
+/// Where a batch of comments is on its way to the agent (artifact.json ArtifactDelivery).
+public struct ArtifactDelivery: Codable, Hashable, Sendable {
+    public var state: ArtifactDeliveryState
+    public var path: ArtifactDeliveryPath?
+    /// The id in the session book of the session that got the batch.
+    public var session: String?
+    public var at: Date?
+    /// Why the last try failed.
+    public var error: String?
+    /// One line for a person.
+    public var label: String
+
+    public init(state: ArtifactDeliveryState, path: ArtifactDeliveryPath? = nil, session: String? = nil, at: Date? = nil,
+                error: String? = nil, label: String) {
+        self.state = state
+        self.path = path
+        self.session = session
+        self.at = at
+        self.error = error
+        self.label = label
+    }
+}
+
+/// One batch of comments on an artifact, with its delivery (artifact.json ArtifactFeedback). message holds the text of the comments, so it is private.
+public struct ArtifactFeedback: Codable, Hashable, Sendable {
+    public var batch: String
+    public var artifact: String
+    public var name: String
+    public var version: Int
+    public var count: Int
+    public var message: String
+    public var delivery: ArtifactDelivery
+
+    public init(batch: String, artifact: String, name: String, version: Int, count: Int, message: String, delivery: ArtifactDelivery) {
+        self.batch = batch
+        self.artifact = artifact
+        self.name = name
+        self.version = version
+        self.count = count
+        self.message = message
+        self.delivery = delivery
+    }
+}
+
+/// The answer of the feedback routes (artifact.json ArtifactFeedbackPage): zero or more batches.
+public struct ArtifactFeedbackPage: Codable, Hashable, Sendable {
+    public var batches: [ArtifactFeedback]
+
+    public init(batches: [ArtifactFeedback]) { self.batches = batches }
+}
+
+/// The body of POST /v1/artifacts/{id}/feedback/wait (artifact.json ArtifactFeedbackWait).
+public struct ArtifactFeedbackWait: Codable, Hashable, Sendable {
+    public var session: String?
+    public var harness: String?
+    /// A Go duration, for example "25s".
+    public var max: String?
+
+    public init(session: String? = nil, harness: String? = nil, max: String? = nil) {
+        self.session = session
+        self.harness = harness
+        self.max = max
     }
 }
 

@@ -12,6 +12,7 @@ final class ArtifactsListPage: Page {
         TableColumn(id: "tickets", title: "Tickets", width: 140, min: 70),
         TableColumn(id: "machine", title: "Machine", width: 90, min: 60),
         TableColumn(id: "changed", title: "Changed", width: 110, min: 70),
+        TableColumn(id: "session", title: "Session", width: 190, min: 90),
         TableColumn(id: "state", title: "State", width: 230, min: 120),
     ])
     /// Opens the viewer of a row. Tests inject it.
@@ -158,6 +159,7 @@ final class ArtifactsListPage: Page {
         let m = ArtifactRowModel(row, thisMachine: data.agentPlaces.this,
                                     targets: ArtifactsPopupModel(current: row.target, accounts: data.agentCatalog.accounts.claudeDefined))
         let link = row.live ?? row.local
+        let data = self.data
         return PageRow(row.id, row, m.state.text) { [weak self] in
             let table = self?.table ?? ColumnLayout(id: "artifacts", columns: [])
             let name = NSTextField.text(row.name, size: 13, weight: .medium)
@@ -165,21 +167,18 @@ final class ArtifactsListPage: Page {
             let nameCell = NSStackView(h: [NSTextField.text(m.kindGlyph, size: 12, weight: .semibold, color: Palette.mut, mono: true), name], spacing: 6)
             nameCell.setAccessibilityElement(false)
             let changed = RelativeTimeLabel({ max(row.draft?.at ?? row.updatedAt, row.updatedAt) }, size: 11.5, color: Palette.mut)
-            let state = NSStackView(h: [Glyph(m.state.symbol, color: m.state.tone.color, size: 11),
-                                        NSTextField.text(m.state.text, size: 12, color: Palette.mut, lines: 2)], spacing: 5)
-            state.alignment = .top
-            state.setAccessibilityElement(false)
             let cells: [String: NSView] = [
                 "kind": NSView(),
                 "name": nameCell,
                 "tickets": NSTextField.text(row.tickets.isEmpty ? "—" : row.tickets.joined(separator: ", "), size: 12, color: Palette.mut),
                 "machine": NSTextField.text(row.machine, size: 12, color: Palette.mut),
                 "changed": changed,
-                "state": state,
+                "session": m.link?.view ?? NSView(),
+                "state": m.state.view,
             ]
-            let r = TableRow(table, cells: cells, height: 44, label: "\(row.name), \(m.kindWord), \(m.state.text), \(row.tickets.joined(separator: ", ")), \(row.machine)") {
-                self?.show(row)
-            }
+            let r = TableRow(table, cells: cells, height: 44,
+                             label: "\(row.name), \(m.kindWord), \(m.state.text)" + (m.link.map { ", \($0.text)" } ?? "")
+                                    + ", \(row.tickets.joined(separator: ", ")), \(row.machine)") { self?.show(row) }
             r.copyID = row.id
             r.copyLink = link
             r.menuItems = { [weak self, weak r] in
@@ -188,7 +187,9 @@ final class ArtifactsListPage: Page {
                 item.keyEquivalentModifierMask = .command
                 item.target = self
                 item.representedObject = r
-                return [item]
+                // The picker of the running sessions on the machine of the row (OVERSIRE-1124).
+                guard m.link != nil else { return [item] }
+                return [item, ClosureItem("Link a session…") { Task { await ArtifactActions.live(data: data).linkSession(row, from: r) } }]
             }
             return r
         }
