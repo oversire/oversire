@@ -6,7 +6,7 @@ import XCTest
 
 /// A catalog that notes each call and answers at once.
 @MainActor
-private final class FakeQueueActions: QueueActionRunning {
+final class FakeQueueActions: QueueActionRunning {
     var calls: [(id: String, values: [String: JSONValue])] = []
     var result: ActionResult = .ok(summary: "Done.")
 

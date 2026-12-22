@@ -530,6 +530,15 @@ final class ItemPage: Page, NSTextFieldDelegate {
                     guard let self, let b else { return }
                     StartDialog(data: self.data, item: item, snap: snap).show(in: b.window)
                 })
+                // A parent with sub-items can start a conductor run of its children (OVERSIRE-1160).
+                if snap.progress(of: item.id).total > 0 {
+                    let run = CONDUCT.open(scope: item.key)
+                    menu.addItem(ClosureItem(run == nil ? "Start a run…" : "Open the run") { [weak self, weak b] in
+                        guard let self, let b else { return }
+                        if let run { self.go(.conductRun(run.id.rawValue)) }
+                        else { RunStartDialog(data: self.data, scope: .parent(key: item.key, title: item.title), snap: snap).show(in: b.window) }
+                    })
+                }
                 menu.addItem(.separator())
                 starts.agents(item, snap: snap, at: b).items.forEach { menu.addItem($0) }
                 if self.data.has(.runbooks), RUNBOOKS.run(for: item.key)?.state.isOpen != true {

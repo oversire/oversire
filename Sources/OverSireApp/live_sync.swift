@@ -334,7 +334,9 @@ final class LiveSync {
                 case .event(let e)?:
                     DispatchQueue.main.async {
                         EVENTS.received(e); JOURNAL.received(e); EPIC_BURNUPS.received(e)
-                        MainActor.assumeIsolated { LIMITS.received(e); PRICES.received(e); USAGE.received(e); TIME.received(e); CONDUCT.received(e) }
+                        MainActor.assumeIsolated {
+                            LIMITS.received(e); PRICES.received(e); USAGE.received(e); TIME.received(e); CONDUCT.received(e); RunStartDialog.open?.received(e)
+                        }
                     }
                 case .mirror?:
                     // hub.frame runs only for the local link, so a frame of a remote home needs this branch.
