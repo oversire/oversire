@@ -97,7 +97,7 @@ final class EpicPage: Page {
         super.show(r)
     }
 
-    override var watches: DataDomains { [.projects, .agents, .questions, .queue, .relations, .summaries, .config, .events, .reviews, .usage] }
+    override var watches: DataDomains { [.projects, .agents, .questions, .queue, .relations, .summaries, .config, .events, .reviews, .usage, .conduct] }
     override var shownProjects: Set<String>? { found().map { [$0.snap.summary.ref.storeKey] } }
     override var shownItems: Set<String>? {
         guard let (snap, epic) = found() else { return nil }
@@ -218,10 +218,18 @@ final class EpicPage: Page {
         let next = snap.nextReady(in: r.epic.id, blocked: blocked(snap)).prefix(5).map(\.key)
         let short = shortID(r.epic)
         let lead = r.epic.lead.flatMap { data.projectStore.memberName($0, projectKey: snap.summary.ref.storeKey) }
-        return PageRow("head", r, snap.summary, next, saving, plan.next?.key, plan.forecast.lateBy, short, lead) { [unowned self] in self.head(snap, r, plan, short) }
+        // The run button follows the open run of the epic.
+        let run = CONDUCT.open(scope: r.epic.id.rawValue).map(Self.runTitle)
+        return PageRow("head", r, snap.summary, next, saving, plan.next?.key, plan.forecast.lateBy, short, lead, run) { [unowned self] in self.head(snap, r, plan, short) }
     }
 
     private func shortID(_ e: Epic) -> String { data.projectStore.epicShortIDs[e] }
+
+    /// "Run · 13 of 33 merged": the run button of an open run of the epic.
+    static func runTitle(_ r: ConductRun) -> String {
+        let t = r.tickets ?? []
+        return "Run · \(t.filter { $0.state == .merged }.count) of \(t.count) merged"
+    }
 
     override var titleBar: (title: String, subtitle: String)? {
         guard let (snap, epic) = found() else { return nil }
@@ -306,6 +314,21 @@ final class EpicPage: Page {
                 views.append(more)
             }
             out.append(NSStackView(h: views, spacing: 1))
+        }
+        // The conductor run of the epic (OVERSIRE-1160): Start run opens the start dialog. An open run opens its page.
+        if let run = CONDUCT.open(scope: e.id.rawValue) {
+            let title = Self.runTitle(run)
+            let open = ActionButton(title, symbol: "figure.run") { [weak self] in self?.go(.conductRun(run.id.rawValue)) }
+            open.toolTip = "Open the run of \(e.title)"
+            open.setAccessibilityLabel("\(title), run \(run.id.rawValue)")
+            out.append(open)
+        } else if !e.state.isClosed {
+            let start = ActionButton("Start run", symbol: "play.circle") { [weak self] in
+                guard let self else { return }
+                RunStartDialog(data: self.data, scope: .epic(project: snap.summary.identifier, id: e.id, short: self.shortID(e), title: e.title), snap: snap).show(in: self.view.window)
+            }
+            start.toolTip = "A conductor session runs the leaf tickets of this epic, one worker for each"
+            out.append(start)
         }
         if !e.state.isClosed {
             out.append(ActionButton("Add items", symbol: "plus") { [weak self] in self?.addItems(snap, e) })

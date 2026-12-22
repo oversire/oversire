@@ -1341,6 +1341,9 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         } else if p.hasPrefix("start:") {
             // start:plan, ship or one: the Start dialog of an item in Backlog on its item page (OVERSIRE-1083).
             self.startDialogState(String(p.dropFirst(6)), in: w)
+        } else if UIShots.runStartScenes.contains(p) {
+            // conduct-start, conduct-start-dry-run, conduct-start-parent, epic-overview-run: the start dialog of a conductor run (OVERSIRE-1160).
+            self.runStartScene(p, in: w)
         } else if p.hasPrefix("resize:") {
             // resize:<w>x<h>: a window resize between two shots.
             let v = p.dropFirst(7).split(separator: "x").compactMap { Double($0) }
@@ -1519,6 +1522,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         snapPanel = nil
         MachineSheets.open?.dismiss()
         GroomSheet.open?.close()
+        RunStartDialog.open?.close()
+        if UIShots.runStartScenes.contains(p) { self.endRunStartScene() }
         if p.hasPrefix("start:") {
             self.restoreStrongAgent()
             if let c = Self.beforeStart { PROJECTS_CFG = c; Self.beforeStart = nil }
