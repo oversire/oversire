@@ -23,7 +23,37 @@ extension UIShots {
             parked.id = ConductRunID(rawValue: UIShots.runID + "-2")
             CONDUCT.apply(held)
             CONDUCT.apply(parked)
-            if pace { LIMITS.set(page: UIShots.paceAccounts(), pace: UIShots.pacePage("limits-pace"), sessions: UIShots.paceSessions(), status: .ok, frozen: true) }
+            if pace { LIMITS.set(page: UIShots.paceAccounts(), pace: UIShots.runPace(parked: false), sessions: UIShots.paceSessions(), status: .ok, frozen: true) }
         }
+    }
+
+    /// The scene conduct-run-parked: the board "Run page, workers parked". The run is paused, so the head shows Resume run,
+    /// and the pace is at the reserve. The book keeps this copy: it is newer than the seed.
+    func conductRunParkedScene(in w: AppWindow) {
+        MainActor.assumeIsolated {
+            guard var parked = UIShots.conductRun("parked") else { print("UISHOTS runs: no fixtures"); return }
+            parked.id = ConductRunID(rawValue: UIShots.runID + "-2")
+            parked.state = .paused
+            parked.reason = "Paused by you."
+            parked.updated = Date()
+            CONDUCT.apply(parked)
+            LIMITS.set(page: UIShots.paceAccounts(), pace: UIShots.runPace(parked: true), sessions: UIShots.paceSessions(), status: .ok, frozen: true)
+            w.router.go(.conductRun(parked.id.rawValue))
+        }
+    }
+
+    /// The pace of the run scenes: the GLM account of the limits scene as the boards show it. Held: 45% of the 5 h window,
+    /// the line at 29%, back on pace in 62 min, reset in 3 h 13 min. Parked: 80%, at the reserve, reset in 63 min.
+    /// The account matches the run by its defined id, `opencode:glm`.
+    static func runPace(parked: Bool, now: Date = Date()) -> PacePage {
+        var page = pacePage("limits-pace", now: now)!
+        let at = { (m: Double) in now.addingTimeInterval(m * 60) }
+        let reset = at(parked ? 63 : 193), used = parked ? 80.0 : 45.0, level: PaceLevel = parked ? .atReserve : .ahead
+        let window = PaceWindow(ref: "five_hour", minutes: 300, used: used, line: 29, reserve: 20, headroom: 100 - 20 - used, state: level,
+                                resetsAt: reset, until: parked ? reset : at(62), reserveAt: parked ? nil : at(15))
+        page.accounts[0] = PaceState(account: glmAccount, harness: "opencode", plan: "GLM Coding Max", defined: "opencode:glm", machines: ["mbp"], state: level,
+                                     worst: "five_hour", line: 29, used: used, headroom: 100 - 29 - used, until: window.until, wakeAt: parked ? reset : nil, since: at(-50),
+                                     reserve: page.settings.reserve, windows: [window, page.accounts[0].windows[1]])
+        return page
     }
 }

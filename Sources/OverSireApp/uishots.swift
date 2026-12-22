@@ -1501,6 +1501,10 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         } else if p == "settings/runbooks" {
             // The sample route shows the default runbooks, whatever the scene before changed.
             self.runbooksState("list", in: w)
+        } else if p == "conduct-run-parked" {
+            // conduct-run-parked: the run page of the board "Run page, workers parked", with Resume run (uishots_runs.swift).
+            // run/conduct/<UIShots.runID> is the route sample of the board "Run page, pace holds".
+            MainActor.assumeIsolated { self.conductRunParkedScene(in: w) }
         } else if let r = Route(path: p) {
             w.router.go(r)
         } else {
