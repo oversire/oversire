@@ -1084,6 +1084,7 @@ enum PageFactory {
         case .runs: return RunsPage(r, data: data, router: router)
         case .run: return RunPage(r, data: data, router: router)
         case .verifyRun: return VerifyRunPage(r, data: data, router: router)
+        case .conductRun: return ConductRunPage(r, data: data, router: router)
         case .settings: return SettingsPage(r, data: data, router: router)
         case .prs: return PRsPage(r, data: data, router: router)
         case .artifacts(let f): return ArtifactsListPage(f, data: data, router: router)

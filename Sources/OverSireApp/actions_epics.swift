@@ -264,42 +264,48 @@ struct EpicActions {
                        kind: .read, input: ActionSpec.args(["project": Self.projectOptional, "epic": Self.epic, "key": ItemActions.key]),
                        capability: .epics) { a in
                 await link.run { d, done in
-                    let store = d.projectStore
-                    let text = a.string("epic") ?? "", key = a.string("key") ?? ""
-                    guard !text.isEmpty || !key.isEmpty else { done(.notAllowed("Give an epic or the key of a parent item.")); return }
-                    guard text.isEmpty || key.isEmpty else { done(.notAllowed("Give an epic or a key, not both.")); return }
-                    func ofEpic(_ snap: ProjectSnapshot, _ e: Epic) {
-                        store.loadPlan(snap.summary.ref.storeKey)
-                        let m = PlanModel.build(data: d, snap: snap, controls: PlanControls())
-                        done(.ok(summary: m.scopeText(epic: e, parent: nil, graph: m.graph, relations: m.progress),
-                                 data: m.scopeJSON(epic: e, shortID: store.epicShortIDs[e], parent: nil, graph: m.graph, relations: m.progress)))
-                    }
-                    if !text.isEmpty {
-                        switch store.lookUpEpic(text, project: a.string("project")) {
-                        case .refused(let why): done(.notAllowed(why))
-                        case .found(let snap, let e): ofEpic(snap, e)
-                        }
-                    } else if let e = store.allEpics.first(where: { $0.epic.key?.uppercased() == key.uppercased() }) {
-                        ofEpic(e.snap, e.epic) // a key that names an epic (a Jira key) is that epic
-                    } else if let hit = store.item(key: key) {
-                        // The open leaves under a parent item, in any state.
-                        let (snap, parent) = (hit.snap, hit.item)
-                        guard snap.openSubItems(of: parent.id) > 0 else { done(.notAllowed("\(parent.key) is one ticket. A run of one ticket is a Ship.")); return }
-                        let keys = PlanGraph.scopeKeys(snap, epics: snap.epics ?? [], root: parent.key)
-                        let at = Dictionary(snap.items.map { ($0.key.uppercased(), $0.updatedAt) }, uniquingKeysWith: { x, _ in x })
-                        store.relations.loadPlan(keys, updatedAt: { at[$0.uppercased()] })
-                        let m = PlanModel.build(data: d, snap: snap, controls: PlanControls())
-                        let graph = PlanGraph.build(snap, epics: snap.epics ?? [], relations: store.relations.byKey, signals: m.signals, today: m.today,
-                                                    outside: { store.doneState(key: $0) }, scope: .under, root: parent.key)
-                        let relations = store.relations.progress(keys)
-                        done(.ok(summary: m.scopeText(epic: nil, parent: parent, graph: graph, relations: relations),
-                                 data: m.scopeJSON(epic: nil, shortID: "", parent: parent, graph: graph, relations: relations)))
-                    } else {
-                        done(.notAllowed("OverSire has no loaded item \(key.uppercased())."))
-                    }
+                    done(Self.runScope(d, epic: a.string("epic") ?? "", key: a.string("key") ?? "", project: a.string("project")))
                 }
             },
         ]
+    }
+
+    // MARK: Run scope
+
+    /// The run scope of an epic or of a parent item: the open leaves in plan order, each with its open parent, its
+    /// open blockers in the scope and its open blockers outside the scope. `ConductActions` reads it in process.
+    static func runScope(_ d: AppData, epic text: String, key: String, project: String?) -> ActionResult {
+        let store = d.projectStore
+        guard !text.isEmpty || !key.isEmpty else { return .notAllowed("Give an epic or the key of a parent item.") }
+        guard text.isEmpty || key.isEmpty else { return .notAllowed("Give an epic or a key, not both.") }
+        func ofEpic(_ snap: ProjectSnapshot, _ e: Epic) -> ActionResult {
+            store.loadPlan(snap.summary.ref.storeKey)
+            let m = PlanModel.build(data: d, snap: snap, controls: PlanControls())
+            return .ok(summary: m.scopeText(epic: e, parent: nil, graph: m.graph, relations: m.progress),
+                       data: m.scopeJSON(epic: e, shortID: store.epicShortIDs[e], parent: nil, graph: m.graph, relations: m.progress))
+        }
+        if !text.isEmpty {
+            switch store.lookUpEpic(text, project: project) {
+            case .refused(let why): return .notAllowed(why)
+            case .found(let snap, let e): return ofEpic(snap, e)
+            }
+        }
+        if let e = store.allEpics.first(where: { $0.epic.key?.uppercased() == key.uppercased() }) {
+            return ofEpic(e.snap, e.epic) // a key that names an epic (a Jira key) is that epic
+        }
+        guard let hit = store.item(key: key) else { return .notAllowed("OverSire has no loaded item \(key.uppercased()).") }
+        // The open leaves under a parent item, in any state.
+        let (snap, parent) = (hit.snap, hit.item)
+        guard snap.openSubItems(of: parent.id) > 0 else { return .notAllowed("\(parent.key) is one ticket. A run of one ticket is a Ship.") }
+        let keys = PlanGraph.scopeKeys(snap, epics: snap.epics ?? [], root: parent.key)
+        let at = Dictionary(snap.items.map { ($0.key.uppercased(), $0.updatedAt) }, uniquingKeysWith: { x, _ in x })
+        store.relations.loadPlan(keys, updatedAt: { at[$0.uppercased()] })
+        let m = PlanModel.build(data: d, snap: snap, controls: PlanControls())
+        let graph = PlanGraph.build(snap, epics: snap.epics ?? [], relations: store.relations.byKey, signals: m.signals, today: m.today,
+                                    outside: { store.doneState(key: $0) }, scope: .under, root: parent.key)
+        let relations = store.relations.progress(keys)
+        return .ok(summary: m.scopeText(epic: nil, parent: parent, graph: graph, relations: relations),
+                   data: m.scopeJSON(epic: nil, shortID: "", parent: parent, graph: graph, relations: relations))
     }
 
     /// A day as YYYY-MM-DD, in the calendar of the Mac.

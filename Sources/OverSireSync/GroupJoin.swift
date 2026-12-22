@@ -50,6 +50,8 @@ public enum DaemonFrame: Hashable, Sendable {
     case lease(Lease)
     /// A runbook run of the daemon changed. Each daemon sends its own runs.
     case runbookRun(RunbookRun)
+    /// A conductor run of the home daemon changed (OVERSIRE-1149).
+    case conductRun(ConductRun)
     /// A review of the daemon changed. A hint: the app gets the review again.
     case review(ReviewEvent)
     /// A new row of the events table of the daemon.
@@ -89,6 +91,9 @@ public enum DaemonFrame: Hashable, Sendable {
         case "runbookRun":
             struct Frame: Decodable { let run: RunbookRun }
             return (try? DaemonClient.decode(data) as Frame).map { .runbookRun($0.run) }
+        case "conductRun":
+            struct Frame: Decodable { let run: ConductRun }
+            return (try? DaemonClient.decode(data) as Frame).map { .conductRun($0.run) }
         case "review": return (try? DaemonClient.decode(data) as ReviewEvent).map(DaemonFrame.review)
         case "event": return (try? DaemonClient.decode(data) as Event.Frame).map { .event($0.event) }
         case "appCall":

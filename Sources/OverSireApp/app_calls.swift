@@ -120,6 +120,15 @@ final class AppCalls: @unchecked Sendable {
         "prices.setAccount": "copy of `agent account price`",
         // Agent time (OVERSIRE-931)
         "time.tie": "copy of `item time tie`",
+        // Conductor runs (OVERSIRE-1151). The CLI calls the daemon routes of OVERSIRE-1149 directly.
+        "conduct.list": "copy of `conduct status`",
+        "conduct.status": "copy of `conduct status RUN`",
+        "conduct.preview": "copy of `conduct start --dry-run`",
+        "conduct.start": "copy of `conduct start` (the CLI start makes the calling session the conductor; the app launches one)",
+        "conduct.pause": "copy of `conduct pause`",
+        "conduct.resume": "copy of `conduct resume`",
+        "conduct.stop": "copy of `conduct stop`",
+        "conduct.openConductor": "UI only: it shows the conductor session in its terminal",
         // F-SES sessions and questions
         // F-RB runbooks
         // F-RT runtimes, workspaces and worktrees

@@ -539,6 +539,11 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             LIMITS.via = { [weak self] in "app@" + (self?.relay.group?.selfName ?? ProcessInfo.processInfo.hostName.components(separatedBy: ".").first ?? "Mac") }
             LIMITS.paired = { [weak self] in self.map { $0.machineHub.read && !$0.machineHub.links.isEmpty } ?? false }
             PRICES.home = { [weak self] in self?.limitsHome() ?? .noDaemon }
+            CONDUCT.home = { [weak self] in await self?.relay.group?.mirrorHome() ?? self?.localDaemon() }
+            CONDUCT.machine = { [weak self] name in
+                guard let self, let l = self.machineHub.links.first(where: { $0.machine == name.rawValue }) else { return nil }
+                return l.local ? self.machineHub.local : l.client(http: self.machineHub.http)
+            }
         }
         NotificationCenter.default.addObserver(forName: LimitsBook.changed, object: nil, queue: .main) { [weak self] _ in
             self?.updateIcon()
@@ -548,9 +553,10 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             MainActor.assumeIsolated {
                 LIMITS.linksChanged()
                 PRICES.refreshSoon()
+                CONDUCT.refreshSoon()
             }
         }
-        if !UIShots.shooting { MainActor.assumeIsolated { LIMITS.start() } }
+        if !UIShots.shooting { MainActor.assumeIsolated { LIMITS.start(); CONDUCT.start() } }
         REVIEWS.tracker = actions
         NotificationCenter.default.addObserver(forName: ReviewBook.changed, object: REVIEWS, queue: .main) { [weak self] _ in self?.updateIcon() }
         REVIEWS.start()
