@@ -365,6 +365,10 @@ public struct ConductWorker: Codable, Hashable, Sendable, Identifiable {
     public var model: String?
     /// The defined account id, `<harness>:<id>`.
     public var account: String?
+    /// The machine of a session worker that runs on another machine of the group. Nil: the machine of the run.
+    public var machine: MachineName?
+    /// The workspace root on that machine. The worker group is `<root>/.wt/<key in lower case>`.
+    public var root: String?
     /// The wake time of a parked worker.
     public var until: Date?
     public var note: String?
@@ -377,9 +381,9 @@ public struct ConductWorker: Codable, Hashable, Sendable, Identifiable {
 
     public init(key: String, title: String, kind: ConductWorkerKind, state: ConductWorkerState, parent: String? = nil, blockers: [String]? = nil,
                 external: [String]? = nil, repos: [String]? = nil, group: String? = nil, branch: String? = nil, session: String? = nil,
-                subagent: String? = nil, harness: String? = nil, model: String? = nil, account: String? = nil, until: Date? = nil,
-                note: String? = nil, report: ConductReport? = nil, merge: ConductMerge? = nil, tokens: TokenCounts? = nil,
-                started: Date? = nil, reported: Date? = nil, merged: Date? = nil) {
+                subagent: String? = nil, harness: String? = nil, model: String? = nil, account: String? = nil, machine: MachineName? = nil,
+                root: String? = nil, until: Date? = nil, note: String? = nil, report: ConductReport? = nil, merge: ConductMerge? = nil,
+                tokens: TokenCounts? = nil, started: Date? = nil, reported: Date? = nil, merged: Date? = nil) {
         self.key = key
         self.title = title
         self.kind = kind
@@ -395,6 +399,8 @@ public struct ConductWorker: Codable, Hashable, Sendable, Identifiable {
         self.harness = harness
         self.model = model
         self.account = account
+        self.machine = machine
+        self.root = root
         self.until = until
         self.note = note
         self.report = report
@@ -472,6 +478,8 @@ public struct ConductRun: Codable, Hashable, Sendable, Identifiable {
     public var agent: String?
     /// The defined account id of the workers, `<harness>:<id>`.
     public var agentAccount: String?
+    /// The other machines of the group where the run lets session workers start. The list is the grant.
+    public var workerMachines: [String]?
     public var gates: ConductGates
     public var conductor: ConductConductor
     public var state: ConductState
@@ -494,8 +502,9 @@ public struct ConductRun: Codable, Hashable, Sendable, Identifiable {
     public init(id: ConductRunID, scope: ConductScope, machine: MachineName, root: String, branch: String, worktree: String, files: String,
                 slots: Int, workers: ConductWorkerKind, gates: ConductGates, conductor: ConductConductor, state: ConductState,
                 started: Date, updated: Date, repos: [String]? = nil, base: [String: String]? = nil, agent: String? = nil,
-                agentAccount: String? = nil, reason: String? = nil, tickets: [ConductWorker]? = nil, finish: ConductFinish? = nil,
-                log: [ConductLogLine]? = nil, tokens: TokenCounts? = nil, ended: Date? = nil, forecast: ConductForecast? = nil) {
+                agentAccount: String? = nil, workerMachines: [String]? = nil, reason: String? = nil, tickets: [ConductWorker]? = nil,
+                finish: ConductFinish? = nil, log: [ConductLogLine]? = nil, tokens: TokenCounts? = nil, ended: Date? = nil,
+                forecast: ConductForecast? = nil) {
         self.id = id
         self.scope = scope
         self.machine = machine
@@ -514,6 +523,7 @@ public struct ConductRun: Codable, Hashable, Sendable, Identifiable {
         self.base = base
         self.agent = agent
         self.agentAccount = agentAccount
+        self.workerMachines = workerMachines
         self.reason = reason
         self.tickets = tickets
         self.finish = finish
@@ -533,7 +543,7 @@ public struct ConductRun: Codable, Hashable, Sendable, Identifiable {
 public struct ConductStart: Codable, Hashable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case scope, machine, root, repos, branch, worktree, base, files, slots, workers, agent, gates, conductor, tickets
-        case agentAccount, dryRun, launch
+        case agentAccount, workerMachines, dryRun, launch
     }
 
     public var scope: ConductScope
@@ -555,6 +565,8 @@ public struct ConductStart: Codable, Hashable, Sendable {
     public var agent: String?
     /// The defined account id of the workers, `<harness>:<id>`.
     public var agentAccount: String?
+    /// The other machines of the group where the run lets session workers start.
+    public var workerMachines: [String]?
     public var gates: ConductGates
     public var conductor: ConductConductor
     /// The leaf tickets of the run, in the order of the plan.
@@ -567,7 +579,7 @@ public struct ConductStart: Codable, Hashable, Sendable {
     public init(scope: ConductScope, machine: MachineName, root: String, slots: Int, workers: ConductWorkerKind, gates: ConductGates,
                 conductor: ConductConductor, repos: [String]? = nil, branch: String? = nil, worktree: String? = nil,
                 base: [String: String]? = nil, files: String? = nil, agent: String? = nil, agentAccount: String? = nil,
-                tickets: [ConductWorker]? = nil, dryRun: Bool? = nil, launch: Bool? = nil) {
+                workerMachines: [String]? = nil, tickets: [ConductWorker]? = nil, dryRun: Bool? = nil, launch: Bool? = nil) {
         self.scope = scope
         self.machine = machine
         self.root = root
@@ -582,6 +594,7 @@ public struct ConductStart: Codable, Hashable, Sendable {
         self.files = files
         self.agent = agent
         self.agentAccount = agentAccount
+        self.workerMachines = workerMachines
         self.tickets = tickets
         self.dryRun = dryRun
         self.launch = launch
@@ -655,8 +668,8 @@ public struct ConductHeld: Codable, Hashable, Sendable, Identifiable {
 }
 
 /// The body of `PATCH /v1/runs/{id}/workers/{key}`. It binds a session or a subagent, sets the kind, the harness,
-/// the model and the account, and moves the state: `starting` to `working`, `working` to `parked`, `parked` to
-/// `working`, or `starting` to `open` (a release after a failed group). A nil field keeps its value.
+/// the model, the account, the machine and the root, and moves the state: `starting` to `working`, `working` to
+/// `parked`, `parked` to `working`, or `starting` to `open` (a release after a failed group). A nil field keeps its value.
 public struct ConductWorkerPatch: Codable, Hashable, Sendable {
     public var state: ConductWorkerState?
     public var kind: ConductWorkerKind?
@@ -668,13 +681,18 @@ public struct ConductWorkerPatch: Codable, Hashable, Sendable {
     public var model: String?
     /// The defined account id, `<harness>:<id>`.
     public var account: String?
+    /// The machine of a session worker on another machine of the group.
+    public var machine: MachineName?
+    /// The workspace root on that machine.
+    public var root: String?
     /// The wake time of a parked worker.
     public var until: Date?
     /// The note of the worker, for example why the group failed.
     public var note: String?
 
     public init(state: ConductWorkerState? = nil, kind: ConductWorkerKind? = nil, session: String? = nil, subagent: String? = nil,
-                harness: String? = nil, model: String? = nil, account: String? = nil, until: Date? = nil, note: String? = nil) {
+                harness: String? = nil, model: String? = nil, account: String? = nil, machine: MachineName? = nil, root: String? = nil,
+                until: Date? = nil, note: String? = nil) {
         self.state = state
         self.kind = kind
         self.session = session
@@ -682,6 +700,8 @@ public struct ConductWorkerPatch: Codable, Hashable, Sendable {
         self.harness = harness
         self.model = model
         self.account = account
+        self.machine = machine
+        self.root = root
         self.until = until
         self.note = note
     }
