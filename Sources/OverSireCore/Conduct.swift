@@ -425,6 +425,28 @@ public struct ConductLogLine: Codable, Hashable, Sendable {
     }
 }
 
+/// When the run ends. There is no forecast before 3 merged tickets.
+public struct ConductForecast: Codable, Hashable, Sendable {
+    /// The tickets that are not merged or skipped.
+    public var remaining: Int
+    /// The median of `merged − started` of the merged tickets, in seconds.
+    public var medianSec: Int
+    /// The slots that the pace allows.
+    public var allowed: Int
+    /// When the last ticket merges, at that pace.
+    public var done: Date
+    /// One line for the CLI and the app, for example "About 6 h 40 m: 20 tickets left, 1 h 20 m each, 4 slots."
+    public var text: String
+
+    public init(remaining: Int, medianSec: Int, allowed: Int, done: Date, text: String) {
+        self.remaining = remaining
+        self.medianSec = medianSec
+        self.allowed = allowed
+        self.done = done
+        self.text = text
+    }
+}
+
 /// The record of a run: the answer of the `/v1/runs` routes and the run of a `conductRun` frame.
 /// A list or a map is optional: an answer with `null` or without the key still decodes.
 public struct ConductRun: Codable, Hashable, Sendable, Identifiable {
@@ -460,6 +482,8 @@ public struct ConductRun: Codable, Hashable, Sendable, Identifiable {
     public var log: [ConductLogLine]?
     /// The tokens of the run: the conductor and all its workers.
     public var tokens: TokenCounts?
+    /// When the run ends. The daemon fills it on the read; it does not save it.
+    public var forecast: ConductForecast?
     public var started: Date
     public var updated: Date
     public var ended: Date?
@@ -468,7 +492,7 @@ public struct ConductRun: Codable, Hashable, Sendable, Identifiable {
                 slots: Int, workers: ConductWorkerKind, gates: ConductGates, conductor: ConductConductor, state: ConductState,
                 started: Date, updated: Date, repos: [String]? = nil, base: [String: String]? = nil, agent: String? = nil,
                 agentAccount: String? = nil, reason: String? = nil, tickets: [ConductWorker]? = nil, finish: ConductFinish? = nil,
-                log: [ConductLogLine]? = nil, tokens: TokenCounts? = nil, ended: Date? = nil) {
+                log: [ConductLogLine]? = nil, tokens: TokenCounts? = nil, ended: Date? = nil, forecast: ConductForecast? = nil) {
         self.id = id
         self.scope = scope
         self.machine = machine
@@ -492,6 +516,257 @@ public struct ConductRun: Codable, Hashable, Sendable, Identifiable {
         self.finish = finish
         self.log = log
         self.tokens = tokens
+        self.forecast = forecast
         self.ended = ended
+    }
+}
+
+// ─── Start and next (OVERSIRE-1154) ────────────────────────────────────────
+
+/// The body of `POST /v1/runs`: the choices of a start and the scope as the CLI read it.
+/// `tickets` are the leaf tickets in plan order, in the state `open`. With `dryRun` the daemon answers a
+/// `ConductPreview` and saves nothing. With `launch` the daemon of `machine` starts the conductor session and
+/// answers a `ConductLaunched`; the conductor then runs the start itself. `dryRun` and `launch` do not go together.
+public struct ConductStart: Codable, Hashable, Sendable {
+    private enum CodingKeys: String, CodingKey {
+        case scope, machine, root, repos, branch, worktree, base, files, slots, workers, agent, gates, conductor, tickets
+        case agentAccount, dryRun, launch
+    }
+
+    public var scope: ConductScope
+    /// The machine of the conductor. Git runs there.
+    public var machine: MachineName
+    public var root: String
+    public var repos: [String]?
+    /// The run branch. Nil: the daemon derives it from the scope.
+    public var branch: String?
+    /// Nil: the daemon derives it from the root and the branch.
+    public var worktree: String?
+    public var base: [String: String]?
+    /// Nil: the daemon uses `<data>/conduct-files/<run>`.
+    public var files: String?
+    /// 1 to 8.
+    public var slots: Int
+    public var workers: ConductWorkerKind
+    /// The OverSire agent name of a session worker.
+    public var agent: String?
+    /// The defined account id of the workers, `<harness>:<id>`.
+    public var agentAccount: String?
+    public var gates: ConductGates
+    public var conductor: ConductConductor
+    /// The leaf tickets of the run, in the order of the plan.
+    public var tickets: [ConductWorker]?
+    /// True: the daemon answers the plan and makes nothing.
+    public var dryRun: Bool?
+    /// True: an app asks the daemon of `machine` to start the conductor session.
+    public var launch: Bool?
+
+    public init(scope: ConductScope, machine: MachineName, root: String, slots: Int, workers: ConductWorkerKind, gates: ConductGates,
+                conductor: ConductConductor, repos: [String]? = nil, branch: String? = nil, worktree: String? = nil,
+                base: [String: String]? = nil, files: String? = nil, agent: String? = nil, agentAccount: String? = nil,
+                tickets: [ConductWorker]? = nil, dryRun: Bool? = nil, launch: Bool? = nil) {
+        self.scope = scope
+        self.machine = machine
+        self.root = root
+        self.slots = slots
+        self.workers = workers
+        self.gates = gates
+        self.conductor = conductor
+        self.repos = repos
+        self.branch = branch
+        self.worktree = worktree
+        self.base = base
+        self.files = files
+        self.agent = agent
+        self.agentAccount = agentAccount
+        self.tickets = tickets
+        self.dryRun = dryRun
+        self.launch = launch
+    }
+}
+
+/// The body of `POST /v1/runs/{id}/next`.
+public struct ConductNextRequest: Codable, Hashable, Sendable {
+    /// The conductor session. It binds the run when the run has no conductor session, as after a launch.
+    public var session: String?
+    /// Ticket key to its open blockers outside the run, as the CLI read them last. A key that is absent keeps its stored list.
+    public var external: [String: [String]]?
+
+    public init(session: String? = nil, external: [String: [String]]? = nil) {
+        self.session = session
+        self.external = external
+    }
+}
+
+/// A ticket that starts. The daemon fills each field but `prompt`. The CLI makes the group and writes the prompt
+/// file, then the conductor spawns a worker with the file.
+public struct ConductStartItem: Codable, Hashable, Sendable, Identifiable {
+    public var id: String { key }
+    public var key: String
+    public var title: String
+    /// The key of the parent item in the tracker.
+    public var parent: String?
+    public var kind: ConductWorkerKind
+    /// The repos that get a worktree: those of the ticket, else all the repos of the run.
+    public var repos: [String]?
+    /// The worker group, `<root>/.wt/<key in lower case>`.
+    public var group: String
+    /// The branch of the worker: the key in lower case.
+    public var branch: String
+    /// The file of the prompt of the worker, an absolute path. The CLI fills it.
+    public var prompt: String?
+    /// Why the start failed. The CLI fills it; then the ticket is open again and `prompt` is nil.
+    public var note: String?
+
+    public init(key: String, title: String, kind: ConductWorkerKind, group: String, branch: String, parent: String? = nil,
+                repos: [String]? = nil, prompt: String? = nil, note: String? = nil) {
+        self.key = key
+        self.title = title
+        self.kind = kind
+        self.group = group
+        self.branch = branch
+        self.parent = parent
+        self.repos = repos
+        self.prompt = prompt
+        self.note = note
+    }
+}
+
+/// A ready ticket that does not start. `why` is `slots`, `pace` or `paused`. For `pace`, `until` and `account` come from the pace hold.
+public struct ConductHeld: Codable, Hashable, Sendable, Identifiable {
+    public var id: String { key }
+    public var key: String
+    /// `slots`: all slots are in use. `pace`: the account is ahead of its pace, at its reserve, or its read failed. `paused`: the run is paused.
+    public var why: String
+    /// When the starts of the account go again.
+    public var until: Date?
+    /// The agent account that the pace holds.
+    public var account: String?
+
+    public init(key: String, why: String, until: Date? = nil, account: String? = nil) {
+        self.key = key
+        self.why = why
+        self.until = until
+        self.account = account
+    }
+}
+
+/// The body of `PATCH /v1/runs/{id}/workers/{key}`. It binds a session or a subagent, sets the kind, the harness,
+/// the model and the account, and moves the state: `starting` to `working`, `working` to `parked`, `parked` to
+/// `working`, or `starting` to `open` (a release after a failed group). A nil field keeps its value.
+public struct ConductWorkerPatch: Codable, Hashable, Sendable {
+    public var state: ConductWorkerState?
+    public var kind: ConductWorkerKind?
+    /// The session id of a session worker, in its harness.
+    public var session: String?
+    /// The id of the subagent in the harness of the conductor.
+    public var subagent: String?
+    public var harness: String?
+    public var model: String?
+    /// The defined account id, `<harness>:<id>`.
+    public var account: String?
+    /// The wake time of a parked worker.
+    public var until: Date?
+    /// The note of the worker, for example why the group failed.
+    public var note: String?
+
+    public init(state: ConductWorkerState? = nil, kind: ConductWorkerKind? = nil, session: String? = nil, subagent: String? = nil,
+                harness: String? = nil, model: String? = nil, account: String? = nil, until: Date? = nil, note: String? = nil) {
+        self.state = state
+        self.kind = kind
+        self.session = session
+        self.subagent = subagent
+        self.harness = harness
+        self.model = model
+        self.account = account
+        self.until = until
+        self.note = note
+    }
+}
+
+/// The answer of `POST /v1/runs` with `dryRun`. `run` is the run that the start would make. `problems` lists what
+/// stops the start. `lines` are the text lines of `conduct start --dry-run`, so the CLI and the app show the same text.
+public struct ConductPreview: Codable, Hashable, Sendable {
+    public var run: ConductRun
+    /// The slots that the pace allows now: `slots`, or the count of the running workers when the pace holds the account.
+    public var allowed: Int
+    /// The account of the next starts: that of the conductor, or that of the agent of the session workers.
+    public var account: String?
+    /// Why the pace holds the account now. Nil when the starts can go.
+    public var hold: PaceHold?
+    /// The names of the agent definitions of the daemon, for session workers. Empty for subagents.
+    public var agents: [String]?
+    /// What stops the start. Empty: the start can go.
+    public var problems: [String]?
+    /// The text lines of the plan: run, scope, branch, workers, gates, pace, forecast, problems.
+    public var lines: [String]?
+
+    public init(run: ConductRun, allowed: Int, account: String? = nil, hold: PaceHold? = nil, agents: [String]? = nil,
+                problems: [String]? = nil, lines: [String]? = nil) {
+        self.run = run
+        self.allowed = allowed
+        self.account = account
+        self.hold = hold
+        self.agents = agents
+        self.problems = problems
+        self.lines = lines
+    }
+}
+
+/// The answer of `POST /v1/runs` with `launch`: the daemon started the conductor session on its machine.
+/// The run record appears when the conductor runs the start.
+public struct ConductLaunched: Codable, Hashable, Sendable {
+    public var scope: ConductScope
+    /// The machine of the conductor session.
+    public var machine: MachineName
+    /// The session id of the conductor, in the book of the daemon.
+    public var session: String?
+    /// The start key of the conductor session: `conduct:<run id>`.
+    public var key: String
+
+    public init(scope: ConductScope, machine: MachineName, key: String, session: String? = nil) {
+        self.scope = scope
+        self.machine = machine
+        self.key = key
+        self.session = session
+    }
+}
+
+/// The answer of `POST /v1/runs/{id}/next`. `start` are the tickets that start now: the conductor makes the group
+/// and the prompt of each, then spawns a worker. `starting` are the claimed tickets that have no worker yet: do not
+/// spawn them again. `held` are the ready tickets that do not start.
+public struct ConductNext: Codable, Hashable, Sendable {
+    public var run: ConductRunID
+    public var start: [ConductStartItem]?
+    /// The claimed tickets that have no worker yet.
+    public var starting: [String]?
+    public var held: [ConductHeld]?
+    /// The tickets that hold a slot, after the starts.
+    public var running: Int
+    public var slots: Int
+    /// `slots` when the pace lets the account start, else the count of the running workers.
+    public var allowed: Int
+    /// The open tickets that wait for a blocker.
+    public var waits: Int
+    /// True when each ticket is merged or skipped.
+    public var done: Bool
+    public var paused: Bool
+    public var stopped: Bool
+    public var forecast: ConductForecast?
+
+    public init(run: ConductRunID, running: Int, slots: Int, allowed: Int, waits: Int, done: Bool, paused: Bool, stopped: Bool,
+                start: [ConductStartItem]? = nil, starting: [String]? = nil, held: [ConductHeld]? = nil, forecast: ConductForecast? = nil) {
+        self.run = run
+        self.running = running
+        self.slots = slots
+        self.allowed = allowed
+        self.waits = waits
+        self.done = done
+        self.paused = paused
+        self.stopped = stopped
+        self.start = start
+        self.starting = starting
+        self.held = held
+        self.forecast = forecast
     }
 }
