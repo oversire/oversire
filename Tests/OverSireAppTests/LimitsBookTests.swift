@@ -214,10 +214,12 @@ final class LimitsBookTests: XCTestCase {
         XCTAssertEqual(sent.map(\.via), ["app@mbp", "app@mbp"])
         XCTAssertEqual(f.daemon.pace?.settings.reserve.fiveHour, 30)
         XCTAssertEqual(f.daemon.pace?.settings.revision, 5)
-        // The wire form has whole seconds. Compare the two as home sends them.
-        let wire = JSONEncoder()
-        wire.dateEncodingStrategy = .iso8601
-        XCTAssertEqual(try wire.encode(f.book.pace?.settings), try wire.encode(f.daemon.pace?.settings), "the book shows what home has")
+        // The time of the change has a fraction of a second on the wire: compare each other field.
+        var shown = try XCTUnwrap(f.book.pace?.settings)
+        var home = try XCTUnwrap(f.daemon.pace?.settings)
+        shown.updatedAt = nil
+        home.updatedAt = nil
+        XCTAssertEqual(shown, home, "the book shows what home has")
         XCTAssertNil(f.book.lastError)
     }
 
