@@ -324,6 +324,8 @@ extension Event {
         public static let limitsAcknowledged: Kind = "limits.acknowledged"
         public static let paceChanged: Kind = "pace.changed"
         public static let paceHeld: Kind = "pace.held"
+        public static let paceParked: Kind = "pace.parked"
+        public static let paceWoke: Kind = "pace.woke"
     }
 
     /// The answer of GET /v1/items/{key}/events (event.json EventPage).
