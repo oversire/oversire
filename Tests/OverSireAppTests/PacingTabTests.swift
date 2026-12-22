@@ -60,9 +60,11 @@ final class PacingTabTests: XCTestCase {
         XCTAssertEqual(try popups(p.view, "Pacing of OpenCode GLM Coding Max").titleOfSelectedItem, "Follow")
 
         seg.selectedSegment = 5
-        seg.sendAction(seg.action, to: seg.target)
+        // A read of the book that an earlier test started can end here and replace the pace. Seed again at the pick.
+        seed(pace: UIShots.pacePage("settings-pacing"))
+        XCTAssertTrue(seg.sendAction(seg.action, to: seg.target), "the pick reaches the control")
         let sent = await Wait.until(timeout: .seconds(10)) { self.daemon.requests.contains { $0.httpMethod == "PUT" } }
-        XCTAssertTrue(sent, "the pick goes to home")
+        XCTAssertTrue(sent, "the pick goes to home (pace read: \(LIMITS.pace != nil), status \(LIMITS.status), error \(String(describing: SettingsPage.paceError)))")
         let body = try XCTUnwrap(try puts().first)
         XCTAssertEqual(body.reserve.fiveHour, 50)
         XCTAssertEqual(body.reserve.week, 10, "the other reserves stay")
@@ -84,9 +86,10 @@ final class PacingTabTests: XCTestCase {
         XCTAssertTrue(texts(p.view).contains("2 workers · 1 held start") && texts(p.view).contains("1 held start"), "\(texts(p.view))")
 
         pick.selectItem(at: 1)
-        pick.sendAction(pick.action, to: pick.target)
-        let sent = await Wait.until { self.daemon.requests.contains { $0.httpMethod == "PUT" } }
-        XCTAssertTrue(sent)
+        seed(pace: UIShots.pacePage("settings-pacing"))
+        XCTAssertTrue(pick.sendAction(pick.action, to: pick.target), "the pick reaches the control")
+        let sent = await Wait.until(timeout: .seconds(10)) { self.daemon.requests.contains { $0.httpMethod == "PUT" } }
+        XCTAssertTrue(sent, "the pick goes to home (pace read: \(LIMITS.pace != nil), status \(LIMITS.status), error \(String(describing: SettingsPage.paceError)))")
         XCTAssertEqual(try puts().first?.accounts, [PaceAccountSetting(account: UIShots.maxAccount, off: true)])
         XCTAssertEqual(daemon.pace?.accounts.first { $0.account == UIShots.maxAccount }?.override, .follow, "the daemon computes the state; the app sends the setting only")
     }
