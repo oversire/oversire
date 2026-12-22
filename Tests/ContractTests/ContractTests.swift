@@ -296,6 +296,11 @@ final class ContractTests: XCTestCase {
         "artifact-created": roundTrip(ArtifactCreated.self),
         "artifact-install": roundTrip(ArtifactInstall.self),
         "artifact-settings": roundTrip(ArtifactSettings.self),
+        "artifact-session-page": roundTrip(ArtifactSessionPage.self),
+        "artifact-session-set": roundTrip(ArtifactSessionSet.self),
+        "artifact-feedback": roundTrip(ArtifactFeedback.self),
+        "artifact-feedback-page": roundTrip(ArtifactFeedbackPage.self),
+        "artifact-feedback-wait": roundTrip(ArtifactFeedbackWait.self),
         "queue-autopilot": roundTrip(QueueAutopilot.self),
         "queue-autopilot-item": roundTrip(QueueAutopilotItem.self),
         "queue-autopilot-global": roundTrip(QueueAutopilotGlobal.self),
@@ -505,7 +510,7 @@ final class ContractTests: XCTestCase {
         let catalog = try EventCatalog.load(contract: Self.root)
         let dir = Self.root.appendingPathComponent("fixtures/event")
         let names = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".json") }
-        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json", "wait.started-turn-end.json", "agent.changed-cli.json", "account.changed-imported.json", "secret.resolved-account.json", "session.started-defined-account.json", "price.changed-account.json", "price.changed-removed.json", "account.changed-vendor.json", "account.removed-vendor.json", "account.changed-cloud.json", "settings.changed-cloud.json", "artifact.saved-draft.json", "artifact.saved-snapshot.json", "hooks.repaired-added.json", "project.settings_changed-runbooks.json", "runbook.changed-fixed.json", "autopilot.turned_on-agent.json", "autopilot.turned_off-scope-done.json", "autopilot.resumed-pause-ended.json", "autopilot.resumed_all-pause-ended.json", "queue.added-batch.json", "plan.started-together.json", "settings.changed-arbor.json"]
+        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json", "wait.started-turn-end.json", "agent.changed-cli.json", "account.changed-imported.json", "secret.resolved-account.json", "session.started-defined-account.json", "price.changed-account.json", "price.changed-removed.json", "account.changed-vendor.json", "account.removed-vendor.json", "account.changed-cloud.json", "settings.changed-cloud.json", "artifact.saved-draft.json", "artifact.saved-snapshot.json", "hooks.repaired-added.json", "project.settings_changed-runbooks.json", "runbook.changed-fixed.json", "autopilot.turned_on-agent.json", "autopilot.turned_off-scope-done.json", "autopilot.resumed-pause-ended.json", "autopilot.resumed_all-pause-ended.json", "queue.added-batch.json", "plan.started-together.json", "settings.changed-arbor.json", "artifact.session.linked-cleared.json", "artifact.session.linked-wait.json"]
         XCTAssertEqual(Set(names).subtracting(special), Set(catalog.kinds.keys.map { "\($0).json" }), "one fixture for each kind")
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601

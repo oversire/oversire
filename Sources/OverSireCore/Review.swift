@@ -846,10 +846,13 @@ public struct MergeCaller: Codable, Hashable, Sendable {
     public var session: String?
     public var paneKey: String?
     public var harnessSession: String?
-    public init(session: String? = nil, paneKey: String? = nil, harnessSession: String? = nil) {
+    /// The harness of harnessSession. The artifact link reads it when the session book does not know the session.
+    public var harness: String?
+    public init(session: String? = nil, paneKey: String? = nil, harnessSession: String? = nil, harness: String? = nil) {
         self.session = session
         self.paneKey = paneKey
         self.harnessSession = harnessSession
+        self.harness = harness
     }
 }
 

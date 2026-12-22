@@ -296,6 +296,7 @@ final class CloudAlerts {
         case .question: t = "Question"
         case .plan: t = "Plan approval"
         case .turnQuestion: t = "Question at turn end"
+        case .verifyQueue: t = "Stuck Verify queue"
         default: t = r.rawValue
         }
         return agent == .helper ? t + " (helper agent)" : t
@@ -304,6 +305,7 @@ final class CloudAlerts {
     /// The chips of "Alert for", in this order.
     static let requests: [(AlertRequest, String)] = [
         (.permission, "Approvals"), (.question, "Questions"), (.plan, "Plan approvals"), (.turnQuestion, "Questions at the end of a turn"),
+        (.verifyQueue, "Stuck Verify queue"),
     ]
 
     /// The first failed try before the send that worked, if any.
@@ -330,7 +332,7 @@ final class CloudAlerts {
             case .newPrompt?: return "Not sent: new prompt after \(minutes(waited)) min"
             case .agentContinued?: return "Not sent: the agent continued"
             case .sessionEnded?: return "Not sent: session ended"
-            case .sessionGone?: return "Not sent: session is gone"
+            case .sessionGone?: return r.request == .verifyQueue ? "Not sent: the queue is clear" : "Not sent: session is gone"
             case .alertsOff?: return "Not sent: alerts were off"
             case .requestOff?: return "Not sent: this kind of request is off"
             case .notPaid?: return "Not sent: the plan has no alerts"

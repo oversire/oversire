@@ -216,6 +216,7 @@ enum NoticeRoute {
             return run(url).map { .run(repo: $0.repo, id: $0.id) } ?? .runs(.all)
         }
         if let run = after(Notice.verifyStallPrefix) { return .verifyRun(run) }
+        if id.hasPrefix(Notice.verifyQueuePrefix) { return .runs(.all) }
         if id.hasPrefix("problem-") { return .settings(.logs) }
         return nil
     }
@@ -385,11 +386,25 @@ extension Notice {
 
 extension Notice {
     static let verifyStallPrefix = "verify-stall:"
+    static let verifyQueuePrefix = "verify-queue:"
 
     /// "⚠ Verify stalled · oversire/cli" with the tool, the machine and the hint.
     static func verifyStalled(_ r: VerifyRun) -> Notice {
         Notice(id: verifyStallPrefix + r.id, title: "⚠ Verify stalled · \(r.repo)", subtitle: "\(r.tool) · on \(r.machine)",
                body: r.stall?.hint ?? "", thread: r.repo, category: .open, target: NoticeTarget(key: r.item, repo: r.repo, run: r.id))
+    }
+}
+
+extension Notice {
+    /// "⚠ Verify queue is stuck · mbp" with the runs that wait and the cause.
+    static func verifyQueueStuck(_ q: StuckQueue, now: Date) -> Notice {
+        let waits = q.runs == 1 ? "1 run waits" : "\(q.runs) runs wait"
+        let body = q.stalled > 0 ? "A run has no output and no CPU."
+            : q.active == 0 ? "No run is active."
+            : (q.active == 1 ? "1 run is active." : "\(q.active) runs are active.") + " The queue is slow."
+        return Notice(id: verifyQueuePrefix + q.machine, title: "⚠ Verify queue is stuck · \(q.machine)",
+                      subtitle: "\(waits) · the oldest for \(Int(now.timeIntervalSince(q.oldest) / 60)) min",
+                      body: body, thread: appThread, category: .open)
     }
 }
 
