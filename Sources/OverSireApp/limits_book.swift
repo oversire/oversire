@@ -125,24 +125,32 @@ final class LimitsBook {
             if page == nil { status = .loading }
             do {
                 let p = try await c.agentAccounts(refresh: force)
+                // A read that was in flight when the book froze ends here: a frozen book does not change.
+                guard !frozen else { return }
                 if visible { live = await sessions() }
                 page = p
                 status = .ok
                 loadedAt = clock()
                 do {
-                    pace = try await c.pace()
+                    let fresh = try await c.pace()
+                    guard !frozen else { return }
+                    pace = fresh
                 } catch ProviderError.notFound {
+                    guard !frozen else { return }
                     pace = nil
                 } catch {
                     // Another error keeps the last pace.
                 }
             } catch ProviderError.notFound {
+                guard !frozen else { return }
                 page = nil
                 pace = nil
                 status = .oldHome(m)
             } catch ProviderError.transport {
+                guard !frozen else { return }
                 status = .homeOffline(m)
             } catch {
+                guard !frozen else { return }
                 status = .failed(Self.why(error))
             }
         }
