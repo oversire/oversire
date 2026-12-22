@@ -41,13 +41,11 @@ final class ConductRunPage: Page {
         guard let r = run, let v = model else { return nil }
         var rows: [PageRow] = []
         if let s = v.strip { rows.append(PageRow("strip", s) { [unowned self] in self.strip(s) }) }
-        rows.append(PageRow("scope", PageRow.hash([v.tree, v.workers, v.slotRows, v.slotsLine])) { [unowned self] in
-            Pair(self.scopeCard(v), self.workersCard(v), fix: .lead(280))
+        // The scope tree is the tall column on the left. The other cards flow on its right, and under it on a narrow page.
+        rows.append(PageRow("body", PageRow.hash([v.tree, v.workers, v.slotRows, v.slotsLine, v.next, v.waitLine, v.reserveLine, v.tokensLine, v.gateLines, v.needs, v.log])) {
+            [unowned self] in
+            Pair(self.scopeCard(v), Self.column([self.workersCard(v), self.nextCard(v), self.tokensCard(v), self.gatesCard(v), self.needsCard(v), self.logCard(v)]), leadWidth: 290)
         })
-        rows.append(PageRow("next", PageRow.hash([v.next, v.waitLine, v.reserveLine, v.tokensLine, v.gateLines, v.needs])) { [unowned self] in
-            Pair(Self.column([self.nextCard(v), self.tokensCard(v)]), Self.column([self.gatesCard(v), self.needsCard(v)]), fix: .trail(320))
-        })
-        rows.append(PageRow("log", v.log) { [unowned self] in self.logCard(v) })
         return [PageSection("top", pinned: true, rows: [head(r, v)]), PageSection("run", rows: rows)]
     }
 
@@ -147,48 +145,50 @@ final class ConductRunPage: Page {
         key.setContentCompressionResistancePriority(.required, for: .horizontal)
         let tail = NSTextField.text(r.tail, size: 11.5, color: r.mark == "○" ? Palette.dim : Palette.mut)
         tail.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let row = Row([Self.mark(r.mark), key, Self.growing(r.title, color: lead ? Palette.fg : Palette.mut), Spacer(), tail], height: lead ? 30 : 25,
-                      inset: 14 + CGFloat(r.depth) * 18, label: "\(number) \(r.title), \(Self.words(r.tail))") { [weak self] in self?.go(.item(r.key, .overview)) }
+        // A parent row keeps its count at the right. A ticket row shows its state after its title.
+        var views: [NSView] = [Self.mark(r.mark), key, Self.growing(r.title, color: lead ? Palette.fg : Palette.mut)]
+        if lead { views.append(Spacer()) }
+        let row = Row(views + [tail], height: lead ? 30 : 25,
+                      inset: 14 + CGFloat(r.depth) * 18, label: ([number, r.title].filter { !$0.isEmpty }.joined(separator: " ")) + ", " + Self.words(r.tail)) {
+            [weak self] in self?.go(.item(r.key, .overview))
+        }
         row.stack.spacing = 6
         return row
     }
 
-    /// The tickets that hold a slot, then one line for each free slot. The columns have a fixed width, so they line up.
+    /// The tickets that hold a slot, then one line for each free slot. The columns are shares of the width (`ColumnTable`), so
+    /// the table fits beside the scope tree, and under it on a narrow page.
     private func workersCard(_ v: ConductRunView) -> NSView {
         let c = Card(title: nil, padding: 0, spacing: 0)
         let kind = run?.workers == .session ? "session workers" : "subagents of the conductor"
         c.add(Padded(SectionTitle("Workers · \(kind)", count: v.workers.count, action: NSTextField.text(v.slotsLine, size: 11.5, color: Palette.mut)),
                      vertical: 10, side: 14))
         if !v.workers.isEmpty {
-            let cells = zip(["", "Ticket", "Step", "Account", "Tokens", "Time", "State"], Self.widths).map { Self.cell(NSTextField.text($0, size: 10.5, weight: .semibold, color: Palette.dim), $1) }
-            let titles = NSStackView(h: cells, spacing: 8)
-            titles.edgeInsets = NSEdgeInsets(top: 2, left: 14, bottom: 2, right: 14)
-            c.add(titles)
-        }
-        for w in v.workers {
-            c.add(Self.line())
-            let number = ConductRunView.short(w.ticket, project: project)
-            let key = NSTextField.text(number, size: 12, weight: .semibold, mono: true)
-            key.setContentCompressionResistancePriority(.required, for: .horizontal)
-            let ticket = NSStackView(h: [key, Self.growing(ticketTitle(of: w.ticket, in: v))], spacing: 6)
-            let state = NSStackView(h: [Self.mark(w.mark), Self.growing(w.state)], spacing: 4)
-            let views: [NSView] = [Self.mark(w.mark), Self.cell(ticket, Self.widths[1]), Self.cell(NSStackView(h: [StepBar(w.step), NSTextField.text(w.step, size: 11.5, color: Palette.dim)], spacing: 6), Self.widths[2]),
-                         Self.cell(Self.growing(w.account, color: Palette.mut), Self.widths[3]),
-                         Self.cell(NSTextField.text(w.tokens, size: 12, mono: true), Self.widths[4]),
-                         Self.cell(NSTextField.text(w.time, size: 12, color: Palette.dim, mono: true), Self.widths[5]), Self.cell(state, Self.widths[6])]
-            let row = Row(views, height: 30, inset: 14, label: "\(number) \(ticketTitle(of: w.ticket, in: v)), \(w.step), \(w.account), \(w.tokens) tokens, \(w.time), \(w.state)") {
-                [weak self] in self?.go(.item(w.ticket, .overview))
+            let table = ColumnTable(shares: [0.29, 0.19, 0.14, 0.11, 0.09, 0.18])
+            table.head(["Ticket", "Step", "Account", "Tokens", "Time", "State"])
+            for w in v.workers {
+                let number = ConductRunView.short(w.ticket, project: project), title = ticketTitle(of: w.ticket, in: v)
+                let key = NSTextField.text(number, size: 12, weight: .semibold, mono: true)
+                key.setContentCompressionResistancePriority(.required, for: .horizontal)
+                let word = NSTextField.text(w.step, size: 11.5, color: Palette.dim)
+                word.setContentHuggingPriority(.init(1), for: .horizontal)
+                let step = NSStackView(h: [StepBar(w.step), word], spacing: 6)
+                let cells: [NSView] = [NSStackView(h: [Self.mark(w.mark), key, Self.growing(title)], spacing: 6), step,
+                                       Self.growing(w.account, color: Palette.mut), NSTextField.text(w.tokens, size: 12, mono: true),
+                                       NSTextField.text(w.time, size: 12, color: Palette.dim, mono: true),
+                                       NSTextField.text("\(w.mark) \(w.state)", size: 12, weight: .semibold, color: Self.tint(w.mark))]
+                let row = Row(cells, height: 30, inset: ColumnTable.inset,
+                              label: "\(number) \(title), \(w.step), \(w.account), \(w.tokens) tokens, \(w.time), \(w.state)") {
+                    [weak self] in self?.go(.item(w.ticket, .overview))
+                }
+                table.add(row, cells: row.stack.arrangedSubviews)
             }
-            row.stack.spacing = 8
-            c.add(row)
+            c.add(table)
         }
-        for s in v.slotRows { c.add(Self.line()); c.add(slotRow(s)) }
+        for s in v.slotRows { c.add(slotRow(s)) }
         c.add(Self.pad(8))
         return c
     }
-
-    /// The widths of the columns of the workers table: mark, ticket, step, account, tokens, time, state.
-    private static let widths: [CGFloat] = [14, 150, 104, 96, 56, 48, 92]
 
     /// The title of a ticket of the run. A worker row has the key only.
     private func ticketTitle(of key: String, in v: ConductRunView) -> String { v.tree.first { $0.key == key }?.title ?? key }
@@ -327,6 +327,9 @@ final class ConductRunPage: Page {
             orientation = .horizontal
             spacing = 3
             translatesAutoresizingMaskIntoConstraints = false
+            // The bar keeps the width of its three steps. The label of the step takes the rest of the cell.
+            setContentHuggingPriority(.required, for: .horizontal)
+            setContentCompressionResistancePriority(.required, for: .horizontal)
             let at = ["implement", "start"].contains(step) ? 0 : step == "tests" ? 1 : step == "shots" ? 2 : 3
             for i in 0..<3 {
                 let b = Box(fill: i < at ? Palette.ok : .clear, border: i < at ? Palette.ok : i == at ? Palette.acc : Palette.dim, radius: i == at ? 4 : 2)
@@ -339,43 +342,45 @@ final class ConductRunPage: Page {
         required init?(coder: NSCoder) { fatalError() }
     }
 
-    /// Two cards side by side; the fixed one keeps its width. Below 960 pt (a page of 1000 pt), the second goes under the first.
-    private final class Pair: NSStackView {
-        enum Fix { case lead(CGFloat), trail(CGFloat) }
-        private let stackBelow: CGFloat = 960
+    /// Two views side by side: the first keeps its width and the second takes the rest. Below 890 pt (the scope tree, the gap,
+    /// and a readable workers table), the second goes under the first. The page always sets the width of the pair: the fixed
+    /// width is below required, so `setFrameSize` reads the width of the page and stacks the two views.
+    private final class Pair: NSView {
+        private let stackBelow: CGFloat = 890
+        private var wide = true
         private var side: [NSLayoutConstraint] = []
         private var stacked: [NSLayoutConstraint] = []
 
-        init(_ lead: NSView, _ trail: NSView, fix: Fix) {
+        init(_ lead: NSView, _ trail: NSView, leadWidth: CGFloat) {
             super.init(frame: .zero)
-            orientation = .horizontal
-            alignment = .top
-            spacing = 14
             translatesAutoresizingMaskIntoConstraints = false
-            setContentHuggingPriority(.init(1), for: .horizontal)
             for v in [lead, trail] {
-                addArrangedSubview(v)
-                stacked.append(v.widthAnchor.constraint(equalTo: widthAnchor))
+                v.translatesAutoresizingMaskIntoConstraints = false
+                addSubview(v)
             }
-            switch fix {
-            case .lead(let w):
-                lead.setContentHuggingPriority(.required, for: .horizontal)
-                side = [lead.widthAnchor.constraint(equalToConstant: w)]
-            case .trail(let w):
-                trail.setContentHuggingPriority(.required, for: .horizontal)
-                side = [trail.widthAnchor.constraint(equalToConstant: w)]
-            }
-            NSLayoutConstraint.activate(side)
+            let width = lead.widthAnchor.constraint(equalToConstant: leadWidth)
+            width.priority = .init(999)
+            side = [width,
+                    lead.leadingAnchor.constraint(equalTo: leadingAnchor),
+                    trail.leadingAnchor.constraint(equalTo: lead.trailingAnchor, constant: 14),
+                    trail.trailingAnchor.constraint(equalTo: trailingAnchor),
+                    trail.topAnchor.constraint(equalTo: topAnchor)]
+            stacked = [lead.leadingAnchor.constraint(equalTo: leadingAnchor), lead.trailingAnchor.constraint(equalTo: trailingAnchor),
+                       trail.leadingAnchor.constraint(equalTo: leadingAnchor), trail.trailingAnchor.constraint(equalTo: trailingAnchor),
+                       trail.topAnchor.constraint(equalTo: lead.bottomAnchor, constant: 14)]
+            // The pair is as short as its views let it: the taller view sets the height, and neither view grows.
+            let short = heightAnchor.constraint(equalToConstant: 0)
+            short.priority = .init(250)
+            NSLayoutConstraint.activate([lead.topAnchor.constraint(equalTo: topAnchor), lead.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
+                                         trail.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor), short] + side)
         }
 
         required init?(coder: NSCoder) { fatalError() }
 
         override func setFrameSize(_ size: NSSize) {
             super.setFrameSize(size)
-            let wide = size.width >= stackBelow
-            guard wide != (orientation == .horizontal) else { return }
-            orientation = wide ? .horizontal : .vertical
-            alignment = wide ? .top : .leading
+            guard (size.width >= stackBelow) != wide else { return }
+            wide.toggle()
             NSLayoutConstraint.deactivate(wide ? stacked : side)
             NSLayoutConstraint.activate(wide ? side : stacked)
             needsLayout = true
@@ -406,13 +411,6 @@ final class ConductRunPage: Page {
         case "▲", "?", "◐": return Palette.warn
         default: return Palette.mut
         }
-    }
-
-    /// A cell of the workers table. Its label cuts with an ellipsis, so the columns line up.
-    private static func cell(_ v: NSView, _ w: CGFloat) -> NSView {
-        let box = NSStackView(h: [v], spacing: 0)
-        box.widthAnchor.constraint(equalToConstant: w).isActive = true
-        return box
     }
 
     /// A title that gives way to the tags and cuts with an ellipsis.

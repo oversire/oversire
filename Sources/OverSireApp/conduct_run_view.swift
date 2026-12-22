@@ -110,11 +110,12 @@ struct ConductRunView: Equatable {
         for g in groups {
             let merged = g.kids.filter { $0.state == .merged }.count, skipped = g.kids.filter { $0.state == .skipped }.count
             let working = g.kids.filter { $0.state == .starting || $0.state == .working }.count, parked = g.kids.filter { $0.state == .parked }.count
+            // A parent with no title in the tracker shows its key only.
             if !g.parent.isEmpty {
                 var tail = "\(merged) of \(g.kids.count) merged"
                 for (n, word) in [(skipped, "skipped"), (working, "working"), (parked, "parked")] where n > 0 { tail += " · \(n) \(word)" }
                 tree.append(TreeRow(depth: 0, mark: merged + skipped == g.kids.count ? "✓" : working + parked > 0 ? "●" : "○",
-                                    key: g.parent, title: parentTitle(g.parent) ?? g.parent, tail: tail))
+                                    key: g.parent, title: parentTitle(g.parent) ?? "", tail: tail))
             }
             for w in g.kids {
                 let l = look(w)
