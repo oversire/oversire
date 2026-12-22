@@ -14,8 +14,9 @@ struct RunbookStarter {
     /// An unknown agent does not refuse the start (OVERSIRE-1080): the daemon runs the default agent under the unknown name.
     /// `place` nil takes the setting of the project. With `snap`, the place tab names the tab of the epic, the parent item or the item.
     /// The daemon makes the title of each step pane. Plan has no work dir: its steps read the repo in place.
+    /// `origin` marks the automatic starts, as "autopilot": the daemon paces them.
     func request(_ book: Runbook, item: Item, in summary: ProjectSummary, at step: String? = nil, place: SessionPlace? = nil,
-                 snap: ProjectSnapshot? = nil) throws -> RunbookStart {
+                 snap: ProjectSnapshot? = nil, origin: String? = nil) throws -> RunbookStart {
         guard let repo = root(summary), !repo.isEmpty else { throw SessionStartError.noRoot(summary.identifier) }
         let rt = cfg().runtime
         let errors = book.validate(agents: rt.runbookAgents, fallback: rt.agent).errors
@@ -23,7 +24,7 @@ struct RunbookStarter {
         var agents: [String: AgentLaunchSpec] = [:]
         for name in Set(book.steps.map(\.agent)) { agents[name] = try spec(rt.runbookAgent(name).name, key: item.key, title: item.title) }
         let ref = ItemRef(project: summary.ref, id: item.id, key: item.key, url: URL(string: item.url) ?? URL(string: "about:blank")!)
-        var s = RunbookStart(item: ref, title: item.title, repo: repo, runbook: book, agents: agents, startAt: step)
+        var s = RunbookStart(item: ref, title: item.title, repo: repo, runbook: book, agents: agents, startAt: step, origin: origin)
         if let snap, (place ?? cfg().sessionPlace(summary.identifier)) == .tab {
             s.place = .tab
             s.tab = SessionTab.of(item, in: snap)
@@ -47,8 +48,8 @@ struct RunbookStarter {
     }
 
     func start(_ book: Runbook, item: Item, in summary: ProjectSummary, at step: String? = nil, place: SessionPlace? = nil,
-               snap: ProjectSnapshot? = nil) async throws -> RunbookRun {
-        let s = try request(book, item: item, in: summary, at: step, place: place, snap: snap)
+               snap: ProjectSnapshot? = nil, origin: String? = nil) async throws -> RunbookRun {
+        let s = try request(book, item: item, in: summary, at: step, place: place, snap: snap, origin: origin)
         guard let rt = runtime() else { throw SessionStartError.noRuntime }
         guard rt.capabilities.contains(.runbooks) else { throw SessionStartError.noRunbooks }
         // An unknown agent runs the default agent, so the machine check takes the resolved names.

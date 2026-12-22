@@ -105,7 +105,7 @@ final class QueuePilot {
     var order: (String) -> [QueueAutopilotCandidate]? = { _ in nil }
     /// The start rule of a project (OVERSIRE-1090) holds now.
     var mayStartNow: (String) -> Bool = { _ in true }
-    var startRun: (Runbook, Item, ProjectSummary) async throws -> RunbookRun = { try await RunbookStarter().start($0, item: $1, in: $2) }
+    var startRun: (Runbook, Item, ProjectSummary) async throws -> RunbookRun = { try await RunbookStarter().start($0, item: $1, in: $2, origin: "autopilot") }
     /// The agents that hold the new starts: the agents at their account limit, and those that the pace holds (OVERSIRE-1145).
     var limits: () -> [QueueAutopilotLimit] = { MainActor.assumeIsolated { QueuePilot.holds(page: LIMITS.page, pace: LIMITS.pace, now: Date()) } }
     /// Reads the limits and the pace again. The timer of a hold calls it first: the end of a pace hold is an estimate.
