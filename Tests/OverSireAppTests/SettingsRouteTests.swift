@@ -89,7 +89,7 @@ final class SettingsRouteTests: XCTestCase {
     }
 
     func testAgentsTabs() {
-        XCTAssertEqual(Route.SettingsTab.of(.agents).map(\.rawValue).sorted(), ["accounts", "approvals", "prices", "queue"])
+        XCTAssertEqual(Route.SettingsTab.of(.agents).map(\.rawValue).sorted(), ["accounts", "approvals", "pacing", "prices", "queue"])
         XCTAssertEqual(Route.SettingsPage.agents.title, "Agents")
         XCTAssertEqual(Route.SettingsTab.accounts.title, "Accounts")
         XCTAssertEqual(Route.SettingsTab.queue.title, "Queue")

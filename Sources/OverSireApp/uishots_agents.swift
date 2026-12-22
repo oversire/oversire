@@ -4,11 +4,11 @@ import OverSireCore
 // The Settings › Agents scenes of --uishots (OVERSIRE-888). The catalog is the temp store of the run: no real store, no daemon.
 extension UIShots {
     /// settings-agents, -edit (claude-max), -import (banner and sheet) and -offline (home does not answer); settings-accounts and -edit (Z.ai);
-    /// settings-queue; settings-prices and -idle (the fold open).
+    /// settings-queue; settings-prices and -idle (the fold open); settings-pacing, -old (the home has no pace) and -info (scrolled to the info cards) (OVERSIRE-1146).
     static let agentScenes: Set<String> = ["settings-agents", "settings-agents-edit", "settings-agents-import", "settings-agents-offline",
                                            "settings-accounts", "settings-accounts-edit",
                                            "settings-queue", "settings-prices", "settings-prices-card", "settings-prices-new-date", "settings-prices-unpriced",
-                                           "settings-prices-idle"]
+                                           "settings-prices-idle", "settings-pacing", "settings-pacing-old", "settings-pacing-info"]
 
     /// The scripts of the board. A fake path and no value: a plan holds names and env keys only.
     static func importPlan(imported: Bool = false) -> [ImportScript] {
@@ -73,9 +73,20 @@ extension UIShots {
                 AgentSecretKey(scope: AgentSecrets.accountScope, agent: "claude:zai", key: "ANTHROPIC_AUTH_TOKEN", setAt: Date()),
             ]
             AgentKeyCache.at = Date().addingTimeInterval(3600)
-            LIMITS.set(page: AgentAccountsPage(accounts: [], acks: [], levels: .defaults, home: "mini"), sessions: [], status: .ok, frozen: true)
+            let pacing = scene.hasPrefix("settings-pacing")
+            LIMITS.set(page: pacing ? UIShots.paceAccounts() : AgentAccountsPage(accounts: [], acks: [], levels: .defaults, home: "mini"),
+                       pace: UIShots.pacePage(scene), sessions: pacing ? UIShots.paceSessions() : [], status: .ok, frozen: true)
+            LIMITS.held = { [:] }
+            if pacing { LIMITS.held = { [UIShots.glmAccount: 1, UIShots.maxAccount: 1] } }
             w.router.go(.settings(.general))
             switch scene {
+            case "settings-pacing", "settings-pacing-old":
+                // settings-pacing-old: the home has the accounts but no pace route.
+                w.router.go(.settings(.agents, tab: .pacing))
+            case "settings-pacing-info":
+                // The window is shorter than the page: scroll to the cards "How it decides" and "Quota sources".
+                w.router.go(.settings(.agents, tab: .pacing))
+                UIShots.scrollTo(CardGrid.self, in: w)
             case "settings-agents-edit":
                 AgentDraft.current = c.agents.first { $0.name == "claude-max" }.map { AgentDraft(editing: $0) }
                 w.router.go(.settings(.agents))
@@ -181,6 +192,7 @@ extension UIShots {
             PricesState.reset()
             ImportScan.shared.reset()
             LIMITS.set(page: nil, sessions: [], status: .idle)
+            LIMITS.held = { [:] }
             AgentKeyCache.keys = nil
             AgentKeyCache.at = nil
             AgentCalls.shared = AgentCalls(importer: { try await MachinesController.shared.local.importAgentAccounts($0) },

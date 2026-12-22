@@ -313,13 +313,18 @@ class Dot: NSView {
 }
 
 // A thin bar for the use of one plan window. The percent text goes next to it.
+// With a pace: a 1 pt tick at the pace line, and a hatched zone for the reserve of the user (OVERSIRE-1146).
 final class UsageBar: NSView {
     private let fraction: CGFloat
     private let color: NSColor
+    private let line: CGFloat?
+    private let reserveFrom: CGFloat?
 
-    init(_ fraction: Double, color: NSColor, width: CGFloat = 70) {
+    init(_ fraction: Double, color: NSColor, width: CGFloat = 70, line: Double? = nil, reserveFrom: Double? = nil) {
         self.fraction = CGFloat(min(1, max(0, fraction)))
         self.color = color
+        self.line = line.map { CGFloat(min(1, max(0, $0))) }
+        self.reserveFrom = reserveFrom.map { CGFloat(min(1, max(0, $0))) }
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         widthAnchor.constraint(equalToConstant: width).isActive = true
@@ -336,6 +341,24 @@ final class UsageBar: NSView {
             clip.addClip()
             color.setFill()
             NSRect(x: 0, y: 0, width: bounds.width * fraction, height: bounds.height).fill()
+            if let from = reserveFrom {
+                let zone = NSRect(x: bounds.width * from, y: 0, width: bounds.width * (1 - from), height: bounds.height)
+                NSGraphicsContext.saveGraphicsState()
+                NSBezierPath(rect: zone).addClip()
+                let hatch = NSBezierPath()
+                for x in stride(from: zone.minX - bounds.height, to: zone.maxX, by: 3) {
+                    hatch.move(to: NSPoint(x: x, y: 0))
+                    hatch.line(to: NSPoint(x: x + bounds.height, y: bounds.height))
+                }
+                Palette.mut.setStroke()
+                hatch.lineWidth = 0.8
+                hatch.stroke()
+                NSGraphicsContext.restoreGraphicsState()
+            }
+            if let line {
+                Palette.fg.setFill()
+                NSRect(x: (bounds.width * line - 0.5).rounded(.down), y: 0, width: 1, height: bounds.height).fill()
+            }
         }
     }
 }

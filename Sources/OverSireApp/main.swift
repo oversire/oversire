@@ -740,6 +740,21 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         queue.autopilotOn = { [unowned self] in self.pilot.phase($0) == .on }
         // A status names the ask of an agent to turn autopilot on (OVERSIRE-1100).
         pilot.ask = { AUTOPILOT_ASKS.current($0)?.status }
+        // The Limits tab shows the held starts of each account (OVERSIRE-1146). A held step counts one time.
+        MainActor.assumeIsolated {
+            LIMITS.held = { [unowned self] in
+                guard let page = LIMITS.page else { return [:] }
+                var out: [AgentAccountID: Int] = [:]
+                for steps in self.pilot.held.values {
+                    for held in steps.values {
+                        for a in page.accounts where held.agents.contains(where: { QueuePilot.agents(of: a, page: page, runtime: PROJECTS_CFG.runtime).contains($0) }) {
+                            out[a.id, default: 0] += 1
+                        }
+                    }
+                }
+                return out
+            }
+        }
     }
 
     // Registers the quick capture shortcut again. Settings → Projects calls it after a save.

@@ -197,6 +197,43 @@ final class LimitsBookTests: XCTestCase {
         XCTAssertEqual(try DaemonClient.decode(put) as AgentLimitLevels, AgentLimitLevels(warnAt: 60, highAt: 85, via: "app@mbp"))
     }
 
+    func testSetPaceSendsTheRevisionAndRetriesOnce() async throws {
+        let f = try LimitsFixture()
+        f.daemon.pace = try verifyFixture(PacePage.self, "pace-page", "mixed")
+        await f.book.refresh()
+        var s = try XCTUnwrap(f.book.pace?.settings)
+        s.reserve.fiveHour = 30
+        // Another program changed the settings on home after the book read them.
+        f.daemon.pace?.settings.revision = 4
+        let e = await f.book.setPace(s)
+        XCTAssertNil(e)
+        let puts = f.daemon.requests.filter { $0.httpMethod == "PUT" }
+        XCTAssertEqual(puts.count, 2, "the old revision gets a 409, then the book reads again and sends one more time")
+        let sent = try puts.map { try DaemonClient.decode(try XCTUnwrap($0.httpBody)) as PaceSettings }
+        XCTAssertEqual(sent.map(\.revision), [0, 4])
+        XCTAssertEqual(sent.map(\.via), ["app@mbp", "app@mbp"])
+        XCTAssertEqual(f.daemon.pace?.settings.reserve.fiveHour, 30)
+        XCTAssertEqual(f.daemon.pace?.settings.revision, 5)
+        // The wire form has whole seconds. Compare the two as home sends them.
+        let wire = JSONEncoder()
+        wire.dateEncodingStrategy = .iso8601
+        XCTAssertEqual(try wire.encode(f.book.pace?.settings), try wire.encode(f.daemon.pace?.settings), "the book shows what home has")
+        XCTAssertNil(f.book.lastError)
+    }
+
+    func testSetPaceKeepsTheHomeText() async throws {
+        let f = try LimitsFixture()
+        let http = RecordedHTTP()
+        http.on("PUT", "http://mbp:7690/v1/pace/settings", 409, #"{"error":"mini is home","home":"mini"}"#)
+        f.home = .ok(machine: "mbp", client: DaemonClient(base: URL(string: "http://mbp:7690")!, token: nil, http: http))
+        var s = PaceSettings.defaults
+        s.on = false
+        let e = await f.book.setPace(s)
+        XCTAssertEqual(e, "mini is home")
+        XCTAssertEqual(f.book.lastError, "mini is home")
+        XCTAssertEqual(http.requests.map { "\($0.httpMethod ?? "GET") \($0.url!.path)" }, ["PUT /v1/pace/settings", "GET /v1/pace"], "the book reads once more, then keeps the text of home")
+    }
+
     func testLimitsEventsReadAgain() async throws {
         let f = try LimitsFixture()
         f.book.received(event(.ciCompleted))
