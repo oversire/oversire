@@ -108,15 +108,27 @@ struct PlanQueueModel: Equatable {
             }
         }
 
-        /// An agent at its account limit. Autopilot starts no run that uses it until the reset.
+        /// An agent that holds the new starts: its account is at its limit, or the pace holds it.
         struct Limited: Equatable {
             let agent: String
             let resetsAt: Date?
+            /// Nil: the account is at its limit.
+            var why: QueueAutopilotHoldWhy? = nil
 
-            /// "■ claude-max is at its limit until 14:00. No new Ship starts until then."
+            /// The mark of the line. Its shape tells the why, so the color is not the only signal.
+            var mark: (glyph: String, color: NSColor) {
+                switch why {
+                case .ahead?: ("▲", Palette.warn)
+                case .reserve?: ("‖", Palette.warn)
+                case .failed?: ("?", Palette.warn)
+                default: ("■", Palette.limit)
+                }
+            }
+
+            /// "■ claude-max is at its account limit until 14:00. A new start that uses it waits for the reset."
             func text(now: Date, calendar: Calendar) -> String {
-                let until = resetsAt.map { " until " + AutopilotSwitch.timeText($0, now: now, calendar: calendar) } ?? ""
-                return "■ \(agent) is at its limit\(until). No new Ship starts until then."
+                let until = resetsAt.map { AutopilotSwitch.timeText($0, now: now, calendar: calendar) }
+                return "\(mark.glyph) " + (why ?? .limit).text(agent, until: until)
             }
         }
 
@@ -256,7 +268,7 @@ struct PlanQueueModel: Equatable {
                           let step = n.step.map { $0.rawValue.prefix(1).uppercased() + $0.rawValue.dropFirst() } ?? ""
                           return Autopilot.Stop(key: n.key, reason: reason, step: String(step), note: n.note)
                       },
-                      limited: (s.limited ?? []).map { .init(agent: $0.agent, resetsAt: $0.resetsAt) }, merged: pilotMerged)
+                      limited: (s.limited ?? []).map { .init(agent: $0.agent, resetsAt: $0.resetsAt, why: $0.why) }, merged: pilotMerged)
         }
         return PlanQueueModel(running: holders.map { runningRow($0, inSlot: true) } + mine.map { runningRow($0, inSlot: false) },
                               next: next, ready: next.count, waiting: QueueOrder.waiting(graph: graph).count, needs: needs,
