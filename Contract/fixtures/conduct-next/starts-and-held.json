@@ -19,6 +19,16 @@
       "repos": ["oversire", "cli", "cloud"],
       "group": "/Users/fritz/Projects/oversire-workspace/.wt/oversire-1081",
       "branch": "oversire-1081"
+    },
+    {
+      "key": "OVERSIRE-1084",
+      "title": "Pace page",
+      "parent": "OVERSIRE-1080",
+      "kind": "subagent",
+      "repos": ["oversire", "cli", "cloud"],
+      "group": "/Users/fritz/Projects/oversire-workspace/.wt/oversire-1084",
+      "branch": "oversire-1084",
+      "note": "The start of OVERSIRE-1084 failed, and the ticket is open again: git worktree add: fatal: 'oversire-1084' is already checked out at '/Users/fritz/Projects/oversire-workspace/.wt/oversire-1084/oversire'"
     }
   ],
   "starting": ["OVERSIRE-1068"],

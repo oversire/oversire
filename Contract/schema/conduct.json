@@ -299,7 +299,8 @@
         "repos": { "description": "The repos that get a worktree: those of the ticket, else all the repos of the run.", "type": "array", "items": { "$ref": "#/$defs/Repo" }, "minItems": 1, "maxItems": 20 },
         "group": { "description": "The worker group: <root>/.wt/<key in lower case>.", "$ref": "#/$defs/Path" },
         "branch": { "description": "The branch of the worker: the key in lower case.", "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
-        "prompt": { "description": "The file of the prompt of the worker, an absolute path. The CLI fills it.", "$ref": "#/$defs/Path" }
+        "prompt": { "description": "The file of the prompt of the worker, an absolute path. The CLI fills it.", "$ref": "#/$defs/Path" },
+        "note": { "description": "Why the start failed and the ticket is open again. The CLI fills it; prompt is then absent.", "type": "string", "maxLength": 2000 }
       },
       "required": ["key", "title", "kind", "repos", "group", "branch"],
       "additionalProperties": false

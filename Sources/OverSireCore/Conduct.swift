@@ -615,9 +615,11 @@ public struct ConductStartItem: Codable, Hashable, Sendable, Identifiable {
     public var branch: String
     /// The file of the prompt of the worker, an absolute path. The CLI fills it.
     public var prompt: String?
+    /// Why the start failed. The CLI fills it; then the ticket is open again and `prompt` is nil.
+    public var note: String?
 
     public init(key: String, title: String, kind: ConductWorkerKind, group: String, branch: String, parent: String? = nil,
-                repos: [String]? = nil, prompt: String? = nil) {
+                repos: [String]? = nil, prompt: String? = nil, note: String? = nil) {
         self.key = key
         self.title = title
         self.kind = kind
@@ -626,6 +628,7 @@ public struct ConductStartItem: Codable, Hashable, Sendable, Identifiable {
         self.parent = parent
         self.repos = repos
         self.prompt = prompt
+        self.note = note
     }
 }
 
