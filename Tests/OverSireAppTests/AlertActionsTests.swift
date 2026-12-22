@@ -49,10 +49,10 @@ final class AlertActionsTests: XCTestCase {
         let bad = await spec(a, "alerts.set").perform(ActionArgs(.object(["delayMin": .int(0)])))
         XCTAssertEqual(bad, .notAllowed("Give a delay of 1 to 1440 minutes."))
         let unknown = await spec(a, "alerts.set").perform(ActionArgs(.object(["requests": .array([.string("reply")])])))
-        XCTAssertEqual(unknown.summary, "Unknown request reply. Use permission, question, plan or turnQuestion.")
-        let ok = await spec(a, "alerts.set").perform(ActionArgs(.object(["delayMin": .int(30), "requests": .array([.string("plan")])])))
+        XCTAssertEqual(unknown.summary, "Unknown request reply. Use permission, question, plan, turnQuestion or verifyQueue.")
+        let ok = await spec(a, "alerts.set").perform(ActionArgs(.object(["delayMin": .int(30), "requests": .array([.string("plan"), .string("verifyQueue")])])))
         XCTAssertEqual(ok.summary, "Cloud alerts saved: on, after 30 min.")
-        XCTAssertEqual(api.patches, [AlertSettingsPatch(delayMin: 30, requests: [.plan])])
+        XCTAssertEqual(api.patches, [AlertSettingsPatch(delayMin: 30, requests: [.plan, .verifyQueue])])
     }
 
     func testAnAgentCannotAddAChannel() async {

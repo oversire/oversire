@@ -20,6 +20,7 @@ public struct AlertRequest: RawRepresentable, Codable, Hashable, Sendable, Expre
     public static let plan: AlertRequest = "plan"
     /// A question at the end of a turn.
     public static let turnQuestion: AlertRequest = "turnQuestion"
+    public static let verifyQueue: AlertRequest = "verifyQueue"
 }
 
 public enum AlertAgent: String, Codable, Hashable, Sendable, CaseIterable { case main, helper }
@@ -52,7 +53,7 @@ public struct AlertSettings: Codable, Hashable, Sendable {
 }
 
 public extension AlertSettings {
-    static let defaults = AlertSettings(enabled: false, delayMin: 10, requests: [.permission, .question, .plan], includeText: false)
+    static let defaults = AlertSettings(enabled: false, delayMin: 10, requests: [.permission, .question, .plan, .verifyQueue], includeText: false)
 }
 
 /// The body of PUT /v1/alerts/settings. A nil field does not change.

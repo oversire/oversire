@@ -50,11 +50,18 @@ extension Theme {
 }
 
 // The state of a run, an agent or an item, as a symbol, a color and a word.
-struct Tone {
+struct Tone: Hashable {
     let symbol: String
     let color: NSColor
     let word: String
     var spins = false   // the Glyph turns, unless Reduce motion is on
+
+    /// Equal by symbol and word: a dynamic color does not compare well.
+    static func == (l: Tone, r: Tone) -> Bool { l.symbol == r.symbol && l.word == r.word }
+    func hash(into h: inout Hasher) {
+        h.combine(symbol)
+        h.combine(word)
+    }
 
     static let ok = Tone(symbol: "checkmark.circle.fill", color: Palette.ok, word: "Passed")
     static let bad = Tone(symbol: "xmark.circle.fill", color: Palette.bad, word: "Failed")

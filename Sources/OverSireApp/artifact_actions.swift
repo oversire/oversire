@@ -151,6 +151,29 @@ struct ArtifactActions {
         }
     }
 
+    /// Reads the link page of the row and shows the picker of the running sessions under `view` (OVERSIRE-1124). A
+    /// view that is in no window shows no menu, for tests. Gives the menu, or nil when the read failed.
+    @MainActor
+    @discardableResult
+    func linkSession(_ row: ArtifactRow, from view: NSView, now: Date = Date()) async -> NSMenu? {
+        guard let c = client(row.machine) else { tell("\(row.machine) is not in the group."); return nil }
+        do {
+            let page = try await c.artifactSession(row.id)
+            let post: (ArtifactSessionSet) -> Void = { s in
+                Task {
+                    do { _ = try await c.setArtifactSession(row.id, s) } catch { self.tell(Self.text(error)) }
+                }
+            }
+            let menu = ArtifactSessionPicker.menu(page, machine: row.machine, now: now,
+                                                 pick: { post(ArtifactSessionSet(session: $0)) }, clear: { post(ArtifactSessionSet(clear: true)) })
+            if view.window != nil { menu.popUp(positioning: nil, at: NSPoint(x: 0, y: view.bounds.height + 3), in: view) }
+            return menu
+        } catch {
+            tell(Self.text(error))
+            return nil
+        }
+    }
+
     static func text(_ error: Error) -> String { (error as? ProviderError)?.message ?? String(describing: error) }
 
     /// A popover with one link per version, under the view.

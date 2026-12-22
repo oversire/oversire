@@ -38,6 +38,17 @@ extension InsightsData {
     }
 }
 
+/// A Verify queue that a machine does not move.
+struct StuckQueue: Equatable {
+    var machine: String
+    /// The `queuedAt` of the oldest run that waits.
+    var oldest: Date
+    /// The runs that wait, run, and run with a stall mark.
+    var runs: Int
+    var active: Int
+    var stalled: Int
+}
+
 /// The findings, the Verify runs and the stats of the home daemon. Frames change it at once; a read on start and each 60 s
 /// catches what a frame missed. The stats load on demand, with a cache of 60 s for each period and organization.
 /// Use it on the main thread.
@@ -46,6 +57,9 @@ final class VerifyBook: InsightsData {
     static let longWait: TimeInterval = 120
     static let statsTTL: TimeInterval = 60
     static let keepDone = 20
+    /// A queue is stuck at `stuckWait`. It is clear below `clearWait`.
+    static let stuckWait: TimeInterval = 900
+    static let clearWait: TimeInterval = 300
 
     /// The client of the home daemon. main sets it.
     var client: () async -> DaemonClient?
@@ -57,16 +71,21 @@ final class VerifyBook: InsightsData {
 
     private(set) var findings: [VerifyFinding] = []
     private(set) var runs: [VerifyRun] = [] {
-        didSet { noticeStalls() }
+        didSet {
+            noticeStalls()
+            noticeQueues()
+        }
     }
     private(set) var available: Set<String> = []
     private(set) var note: VerifyNote?
     /// The weekly AI job. main sets it.
     var rank: FindingsAIJob?
-    /// Posts a notice for each stall. main sets it.
+    /// Posts a notice for each stall and each stuck queue. main sets it.
     var notices: NoticeCenter?
     /// The `stall.since` of each run with a notice. A new `since` is a new stall.
     private var noticed: [String: Date] = [:]
+    /// The machines with a stuck queue and a notice.
+    private var stuck: Set<String> = []
 
     init(client: @escaping () async -> DaemonClient? = { nil }, clock: @escaping () -> Date = Date.init, bus: ChangeBus = .shared) {
         self.client = client
@@ -88,7 +107,14 @@ final class VerifyBook: InsightsData {
         guard let c = await client(), let info = try? await c.whoami() else { return }
         let features = Set(info.features ?? [])
         let page = features.contains(DaemonInfo.verifyFindings) ? try? await c.findings(states: [], org: nil) : nil
-        let list = features.contains(DaemonInfo.verify) ? try? await c.verifyRuns(open: false) : nil
+        // The newest 50 runs can miss the oldest runs that wait.
+        let list: [VerifyRun]?
+        if features.contains(DaemonInfo.verify), let open = try? await c.verifyRuns(open: true), let last = try? await c.verifyRuns(open: false) {
+            let ids = Set(last.map(\.id))
+            list = last + open.filter { !ids.contains($0.id) }
+        } else {
+            list = nil
+        }
         let note = features.contains(DaemonInfo.verifyFindingsAI) ? try? await c.verifyNote() : nil
         await MainActor.run {
             available = features
@@ -127,6 +153,18 @@ final class VerifyBook: InsightsData {
     static func trim(_ list: [VerifyRun]) -> [VerifyRun] {
         let sorted = list.sorted { $0.queuedAt > $1.queuedAt }
         return sorted.filter { !$0.state.isDone } + sorted.filter(\.state.isDone).prefix(keepDone)
+    }
+
+    /// The stuck queues by machine. `open` holds the machines that are stuck now.
+    static func stuckQueues(_ runs: [VerifyRun], now: Date, open: Set<String>) -> [StuckQueue] {
+        // A placed run never waits in the queue of the member that takes it.
+        let waiting = runs.filter { $0.state == .queued && ($0.requester.isEmpty || $0.requester == $0.machine) }
+        return Dictionary(grouping: waiting, by: \.machine).sorted { $0.key < $1.key }.compactMap { machine, queued in
+            guard let oldest = queued.map(\.queuedAt).min(),
+                  now.timeIntervalSince(oldest) >= (open.contains(machine) ? clearWait : stuckWait) else { return nil }
+            let active = runs.filter { $0.state == .running && $0.machine == machine }
+            return StuckQueue(machine: machine, oldest: oldest, runs: queued.count, active: active.count, stalled: active.filter(\.isStalled).count)
+        }
     }
 
     func stats(days: Int, org: String?) async -> (ci: CIStats?, load: VerifyStats?, error: String?) {
@@ -190,6 +228,18 @@ final class VerifyBook: InsightsData {
         if !gone.isEmpty { notices.withdraw(gone.map { Notice.verifyStallPrefix + $0 }) }
         for r in runs where now[r.id] != nil && noticed[r.id] != now[r.id] { notices.post(.verifyStalled(r)) }
         noticed = now
+    }
+
+    /// One notice for each stuck queue. The notice goes away when the queue is clear.
+    private func noticeQueues() {
+        guard let notices else { return }
+        let now = clock()
+        let queues = Self.stuckQueues(runs, now: now, open: stuck)
+        let machines = Set(queues.map(\.machine))
+        let gone = stuck.subtracting(machines).sorted()
+        if !gone.isEmpty { notices.withdraw(gone.map { Notice.verifyQueuePrefix + $0 }) }
+        for q in queues where !stuck.contains(q.machine) { notices.post(.verifyQueueStuck(q, now: now)) }
+        stuck = machines
     }
 
     private func post() {

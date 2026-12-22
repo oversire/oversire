@@ -1,5 +1,6 @@
 import AppKit
 import OverSireCore
+import OverSireTestKit
 import XCTest
 @testable import OverSireApp
 
@@ -204,5 +205,65 @@ final class ArtifactActionsTests: XCTestCase {
         XCTAssertEqual(copied, ["mini:/Users/fritz/.local/share/oversire/artifacts/store/acme-142.ui-preview/3"])
         actions.copyPath(row(machine: "mba"))
         XCTAssertEqual(copied.last, "/Users/fritz/.local/share/oversire/artifacts/store/acme-142.ui-preview/3")
+    }
+
+    // MARK: The link of a session (OVERSIRE-1124)
+
+    /// The picker lists the running sessions with a check on the linked one. A pick posts the session to the daemon of the row.
+    func testLinkSessionPostsTheChoice() async throws {
+        let linked = ArtifactSession(id: "tab-1:leaf-1", harness: "claude", title: "Add the daemon schema to the contract.",
+                                     folder: "/Users/dev/code/oversire/.wt/oversire-241", lastTurn: at)
+        let other = ArtifactSession(id: "cli:ses_5d4c3b2a1e9f", harness: "opencode", title: "Fix the export of a canvas",
+                                    folder: "/Users/dev/code/oversire/.wt/oversire-260", lastTurn: at.addingTimeInterval(-180))
+        http.session["mbp"] = ArtifactSessionPage(artifact: "acme-142.ui-preview", link: ArtifactSessionLink(state: .live, session: linked),
+                                                  sessions: [linked, other])
+        let menu = await actions.linkSession(row(), from: NSView(), now: at)
+        XCTAssertEqual(menu?.items.map(\.title), ["claude · “Add the daemon schema to the contract.” · oversire-241 · 1 min ago",
+                                                  "opencode · “Fix the export of a canvas” · oversire-260 · 3 min ago", "Unlink"])
+        XCTAssertEqual(menu?.items.map(\.state), [.on, .off, .off], "the linked session has a check")
+        XCTAssertEqual(http.artifactCalls("/session").map(\.url), ["http://mbp:7690/v1/artifacts/acme-142.ui-preview/session"])
+        let pick = try XCTUnwrap(menu?.items[1])
+        _ = pick.target?.perform(pick.action!, with: pick)
+        _ = await Wait.until { http.artifactCalls("/session").contains { $0.method == "POST" } }
+        let post = try XCTUnwrap(http.artifactCalls("/session").last)
+        XCTAssertEqual(post.method, "POST")
+        XCTAssertEqual(post.url, "http://mbp:7690/v1/artifacts/acme-142.ui-preview/session")
+        XCTAssertEqual(try JSONDecoder().decode(ArtifactSessionSet.self, from: post.body), ArtifactSessionSet(session: "cli:ses_5d4c3b2a1e9f"))
+        XCTAssertTrue(notes.isEmpty)
+    }
+
+    /// Unlink posts a clear. A broken link keeps its Unlink item when no session runs.
+    func testUnlinkPostsClear() async throws {
+        http.session["mbp"] = ArtifactSessionPage(artifact: "acme-142.ui-preview", link: ArtifactSessionLink(state: .broken, reason: "The session ended."))
+        let menu = await actions.linkSession(row(), from: NSView(), now: at)
+        XCTAssertEqual(menu?.items.map(\.title), ["No running sessions on mbp", "Unlink"])
+        XCTAssertEqual(menu?.items.map(\.isEnabled), [false, true])
+        let unlink = try XCTUnwrap(menu?.items.last)
+        _ = unlink.target?.perform(unlink.action!, with: unlink)
+        _ = await Wait.until { http.artifactCalls("/session").contains { $0.method == "POST" } }
+        let post = try XCTUnwrap(http.artifactCalls("/session").last)
+        XCTAssertEqual(try JSONDecoder().decode(ArtifactSessionSet.self, from: post.body), ArtifactSessionSet(clear: true))
+        XCTAssertTrue(notes.isEmpty)
+    }
+
+    /// An artifact with no link and no running session shows one disabled line, and no Unlink.
+    func testNoRunningSessions() async {
+        http.session["mbp"] = ArtifactSessionPage(artifact: "acme-142.ui-preview", link: ArtifactSessionLink(state: .none))
+        let menu = await actions.linkSession(row(), from: NSView(), now: at)
+        XCTAssertEqual(menu?.items.map(\.title), ["No running sessions on mbp"])
+        XCTAssertEqual(menu?.items.map(\.isEnabled), [false])
+    }
+
+    /// A 409 of the daemon tells its message.
+    func testLinkSessionConflictTells() async throws {
+        http.session["mbp"] = ArtifactSessionPage(artifact: "acme-142.ui-preview", link: ArtifactSessionLink(state: .none),
+                                                  sessions: [ArtifactSession(id: "s-4f8a2c1e", harness: "claude", title: "Fix the status light")])
+        http.sessionStatus["mbp"] = 409
+        http.sessionError["mbp"] = "The session s-4f8a2c1e ended. Link a running session."
+        let menu = await actions.linkSession(row(), from: NSView(), now: at)
+        let pick = try XCTUnwrap(menu?.items.first)
+        _ = pick.target?.perform(pick.action!, with: pick)
+        _ = await Wait.until { !notes.isEmpty }
+        XCTAssertEqual(notes, ["The session s-4f8a2c1e ended. Link a running session."])
     }
 }

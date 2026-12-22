@@ -51,7 +51,7 @@ final class VerifyBookTests: XCTestCase {
 
     func testRefreshLoadsFindingsAndCounts() async throws {
         let http = ScriptedHTTP([try whoami(), .init(body: try verifyFixtureData("verify-findings-page", "two")),
-                                 .init(body: try verifyFixtureData("verify-runs-page", "two"))])
+                                 noRuns, noRuns, .init(body: try verifyFixtureData("verify-runs-page", "two"))])
         let b = book(http)
         await b.refresh()
         XCTAssertEqual(b.findings.count, 2)
@@ -60,7 +60,62 @@ final class VerifyBookTests: XCTestCase {
         XCTAssertEqual(b.newCount, 1)
         XCTAssertEqual(b.runs.count, 2)
         XCTAssertTrue(b.available.isSuperset(of: [DaemonInfo.verify, DaemonInfo.verifyFindings, DaemonInfo.ciStats]))
-        XCTAssertEqual(http.requests.count, 3)
+        XCTAssertEqual(http.requests.count, 5)
+    }
+
+    private let noRuns = ScriptedHTTP.Reply(body: Data(#"{"runs":[]}"#.utf8))
+
+    private func page(_ runs: [VerifyRun]) throws -> ScriptedHTTP.Reply {
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        return .init(body: try enc.encode(VerifyRunsPage(runs: runs)))
+    }
+
+    func testRefreshKeepsTheOldestWaitingRun() async throws {
+        let old = try sampleRun("old", state: .queued, queuedAt: Date(timeIntervalSince1970: 2_000_000_000))
+        let new = try sampleRun("new", queuedAt: old.queuedAt.addingTimeInterval(60))
+        let http = ScriptedHTTP([try whoami(), .init(body: try verifyFixtureData("verify-findings-page", "two")),
+                                 try page([old]), try page([new]), try page([new])])
+        let b = book(http)
+        await b.refresh()
+        XCTAssertEqual(b.runs.map(\.id), ["new", "old"])
+    }
+
+    func testAStuckQueuePostsOneNotice() throws {
+        let start = Date(timeIntervalSince1970: 2_000_000_000)
+        var now = start
+        let center = NoticeCenterTests.FakeCenter()
+        let b = VerifyBook(clock: { now }, bus: ChangeBus(schedule: { _, _ in }))
+        b.notices = NoticeCenter(center: center)
+        func run(_ id: String, _ machine: String, at min: Double, from requester: String? = nil, state: VerifyRunState = .queued) throws -> VerifyRun {
+            var r = try sampleRun(id, state: state, queuedAt: start.addingTimeInterval(min * 60))
+            r.machine = machine
+            r.requester = requester ?? machine
+            return r
+        }
+        func read(at min: Double, _ runs: [VerifyRun]) {
+            now = start.addingTimeInterval(min * 60)
+            b.set(findings: [], runs: runs, available: [])
+        }
+        let first = try run("a", "mbp", at: 0), placed = try run("p", "mini", at: 0, from: "mbp")
+        read(at: 14, [first, placed])
+        XCTAssertTrue(center.delivered.isEmpty)
+        read(at: 15, [first, placed, try run("r", "mbp", at: 0, state: .running)])
+        XCTAssertEqual(center.delivered.map(\.identifier), ["verify-queue:mbp"], "a placed run does not wait in the queue of mini")
+        let n = center.delivered[0].content
+        XCTAssertEqual(n.title, "⚠ Verify queue is stuck · mbp")
+        XCTAssertEqual(n.subtitle, "1 run waits · the oldest for 15 min")
+        XCTAssertEqual(n.body, "1 run is active. The queue is slow.")
+
+        let next = try run("b", "mbp", at: 10)
+        read(at: 16, [next, try run("c", "mbp", at: 11)])
+        XCTAssertEqual(center.delivered.count, 1, "more runs and a new oldest run give no second notice")
+        XCTAssertTrue(center.removed.isEmpty)
+        read(at: 16, [next, try run("m", "mini", at: 0)])
+        XCTAssertEqual(center.delivered.map(\.identifier), ["verify-queue:mbp", "verify-queue:mini"])
+        XCTAssertEqual(center.delivered[1].content.body, "No run is active.")
+        read(at: 16, [try run("d", "mbp", at: 12)])
+        XCTAssertEqual(center.removed, [["verify-queue:mbp", "verify-queue:mini"]])
     }
 
     func testApplyFrameUpdatesNewCount() throws {

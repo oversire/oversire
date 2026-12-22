@@ -15,11 +15,11 @@ final class ArtifactsListPageTests: XCTestCase {
     }
 
     private func row(_ name: String, machine: String = "mbp", copy: ArtifactCopy? = nil, tickets: [String] = ["FRITZ-17"],
-                     draft: Date? = nil) -> ArtifactRow {
+                     draft: Date? = nil, session: ArtifactSessionLink? = nil) -> ArtifactRow {
         ArtifactRow(id: "\(name)-7k2q", name: name, tickets: tickets, machine: machine, kind: "html", tier: "A",
                     latest: copy?.version ?? 0, target: "mac", copy: copy, local: "http://127.0.0.1:7690/artifacts/\(name)",
                     comments: 0, updatedAt: at, draft: draft.map { ArtifactDraft(files: 1, bytes: 10, at: $0) },
-                    live: draft == nil ? nil : "http://127.0.0.1:7690/artifacts/\(name)/live")
+                    live: draft == nil ? nil : "http://127.0.0.1:7690/artifacts/\(name)/live", session: session)
     }
 
     private func page(_ rows: [ArtifactRow], errors: [String: String] = [:], show: @escaping (ArtifactRow) -> Void = { _ in }) -> ArtifactsListPage {
@@ -78,6 +78,22 @@ final class ArtifactsListPageTests: XCTestCase {
         let open = items.first { $0.title == "Open in Browser" }
         XCTAssertEqual(open?.keyEquivalent, "o")
         XCTAssertEqual(open?.keyEquivalentModifierMask, .command)
+    }
+
+    /// The Session column shows the text of the link of the row (OVERSIRE-1124). A row of a daemon before the link has an empty cell.
+    func testSessionColumn() {
+        let p = page([row("a", session: ArtifactSessionLink(state: .live, session: ArtifactSession(id: "s1", harness: "claude", title: "plan X"))),
+                      row("b")])
+        let rows = tableRows(p.view)
+        XCTAssertEqual(rows.first?.cells.layout.columns.map(\.title), ["", "Name", "Tickets", "Machine", "Changed", "Session", "State"])
+        XCTAssertEqual(rows[0].cells.boxes["session"].map(labels), ["Linked · claude · “plan X” · live"])
+        XCTAssertEqual(rows[1].cells.boxes["session"].map(labels), [])
+        XCTAssertTrue(rows[0].accessibilityLabel()?.contains("Linked · claude · “plan X” · live") == true, rows[0].accessibilityLabel() ?? "")
+    }
+
+    func testRowMenuHasLinkSession() {
+        let p = page([row("a", session: ArtifactSessionLink(state: .none)), row("b")])
+        XCTAssertEqual(tableRows(p.view).map { $0.menuItems?().map(\.title) ?? [] }, [["Open in Browser", "Link a session…"], ["Open in Browser"]])
     }
 
     func testEmptyNoteAndReadError() {

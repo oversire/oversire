@@ -36,7 +36,7 @@ struct ArtifactRowModel: Hashable {
         let target: String
         let title: String
     }
-    enum MenuItem: Hashable { case moveTo([MoveTarget]), publishAgain, showVersions, copyTailnetLink, copyPath }
+    enum MenuItem: Hashable { case moveTo([MoveTarget]), publishAgain, showVersions, linkSession, copyTailnetLink, copyPath }
 
     /// The target chip: the letter of the target, its word and its Okabe-Ito color.
     struct Chip: Hashable {
@@ -46,20 +46,19 @@ struct ArtifactRowModel: Hashable {
         var color: NSColor { ArtifactRowModel.color(hex) }
     }
 
-    /// The state line: the symbol, the text and the tone of the symbol.
+    /// A state line: the symbol, the text and the tone of the symbol.
     struct State: Hashable {
         let symbol: String
         let text: String
         let tone: Tone
 
-        static func == (l: State, r: State) -> Bool {
-            l.symbol == r.symbol && l.text == r.text && l.tone.symbol == r.tone.symbol && l.tone.word == r.tone.word
-        }
-        func hash(into h: inout Hasher) {
-            h.combine(symbol)
-            h.combine(text)
-            h.combine(tone.symbol)
-            h.combine(tone.word)
+        /// The line in the row: the symbol and its text, top aligned. The row names itself, so the text is not an
+        /// accessibility element.
+        var view: NSStackView {
+            let v = NSStackView(h: [Glyph(symbol, color: tone.color, size: 11), NSTextField.text(text, size: 12, color: Palette.mut, lines: 2)], spacing: 5)
+            v.alignment = .top
+            v.subviews.forEach { $0.setAccessibilityElement(false) }
+            return v
         }
     }
 
@@ -69,6 +68,8 @@ struct ArtifactRowModel: Hashable {
     let kindWord: String
     let chip: Chip
     let state: State
+    /// The link of the artifact to one agent session. Nil on a daemon before the link.
+    let link: State?
     let buttons: [Button]
     let menu: [MenuItem]
     /// `row.path` on this machine, else `<machine>:<path>`.
@@ -83,16 +84,17 @@ struct ArtifactRowModel: Hashable {
         (kindGlyph, kindWord) = row.kind.map(Self.kind) ?? ("", "")
         chip = Self.chip(row.target, word: targets.title(for: row.target))
         state = Self.state(row, targets: targets)
+        link = row.session.map(Self.link)
         buttons = Self.buttons(row, thisMachine: thisMachine)
         var moves: [MoveTarget] = []
         for (t, title) in zip(targets.targets, targets.titles) {
             let target = t ?? "mac"
             if target != row.target { moves.append(MoveTarget(target: target, title: title)) }
         }
-        menu = [.moveTo(moves), .publishAgain, .showVersions] + (row.copy == nil ? [] : [.copyTailnetLink])
-            + (row.path == nil ? [] : [.copyPath])
+        menu = [.moveTo(moves), .publishAgain, .showVersions] + (link == nil ? [] : [.linkSession])
+            + (row.copy == nil ? [] : [.copyTailnetLink]) + (row.path == nil ? [] : [.copyPath])
         copyPath = row.path.map { row.machine == thisMachine ? $0 : "\(row.machine):\($0)" } ?? ""
-        accessibilityLabel = [row.name, kindWord, chip.word, state.text].filter { !$0.isEmpty }.joined(separator: ", ")
+        accessibilityLabel = [row.name, kindWord, chip.word, state.text, link?.text ?? ""].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 
     /// The glyph and the word of the kind of the bundle.
@@ -158,6 +160,23 @@ struct ArtifactRowModel: Hashable {
         return State(symbol: tone.symbol, text: text, tone: tone)
     }
 
+    /// The link line (OVERSIRE-1124): the state of the link, then the harness and the title of the session. The symbol
+    /// and the words tell the state: a full circle is live, a half circle is queued, a cross is broken, an empty
+    /// circle is no link.
+    static func link(_ link: ArtifactSessionLink) -> State {
+        let name = [link.session?.harness, link.session?.title.map { "“\($0)”" }].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        let tone: Tone
+        var parts: [String]
+        switch link.state {
+        case .live: tone = Tone(symbol: "circle.fill", color: Palette.ok, word: "Live"); parts = ["Linked", name, "live"]
+        case .queued: tone = Tone(symbol: "circle.lefthalf.filled", color: Palette.warn, word: "Queued"); parts = ["Linked", name, "queued"]
+        case .broken: tone = Tone(symbol: "xmark.circle", color: Palette.bad, word: "Link broken"); parts = ["Link broken", name]
+        case .none: tone = Tone(symbol: "circle", color: Palette.mut, word: "Not linked"); parts = ["Not linked"]
+        default: tone = Tone(symbol: "questionmark.circle", color: Palette.dim, word: "Linked"); parts = ["Linked", name, link.state.rawValue]
+        }
+        return State(symbol: tone.symbol, text: parts.filter { !$0.isEmpty }.joined(separator: " · "), tone: tone)
+    }
+
     /// The buttons: Open in OverSire when the artifact has a link that loads here, then Open and Copy link for a
     /// shared page on Claude, Open for a static copy or This Mac, Open local while the copy waits or did not go, and
     /// Share for a private page.
@@ -201,8 +220,8 @@ final class TargetDot: NSView {
     }
 }
 
-/// One artifact row: the kind, the name and the target chip, the state under them, the buttons and the ⋯ menu at the right.
-/// The row is one accessibility element that names the artifact; Space opens the menu.
+/// One artifact row: the kind, the name and the target chip, the state and the link of the session under them, the
+/// buttons and the ⋯ menu at the right. The row is one accessibility element that names the artifact; Space opens the menu.
 final class ArtifactRowView: Box {
     private let more: ActionButton
 
@@ -222,7 +241,7 @@ final class ArtifactRowView: Box {
         let chip = NSStackView(h: [TargetDot(m.chip), Self.label(m.chip.word, size: 12, weight: .medium, color: m.chip.color)], spacing: 5)
         chip.setAccessibilityElement(false)
         more.setAccessibilityLabel("More for \(m.name)")
-        more.toolTip = "Move to… · Publish again · Show versions · Copy tailnet link · Copy the bundle path"
+        more.toolTip = "Move to… · Publish again · Show versions · Link a session… · Copy tailnet link · Copy the bundle path"
         more.onClick = { [weak more] in
             guard let more else { return }
             Self.showMenu(m, from: more, actions: actions)
@@ -230,19 +249,16 @@ final class ArtifactRowView: Box {
         var trailing: [NSView] = m.buttons.map { Self.button($0, of: m, actions: actions) }
         trailing.append(more)
         let head = NSStackView(h: [kind, name, chip, Spacer()] + trailing, spacing: 8)
-        let line = NSStackView(h: [Glyph(m.state.symbol, color: m.state.tone.color, size: 11),
-                                   Self.label(m.state.text, size: 12, color: Palette.mut, lines: 2)], spacing: 5)
-        line.alignment = .top
-        let body = NSStackView(v: [head, line], spacing: 4)
+        let lines: [NSView] = [head, m.state.view] + (m.link.map { [$0.view] } ?? [])
+        let body = NSStackView(v: lines, spacing: 4)
         addSubview(body)
         NSLayoutConstraint.activate([
             body.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
             body.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
             body.topAnchor.constraint(equalTo: topAnchor, constant: 7),
             body.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -7),
-            head.widthAnchor.constraint(equalTo: body.widthAnchor),
-            line.widthAnchor.constraint(equalTo: body.widthAnchor),
         ])
+        for l in lines { l.widthAnchor.constraint(equalTo: body.widthAnchor).isActive = true }
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -266,7 +282,7 @@ final class ArtifactRowView: Box {
         return a
     }
 
-    /// The ⋯ menu: Move to… (each other target), Publish again, Show versions and Copy the bundle path.
+    /// The ⋯ menu: Move to… (each other target), Publish again, Show versions, Link a session…, and the copy items.
     private static func showMenu(_ m: ArtifactRowModel, from view: NSView, actions: ArtifactActions) {
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -281,6 +297,7 @@ final class ArtifactRowView: Box {
                 menu.addItem(move)
             case .publishAgain: menu.addItem(ClosureItem("Publish again") { Task { await actions.publishAgain(m.row) } })
             case .showVersions: menu.addItem(ClosureItem("Show versions") { Task { await actions.showVersions(m.row, from: view) } })
+            case .linkSession: menu.addItem(ClosureItem("Link a session…") { Task { await actions.linkSession(m.row, from: view) } })
             case .copyTailnetLink: menu.addItem(ClosureItem("Copy tailnet link") { Task { await actions.copyTailnetLink(m.row) } })
             case .copyPath: menu.addItem(ClosureItem("Copy the bundle path") { actions.copyPath(m.row) })
             }

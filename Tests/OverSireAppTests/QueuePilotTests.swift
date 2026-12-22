@@ -593,6 +593,7 @@ final class QueuePilotTests: XCTestCase {
         let reset = clock.now.addingTimeInterval(7200)
         var limits: [QueueAutopilotLimit] = [QueueAutopilotLimit(agent: "claude", resetsAt: reset)]
         pilot.limits = { limits }
+        pilot.refreshLimits = { limits = [] }
         pilot.runbookAgents = { _, _ in ["claude"] }
         pilot.order = { _ in [self.row(1)] }
         turnOn(over)
@@ -602,11 +603,10 @@ final class QueuePilotTests: XCTestCase {
         XCTAssertEqual(pilot.held[key]?[.ship]?.until, reset)
         XCTAssertEqual(pilot.status(over).note, "claude is at its account limit until 11:20. A new start that uses it waits for the reset.")
         XCTAssertEqual(timers.pending, 1, "one timer at the reset")
-        limits = []
         clock.advance(7200)
         timers.fireAll()
         let started = await self.started("OVERSIRE-1")
-        XCTAssertTrue(started, "the reset starts the held item")
+        XCTAssertTrue(started, "the timer reads the limits again, then the reset starts the held item")
     }
 
     /// The map from an account to its agents: a defined account names its agents; a login of a Mac gives the agents with no account on its harness.
@@ -633,6 +633,138 @@ final class QueuePilotTests: XCTestCase {
                                 QueueAutopilotLimit(agent: "codex", resetsAt: nil)],
                    "the earliest reset of the reached windows; the Mac login gives codex; the ok account gives nothing")
         XCTAssertEqual(QueuePilot.limits(page: nil, runtime: rt), [])
+    }
+
+    // MARK: Pace (OVERSIRE-1145)
+
+    private func paceState(_ id: AgentAccountID, _ harness: String, _ level: PaceLevel, until: Date? = nil, worst: String? = nil) -> PaceState {
+        PaceState(account: id, harness: harness, machines: ["mbp"], state: level, worst: worst, until: until, reserve: PaceSettings.defaults.reserve, windows: [])
+    }
+
+    /// The page of the limits with a defined account of two agents, the login of the Mac for codex, and an API key of opencode.
+    /// The pace page has the first account ahead, the second at the reserve, the third failed.
+    private func paceRig() -> (page: AgentAccountsPage, pace: PacePage, rt: RuntimeConfig) {
+        let claudeBtd = AgentAccountDef(id: "claude:btd", label: "BTD", harness: "claude", provider: .anthropic, login: .oauth)
+        let defined = AgentAccount(id: "btd-1", harness: "claude", login: .subscription, origins: [], machines: ["mbp"], level: .ok, readAt: clock.now, source: .probe, defined: "claude:btd")
+        let codex = AgentAccount(id: "login-1", harness: "codex", login: .subscription, origins: [], machines: ["mbp"], level: .ok, readAt: clock.now, source: .probe)
+        let opencode = AgentAccount(id: "oc-1", harness: "opencode", login: .apiKey, origins: [], machines: [], level: .ok, readAt: clock.now, source: .probe)
+        var rt = RuntimeConfig()
+        rt.add("claude-max", cli: "claude")
+        rt.add("codex", cli: "codex")
+        rt.add("glm", cli: "opencode")
+        let shared = RuntimeConfig.shared
+        RuntimeConfig.shared = SharedAgents()
+        addTeardownBlock { RuntimeConfig.shared = shared }
+        let page = AgentAccountsPage(accounts: [defined, codex, opencode], acks: [], levels: .defaults,
+                                     defined: [AgentAccountView(def: claudeBtd, agents: ["claude-max", "reviewer"], observed: ["btd-1"])])
+        let pace = PacePage(settings: .defaults, accounts: [
+            paceState("btd-1", "claude", .ahead, until: clock.now.addingTimeInterval(3600), worst: "five_hour"),
+            paceState("login-1", "codex", .atReserve, until: clock.now.addingTimeInterval(8 * 3600), worst: "weekly"),
+            paceState("oc-1", "opencode", .failed),
+        ], home: "mbp", at: clock.now)
+        return (page, pace, rt)
+    }
+
+    func testPaceHoldsMapAnAccountToItsAgents() {
+        let (page, pace, rt) = paceRig()
+        let ahead = clock.now.addingTimeInterval(3600), reserve = clock.now.addingTimeInterval(8 * 3600)
+        XCTAssertEqual(QueuePilot.paceHolds(pace: pace, page: page, runtime: rt, now: clock.now), [
+            QueueAutopilotLimit(agent: "claude-max", resetsAt: ahead, why: .ahead, account: "btd-1", harness: "claude", window: "five_hour"),
+            QueueAutopilotLimit(agent: "reviewer", resetsAt: ahead, why: .ahead, account: "btd-1", harness: "claude", window: "five_hour"),
+            QueueAutopilotLimit(agent: "codex", resetsAt: reserve, why: .reserve, account: "login-1", harness: "codex", window: "weekly"),
+            QueueAutopilotLimit(agent: "opencode", resetsAt: nil, why: .failed, account: "oc-1", harness: "opencode"),
+            QueueAutopilotLimit(agent: "glm", resetsAt: nil, why: .failed, account: "oc-1", harness: "opencode"),
+        ], "ahead, at the reserve and failed hold each agent of the account until its time")
+        let quiet = PacePage(settings: pace.settings, accounts: [paceState("btd-1", "claude", .onPace), paceState("login-1", "codex", .unread)], home: "mbp", at: pace.at)
+        XCTAssertEqual(QueuePilot.paceHolds(pace: quiet, page: page, runtime: rt, now: clock.now), [], "on pace and unread hold nothing")
+        var off = pace.settings
+        off.applies.autopilot = false
+        XCTAssertEqual(QueuePilot.paceHolds(pace: PacePage(settings: off, accounts: pace.accounts, home: "mbp", at: pace.at), page: page, runtime: rt, now: clock.now), [],
+                       "the settings do not hold autopilot")
+        XCTAssertEqual(QueuePilot.paceHolds(pace: nil, page: page, runtime: rt, now: clock.now), [], "no pace page: nothing")
+    }
+
+    func testAStalePacePageHoldsEachAccount() {
+        let (page, pace, rt) = paceRig()
+        let stale = PacePage(settings: pace.settings, accounts: pace.accounts, home: "mbp", at: clock.now.addingTimeInterval(-31 * 60))
+        XCTAssertEqual(QueuePilot.paceHolds(pace: stale, page: page, runtime: rt, now: clock.now), [
+            QueueAutopilotLimit(agent: "claude-max", resetsAt: nil, why: .failed, account: "btd-1", harness: "claude"),
+            QueueAutopilotLimit(agent: "reviewer", resetsAt: nil, why: .failed, account: "btd-1", harness: "claude"),
+            QueueAutopilotLimit(agent: "codex", resetsAt: nil, why: .failed, account: "login-1", harness: "codex"),
+            QueueAutopilotLimit(agent: "opencode", resetsAt: nil, why: .failed, account: "oc-1", harness: "opencode"),
+            QueueAutopilotLimit(agent: "glm", resetsAt: nil, why: .failed, account: "oc-1", harness: "opencode"),
+        ], "a page of 31 min old holds each account as failed, with no time")
+    }
+
+    func testPacingOffKeepsTheLimitHold() {
+        let (page, pace, rt) = paceRig()
+        var reached = page.accounts[0]
+        let reset = clock.now.addingTimeInterval(7200)
+        reached.level = .reached
+        reached.limits = AgentLimits(rejected: false, windows: [AgentLimitWindow(key: .fiveHour, minutes: 300, usedPercent: 100, resetsAt: reset, level: .reached)])
+        let limited = AgentAccountsPage(accounts: [reached, page.accounts[1], page.accounts[2]], acks: [], levels: .defaults, defined: page.defined)
+        let hard = [QueueAutopilotLimit(agent: "claude-max", resetsAt: reset), QueueAutopilotLimit(agent: "reviewer", resetsAt: reset)]
+        var off = pace.settings
+        off.on = false
+        XCTAssertEqual(QueuePilot.holds(page: limited, pace: PacePage(settings: off, accounts: pace.accounts, home: "mbp", at: pace.at), runtime: rt, now: clock.now), hard,
+                       "pacing off: the limit hold stays, and the pace holds nothing")
+        XCTAssertEqual(QueuePilot.holds(page: limited, pace: pace, runtime: rt, now: clock.now),
+                       hard + [QueueAutopilotLimit(agent: "codex", resetsAt: clock.now.addingTimeInterval(8 * 3600), why: .reserve, account: "login-1", harness: "codex", window: "weekly"),
+                               QueueAutopilotLimit(agent: "opencode", resetsAt: nil, why: .failed, account: "oc-1", harness: "opencode"),
+                               QueueAutopilotLimit(agent: "glm", resetsAt: nil, why: .failed, account: "oc-1", harness: "opencode")],
+                       "with pacing on, a limit wins over the pace of the same agent")
+    }
+
+    func testPaceAheadHoldsTheStartUntilTheTime() async throws {
+        AGENTS.slots[key] = 1
+        let until = clock.now.addingTimeInterval(3600)
+        var limits: [QueueAutopilotLimit] = [QueueAutopilotLimit(agent: "claude", resetsAt: until, why: .ahead, account: "claude-0a1b", harness: "claude", window: "five_hour")]
+        pilot.limits = { limits }
+        var refreshed = 0
+        pilot.refreshLimits = { refreshed += 1; limits = [] }
+        pilot.runbookAgents = { _, _ in ["claude"] }
+        pilot.order = { _ in [self.row(1)] }
+        turnOn(over)
+        pilot.tick(workstreams: WorkstreamIndex())
+        XCTAssertTrue(seen.starts.isEmpty, "the Ship start waits for the pace")
+        let st = pilot.status(over)
+        XCTAssertEqual(st.note, "claude is ahead of the pace until 10:20. A new start that uses it waits.")
+        XCTAssertEqual(st.limited, [QueueAutopilotStatus.Limited(agent: "claude", resetsAt: until, why: .ahead)])
+        XCTAssertEqual(timers.pending, 1, "one timer at the time of the pace")
+        clock.advance(3600)
+        timers.fireAll()
+        let started = await self.started("OVERSIRE-1")
+        XCTAssertTrue(started, "the timer reads the pace again, then the start goes")
+        XCTAssertEqual(refreshed, 1, "the timer reads the limits before the tick")
+    }
+
+    func testAPaceHoldWritesOnePaceHeldRow() async throws {
+        let until = clock.now.addingTimeInterval(23 * 3600 + 52 * 60)
+        let ahead = QueueAutopilotLimit(agent: "claude", resetsAt: until, why: .ahead, account: "claude-0a1b", harness: "claude", window: "five_hour")
+        pilot.limits = { [ahead] }
+        pilot.runbookAgents = { _, _ in ["claude"] }
+        pilot.order = { _ in [self.row(1)] }
+        pilot.mayAct = { false }
+        turnOn(over)
+        pilot.tick(workstreams: WorkstreamIndex())
+        await desk.settled()
+        var rows = await self.rows.send(.paceHeld)
+        XCTAssertEqual(rows, [], "with no lease, no row")
+        pilot.mayAct = { true }
+        pilot.tick(workstreams: WorkstreamIndex())
+        pilot.tick(workstreams: WorkstreamIndex())
+        await desk.settled()
+        rows = await self.rows.send(.paceHeld)
+        XCTAssertEqual(rows.count, 1, "two ticks write one row")
+        XCTAssertEqual(rows[0].id, "pace:held:OVERSIRE-1:claude-0a1b:\(Int(until.timeIntervalSince1970))")
+        XCTAssertEqual(rows[0].item, "OVERSIRE-1")
+        XCTAssertEqual(rows[0].project, "oversire")
+        XCTAssertEqual(rows[0].actorType, .system)
+        XCTAssertEqual(rows[0].actor, "autopilot")
+        XCTAssertEqual(rows[0].summary, "Autopilot held the start of OVERSIRE-1 at Ship: claude is ahead of the pace until Tue 09:12. A new start that uses it waits.")
+        XCTAssertEqual(rows[0].payload, ["account": .string("claude-0a1b"), "harness": .string("claude"), "work": .string("autopilot"), "state": .string("ahead"),
+                                         "window": .string("five_hour"), "until": JSONValue(encoding: until) ?? .null, "project": .string("OVERSIRE")])
+        XCTAssertEqual(EventCatalog.repo.problems(rows[0]), [])
     }
 
     // MARK: Overview and settings
