@@ -131,6 +131,8 @@ final class ContractTests: XCTestCase {
         "conduct-launched": roundTrip(ConductLaunched.self),
         "conduct-next": roundTrip(ConductNext.self),
         "conduct-report": roundTrip(ConductReport.self),
+        "conduct-merge": roundTrip(ConductMerge.self),
+        "conduct-finish": roundTrip(ConductFinish.self),
         "reviews-page": roundTrip(ReviewsPage.self),
         "review-detail": roundTrip(ReviewDetail.self),
         "backfill-request": roundTrip(BackfillRequest.self),

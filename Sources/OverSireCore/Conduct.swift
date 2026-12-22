@@ -316,8 +316,10 @@ public struct ConductMerge: Codable, Hashable, Sendable {
     }
 }
 
-/// The end of a run: gate 3, then the merge to main or a stop.
+/// The end of a run: gate 3, then the merge to main or a stop. `begin` only marks the start of the finish.
 public struct ConductFinish: Codable, Hashable, Sendable {
+    /// True when the body only marks the start of the finish: nothing is saved then.
+    public var begin: Bool?
     /// Gate 3. Nil when it did not run.
     public var gate: ConductGate?
     /// Repo to the merge commit on main.
@@ -327,8 +329,9 @@ public struct ConductFinish: Codable, Hashable, Sendable {
     public var note: String?
     public var at: Date
 
-    public init(at: Date, gate: ConductGate? = nil, main: [String: String]? = nil, stopped: Bool? = nil, note: String? = nil) {
+    public init(at: Date, begin: Bool? = nil, gate: ConductGate? = nil, main: [String: String]? = nil, stopped: Bool? = nil, note: String? = nil) {
         self.at = at
+        self.begin = begin
         self.gate = gate
         self.main = main
         self.stopped = stopped
