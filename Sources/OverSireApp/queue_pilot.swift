@@ -105,7 +105,7 @@ final class QueuePilot {
     var order: (String) -> [QueueAutopilotCandidate]? = { _ in nil }
     /// The start rule of a project (OVERSIRE-1090) holds now.
     var mayStartNow: (String) -> Bool = { _ in true }
-    var startRun: (Runbook, Item, ProjectSummary) async throws -> RunbookRun = { try await RunbookStarter().start($0, item: $1, in: $2) }
+    var startRun: (Runbook, Item, ProjectSummary) async throws -> RunbookRun = { try await RunbookStarter().start($0, item: $1, in: $2, origin: "autopilot") }
     /// The agents at their account limit now.
     var limits: () -> [QueueAutopilotLimit] = { MainActor.assumeIsolated { QueuePilot.limits(page: LIMITS.page) } }
     /// The agents of the steps of the runbook of a step (OVERSIRE-1078).
