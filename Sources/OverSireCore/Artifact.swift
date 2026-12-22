@@ -885,15 +885,19 @@ public struct ArtifactFeedback: Codable, Hashable, Sendable {
     public var name: String
     public var version: Int
     public var count: Int
+    /// The ids of the comments that `message` holds, in the order of the message. Absent when the daemon is older.
+    public var comments: [String]?
     public var message: String
     public var delivery: ArtifactDelivery
 
-    public init(batch: String, artifact: String, name: String, version: Int, count: Int, message: String, delivery: ArtifactDelivery) {
+    public init(batch: String, artifact: String, name: String, version: Int, count: Int, comments: [String]? = nil, message: String,
+                delivery: ArtifactDelivery) {
         self.batch = batch
         self.artifact = artifact
         self.name = name
         self.version = version
         self.count = count
+        self.comments = comments
         self.message = message
         self.delivery = delivery
     }
