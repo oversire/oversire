@@ -510,7 +510,7 @@ final class ContractTests: XCTestCase {
         let catalog = try EventCatalog.load(contract: Self.root)
         let dir = Self.root.appendingPathComponent("fixtures/event")
         let names = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".json") }
-        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json", "wait.started-turn-end.json", "agent.changed-cli.json", "account.changed-imported.json", "secret.resolved-account.json", "session.started-defined-account.json", "price.changed-account.json", "price.changed-removed.json", "account.changed-vendor.json", "account.removed-vendor.json", "account.changed-cloud.json", "settings.changed-cloud.json", "artifact.saved-draft.json", "artifact.saved-snapshot.json", "hooks.repaired-added.json", "project.settings_changed-runbooks.json", "runbook.changed-fixed.json", "autopilot.turned_on-agent.json", "autopilot.turned_off-scope-done.json", "autopilot.resumed-pause-ended.json", "autopilot.resumed_all-pause-ended.json", "queue.added-batch.json", "plan.started-together.json", "settings.changed-arbor.json", "artifact.session.linked-cleared.json", "artifact.session.linked-wait.json"]
+        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json", "wait.started-turn-end.json", "agent.changed-cli.json", "account.changed-imported.json", "secret.resolved-account.json", "session.started-defined-account.json", "price.changed-account.json", "price.changed-removed.json", "account.changed-vendor.json", "account.removed-vendor.json", "account.changed-cloud.json", "settings.changed-cloud.json", "artifact.saved-draft.json", "artifact.saved-snapshot.json", "hooks.repaired-added.json", "project.settings_changed-runbooks.json", "runbook.changed-fixed.json", "autopilot.turned_on-agent.json", "autopilot.turned_off-scope-done.json", "autopilot.resumed-pause-ended.json", "autopilot.resumed_all-pause-ended.json", "queue.added-batch.json", "plan.started-together.json", "settings.changed-arbor.json", "artifact.session.linked-cleared.json", "artifact.session.linked-wait.json", "pace.parked-stopped.json"]
         XCTAssertEqual(Set(names).subtracting(special), Set(catalog.kinds.keys.map { "\($0).json" }), "one fixture for each kind")
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
@@ -599,6 +599,48 @@ final class ContractTests: XCTestCase {
         let bad = EventDraft(id: "app:mba:OVERSIRE-1:add:1", at: Date(), kind: .queueAdded, item: "OVERSIRE-1", project: "oversire", actorType: .human, actor: "a",
                              via: "app@mba", summary: "Added OVERSIRE-1 to the queue of OVERSIRE", payload: ["lane": .string("OVERSIRE"), "batch": .int(1), "keys": .int(1)])
         XCTAssertEqual(catalog.problems(bad), ["queue.added: payload fields [\"keys\"]", "queue.added: payload needs [\"position\"]"])
+    }
+
+    /// OVERSIRE-1148: a park and a wake by the pace. The second park goes to Needs you.
+    func testPaceParkFixtures() throws {
+        let catalog = try EventCatalog.load(contract: Self.root)
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        let dir = Self.root.appendingPathComponent("fixtures/event")
+        func read(_ name: String) throws -> Event { try dec.decode(Event.self, from: Data(contentsOf: dir.appendingPathComponent(name))) }
+        let parked = try read("pace.parked.json")
+        XCTAssertEqual(parked.kind, .paceParked)
+        XCTAssertEqual(catalog.problems(parked.draft), [])
+        XCTAssertEqual(parked.draft.payload?["resume"], .string("planned"))
+        XCTAssertEqual(parked.draft.payload?["kind"], .string("session"))
+        let stopped = try read("pace.parked-stopped.json")
+        XCTAssertEqual(stopped.kind, .paceParked)
+        XCTAssertEqual(catalog.problems(stopped.draft), [])
+        XCTAssertEqual(stopped.draft.payload?["resume"], .string("stopped"))
+        XCTAssertEqual(stopped.draft.payload?["kind"], .string("subagent"))
+        XCTAssertEqual(stopped.draft.payload?["noWork"], .int(3))
+        let woke = try read("pace.woke.json")
+        XCTAssertEqual(woke.kind, .paceWoke)
+        XCTAssertEqual(catalog.problems(woke.draft), [])
+        XCTAssertEqual(woke.draft.payload?["how"], .string("send"))
+        XCTAssertEqual(woke.draft.payload?["continues"], .int(1))
+        let kinds = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: Self.root.appendingPathComponent("schema/event-kinds.json"))) as? [String: Any])
+        let entries = try XCTUnwrap(kinds["kinds"] as? [[String: Any]])
+        for kind in ["pace.parked", "pace.woke"] {
+            let entry = try XCTUnwrap(entries.first { $0["kind"] as? String == kind }, kind)
+            XCTAssertEqual(entry["domain"] as? String, "system", kind)
+            XCTAssertEqual(entry["actorTypes"] as? [String], ["system"], kind)
+            XCTAssertEqual(entry["private"] as? Bool, false, kind)
+            let payload = try XCTUnwrap(entry["payload"] as? [String: Any], kind)
+            XCTAssertEqual(payload["additionalProperties"] as? Bool, false, kind)
+        }
+        // A field that is not in the catalog fails.
+        let bad = EventDraft(id: "pace:s1:woke:1", at: Date(), kind: .paceWoke, item: "OVERSIRE-1", actorType: .system, actor: "pace", via: "daemon",
+                             summary: "Woke OVERSIRE-1", payload: ["account": .string("claude-x"), "how": .string("send"), "text": .string("continue")])
+        XCTAssertEqual(catalog.problems(bad), ["pace.woke: payload fields [\"text\"]"])
+        let escalated = try XCTUnwrap(entries.first { $0["kind"] as? String == "worker.escalated" })
+        let reasons = try XCTUnwrap((escalated["payload"] as? [String: Any])?["properties"] as? [String: Any])
+        XCTAssertEqual((reasons["reason"] as? [String: Any])?["enum"] as? [String], ["overseer", "fallback", "budget", "pace"])
     }
 
     /// OVERSIRE-1116: the label of a snapshot version, the unchanged put, and the save event that carries the label.
