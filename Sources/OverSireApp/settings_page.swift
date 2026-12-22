@@ -113,11 +113,11 @@ final class SettingsPage: Page, NSTextFieldDelegate {
                 repos.identifier = SettingsAnchor.repos.id
                 body.addFull(repos)
             case .linking: linking(body); writeBack(body)
-            case .approvals, .accounts, .prices, .queue: break
+            case .approvals, .accounts, .prices, .queue, .pacing: break
             }
         case .agents:
             // The Prices item shows when home announces prices, or when the route asks for it (OVERSIRE-902).
-            var tabs: [Route.SettingsTab?] = [nil, .accounts, .queue, .approvals]
+            var tabs: [Route.SettingsTab?] = [nil, .accounts, .queue, .pacing, .approvals]
             if PRICES.available || tab == .prices { tabs.insert(.prices, at: 2) }
             let strip = TabStrip(tabs.map { $0?.title ?? "Agents" }, selected: tabs.firstIndex(of: tab) ?? 0)
             strip.onSelect = { [weak self] i in self?.go(.settings(.agents, tab: tabs[i])) }
@@ -126,6 +126,7 @@ final class SettingsPage: Page, NSTextFieldDelegate {
             switch tab {
             case .approvals: approvals(body)
             case .accounts: accountsTab(body)
+            case .pacing: pacingTab(body)
             case .prices: pricesTab(body)
             case .queue: queueTab(body)
             default: agentsTab(body)
@@ -178,7 +179,7 @@ final class SettingsPage: Page, NSTextFieldDelegate {
     }
 
     private static let sharedAnchors: Set<SettingsAnchor> = [.projects, .refresh, .repos, .linking, .writeback, .sessions, .agentsList, .agentAccounts, .importAccounts, .queue, .worktrees, .planner, .use,
-                                                          .approvals, .alwaysAsk, .keepGoing, .afterLimit, .runbooks]
+                                                          .approvals, .alwaysAsk, .keepGoing, .afterLimit, .runbooks, .pacing, .paceAccounts]
 
     /// Turns off the controls of the shared sections. Their rows stay in view with the data of the last read.
     private func lockShared(_ body: NSStackView) {

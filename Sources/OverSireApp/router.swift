@@ -98,7 +98,7 @@ enum Route: Equatable {
         case projects, repos, linking
         case approvals
         // The tabs of the Agents page. The Agents tab has no case: it is the nil tab.
-        case accounts, prices, queue
+        case accounts, prices, queue, pacing
 
         var title: String {
             switch self {
@@ -109,12 +109,13 @@ enum Route: Equatable {
             case .accounts: return "Accounts"
             case .prices: return "Prices"
             case .queue: return "Queue"
+            case .pacing: return "Pacing"
             }
         }
 
         var page: SettingsPage {
             switch self {
-            case .approvals, .accounts, .prices, .queue: return .agents
+            case .approvals, .accounts, .prices, .queue, .pacing: return .agents
             case .projects, .repos, .linking: return .projects
             }
         }

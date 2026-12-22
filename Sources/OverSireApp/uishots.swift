@@ -1522,8 +1522,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             if let c = Self.beforeStart { PROJECTS_CFG = c; Self.beforeStart = nil }
         }
         if p.hasPrefix("close-guard:") || p == "machines-mode-confirm" || p == "autopilot-confirm", let s = w.window?.attachedSheet { w.window?.endSheet(s) }
-        // The scenes of autopilot seed the pilot in memory (OVERSIRE-1101). The next scene starts with no switch on.
-        if UIShots.autopilotScenes.contains(p) || p.contains("-autopilot") { self.endAutopilotScene() }
+        // The scenes of autopilot seed the pilot in memory (OVERSIRE-1101), and so does limits-pace for the footer of the popover. The next scene starts with no switch on.
+        if UIShots.autopilotScenes.contains(p) || p.contains("-autopilot") || p.hasPrefix("limits-pace") { self.endAutopilotScene() }
         if p.hasPrefix("insights/findings/\(UIShots.progressID)") { RUNBOOKS.set([]) }
         if p == "press:Ignore…", let page = w.page { page.presentedViewControllers?.forEach { page.dismiss($0) } }
         if p.hasPrefix("artifact-viewer") { self.glance?.close(); self.glance = nil }

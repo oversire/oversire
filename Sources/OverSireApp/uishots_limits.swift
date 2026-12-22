@@ -5,8 +5,10 @@ import OverSireCore
 extension UIShots {
     /// limits-mixed, -acked, -empty, -nodaemon and -oldhome: the Limits tab. settings-limits: the Levels row.
     /// small-limits-mixed, -acked and -nodaemon: the Limits tab of the small popover (OVERSIRE-855).
+    /// limits-pace and limits-pace-off: the Limits tab with the four accounts of the canvas "Limits with pace" (OVERSIRE-1146).
+    /// limits-pace-end: the same tab scrolled to its footer.
     static let limitScenes: Set<String> = ["limits-mixed", "limits-acked", "limits-empty", "limits-nodaemon", "limits-oldhome", "settings-limits",
-                                           "small-limits-mixed", "small-limits-acked", "small-limits-nodaemon"]
+                                           "small-limits-mixed", "small-limits-acked", "small-limits-nodaemon", "limits-pace", "limits-pace-off", "limits-pace-end"]
 
     /// The value of TABS.limits before the first limits scene.
     private static var savedLimitsTab: Bool??
@@ -24,7 +26,17 @@ extension UIShots {
             case "limits-oldhome": status = .oldHome("devbox")
             default: status = .ok
             }
-            LIMITS.set(page: UIShots.limitsPage(scene), sessions: UIShots.limitsSessions(), status: status, frozen: true)
+            let pace = scene.hasPrefix("limits-pace")
+            LIMITS.set(page: UIShots.limitsPage(scene), pace: UIShots.pacePage(scene), sessions: pace ? UIShots.paceSessions() : UIShots.limitsSessions(),
+                       status: status, frozen: true)
+            LIMITS.held = { [:] }
+            if pace {
+                // Autopilot is on in two projects, as on the canvas: the footer of the popover shows "Pause all ▾". Two starts wait for the pace while it is on.
+                pilot.mayAct = { false }
+                let s = Self.shotSwitches(false, at: Date())
+                pilot.seed(records: s.records, items: s.items, global: nil)
+                if scene != "limits-pace-off" { LIMITS.held = { [UIShots.glmAccount: 1, UIShots.maxAccount: 1] } }
+            }
             if scene == "settings-limits" {
                 w.router.go(.settings(.general))
                 w.router.go(SettingsAnchor.limits.route)
@@ -42,6 +54,7 @@ extension UIShots {
             let vc = TabVC(grouped: [], prGrouped: [], updated: Date(), loading: false, tab: .limits, repo: nil)
             // The layer colors resolve at build time, as in makeTabVC.
             NSApp.withPinnedAppearance { _ = vc.view }
+            if scene == "limits-pace-end" { vc.rebuildContent(reveal: "limits-pace-footer") }
             let g = NSWindow(contentRect: NSRect(x: 1360, y: 120, width: POP_W, height: vc.view.frame.height), styleMask: [.borderless],
                              backing: .buffered, defer: false)
             g.appearance = NSApp.appearance
@@ -58,6 +71,7 @@ extension UIShots {
             if let saved = UIShots.savedLimitsTab { TABS.limits = saved }
             UIShots.savedLimitsTab = nil
             LIMITS.set(page: nil, sessions: [], status: .idle)
+            LIMITS.held = { [:] }
             GlanceVC.tab = .now
         }
     }
@@ -65,6 +79,7 @@ extension UIShots {
     /// The data of the approved artboard, with home devbox. Nil for the scenes with no home answer.
     static func limitsPage(_ scene: String, now: Date = Date()) -> AgentAccountsPage? {
         guard scene != "limits-nodaemon", scene != "limits-oldhome" else { return nil }
+        if scene.hasPrefix("limits-pace") { return paceAccounts(now: now) }
         let read = now.addingTimeInterval(-40)
         let at = { (s: Double) in now.addingTimeInterval(s) }
         let h = 3600.0, d = 86400.0
@@ -120,6 +135,88 @@ extension UIShots {
             s("s-833", "mbp", "claude", StartKey.work("OVERSIRE-833"), .working, "acct-claude-3f2a"),
             s("s-enh", "mbp", "claude", StartKey.enhance("OVERSIRE-850"), .working, "acct-claude-3f2a"),
             s("s-212", "mini", "grok", StartKey.work("TREBI-212"), .working, "acct-grok-0b4d"),
+        ]
+    }
+
+    // MARK: Pace (OVERSIRE-1146)
+
+    static let glmAccount: AgentAccountID = "opencode-9c4e7a1b3d5f2ad8"
+    static let maxAccount: AgentAccountID = "claude-7c1e9a40b25d3f8e3f2a"
+    static let ompAccount: AgentAccountID = "omp-e3b9c4d7a1f05c62"
+    static let codexAccount: AgentAccountID = "codex-4b8d0e6f1a2c9e7d5b31"
+
+    /// The limits of the four accounts of the canvas "Limits with pace": GLM Coding Max 75% of its 5 h window, Claude Max 49% of its week,
+    /// Omp 92% of its month, and Codex with no quota numbers.
+    static func paceAccounts(now: Date = Date()) -> AgentAccountsPage {
+        let read = now.addingTimeInterval(-40)
+        let at = { (s: Double) in now.addingTimeInterval(s) }
+        let h = 3600.0, d = 86400.0
+        func window(_ key: AgentLimitWindowKey, _ scope: String? = nil, _ minutes: Int, _ used: Double, _ reset: Double) -> AgentLimitWindow {
+            AgentLimitWindow(key: key, scope: scope, minutes: minutes, usedPercent: used, resetsAt: at(reset), level: used >= 100 ? .reached : used >= 90 ? .high : used >= 70 ? .warn : .ok)
+        }
+        func account(_ id: AgentAccountID, _ harness: String, _ plan: String?, _ windows: [AgentLimitWindow]) -> AgentAccount {
+            AgentAccount(id: id, harness: harness, login: .subscription, plan: plan, origins: [.login(machine: "mbp", home: "user")], machines: ["mbp"],
+                         limits: windows.isEmpty ? nil : AgentLimits(rejected: false, windows: windows),
+                         level: windows.map(\.level).max { $0.rank < $1.rank } ?? .unknown, readAt: read, source: .session)
+        }
+        let accounts = [
+            account(glmAccount, "opencode", "GLM Coding Max", [window(.fiveHour, nil, 300, 75, 2 * h + 39 * 60), window(.monthly, "mcp", 43200, 3.7, 15 * d)]),
+            account(maxAccount, "claude", "Max", [window(.fiveHour, nil, 300, 16.4, 72 * 60), window(.weekly, nil, 10080, 49, 4 * d)]),
+            account(ompAccount, "omp", "OpenCode Go", [window(.monthly, nil, 43200, 92, 6 * d), window(.weekly, nil, 10080, 9, 3 * d)]),
+            account(codexAccount, "codex", "Plus", []),
+        ]
+        return AgentAccountsPage(accounts: accounts, acks: [], levels: .defaults, home: "mbp")
+    }
+
+    /// The pace of the same accounts. limits-pace-off has pacing off. Nil for the other scenes.
+    static func pacePage(_ scene: String, now: Date = Date()) -> PacePage? {
+        guard ["limits-pace", "limits-pace-off", "limits-pace-end", "settings-pacing", "settings-pacing-info"].contains(scene) else { return nil }
+        let off = scene == "limits-pace-off"
+        let at = { (s: Double) in now.addingTimeInterval(s) }
+        let h = 3600.0, d = 86400.0
+        let reserve = PaceSettings.defaults.reserve
+        var settings = PaceSettings.defaults
+        settings.on = !off
+        func window(_ key: AgentLimitWindowKey, _ scope: String? = nil, _ minutes: Int, used: Double, line: Double, _ state: PaceLevel, reset: Double,
+                    until: Double? = nil, reserveAt: Double? = nil) -> PaceWindow {
+            PaceWindow(ref: AgentLimitWindow(key: key, scope: scope, minutes: minutes, usedPercent: used, level: .ok).ref, minutes: minutes, used: used, line: off ? 0 : line,
+                       reserve: key == .fiveHour ? reserve.fiveHour : reserve.week, headroom: 100 - Double(reserve.week) - used, state: off ? .off : state,
+                       resetsAt: at(reset), until: until.map(at), reserveAt: reserveAt.map(at))
+        }
+        func state(_ account: AgentAccountID, _ harness: String, _ plan: String, _ level: PaceLevel, worst: String?, line: Double, used: Double, until: Double?,
+                   _ windows: [PaceWindow]) -> PaceState {
+            PaceState(account: account, harness: harness, plan: plan, machines: ["mbp"], state: off ? .off : level, worst: worst, line: line, used: used,
+                      headroom: 100 - line - used, until: until.map(at), wakeAt: until.map(at), since: at(-50 * 60), reserve: reserve, windows: windows)
+        }
+        return PacePage(settings: settings, accounts: [
+            state(glmAccount, "opencode", "GLM Coding Max", .ahead, worst: "five_hour", line: 38, used: 75, until: 2 * h + 37 * 60, [
+                window(.fiveHour, nil, 300, used: 75, line: 38, .ahead, reset: 2 * h + 39 * 60, until: 2 * h + 37 * 60, reserveAt: 15 * 60),
+                window(.monthly, "mcp", 43200, used: 3.7, line: 80, .onPace, reset: 15 * d),
+            ]),
+            state(maxAccount, "claude", "Max", .ahead, worst: "weekly", line: 23, used: 49, until: 2 * d + 82 * 60, [
+                window(.fiveHour, nil, 300, used: 16.4, line: 28.8, .onPace, reset: 72 * 60),
+                window(.weekly, nil, 10080, used: 49, line: 23, .ahead, reset: 4 * d, until: 2 * d + 82 * 60),
+            ]),
+            state(ompAccount, "omp", "OpenCode Go", .atReserve, worst: "monthly", line: 72, used: 92, until: 6 * d, [
+                window(.monthly, nil, 43200, used: 92, line: 72, .atReserve, reset: 6 * d, until: 6 * d),
+                window(.weekly, nil, 10080, used: 9, line: 23, .onPace, reset: 3 * d),
+            ]),
+            state(codexAccount, "codex", "Plus", .unread, worst: nil, line: 0, used: 0, until: nil, []),
+        ], home: "mbp", at: now)
+    }
+
+    /// Five workers: two on GLM Coding Max, one runbook step on Omp, two on Codex.
+    static func paceSessions(now: Date = Date()) -> [DaemonSession] {
+        func s(_ id: String, _ harness: String, _ key: String, _ account: AgentAccountID) -> DaemonSession {
+            DaemonSession(id: id, machine: "mbp", runtime: "oversire", harness: harness, cwd: "/Users/fritz", state: .working,
+                          stateSince: now.addingTimeInterval(-300), updatedAt: now, sources: ["wire"], key: key, account: account)
+        }
+        return [
+            s("s-851", "opencode", StartKey.work("OVERSIRE-1151"), glmAccount),
+            s("s-852", "opencode", StartKey.work("OVERSIRE-1152"), glmAccount),
+            s("s-rb1", "omp", "runbook:rb_uishots.implement.1", ompAccount),
+            s("s-841", "codex", StartKey.work("OVERSIRE-841"), codexAccount),
+            s("s-842", "codex", StartKey.work("OVERSIRE-842"), codexAccount),
         ]
     }
 }

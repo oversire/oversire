@@ -235,6 +235,41 @@ final class LimitsBook {
         }
     }
 
+    /// The pace settings live on home (OVERSIRE-1144). `s` carries the revision that the book read. When another program changes
+    /// the settings in between (409), the book reads the page again and sends one more time with the new revision.
+    func setPace(_ s: PaceSettings) async -> String? {
+        let c: DaemonClient
+        switch client() {
+        case .success(let v): c = v
+        case .failure(let m): return fail(m.text)
+        }
+        var body = s
+        body.via = via()
+        for attempt in 0...1 {
+            do {
+                let saved = try await c.setPaceSettings(body)
+                pace?.settings = saved
+                lastError = nil
+                rebuild()
+                await refresh()
+                return nil
+            } catch {
+                guard attempt == 0, case ProviderError.vendor("409", _) = error, let fresh = try? await c.pace(),
+                      fresh.settings.revision != body.revision else { return fail(Self.why(error)) }
+                pace = fresh
+                body.revision = fresh.settings.revision
+            }
+        }
+        return fail("Changed on the home daemon. Look again.")
+    }
+
+    /// The held autopilot steps of each account, from `pilot.held` through the agents of each account. A step counts one time.
+    var held: @MainActor () -> [AgentAccountID: Int] = { [:] }
+
+    /// The automatic work that runs now: all of it, or on one account.
+    var workers: Int { live.filter(AgentLimitsBoard.isWorker).count }
+    func workers(on id: AgentAccountID) -> Int { live.filter { $0.account == id && AgentLimitsBoard.isWorker($0) }.count }
+
     /// The steps of a PopUp. A custom value from the CLI stays in the list.
     static func steps(_ base: [Int], keeping current: Int) -> [Int] { Array(Set(base + [current])).sorted() }
 
@@ -275,7 +310,7 @@ final class LimitsBook {
     }
 
     private func rebuild() {
-        board = page.map { AgentLimitsBoard(page: $0, sessions: live, now: clock(), calendar: calendar, locale: locale) } ?? .empty
+        board = page.map { AgentLimitsBoard(page: $0, pace: pace, sessions: live, now: clock(), calendar: calendar, locale: locale) } ?? .empty
         post()
     }
 
