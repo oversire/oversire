@@ -313,6 +313,7 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
             return try ok(AgentSecretList(secrets: keys))
         case ("GET", ["v1", "agent-accounts"]): return try _agentAccounts.map(ok) ?? missing
         case ("GET", ["v1", "pace"]): return try _pace.map(ok) ?? missing
+        case ("PUT", ["v1", "pace", "settings"]): return try putPace(body)
         case ("GET", ["v1", "agents"]): return try _agentList.map(ok) ?? missing
         case ("GET", ["v1", "prices"]): return try _prices.map(ok) ?? missing
         case ("GET", ["v1", "usage"]): return try usageRoute(url)
@@ -536,6 +537,24 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
         s.updatedBy = "fake"
         _approvals = s
         return try ok(s)
+    }
+
+    // Runs under the lock. A PUT needs the current revision. A stale one gives 409 with the error and the current settings, as home does.
+    private func putPace(_ body: Data?) throws -> (Int, Data) {
+        struct Stale: Encodable { let error: String; let current: PaceSettings }
+        guard var page = _pace else { return missing }
+        let s = try DaemonClient.decode(body ?? Data()) as PaceSettings
+        guard s.revision == page.settings.revision else {
+            return (409, try Self.encoder.encode(Stale(error: "the settings changed since you read them", current: page.settings)))
+        }
+        var saved = s
+        saved.revision = page.settings.revision + 1
+        saved.updatedAt = now()
+        saved.updatedBy = "fake"
+        saved.via = nil
+        page.settings = saved
+        _pace = page
+        return try ok(saved)
     }
 
     // Runs under the lock. One ack for each window at Warn or higher, at the level of the request. An undo removes them.

@@ -7,6 +7,7 @@ enum SettingsAnchor: String, CaseIterable {
     case projects, refresh, repos, linking, writeback
     case sessions, agentsList = "agents", agentAccounts = "accounts", importAccounts = "import", queue, limits, worktrees, agentCI = "agent-ci", agentPR = "agent-pr", planner, runbooks, prices
     case approvals, alwaysAsk = "always-ask", keepGoing = "keep-going", afterLimit = "after-limit"
+    case pacing, paceAccounts = "pace-accounts"
     case mode, thisMac = "this-mac", joinOnly = "join-only", found, machines, devices, verify, runtimes, hooks, daemon
     case engine, localCLI = "local-cli", apiKey = "api-key", use, assistant, cloudAI = "cloud-ai"
     case cloudAlerts = "cloud-alerts", alertChannels = "alert-channels", recentAlerts = "recent-alerts"
@@ -45,6 +46,8 @@ enum SettingsAnchor: String, CaseIterable {
         case .alwaysAsk: return "Always ask me"
         case .keepGoing: return "Keep going"
         case .afterLimit: return "Resume after a usage limit"
+        case .pacing: return "Pacing"
+        case .paceAccounts: return "Accounts"
         case .mode: return "Mode"
         case .thisMac: return "This Mac"
         case .joinOnly: return "Use other machines only"
@@ -80,7 +83,8 @@ enum SettingsAnchor: String, CaseIterable {
         case .appearance, .menubar, .runs, .capture, .startup, .shortcuts: return .general
         case .services, .vendors, .live: return .accounts
         case .projects, .refresh, .repos, .linking, .writeback: return .projects
-        case .sessions, .agentsList, .agentAccounts, .importAccounts, .queue, .limits, .worktrees, .agentCI, .agentPR, .planner, .prices, .approvals, .alwaysAsk, .keepGoing, .afterLimit: return .agents
+        case .sessions, .agentsList, .agentAccounts, .importAccounts, .queue, .limits, .worktrees, .agentCI, .agentPR, .planner, .prices, .approvals, .alwaysAsk, .keepGoing, .afterLimit,
+             .pacing, .paceAccounts: return .agents
         case .runbooks: return .runbooks
         case .mode, .thisMac, .joinOnly, .found, .machines, .devices, .verify, .runtimes, .hooks, .daemon: return .machines
         case .engine, .localCLI, .apiKey, .use, .assistant, .cloudAI: return .ai
@@ -98,6 +102,7 @@ enum SettingsAnchor: String, CaseIterable {
         case .queue, .worktrees, .agentCI, .agentPR, .planner: return .queue
         case .limits, .agentAccounts, .importAccounts: return .accounts
         case .approvals, .alwaysAsk, .keepGoing, .afterLimit: return .approvals
+        case .pacing, .paceAccounts: return .pacing
         default: return nil
         }
     }
@@ -203,6 +208,9 @@ struct SettingsIndex {
         Entry("Autopilot", .queue, "project switch, pause all"),
         Entry("Project queues", .queue, "slots start rule plan queue"),
         Entry("Limit steps", .limits, "levels limit limits warn high percent plan quota agent account"),
+        Entry("Pace automatic work", .pacing, "pace pacing reserve keep quota window slow hold park"),
+        Entry("Keep for you", .pacing, "reserve 5 hour week month"),
+        Entry("Pace accounts", .paceAccounts, "account follow off override reserve"),
         Entry("Intake agent", .planner, "intake triage agent harness account"),
         Entry("Approve tool calls by rule", .approvals, "approve allow auto prompt permission yes bash edit worktree"),
         Entry("Push and release", .alwaysAsk, "always ask push release publish tag git gh npm"),

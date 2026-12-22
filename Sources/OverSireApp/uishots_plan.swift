@@ -187,7 +187,7 @@ extension UIShots {
     }
 
     /// A switch that is on, with its running items.
-    private static func shotSwitches(_ global: Bool, at now: Date) -> (records: [QueueAutopilot], items: [QueueAutopilotItem], global: QueueAutopilotGlobal?) {
+    static func shotSwitches(_ global: Bool, at now: Date) -> (records: [QueueAutopilot], items: [QueueAutopilotItem], global: QueueAutopilotGlobal?) {
         let over = Self.shotOver, sling = Self.shotSling
         func run(_ key: String, _ pk: String) -> QueueAutopilotItem { QueueAutopilotItem(key: key, project: pk, step: .ship, state: .running, startedAt: now, updatedAt: now) }
         return ([QueueAutopilot(project: over, identifier: "OVERSIRE", mode: .on, since: now, by: "human", updatedAt: now),

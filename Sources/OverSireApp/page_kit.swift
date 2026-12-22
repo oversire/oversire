@@ -1400,14 +1400,15 @@ final class ChipGroup: NSStackView {
         init(_ title: String, on: Bool, _ flip: @escaping (Bool) -> Void) { self.title = title; self.on = on; self.flip = flip }
     }
 
-    init(_ chips: [Chip], label: String, enabled: Bool = true, note: String? = nil) {
+    /// `saves` false: a flip does not change config.json.
+    init(_ chips: [Chip], label: String, enabled: Bool = true, saves: Bool = true, note: String? = nil) {
         super.init(frame: .zero)
         orientation = .vertical
         alignment = .leading
         spacing = 8
         translatesAutoresizingMaskIntoConstraints = false
         let wrap = Wrap(chips.map { c in
-            ToggleChip(c.title, on: c.on, enabled: enabled) { c.flip(!c.on); settingsChanged() } as NSView
+            ToggleChip(c.title, on: c.on, enabled: enabled) { c.flip(!c.on); if saves { settingsChanged() } } as NSView
         })
         addFull(wrap)
         if let note { addArrangedSubview(NSTextField.text(note, size: 11.5, color: Palette.dim, lines: 2)) }

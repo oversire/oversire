@@ -61,6 +61,16 @@ final class SettingsIndexTests: XCTestCase {
         XCTAssertEqual(SettingsIndex.search("intake agent").first?.anchor, .planner)
     }
 
+    // OVERSIRE-1146
+    func testPacingIsFound() {
+        XCTAssertEqual(SettingsAnchor.pacing.route, .settings(.agents, tab: .pacing, anchor: "pacing"))
+        XCTAssertEqual(SettingsAnchor.paceAccounts.route, .settings(.agents, tab: .pacing, anchor: "pace-accounts"))
+        XCTAssertEqual(SettingsAnchor.paceAccounts.path, "Agents › Pacing › Accounts")
+        XCTAssertEqual(SettingsAnchor.pacing.path, "Agents › Pacing")
+        for q in ["reserve", "pace", "keep for you", "park"] { XCTAssertEqual(SettingsIndex.search(q).first?.anchor, .pacing, q) }
+        XCTAssertEqual(SettingsIndex.search("pace accounts").first?.anchor, .paceAccounts)
+    }
+
     func testKeepGoingFindsTheAnchor() {
         XCTAssertEqual(SettingsAnchor.keepGoing.route, .settings(.agents, tab: .approvals, anchor: "keep-going"))
         for q in ["keep going", "go on", "continue"] {

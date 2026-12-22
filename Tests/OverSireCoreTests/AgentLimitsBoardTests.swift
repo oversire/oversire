@@ -19,8 +19,8 @@ final class AgentLimitsBoardTests: XCTestCase {
     private func page() throws -> AgentAccountsPage { try fixture(AgentAccountsPage.self, "agent-accounts-page", "four") }
     private func account(_ name: String) throws -> AgentAccount { try fixture(AgentAccount.self, "agent-account", name) }
 
-    private func board(_ p: AgentAccountsPage, sessions: [DaemonSession] = []) -> AgentLimitsBoard {
-        AgentLimitsBoard(page: p, sessions: sessions, now: now, calendar: cal, locale: locale)
+    private func board(_ p: AgentAccountsPage, pace: PacePage? = nil, sessions: [DaemonSession] = []) -> AgentLimitsBoard {
+        AgentLimitsBoard(page: p, pace: pace, sessions: sessions, now: now, calendar: cal, locale: locale)
     }
 
     private func window(_ key: AgentLimitWindowKey = .weekly, used: Double = 50, level: AgentLimitLevel = .ok, reset: TimeInterval? = nil,
@@ -302,5 +302,130 @@ final class AgentLimitsBoardTests: XCTestCase {
         XCTAssertEqual(c.voice, "Codex Plus, account ending 5b31, High. 5 h window 23 percent, resets 13:30. "
                        + "Week window 93 percent, High, resets Tuesday 01:00, full in about 11 hours. 1 session: OVERSIRE-841 on mbp.")
         for g in ["◆", "▲", "■", "●", "…", "·", "~"] { XCTAssertFalse(c.voice.contains(g), g) }
+    }
+
+    // MARK: Pace (OVERSIRE-1146)
+
+    private let glm: AgentAccountID = "opencode-9c4e7a1b3d5f2ad8"
+
+    private func paceState(_ account: AgentAccountID, _ state: PaceLevel, worst: String?, line: Double = 0, used: Double = 0, until: Date? = nil,
+                           windows: [PaceWindow]) -> PaceState {
+        PaceState(account: account, harness: "opencode", plan: "glm-coding-max", machines: ["mbp"], state: state, worst: worst, line: line, used: used, until: until,
+                  reserve: PaceReserve(fiveHour: 20, week: 10, month: 10), windows: windows)
+    }
+
+    private func paceWindow(_ key: AgentLimitWindowKey = .weekly, _ scope: String? = nil, minutes: Int = 10080, used: Double, line: Double, reserve: Int = 10,
+                            _ state: PaceLevel = .onPace, reset: Date? = nil, until: Date? = nil, reserveAt: Date? = nil) -> PaceWindow {
+        PaceWindow(ref: AgentLimitWindow(key: key, scope: scope, minutes: minutes, usedPercent: used, level: .ok).ref, minutes: minutes, used: used, line: line,
+                   reserve: reserve, headroom: 100 - Double(reserve) - used, state: state, resetsAt: reset, until: until, reserveAt: reserveAt)
+    }
+
+    func testPaceCardTakesTheStateOfTheWorstWindow() throws {
+        var p = try page()
+        let i = try XCTUnwrap(p.accounts.firstIndex { $0.id == max })
+        p.accounts[i].limits?.windows = [window(.fiveHour, used: 16, level: .ok, reset: 72 * 60, minutes: 300), window(.weekly, used: 49, level: .ok, reset: 4 * 86400)]
+        p.accounts[i].level = .ok
+        let pace = PacePage(settings: .defaults, accounts: [paceState(max, .ahead, worst: "weekly", line: 23, used: 49, windows: [
+            paceWindow(.fiveHour, minutes: 300, used: 16, line: 29, reserve: 20, reset: now.addingTimeInterval(72 * 60)),
+            paceWindow(.weekly, used: 49, line: 23, .ahead, reset: now.addingTimeInterval(4 * 86400)),
+        ])], home: "mini", at: now)
+        let c = try XCTUnwrap(board(p, pace: pace).cards.first { $0.id == max })
+        XCTAssertEqual(c.pace?.mark, "▲")
+        XCTAssertEqual(c.pace?.word, "Ahead")
+        XCTAssertEqual(c.pace?.level, .ahead)
+        XCTAssertEqual(c.pace?.worst, "weekly")
+        XCTAssertEqual(c.pace?.note, "The 5 h window is on pace, but the week is 26 points ahead. No new start until the weekly pace comes back.")
+        XCTAssertEqual(c.windows.map(\.paceText), ["line 29%", "line 23%"])
+    }
+
+    func testPaceOffKeepsTheLevelCard() throws {
+        var p = try page()
+        p.accounts.removeAll { $0.level == .reached }
+        var off = PaceSettings.defaults
+        off.on = false
+        let states = [paceState(max, .atReserve, worst: "weekly", windows: []), paceState(codex, .ahead, worst: "weekly", windows: []),
+                      paceState(glm, .unread, worst: nil, windows: [])]
+        p.accounts.append(try account("secret-token-ok"))
+        let on = PacePage(settings: .defaults, accounts: states, home: "mini", at: now)
+        XCTAssertEqual(board(p, pace: on).cards.map(\.pace?.level), [.atReserve, .ahead, nil, nil], "the worst state first, an account with no pace last")
+        XCTAssertEqual(board(p, pace: on).paceHeader, "Pacing on · keep 20% for you")
+        let b = board(p, pace: PacePage(settings: off, accounts: states, home: "mini", at: now))
+        XCTAssertTrue(b.cards.allSatisfy { $0.pace == nil })
+        XCTAssertEqual(b.cards.map(\.id), board(p).cards.map(\.id), "the level sort stays")
+        XCTAssertEqual(b.paceHeader, "Pacing off")
+        XCTAssertNil(board(p).paceHeader, "an old home has no pace header")
+    }
+
+    func testPaceLineAndReserveFractions() throws {
+        let a = AgentAccount(id: glm, harness: "opencode", login: .subscription, plan: "glm-coding-max", origins: [.login(machine: "mbp", home: "user")], machines: ["mbp"],
+                             limits: AgentLimits(rejected: false, windows: [window(.fiveHour, used: 75, level: .warn, reset: 2 * 3600 + 39 * 60, minutes: 300),
+                                                                           window(.monthly, used: 3.7, level: .ok, reset: 15 * 86400, minutes: 43200)]),
+                             level: .warn, readAt: now, source: .session)
+        let p = AgentAccountsPage(accounts: [a], acks: [], levels: .defaults, home: "mbp")
+        let pace = PacePage(settings: .defaults, accounts: [paceState(glm, .ahead, worst: "five_hour", line: 38, used: 75, until: now.addingTimeInterval(2 * 3600 + 37 * 60), windows: [
+            paceWindow(.fiveHour, minutes: 300, used: 75, line: 37.6, reserve: 20, .ahead, reset: now.addingTimeInterval(2 * 3600 + 39 * 60),
+                       until: now.addingTimeInterval(2 * 3600 + 37 * 60), reserveAt: now.addingTimeInterval(15 * 60)),
+            paceWindow(.monthly, minutes: 43200, used: 3.7, line: 80, reset: now.addingTimeInterval(15 * 86400)),
+        ])], home: "mbp", at: now)
+        let rows = try XCTUnwrap(board(p, pace: pace).cards.first?.windows)
+        XCTAssertEqual(rows[0].line, 0.376)
+        XCTAssertEqual(rows[0].reserveFrom, 0.8)
+        XCTAssertEqual(rows[0].paceText, "line 38%")
+        XCTAssertEqual(rows[1].line, 0.8)
+        XCTAssertEqual(rows[1].reserveFrom, 0.9, "a month window keeps 10%")
+    }
+
+    func testPaceNoteSaysWhenStartsGoAgain() {
+        // 08:48 in Berlin.
+        let now = ISO8601DateFormatter().date(from: "2026-12-21T07:48:00Z")!
+        let at = { (s: Double) in now.addingTimeInterval(s) }
+        let s = paceState(glm, .ahead, worst: "five_hour", line: 38, used: 75, until: at(2 * 3600 + 37 * 60), windows: [
+            paceWindow(.fiveHour, minutes: 300, used: 75, line: 38, reserve: 20, .ahead, reset: at(2 * 3600 + 39 * 60), until: at(2 * 3600 + 37 * 60), reserveAt: at(15 * 60)),
+            paceWindow(.monthly, minutes: 43200, used: 3.7, line: 80, reset: at(15 * 86400)),
+        ])
+        let head = "Pace allows 38% at 08:48. No new start on this account. At this rate it reaches your reserve at about 09:03"
+        XCTAssertEqual(AgentLimitsBoard.paceNote(s, settings: .defaults, workers: 2, now: now, calendar: cal, locale: locale), head + ", and its 2 workers park. Reset 11:27.")
+        var hold = PaceSettings.defaults
+        hold.atReserve = .hold
+        XCTAssertEqual(AgentLimitsBoard.paceNote(s, settings: hold, workers: 2, now: now, calendar: cal, locale: locale), head + ". Reset 11:27.")
+        XCTAssertEqual(AgentLimitsBoard.paceNote(s, settings: .defaults, workers: 0, now: now, calendar: cal, locale: locale), head + ". Reset 11:27.", "no worker, no park clause")
+        let month = paceState(glm, .atReserve, worst: "monthly", used: 92, windows: [paceWindow(.monthly, minutes: 43200, used: 92, line: 72, .atReserve, reset: at(6 * 86400 - 54 * 60))])
+        XCTAssertEqual(AgentLimitsBoard.paceNote(month, settings: .defaults, workers: 1, now: now, calendar: cal, locale: locale),
+                       "The rest of the month is your reserve. Workers on this account park. Reset Sun 27 Dec 07:54.")
+        XCTAssertEqual(AgentLimitsBoard.paceNote(month, settings: hold, workers: 1, now: now, calendar: cal, locale: locale),
+                       "The rest of the month is your reserve. Running work finishes. Reset Sun 27 Dec 07:54.")
+        XCTAssertEqual(AgentLimitsBoard.paceNote(paceState(glm, .unread, worst: nil, windows: []), settings: .defaults, workers: 0, now: now, calendar: cal, locale: locale),
+                       "This account gives no quota. Work on it is not paced.")
+        XCTAssertEqual(AgentLimitsBoard.paceNote(paceState(glm, .failed, worst: nil, windows: []), settings: .defaults, workers: 0, now: now, calendar: cal, locale: locale),
+                       "OverSire cannot read this account. New automatic starts wait.")
+    }
+
+    func testPaceVoiceSaysTheStateAndTheLine() throws {
+        var p = try page()
+        let i = try XCTUnwrap(p.accounts.firstIndex { $0.id == max })
+        p.accounts[i].limits?.windows = [window(.weekly, used: 49, level: .ok, reset: 4 * 86400)]
+        p.accounts[i].level = .ok
+        let until = now.addingTimeInterval(2 * 86400 + 15 * 60)
+        let pace = PacePage(settings: .defaults, accounts: [paceState(max, .ahead, worst: "weekly", line: 23, used: 49, until: until, windows: [
+            paceWindow(.weekly, used: 49, line: 23, reserve: 10, .ahead, reset: now.addingTimeInterval(4 * 86400), until: until),
+        ])], home: "mini", at: now)
+        let c = try XCTUnwrap(board(p, pace: pace).cards.first { $0.id == max })
+        // The state comes first, then the windows with their line, then what the pace does: the order of the card.
+        XCTAssertTrue(c.voice.contains(", OK. Ahead. Week window 49 percent,"), c.voice)
+        XCTAssertTrue(c.voice.contains(". The week is 26 points ahead. No new start until the weekly pace comes back, at about Tue 11:10."), c.voice)
+        XCTAssertTrue(c.voice.contains("pace line 23 percent, reserve from 90 percent."), c.voice)
+        for g in ["◆", "▲", "■", "●", "…", "·", "~", "%", "‖"] { XCTAssertFalse(c.voice.contains(g), g) }
+    }
+
+    func testIsWorker() {
+        let overseer = DaemonSession(id: "o", machine: "mbp", runtime: "oversire", harness: "claude", cwd: "/tmp", state: .working, stateSince: now, updatedAt: now,
+                                     sources: ["wire"], key: nil, overseer: "OVERSIRE-90", account: max)
+        XCTAssertTrue(AgentLimitsBoard.isWorker(overseer))
+        for key in [StartKey.work("OVERSIRE-829"), "runbook:rb_1.implement.2"] {
+            XCTAssertTrue(AgentLimitsBoard.isWorker(session("w", key: key, machine: "mini", account: max)), key)
+        }
+        for key in [nil, StartKey.enhance("OVERSIRE-1"), StartKey.plan("OVERSIRE-1"), StartKey.groom("TREBI"), "workstream:1"] as [String?] {
+            XCTAssertFalse(AgentLimitsBoard.isWorker(session("u", key: key, machine: "mini", account: max)), key ?? "nil")
+        }
     }
 }
