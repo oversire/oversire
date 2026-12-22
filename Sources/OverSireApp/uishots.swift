@@ -1184,8 +1184,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         seedDescription()
         seedWorktrees()
         seedEpics()
-        // The run scenes need the pace rows of the boards in the limits.
-        MainActor.assumeIsolated { seedConductRuns(pace: paths.contains { $0 == "run/conduct/\(UIShots.runID)" || $0.hasPrefix("conduct-run") }) }
+        MainActor.assumeIsolated { seedConductRuns() }
         seedInsights()
         // OVERSIRE_UISHOTS_FAVORITES=FRITZ-17,FRITZ-12: these items are favorites.
         if let f = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_FAVORITES"] { FAVORITES.seed(f.split(separator: ",").map(String.init)) }
@@ -1504,6 +1503,10 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         } else if p == "settings/runbooks" {
             // The sample route shows the default runbooks, whatever the scene before changed.
             self.runbooksState("list", in: w)
+        } else if UIShots.runScenes.contains(p) {
+            // conduct-run-parked: the run page of the board "Run page, workers parked". run/conduct/<UIShots.runID>, a route sample:
+            // "Run page, pace holds". Each scene sets the pace of its board (uishots_runs.swift).
+            MainActor.assumeIsolated { self.conductRunScene(parked: p == "conduct-run-parked", in: w) }
         } else if let r = Route(path: p) {
             w.router.go(r)
         } else {
@@ -1556,6 +1559,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         }
         if p.hasPrefix("startup:") { UIShots.endStartup() }
         if UIShots.limitScenes.contains(p) { endLimits() }
+        if UIShots.runScenes.contains(p) { endLimits() }
         if UIShots.usageScenes.contains(p) { endUsage() }
         if UIShots.timeScenes.contains(p) { endTime() }
         if UIShots.insightsUsageScenes.contains(p) { endInsightsUsage() }
