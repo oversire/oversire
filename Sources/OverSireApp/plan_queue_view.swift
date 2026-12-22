@@ -630,10 +630,11 @@ final class PlanQueuePane: NSStackView {
         return b
     }
 
-    /// An agent at its account limit: "■ claude-max is at its limit until 14:00. No new Ship starts until then."
+    /// An agent that holds the new starts: "■ claude-max is at its account limit until 14:00. A new start that uses it waits for the reset."
+    /// The mark is ■ for a limit, ▲ for ahead, ‖ for the reserve, ? for a failed read of the pace.
     private func limitedLine(_ l: PlanQueueModel.Autopilot.Limited) -> NSView {
         let text = l.text(now: Date(), calendar: .current)
-        let row = NSStackView(h: [Self.mark("■", Palette.limit), NSTextField.text(text, size: 12, color: Palette.mut, lines: 3)], spacing: 6)
+        let row = NSStackView(h: [Self.mark(l.mark.glyph, l.mark.color), NSTextField.text(text, size: 12, color: Palette.mut, lines: 3)], spacing: 6)
         row.edgeInsets = NSEdgeInsets(top: 4, left: 12, bottom: 4, right: 12)
         row.setAccessibilityElement(true)
         row.setAccessibilityRole(.staticText)

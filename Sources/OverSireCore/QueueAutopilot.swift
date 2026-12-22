@@ -261,14 +261,19 @@ public struct QueueAutopilotStatus: Codable, Hashable, Sendable {
         }
     }
 
-    /// An agent at its account limit. Autopilot starts no run that uses it until the reset.
+    /// An agent that holds the new starts: its account is at its limit, or the pace holds it (OVERSIRE-1145). Autopilot
+    /// starts no run that uses it until the end of the hold.
     public struct Limited: Codable, Hashable, Sendable {
         public var agent: String
+        /// The end of the hold: the reset, or the time when the account is back on pace.
         public var resetsAt: Date?
+        /// Nil: the account is at its limit.
+        public var why: QueueAutopilotHoldWhy?
 
-        public init(agent: String, resetsAt: Date? = nil) {
+        public init(agent: String, resetsAt: Date? = nil, why: QueueAutopilotHoldWhy? = nil) {
             self.agent = agent
             self.resetsAt = resetsAt
+            self.why = why
         }
     }
 

@@ -104,18 +104,38 @@ final class QueueAutopilotEngineTests: XCTestCase {
         let agents: [QueueAutopilotStep: Set<String>] = [.ship: ["claude", "claude-max"], .plan: ["codex"]]
         let rows = [row(1), row(2, spec: false)]
         let held = QueueAutopilotEngine.decide(input(slots: 2, setting: setting(), order: rows, limited: [QueueAutopilotLimit(agent: "claude-max", resetsAt: reset)], agents: agents))
-        XCTAssertEqual(held, [.start(key: "OVERSIRE-2", step: .plan, why: "slack"), .holds(step: .ship, agents: ["claude-max"], until: reset)])
+        XCTAssertEqual(held, [.start(key: "OVERSIRE-2", step: .plan, why: "slack"), .holds(step: .ship, agents: ["claude-max"], until: reset, key: "OVERSIRE-1")])
         XCTAssertEqual(QueueAutopilotEngine.decide(input(slots: 2, setting: setting(), order: rows, limited: [], agents: agents)),
                        [.start(key: "OVERSIRE-1", step: .ship, why: "critical"), .start(key: "OVERSIRE-2", step: .plan, why: "slack")])
         let unknown = QueueAutopilotEngine.decide(input(setting: setting(), order: [row(1)], limited: [QueueAutopilotLimit(agent: "claude-max")], agents: agents))
-        XCTAssertEqual(unknown, [.holds(step: .ship, agents: ["claude-max"], until: nil)], "no reset time: the hold stays until the limit board changes")
+        XCTAssertEqual(unknown, [.holds(step: .ship, agents: ["claude-max"], until: nil, key: "OVERSIRE-1")], "no reset time: the hold stays until the limit board changes")
     }
 
     func testALimitedShipAgentHoldsThePlanApproval() {
         let reset = t0.addingTimeInterval(3600)
         let a = QueueAutopilotEngine.decide(input(setting: setting(), items: [item(1, step: .plan, .running)], signals: ["OVERSIRE-1": .planReady],
                                                  limited: [QueueAutopilotLimit(agent: "claude-max", resetsAt: reset)], agents: [.ship: ["claude-max"]]))
-        XCTAssertEqual(a, [.holds(step: .ship, agents: ["claude-max"], until: reset)], "no approve: the plan waits for the reset")
+        XCTAssertEqual(a, [.holds(step: .ship, agents: ["claude-max"], until: reset, key: "OVERSIRE-1")], "no approve: the plan waits for the reset")
+    }
+
+    // OVERSIRE-1145: the pace holds the new starts. The hold names the item, for the pace.held row.
+    func testAPaceHoldNamesTheFirstHeldItem() {
+        let until = t0.addingTimeInterval(3600)
+        let ahead = QueueAutopilotLimit(agent: "claude", resetsAt: until, why: .ahead, account: "claude-0a1b", harness: "claude", window: "five_hour")
+        let agents: [QueueAutopilotStep: Set<String>] = [.ship: ["claude"]]
+        let a = QueueAutopilotEngine.decide(input(setting: setting(), order: [row(1), row(2)], limited: [ahead], agents: agents))
+        XCTAssertEqual(a, [.holds(step: .ship, agents: ["claude"], until: until, key: "OVERSIRE-1")], "two candidates: the hold names the first, and no start goes")
+        let b = QueueAutopilotEngine.decide(input(setting: setting(), order: [row(2)], items: [item(1, step: .plan, .running)], signals: ["OVERSIRE-1": .planReady],
+                                                  limited: [ahead], agents: agents))
+        XCTAssertEqual(b, [.holds(step: .ship, agents: ["claude"], until: until, key: "OVERSIRE-1")], "a held plan approval names its item")
+    }
+
+    func testWorkThatRunsGoesOnWhenThePaceHolds() {
+        let until = t0.addingTimeInterval(3600)
+        let ahead = QueueAutopilotLimit(agent: "claude", resetsAt: until, why: .ahead)
+        let a = QueueAutopilotEngine.decide(input(slots: 1, setting: setting(), order: [row(2)], items: [item(1, .running)], signals: ["OVERSIRE-1": .running],
+                                                  limited: [ahead], agents: [.ship: ["claude"]]))
+        XCTAssertEqual(a, [.holds(step: .ship, agents: ["claude"], until: until, key: "OVERSIRE-2")], "the running item keeps its slot: no stop, no back, and no new start")
     }
 
     func testGlobalPauseHoldsEachProjectAndKeepsTheSwitch() {

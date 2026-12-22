@@ -106,8 +106,10 @@ final class QueuePilot {
     /// The start rule of a project (OVERSIRE-1090) holds now.
     var mayStartNow: (String) -> Bool = { _ in true }
     var startRun: (Runbook, Item, ProjectSummary) async throws -> RunbookRun = { try await RunbookStarter().start($0, item: $1, in: $2, origin: "autopilot") }
-    /// The agents at their account limit now.
-    var limits: () -> [QueueAutopilotLimit] = { MainActor.assumeIsolated { QueuePilot.limits(page: LIMITS.page) } }
+    /// The agents that hold the new starts: the agents at their account limit, and those that the pace holds (OVERSIRE-1145).
+    var limits: () -> [QueueAutopilotLimit] = { MainActor.assumeIsolated { QueuePilot.holds(page: LIMITS.page, pace: LIMITS.pace, now: Date()) } }
+    /// Reads the limits and the pace again. The timer of a hold calls it first: the end of a pace hold is an estimate.
+    var refreshLimits: () async -> Void = { await LIMITS.refresh() }
     /// The agents of the steps of the runbook of a step (OVERSIRE-1078).
     var runbookAgents: (QueueAutopilotStep, ProjectSummary) -> Set<String> = { QueuePilot.agents(of: $0, in: $1) }
     var runbook: (QueueAutopilotStep, ProjectSummary) -> Runbook? = { QueuePilot.runbook($0, of: $1) }
@@ -193,6 +195,7 @@ final class QueuePilot {
             return (k.uppercased(), b)
         }, uniquingKeysWith: { a, _ in a })
         var st = QueueAutopilotStatus(project: p.identifier, name: p.title, state: .off, slots: AGENTS.slots(key))
+        let lim = limits()
         switch phase(key) {
         case .on: st.state = .on
         case .paused(let until, let all):
@@ -211,7 +214,7 @@ final class QueuePilot {
         st.agentsMay = rec?.agentsMay
         st.runsOn = runsOn()
         st.ask = ask(p.identifier)
-        if st.state == .on { st.note = heldNote(key) }
+        if st.state == .on { st.note = heldNote(key, limits: lim) }
         st.running = running.map { r in
             let run = open.first { $0.item.key.caseInsensitiveCompare(r.key) == .orderedSame }
             let step = run?.current.flatMap { run?.runbook.step($0) }
@@ -222,7 +225,7 @@ final class QueuePilot {
         st.needsYou = tracked.filter { $0.state == .stopped || $0.state == .waits }.map {
             QueueAutopilotStatus.NeedsYou(key: $0.key, step: $0.step, reason: $0.stop, note: $0.note)
         }
-        st.limited = limits().map { QueueAutopilotStatus.Limited(agent: $0.agent, resetsAt: $0.resetsAt) }
+        st.limited = lim.map { QueueAutopilotStatus.Limited(agent: $0.agent, resetsAt: $0.resetsAt, why: $0.why) }
         st.mergedToday = mergedToday(key, now: t)
         st.next = next.prefix(Self.shown).map {
             QueueAutopilotStatus.Next(key: $0.key, why: QueueAutopilotStatus.Next.Why(rawValue: $0.why), slack: $0.slack, run: $0.hasSpec ? .ship : .planShip)
@@ -487,10 +490,11 @@ final class QueuePilot {
             input.scopeKeys = map == nil ? nil : scopeKeys(rec.scope, p)
             let actions = QueueAutopilotEngine.decide(input)
             var waits: [QueueAutopilotStep: (agents: [String], until: Date?)] = [:]
-            for a in actions { if case .holds(let s, let agents, let until) = a { waits[s] = (agents, until) } }
+            for a in actions { if case .holds(let s, let agents, let until, _) = a { waits[s] = (agents, until) } }
             held[key] = waits
             guard act else { continue }
             apply(actions, p, rec: rec)
+            paceRows(actions, p, limits: limits)
         }
         scheduleLimitReset(limits, now: t)
         guard act else { return }
@@ -532,6 +536,26 @@ final class QueuePilot {
             case .finish(let k): finish(k, p)
             case .holds: break
             case .turnOff(let reason): turnOff(p, by: Self.actor, reason: reason)
+            }
+        }
+    }
+
+    /// One `pace.held` row for each account of the pace that stops a start of the project (OVERSIRE-1145). The engine
+    /// writes each id once.
+    private func paceRows(_ actions: [QueueAutopilotAction], _ p: ProjectSummary, limits: [QueueAutopilotLimit]) {
+        for a in actions {
+            guard case .holds(let step, let agents, _, let key) = a, let key else { continue }
+            for l in limits where l.why != .limit && agents.contains(l.agent) {
+                let account = l.account?.rawValue ?? "-"
+                var payload: [String: JSONValue] = ["account": .string(account), "work": .string(PaceWork.autopilot.rawValue), "state": .string(l.why.paceState),
+                                                    "project": .string(p.identifier)]
+                if let until = l.resetsAt { payload["until"] = JSONValue(encoding: until) ?? .null }
+                if let h = l.harness { payload["harness"] = .string(h) }
+                if let w = l.window { payload["window"] = .string(w) }
+                let stamp = l.resetsAt.map { String(Int($0.timeIntervalSince1970)) } ?? "-"
+                let text = l.resetsAt.map { when($0, now: now()) }
+                row(.paceHeld, id: "pace:held:\(key):\(account):\(stamp)", item: key, project: p.identifier,
+                    "Autopilot held the start of \(key) at \(Self.stepName(step)): \(l.why.text(l.agent, until: text))", payload: payload)
             }
         }
     }
@@ -681,14 +705,18 @@ final class QueuePilot {
         tick(workstreams: WorkstreamIndex())
     }
 
-    /// One timer at the earliest reset of the limits. A new earliest time makes a new timer.
+    /// One timer at the earliest end of the holds. A new earliest time makes a new timer. The timer reads the limits
+    /// and the pace again first: the end of a pace hold is an estimate.
     private func scheduleLimitReset(_ limits: [QueueAutopilotLimit], now t: Date) {
         guard let at = limits.compactMap(\.resetsAt).min(), at > t, limitTimer != at else { return }
         limitTimer = at
         after(at.timeIntervalSince(t), true) { [weak self] in
             guard let self else { return }
             if self.limitTimer == at { self.limitTimer = nil }
-            self.tick(workstreams: WorkstreamIndex())
+            Task { @MainActor in
+                await self.refreshLimits()
+                self.tick(workstreams: WorkstreamIndex())
+            }
         }
     }
 
@@ -718,13 +746,19 @@ final class QueuePilot {
         }
     }
 
-    private func heldNote(_ key: String) -> String? {
+    /// The note of the holds of a project: one sentence for each why and end time of the agents that hold.
+    private func heldNote(_ key: String, limits: [QueueAutopilotLimit]) -> String? {
         let waits = (held[key] ?? [:]).sorted { $0.key.rawValue < $1.key.rawValue }
         guard !waits.isEmpty else { return nil }
-        return waits.map { w in
-            let until = w.value.until.map { " until \(when($0, now: now()))" } ?? ""
-            return "\(w.value.agents.joined(separator: ", ")) is at its account limit\(until). A new start that uses it waits for the reset."
-        }.joined(separator: " ")
+        var groups: [(why: QueueAutopilotHoldWhy, until: Date?, agents: [String])] = []
+        for w in waits {
+            for a in w.value.agents {
+                let l = limits.first { $0.agent == a } ?? QueueAutopilotLimit(agent: a, resetsAt: w.value.until)
+                if let i = groups.firstIndex(where: { $0.why == l.why && $0.until == l.resetsAt }) { groups[i].agents.append(a) }
+                else { groups.append((l.why, l.resetsAt, [a])) }
+            }
+        }
+        return groups.map { g in g.why.text(g.agents.joined(separator: ", "), until: g.until.map { when($0, now: now()) }) }.joined(separator: " ")
     }
 
     // MARK: Store
@@ -856,6 +890,51 @@ final class QueuePilot {
             for agent in agents(of: a, page: page, runtime: runtime) { out.append(QueueAutopilotLimit(agent: agent, resetsAt: resets)) }
         }
         return out
+    }
+
+    /// The age of a pace page after which each account of it holds as failed.
+    static let paceStale: TimeInterval = 30 * 60
+
+    /// The agents that the pace holds (OVERSIRE-1145): with pacing on for autopilot, each account that is ahead, at the
+    /// reserve or failed gives its agents, until the time when the account is back on pace. A page that is older than
+    /// 30 min holds each account as failed. An account that the limits page does not list gives nothing.
+    @MainActor
+    static func paceHolds(pace: PacePage?, page: AgentAccountsPage?, runtime: RuntimeConfig = PROJECTS_CFG.runtime, now: Date) -> [QueueAutopilotLimit] {
+        guard let pace, let page, pace.settings.on, pace.settings.applies.autopilot else { return [] }
+        let stale = now.timeIntervalSince(pace.at) > paceStale
+        var out: [QueueAutopilotLimit] = []
+        for st in pace.accounts where stale || st.state.holdsStarts {
+            guard let a = page.accounts.first(where: { $0.id == st.account }) else { continue }
+            let why: QueueAutopilotHoldWhy
+            switch st.state {
+            case .ahead: why = .ahead
+            case .atReserve: why = .reserve
+            default: why = .failed
+            }
+            for agent in agents(of: a, page: page, runtime: runtime) {
+                out.append(QueueAutopilotLimit(agent: agent, resetsAt: stale ? nil : st.until, why: stale ? .failed : why, account: st.account,
+                                               harness: st.harness, window: stale ? nil : st.worst))
+            }
+        }
+        return out
+    }
+
+    /// The agents that hold the new starts: the limits of the accounts and the holds of the pace, one entry for each agent.
+    /// A limit wins, else the latest end.
+    @MainActor
+    static func holds(page: AgentAccountsPage?, pace: PacePage?, runtime: RuntimeConfig = PROJECTS_CFG.runtime, now: Date) -> [QueueAutopilotLimit] {
+        var out: [String: QueueAutopilotLimit] = [:]
+        var order: [String] = []
+        for l in limits(page: page, runtime: runtime) + paceHolds(pace: pace, page: page, runtime: runtime, now: now) {
+            guard let cur = out[l.agent] else {
+                out[l.agent] = l
+                order.append(l.agent)
+                continue
+            }
+            let wins = l.why == .limit ? cur.why != .limit : cur.why != .limit && (l.resetsAt ?? .distantPast) > (cur.resetsAt ?? .distantPast)
+            if wins { out[l.agent] = l }
+        }
+        return order.map { out[$0]! }
     }
 
     /// The agents that use an account: the agents of its defined account, else the agents with no account on its harness (the login of the Mac).

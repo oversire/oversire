@@ -162,8 +162,19 @@ final class QueuePageTests: XCTestCase {
     func testLimitedAgentLine() {
         let (_, plan, _) = rig()
         let at = now.addingTimeInterval(6 * 3600)
-        let m = build(plan, status(.on, limited: [.init(agent: "claude-max", resetsAt: at), .init(agent: "codex", resetsAt: nil)]))
-        XCTAssertEqual(m.autopilot?.limited.first?.text(now: now, calendar: cal), "■ claude-max is at its limit until 14:00. No new Ship starts until then.")
-        XCTAssertEqual(m.autopilot?.limited.last?.text(now: now, calendar: cal), "■ codex is at its limit. No new Ship starts until then.", "no reset time")
+        struct Case { var l: QueueAutopilotStatus.Limited; var mark: String; var text: String }
+        let cases = [
+            Case(l: .init(agent: "claude-max", resetsAt: at), mark: "■", text: "■ claude-max is at its account limit until 14:00. A new start that uses it waits for the reset."),
+            Case(l: .init(agent: "codex"), mark: "■", text: "■ codex is at its account limit. A new start that uses it waits for the reset."),
+            Case(l: .init(agent: "claude", resetsAt: at, why: .ahead), mark: "▲", text: "▲ claude is ahead of the pace until 14:00. A new start that uses it waits."),
+            Case(l: .init(agent: "claude", resetsAt: at, why: .reserve), mark: "‖", text: "‖ claude is at your reserve until the reset at 14:00. A new start that uses it waits."),
+            Case(l: .init(agent: "claude", why: .failed), mark: "?", text: "? OverSire cannot read the pace of claude. A new start that uses it waits."),
+        ]
+        let m = build(plan, status(.on, limited: cases.map(\.l)))
+        XCTAssertEqual(m.autopilot?.limited.count, cases.count)
+        for (c, line) in zip(cases, m.autopilot?.limited ?? []) {
+            XCTAssertEqual(line.mark.glyph, c.mark, "\(c.l.agent): the shape tells the why")
+            XCTAssertEqual(line.text(now: now, calendar: cal), c.text, c.l.agent)
+        }
     }
 }
