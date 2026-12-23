@@ -432,11 +432,12 @@ struct URLSessionWebSockets: WebSocketConnecting {
         let t0 = Date()
         let socket = URLSessionWebSocket(task: session.webSocketTask(with: request))
         if let maxMessage { socket.task.maximumMessageSize = maxMessage }
-        socket.task.resume()
-        // A ping waits for the handshake, so a bad token fails here.
+        // Wait for the handshake, so a bad token fails here. A ping is not safe for this: the task handles a pong only while a
+        // read is open, and a frame that comes before the pong blocks it (OVERSIRE-1299).
         do {
             try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
-                socket.task.sendPing { e in e.map { c.resume(throwing: $0) } ?? c.resume() }
+                socket.task.delegate = SocketOpening(c)
+                socket.task.resume()
             }
         } catch {
             log.request(request, status: (socket.task.response as? HTTPURLResponse)?.statusCode, ms: IOLog.ms(since: t0),
@@ -445,6 +446,26 @@ struct URLSessionWebSockets: WebSocketConnecting {
         }
         log.request(request, status: (socket.task.response as? HTTPURLResponse)?.statusCode ?? 101, ms: IOLog.ms(since: t0))
         return socket
+    }
+}
+
+/// Resumes one time: at the open handshake, or at the end of a task that did not open.
+private final class SocketOpening: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var waiter: CheckedContinuation<Void, Error>?
+
+    init(_ waiter: CheckedContinuation<Void, Error>) { self.waiter = waiter }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+        finish(.success(()))
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        finish(.failure(error ?? URLError(.networkConnectionLost)))
+    }
+
+    private func finish(_ r: Result<Void, Error>) {
+        lock.withLock { defer { waiter = nil }; return waiter }?.resume(with: r)
     }
 }
 

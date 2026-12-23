@@ -4,10 +4,22 @@ import OverSireCore
 import OverSireTestKit
 @testable import OverSireApp
 
+extension NWListener {
+    /// Starts on `queue` and gives the port.
+    fileprivate func open(on queue: DispatchQueue) async -> Int {
+        let ready = AsyncStream<Void> { cont in
+            stateUpdateHandler = { if case .ready = $0 { cont.yield(); cont.finish() } }
+        }
+        start(queue: queue)
+        for await _ in ready { break }
+        return Int(port!.rawValue)
+    }
+}
+
 /// A real HTTP server on loopback: "/slow" answers after 2 s, each other path at once.
 private final class SlowServer: @unchecked Sendable {
     let listener: NWListener
-    private let queue = DispatchQueue(label: "slow-server")
+    let queue = DispatchQueue(label: "slow-server")
     private final class Tally: @unchecked Sendable {
         private let lock = NSLock()
         private var n = 0
@@ -37,13 +49,28 @@ private final class SlowServer: @unchecked Sendable {
         }
     }
 
-    func start() async throws -> Int {
-        let ready = AsyncStream<Void> { cont in
-            listener.stateUpdateHandler = { if case .ready = $0 { cont.yield(); cont.finish() } }
+    deinit { listener.cancel() }
+}
+
+/// A real WebSocket server on loopback. It sends "call" at once after the open, before it answers a ping.
+private final class EagerSocketServer: @unchecked Sendable {
+    let listener: NWListener
+    let queue = DispatchQueue(label: "eager-socket-server")
+
+    init() throws {
+        let p = NWParameters.tcp
+        let ws = NWProtocolWebSocket.Options()
+        ws.autoReplyPing = true
+        p.defaultProtocolStack.applicationProtocols.insert(ws, at: 0)
+        listener = try NWListener(using: p, on: .any)
+        listener.newConnectionHandler = { [queue] c in
+            c.stateUpdateHandler = {
+                guard case .ready = $0 else { return }
+                let text = NWConnection.ContentContext(identifier: "text", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)])
+                c.send(content: Data("call".utf8), contentContext: text, completion: .contentProcessed { _ in c.receiveMessage { _, _, _, _ in } })
+            }
+            c.start(queue: queue)
         }
-        listener.start(queue: queue)
-        for await _ in ready { break }
-        return Int(listener.port!.rawValue)
     }
 
     deinit { listener.cancel() }
@@ -57,7 +84,7 @@ final class DaemonTransportTests: XCTestCase {
     /// The bug of OVERSIRE-426: slow calls took all connections, and a fast call timed out in the queue.
     func testSlowCallsDoNotDelayAFastCall() async throws {
         let server = try SlowServer()
-        let port = try await server.start()
+        let port = await server.listener.open(on: server.queue)
         let t = DaemonTransport()
         func request(_ path: String, timeout: TimeInterval) -> URLRequest {
             URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!, timeoutInterval: timeout)
@@ -76,6 +103,31 @@ final class DaemonTransportTests: XCTestCase {
         XCTAssertEqual(resp.statusCode, 200)
         XCTAssertLessThan(Date().timeIntervalSince(t0), 1, "the fast call waited for a connection")
         slow.cancel()
+    }
+
+    /// OVERSIRE-1299: an app call that waited for the app came before the pong, and the connect did not return.
+    func testSocketConnectsWhenAFrameComesFirst() async throws {
+        let server = try EagerSocketServer()
+        let port = await server.listener.open(on: server.queue)
+        let read = expectation(description: "the first frame")
+        let task = Task {
+            let c = try await URLSessionWebSockets.daemon.connect(URLRequest(url: URL(string: "ws://127.0.0.1:\(port)/v1/connect")!))
+            defer { c.close() }
+            let first = try await c.receive()
+            XCTAssertEqual(first, "call")
+            read.fulfill()
+        }
+        defer { task.cancel() }
+        await fulfillment(of: [read], timeout: 5)
+    }
+
+    func testSocketFailsWhenTheServerRefusesTheOpen() async throws {
+        let server = try SlowServer()
+        let port = await server.listener.open(on: server.queue)
+        do {
+            _ = try await URLSessionWebSockets.daemon.connect(URLRequest(url: URL(string: "ws://127.0.0.1:\(port)/v1/connect")!))
+            XCTFail("the socket opened")
+        } catch is ProviderError {}
     }
 
     func testLongTimeoutGoesOnTheLongSession() async throws {
