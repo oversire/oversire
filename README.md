@@ -450,7 +450,7 @@ OverSire is native Swift, compiled to one binary. No runtime, no garbage collect
 
 ## Contributing
 
-Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). The short version: keep it lean (native Swift, no dependencies other than SwiftTerm), keep it secure, keep it accessible.
+Contributions welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). The short version: the Swift app gets only bug fixes, because OverSire moves to a daemon with a browser UI. Keep it secure, keep it accessible.
 
 ## License
 

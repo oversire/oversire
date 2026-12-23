@@ -1,6 +1,6 @@
 # Contributing to OverSire
 
-Thanks for your interest! OverSire is intentionally small: native Swift, one Swift package (SwiftTerm, for the live terminal), and no other dependencies beyond macOS and the `gh` CLI. Contributions that keep it that way are very welcome.
+Thanks for your interest! OverSire moves to a daemon with a browser UI, in the [oversire CLI](https://github.com/oversire/cli) repo. The Swift app in this repo is frozen: it gets only bug fixes until the browser UI replaces it. Bug fixes are welcome here. For a new feature or a new vendor, open an issue first.
 
 ## Getting started
 
@@ -23,14 +23,14 @@ CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" ./build.sh
 
 ## Guidelines
 
-- **Keep it lean.** No external packages, no frameworks beyond AppKit, UserNotifications and Network. The code is one Swift package (`Package.swift`). `OverSireCore` holds the domain types and the provider protocols. Each vendor adapter is a target in `Sources/Providers/`. `Sources/OverSireApp` holds the AppKit UI: `main.swift` for the app delegate, plus one file per tab, settings page, and the project data layer. Repo picking is in `repo_catalog.swift` and `actions_settings.swift`. The live sync is in `live_sync.swift`, and the cloud settings are in `cloud_settings.swift`.
+- **Keep it lean.** Add no package and no framework. The code is one Swift package (`Package.swift`). `OverSireCore` holds the domain types and the provider protocols. Each vendor adapter is a target in `Sources/Providers/`. `Sources/OverSireApp` holds the AppKit UI: `main.swift` for the app delegate, plus one file per tab, settings page, and the project data layer. Repo picking is in `repo_catalog.swift` and `actions_settings.swift`. The live sync is in `live_sync.swift`, and the cloud settings are in `cloud_settings.swift`.
 - **Security matters.** The app shells out to `gh` only via hardcoded trusted paths with an allowlisted environment, and validates all repo input. Don't weaken these.
 - **Accessibility matters.** Status is never conveyed by colour alone (we use the Okabe-Ito palette plus shape/text signals). New UI should follow the same rule and stay keyboard-navigable.
 - **No telemetry, no GitHub tokens.** GitHub auth goes through the `gh` CLI. OverSire keeps the Plane tokens, the AI key, the cloud device token and the webhook secret in the Keychain. Secrets go to `gh` on stdin, never in argv.
 
 ## Adding a provider
 
-OverSire talks to each vendor through an adapter: a tracker, a code host, a CI provider or an agent runtime. To add a vendor, follow [docs/adding-a-provider.md](docs/adding-a-provider.md). Each layer has a template in `Sources/Providers/` that builds as it is.
+New vendors go into the daemon, not into this app. The Go guide comes with the Go provider seams. [docs/adding-a-provider.md](docs/adding-a-provider.md) describes the Swift adapters that exist.
 
 ## Open core
 

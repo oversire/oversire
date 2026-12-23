@@ -1,5 +1,7 @@
 # Add a provider
 
+> The Swift app is frozen. Do not write a new Swift adapter. New vendors go into the daemon (OVERSIRE-1169). This guide stays for fixes of the adapters that exist.
+
 A provider is an adapter for one vendor in one layer. The app has three provider layers:
 
 | Layer | Protocol | Example | Template |
