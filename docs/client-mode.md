@@ -25,6 +25,8 @@ Client mode lets a Mac show the data of another Mac. The other Mac is the home. 
 
 Not shared: the accounts and the tokens of each Mac, the window state and the local preferences.
 
+The app on the home Mac gives its vendor accounts and their tokens to the daemon of the same Mac, on loopback only. Thus `oversire vendor` also works with the app closed. A client Mac does not send its accounts.
+
 ## The states of the link
 
 | State | Meaning | Changes |

@@ -167,6 +167,17 @@ final class EventDeskTests: XCTestCase {
         XCTAssertNotEqual(r.first?.actorType, .agent)
     }
 
+    func testRerunMarksNameTheActorForOneHourForTheNamedRepos() {
+        let clock = CIOpsTests.Box(pollAt)
+        let d = desk(Outlet()) { clock.get() }
+        let agent = EventActor(type: .agent, name: "codex", via: "cli@mba")
+        d.ciRerunBy(repo: "o/r", run: "9", attempt: 2, actor: agent)
+        d.ciRerunBy(repo: "o/other", run: "4", attempt: 1, actor: agent)
+        XCTAssertEqual(d.rerunMarks(["o/r"]), [VendorMark(kind: .run, id: "9", attempt: 2, actor: agent)])
+        clock.set(pollAt.addingTimeInterval(EventDesk.rerunKept + 1))
+        XCTAssertEqual(d.rerunMarks(["o/r"]), [])
+    }
+
     func testViewedAtMostOnceEachTenMinutes() async {
         let o = Outlet()
         var t = start

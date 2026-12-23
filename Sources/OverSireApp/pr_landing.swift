@@ -50,6 +50,9 @@ final class PRLanding {
         itemKey = { [events] repo, c in events.changeItem(repo, c) }
     }
 
+    /// True while a landing is not finished. `reconcile` tries it again.
+    var hasOpen: Bool { landings.values.contains { !$0.finished } }
+
     /// The changes of `repo` that left the open list as merged.
     func ended(_ changes: [ChangeRequest], repo: String) async {
         guard mayAct() else { return }

@@ -21,6 +21,11 @@ public final class DaemonClient: Sendable {
 
     public func whoami() async throws -> DaemonInfo { try await get("/v1/whoami") }
 
+    /// Loopback only. 409: this daemon is not home.
+    public func sync(_ s: VendorAccountsSync) async throws -> VendorAccountsSyncResult {
+        try await call("PUT", "/v1/vendor-accounts", s)
+    }
+
     public func sessions() async throws -> DaemonSessionsPage { try await get("/v1/sessions?schema=\(Self.sessionSchema)") }
 
     /// Member route. 404: the daemon has no session with this id.
@@ -275,8 +280,10 @@ public final class DaemonClient: Sendable {
 
     /// 409 with a Lease: another holder has it. 409 with error and home: throws StoreNotHome.
     /// 403 with a home: the app is not on the home Mac. Throws LeaseRefused with that home.
-    public func acquire(_ name: String, _ r: LeaseRequest) async throws -> LeaseResult {
-        let (data, resp) = try await exchange(try json("POST", "/v1/leases/\(Self.escape(name))", r))
+    /// `reads` goes in the query: an old daemon has a strict decode of the body.
+    public func acquire(_ name: String, _ r: LeaseRequest, reads: String?) async throws -> LeaseResult {
+        let path = "/v1/leases/\(Self.escape(name))" + (reads.map { "?reads=\($0)" } ?? "")
+        let (data, resp) = try await exchange(try json("POST", path, r))
         if resp.statusCode == 409 {
             if let l = try? Self.decode(data) as Lease { return .other(l) }
             struct Body: Decodable { let error: String?; let home: String? }
@@ -601,6 +608,16 @@ public final class DaemonClient: Sendable {
     /// call it; a daemon or a paired CLI gets 403.
     public func putArtifactTargets(_ t: ArtifactTargets) async throws -> ArtifactTargets {
         try await call("PUT", "/v1/artifact-targets", t)
+    }
+
+    /// Who reads the vendor data on the home daemon.
+    public func vendorData() async throws -> VendorDataState { try await get("/v1/vendor-data") }
+
+    /// Asks the daemon to read now. The call can take as long as `wait`.
+    public func refreshVendorData(_ r: VendorRefresh) async throws -> VendorRefreshAnswer {
+        var req = try json("POST", "/v1/vendor-data/refresh", r)
+        req.timeoutInterval = TimeInterval((r.wait ?? 0) + 10)
+        return try Self.decode(try await send(req))
     }
 
     package func request(_ path: String) -> URLRequest {

@@ -232,6 +232,8 @@ final class ClientMirror {
     /// True while the WebSocket to the home daemon is up.
     var socketUp: () -> Bool = { true }
     var now: () -> Date = Date.init
+    /// Also gives the empty delta of a good pull to `apply`, when the reader has data.
+    var applyEmpty = false
     /// Runs `body` after `seconds`. Tests keep the call and run it by hand.
     var after: (TimeInterval, @escaping @MainActor () -> Void) -> Void = { s, body in
         DispatchQueue.main.asyncAfter(deadline: .now() + s) { MainActor.assumeIsolated(body) }
@@ -255,6 +257,8 @@ final class ClientMirror {
     private var running = false
     private var inFlight = false
     private var again = false
+    /// The `pullNow` calls that wait for the next pull to start.
+    private var waiting: [CheckedContinuation<Bool, Never>] = []
     private var timer: Timer?
     /// The state of the last good pull.
     private var base: ClientLink = .waiting
@@ -297,6 +301,8 @@ final class ClientMirror {
         running = false
         timer?.invalidate()
         timer = nil
+        waiting.forEach { $0.resume(returning: false) }
+        waiting = []
     }
 
     /// Pulls now. A call during a pull makes one more pull after it.
@@ -304,14 +310,25 @@ final class ClientMirror {
         guard running else { return }
         guard !inFlight else { again = true; return }
         inFlight = true
-        Task { [weak self] in
-            guard let self else { return }
-            await run()
+        let served = waiting
+        waiting = []
+        Task {
+            let ok = await run()
+            served.forEach { $0.resume(returning: ok) }
             inFlight = false
             if again {
                 again = false
                 pull()
             }
+        }
+    }
+
+    /// Ends after a pull that started after this call. False when that pull failed, or the mirror does not run.
+    func pullNow() async -> Bool {
+        guard running else { return false }
+        return await withCheckedContinuation { c in
+            waiting.append(c)
+            pull()
         }
     }
 
@@ -323,28 +340,31 @@ final class ClientMirror {
         pull()
     }
 
-    /// One pull with its state change. Tests call it.
-    func run() async {
+    /// One pull with its state change. True when the pull was good. Tests call it.
+    @discardableResult
+    func run() async -> Bool {
         var moved = false
         while true {
             do {
                 let d = try await reader.pull()
-                if !d.isEmpty { apply(d) }
+                var give = !d.isEmpty
+                if !give, applyEmpty { give = await reader.hasData }
+                if give { apply(d) }
                 failedSince = nil
                 await refreshStatus(d.needsUpdate)
-                return
+                return true
             } catch let e as StoreNotHome {
                 log.info("Mirror: \(e.message, privacy: .public)")
                 movingTo = e.home ?? homeName() ?? "home"
                 recompute()
-                guard !moved else { return }
+                guard !moved else { return false }
                 moved = true
                 await rehome?()
             } catch {
                 log.error("Mirror pull failed: \(String(describing: error), privacy: .public)")
                 if failedSince == nil { failedSince = now() }
                 recompute()
-                return
+                return false
             }
         }
     }
@@ -403,8 +423,8 @@ struct HomeMirrorFetch: MirrorFetch {
         return try await c.head()
     }
 
-    func page(after: Int64, limit: Int, epoch: String?) async throws -> MirrorPage {
+    func page(after: Int64, limit: Int, epoch: String?, withCI: Bool) async throws -> MirrorPage {
         guard let c = await home() else { throw NoHome() }
-        return try await c.page(after: after, limit: limit, epoch: epoch)
+        return try await c.page(after: after, limit: limit, epoch: epoch, withCI: withCI)
     }
 }

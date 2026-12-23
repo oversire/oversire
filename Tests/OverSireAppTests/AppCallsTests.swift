@@ -23,6 +23,29 @@ final class AppCallsTests: XCTestCase {
         XCTAssertEqual(r.first?.data?.array?.first?["title"]?.string, "Review desk")
     }
 
+    // OVERSIRE-1238
+    func testAccountChangeFlushesBeforeThePost() async {
+        actor Order {
+            var steps: [String] = []
+            func add(_ s: String) { steps.append(s) }
+        }
+        let rows: [(action: String, outcome: ActionResult, flushes: Bool)] = [
+            ("vendorAccount.add", .ok(summary: "added"), true),
+            ("vendorAccount.add", .failed("no"), true),
+            ("vendorAccount.remove", .ok(summary: "removed"), true),
+            ("vendorAccount.list", .ok(summary: "list"), false),
+        ]
+        for row in rows {
+            let order = Order()
+            let outcome = row.outcome
+            let spec = ActionSpec(id: row.action, title: "T", help: "", kind: .outward) { _ in outcome }
+            let calls = AppCalls(catalog: ActionList([spec]), flush: { await order.add("flush") }) { _ in await order.add("post") }
+            await calls.handle(AppCall(id: "c", action: row.action, args: .object([:])))
+            let steps = await order.steps
+            XCTAssertEqual(steps, row.flushes ? ["flush", "post"] : ["post"], row.action)
+        }
+    }
+
     // OVERSIRE-617
     func testReviewActionsAllowed() {
         for id in ["project.review", "project.setReview", "review.openPR", "review.mergePR"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }

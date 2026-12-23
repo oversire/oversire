@@ -178,8 +178,13 @@ public struct MirrorRuns: Codable, Hashable, Sendable {
 /// The body of a `prs` doc.
 public struct MirrorPRs: Codable, Hashable, Sendable {
     public var prs: [ChangeRequest]
+    /// The pull requests that left the open list. Only the daemon writes them.
+    public var ended: [ChangeRequest]?
 
-    public init(prs: [ChangeRequest]) { self.prs = prs }
+    public init(prs: [ChangeRequest], ended: [ChangeRequest]? = nil) {
+        self.prs = prs
+        self.ended = ended
+    }
 }
 
 /// The body of the `catalog` doc (id `home`). A client has no accounts, so this tells it
@@ -351,8 +356,8 @@ extension DaemonClient {
     }
 
     /// Member route. The docs with seq above `after`. A page can be large, so the call waits 30 s.
-    public func mirrorPage(after: Int64, limit: Int, epoch: String?) async throws -> MirrorPage {
-        var r = request("/v1/mirror/docs" + Self.query(["after": String(after), "limit": String(limit), "epoch": epoch]))
+    public func mirrorPage(after: Int64, limit: Int, epoch: String?, withCI: Bool = false) async throws -> MirrorPage {
+        var r = request("/v1/mirror/docs" + Self.query(["after": String(after), "limit": String(limit), "epoch": epoch, "with": withCI ? "ci" : nil]))
         r.timeoutInterval = 30
         return try await mirrorCall(r)
     }

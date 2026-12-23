@@ -152,22 +152,28 @@ final class AppCalls: @unchecked Sendable {
     private let vendor: VendorCalls?
     private let humanOnlyIds: Set<String>
     private let machine: @Sendable () -> String
+    private let flush: @Sendable () async -> Void
     private let post: @Sendable (AppCallResult) async throws -> Void
 
+    /// `flush` gives the accounts to the daemon. It runs before the post of an account add or remove.
     /// `post` sends the result to the daemon that sent the call. `vendor` runs the vendor CLI calls. Not in the catalog.
     /// `humanOnly` is a test hook. The app uses `AppCalls.humanOnly`. `machine` is the name of this Mac in the group.
     init(catalog: any ActionCatalog, vendor: VendorCalls? = nil, humanOnly: Set<String> = AppCalls.humanOnly,
-         machine: @escaping @Sendable () -> String = { EVENTS.machine() }, post: @escaping @Sendable (AppCallResult) async throws -> Void) {
+         machine: @escaping @Sendable () -> String = { EVENTS.machine() }, flush: @escaping @Sendable () async -> Void = {},
+         post: @escaping @Sendable (AppCallResult) async throws -> Void) {
         self.catalog = catalog
         self.vendor = vendor
         humanOnlyIds = humanOnly
         self.machine = machine
+        self.flush = flush
         self.post = post
     }
 
     /// A failed post is only logged: the daemon times out the call.
     func handle(_ call: AppCall) async {
         let r = await run(call)
+        // The daemon does not use its copy until the new list comes.
+        if ["vendorAccount.add", "vendorAccount.remove"].contains(call.action) { await flush() }
         do { try await post(r) } catch { log.error("app call \(call.id, privacy: .public) \(call.action, privacy: .public): the result did not post: \(error.localizedDescription, privacy: .public)") }
     }
 

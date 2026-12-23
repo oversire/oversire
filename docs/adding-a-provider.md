@@ -1,6 +1,6 @@
 # Add a provider
 
-> The Swift app is frozen. Do not write a new Swift adapter. New vendors go into the daemon (OVERSIRE-1169). This guide stays for fixes of the adapters that exist.
+> The Swift app is frozen. Do not write a new Swift adapter. New vendors go into the daemon (OVERSIRE-1169). This guide stays for fixes of the adapters that exist. The guide for the daemon is `docs/adding-a-provider.md` in the oversire/cli repo.
 
 A provider is an adapter for one vendor in one layer. The app has three provider layers:
 

@@ -19,6 +19,18 @@ final class AppEnvironmentGateTests: XCTestCase {
     private let plane = AccountConfig(account: AccountID(provider: .plane, id: "ocral"), values: ["workspace": "ocral"])
     private let timer = AccountConfig(account: AccountID(provider: .bigtimer, id: "bt.example.com"), values: ["server": "https://bt.example.com"])
 
+    func testPlaneBudget() async {
+        for (leads, daemonReads, perMinute) in [(true, false, 40), (true, true, 15), (false, false, 15)] {
+            let env = AppEnvironment()
+            // With no group the app leads. Before the first read of the group it does not.
+            let owner = AutomationOwner(home: { _ in leads ? .none : .unreachable("") }, device: "app", name: { "mbp" })
+            await owner.refresh()
+            owner.daemonReads = daemonReads
+            env.automationOwner = owner
+            XCTAssertEqual(env.planePerMinute, perMinute, "leads=\(leads) daemonReads=\(daemonReads)")
+        }
+    }
+
     func testBigTimerIsRegistered() throws {
         let d = try XCTUnwrap(AppEnvironment().registry.descriptor(.bigtimer))
         XCTAssertEqual(d.layer, .tracker)

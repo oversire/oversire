@@ -10,6 +10,7 @@ final class MirrorReaderTests: XCTestCase {
         var ready = true
         var pageSize = 500
         var appVersion = "1.42"
+        private(set) var askedCI: [Bool] = []
         private var docs: [MirrorDoc] = []
 
         func add(_ d: MirrorDoc) {
@@ -28,8 +29,9 @@ final class MirrorReaderTests: XCTestCase {
             lock.withLock { MirrorHead(epoch: epoch, head: Int64(docs.count), floor: 0, ready: ready, appVersion: appVersion) }
         }
 
-        func page(after: Int64, limit: Int, epoch sent: String?) async throws -> MirrorPage {
+        func page(after: Int64, limit: Int, epoch sent: String?, withCI: Bool) async throws -> MirrorPage {
             lock.withLock {
+                askedCI.append(withCI)
                 if let sent, sent != epoch { return MirrorPage(epoch: epoch, docs: [], next: 0, more: false, reset: true) }
                 let rest = docs.filter { $0.seq > after }
                 let take = Array(rest.prefix(min(limit, pageSize)))
@@ -91,13 +93,23 @@ final class MirrorReaderTests: XCTestCase {
         XCTAssertTrue(idle.isEmpty)
     }
 
-    func testCIKindsAreIgnored() async throws {
+    func testCIJobsAndEndedChangesAreInTheDelta() async throws {
+        let jobs = CIJobsDoc(repo: "acme/web", run: "9", attempt: 1, status: "completed", conclusion: "success", workflow: "ci", headSha: "abc",
+                             headBranch: "main", event: "push", url: "u", jobs: [], failures: [], final: true, fetchedAt: at)
+        let merged = ChangeRequest(number: 6, title: "T", state: "MERGED", author: .init(login: "me"), headRefName: "x", baseRefName: "main", url: "u",
+                                   createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", reviewDecision: nil, additions: 0,
+                                   deletions: 0, isDraft: false, labels: [], body: nil, mine: true)
         let feed = Feed()
-        feed.add(doc(.ciJobs, MirrorCodec.ciJobsID(repo: "acme/web", run: "9", attempt: 1), ["repo": "acme/web"]))
-        feed.add(doc(.runs, "acme/web", MirrorRuns(runs: [run("r1")])))
-        let reader = MirrorReader(fetch: feed, cache: cache())
+        feed.add(doc(.ciJobs, MirrorCodec.ciJobsID(repo: "acme/web", run: "9", attempt: 1), jobs))
+        feed.add(doc(.ciState, MirrorCodec.ciStateID, ["x": 1]))
+        feed.add(doc(.prs, "acme/web", MirrorPRs(prs: [], ended: [merged])))
+        feed.add(doc(.prs, "acme/old", ["prs": [ChangeRequest]()]))
+        let reader = MirrorReader(fetch: feed, cache: cache(), withCI: true)
         let d = try await reader.pull()
-        XCTAssertEqual(d.runs?["acme/web"]?.map(\.id), ["r1"])
+        XCTAssertEqual(feed.askedCI, [true])
+        XCTAssertEqual(d.ciJobs.map(\.run), ["9"])
+        XCTAssertEqual(d.ended.mapValues { $0.map(\.number) }, ["acme/web": [6]])
+        XCTAssertEqual(d.prs?.keys.sorted(), ["acme/old", "acme/web"], "a doc with no `ended` decodes")
         XCTAssertNil(d.needsUpdate)
     }
 

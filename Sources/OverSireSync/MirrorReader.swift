@@ -9,14 +9,15 @@ import OverSireCore
 /// The two reads of the feed. DaemonClient implements it. The app wraps it, because the home can move.
 public protocol MirrorFetch: Sendable {
     func head() async throws -> MirrorHead
-    func page(after: Int64, limit: Int, epoch: String?) async throws -> MirrorPage
+    /// `withCI` adds the `ci*` kinds. A daemon leaves them out otherwise.
+    func page(after: Int64, limit: Int, epoch: String?, withCI: Bool) async throws -> MirrorPage
 }
 
 extension DaemonClient: MirrorFetch {
     public func head() async throws -> MirrorHead { try await mirrorHead() }
 
-    public func page(after: Int64, limit: Int, epoch: String?) async throws -> MirrorPage {
-        try await mirrorPage(after: after, limit: limit, epoch: epoch)
+    public func page(after: Int64, limit: Int, epoch: String?, withCI: Bool) async throws -> MirrorPage {
+        try await mirrorPage(after: after, limit: limit, epoch: epoch, withCI: withCI)
     }
 }
 
@@ -34,6 +35,10 @@ public struct MirrorDelta: Sendable {
     /// All repos, when a `prs` doc changed. nil: no change.
     public var prs: [String: [ChangeRequest]]?
     public var activity: [ActivityEntry] = []
+    /// The CI jobs docs that changed.
+    public var ciJobs: [CIJobsDoc] = []
+    /// Repo → the pull requests that left the open list, for the `prs` docs that changed.
+    public var ended: [String: [ChangeRequest]] = [:]
     public var settings: JSONValue?
     public var catalog: ClientCatalog?
     /// The delta is the whole feed: the reader drops all data that this delta does not hold.
@@ -45,7 +50,7 @@ public struct MirrorDelta: Sendable {
 
     public var isEmpty: Bool {
         projects.isEmpty && items.isEmpty && removedItems.isEmpty && removedProjects.isEmpty && runs == nil && prs == nil
-            && activity.isEmpty && settings == nil && catalog == nil && !reset
+            && activity.isEmpty && ciJobs.isEmpty && ended.isEmpty && settings == nil && catalog == nil && !reset
     }
 }
 
@@ -143,6 +148,8 @@ public actor MirrorReader {
         var prs: [String: [ChangeRequest]] = [:]
         var gonePRs: Set<String> = []
         var activity: [String: ActivityEntry] = [:]
+        var ciJobs: [String: CIJobsDoc] = [:]
+        var ended: [String: [ChangeRequest]] = [:]
         var settings: JSONValue?
         var catalog: ClientCatalog?
         var skipped: Set<String> = []
@@ -191,9 +198,11 @@ public actor MirrorReader {
                 runs[d.id] = try MirrorCodec.value(MirrorRuns.self, from: body).runs
                 goneRuns.remove(d.id)
             case .prs:
-                if gone { prs[d.id] = nil; gonePRs.insert(d.id); return }
+                if gone { prs[d.id] = nil; ended[d.id] = nil; gonePRs.insert(d.id); return }
                 guard let body = d.body else { return }
-                prs[d.id] = try MirrorCodec.value(MirrorPRs.self, from: body).prs
+                let doc = try MirrorCodec.value(MirrorPRs.self, from: body)
+                prs[d.id] = doc.prs
+                ended[d.id] = doc.ended
                 gonePRs.remove(d.id)
             case .activity:
                 guard !gone, let body = d.body else { return }
@@ -204,7 +213,10 @@ public actor MirrorReader {
             case .settings:
                 guard !gone, let body = d.body else { return }
                 settings = body
-            case .ciJobs, .ciChecks, .ciState, .ciHistory:
+            case .ciJobs:
+                guard !gone, let body = d.body else { return }
+                ciJobs[d.id] = try MirrorCodec.value(CIJobsDoc.self, from: body)
+            case .ciChecks, .ciState, .ciHistory:
                 return
             }
         }
@@ -218,6 +230,7 @@ public actor MirrorReader {
 
     private let fetch: MirrorFetch
     private let cache: MirrorCache
+    private let withCI: Bool
     private let clock: @Sendable () -> Date
     private var epoch: String?
     private var cursor: Int64 = 0
@@ -231,9 +244,10 @@ public actor MirrorReader {
     private var lastPull: Date?
     private(set) public var head: MirrorHead?
 
-    public init(fetch: MirrorFetch, cache: MirrorCache, clock: @escaping @Sendable () -> Date = Date.init) {
+    public init(fetch: MirrorFetch, cache: MirrorCache, withCI: Bool = false, clock: @escaping @Sendable () -> Date = Date.init) {
         self.fetch = fetch
         self.cache = cache
+        self.withCI = withCI
         self.clock = clock
         let saved = cache.head()
         epoch = saved?.epoch
@@ -288,7 +302,7 @@ public actor MirrorReader {
         var resets = 0
         var next = after
         while true {
-            let p = try await fetch.page(after: after, limit: Self.pageLimit, epoch: sent)
+            let p = try await fetch.page(after: after, limit: Self.pageLimit, epoch: sent, withCI: withCI)
             if p.reset {
                 resets += 1
                 if resets > 3 { throw ProviderError.vendor(code: "mirror", message: "The mirror feed keeps changing.") }
@@ -328,6 +342,8 @@ public actor MirrorReader {
         d.items = b.items.mapValues { $0.values.sorted { $0.n < $1.n }.map(\.item) }
         d.removedItems = b.removedItems.mapValues { Array($0).sorted() }.filter { !$0.value.isEmpty }
         d.activity = b.activity.values.sorted { $0.at > $1.at }
+        d.ciJobs = b.ciJobs.sorted { $0.key < $1.key }.map(\.value)
+        d.ended = b.ended
         if b.reset {
             runs = [:]; prs = [:]; skipped = []
             catalog = nil; settings = nil

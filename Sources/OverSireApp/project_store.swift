@@ -42,6 +42,7 @@ struct LocalWrite {
     let marks: [String]               // item or epic ids marked in writeActors
     let items: [String: [LocalChange]]
     let epics: [Epic]                 // created or changed epics
+    var actor = EventActor.user       // `record` sets it
 }
 
 /// A comment event: the project, and the item when the event names it.
@@ -125,6 +126,10 @@ final class ProjectStore {
     var remote: ((_ what: String, _ args: JSONValue) async throws -> JSONValue)?
     /// Items that came before their project doc, by store key.
     private var orphans: [String: [Item]] = [:]
+    /// The ids of the items that left before their project doc came, by store key. Only `received` fills it.
+    private var orphanGone: [String: Set<String>] = [:]
+    /// Set on a home whose daemon reads the trackers. The store then asks the daemon and reads no tracker.
+    var daemonRead: (@MainActor (VendorRefresh) async -> VendorRefreshAnswer)?
     private(set) var liveKeys: Set<String> = []
     private(set) var intakeKeys: [String: Int] = [:]   // work item id → number, for keys such as TREBI-264
     private var loadingKeys: Set<String> = []
@@ -280,6 +285,9 @@ final class ProjectStore {
 
     func restartTimer() {
         timer?.invalidate()
+        timer = nil
+        // The daemon has its own times.
+        guard daemonRead == nil else { return }
         let minutes = min(30, max(2, PROJECTS_CFG.pollMinutes))
         let interval = TimeInterval(minutes * 60)
         let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in self?.poll() }
@@ -335,6 +343,11 @@ final class ProjectStore {
     func refresh(_ keys: [String], force: Bool, priority: CallPriority = .background, done: @escaping (Bool) -> Void) {
         // A client has no tracker. The mirror pull gives the data.
         guard !client else { done(true); return }
+        if daemonRead != nil {
+            // With no force, the call is a poll: the daemon polls by itself.
+            if force { refreshByDaemon(keys, done: done) } else { done(true) }
+            return
+        }
         let takes = force && priority == .user
         let running = keys.filter { owner[$0] != nil && (!takes || reads[$0]?.lane == .user) }
         var todo = keys.filter { !running.contains($0) }
@@ -414,9 +427,69 @@ final class ProjectStore {
         }
     }
 
+    /// The refs of the tracked projects in `keys`, for a request to the daemon.
+    func refs(_ keys: [String]) -> [ProjectRef] {
+        tracked.filter { keys.contains($0.ref.storeKey) }.map { p in
+            var ref = p.ref
+            ref.key = p.identifier
+            return ref
+        }
+    }
+
+    /// One forced read by the daemon. The data comes later, in a delta of the mirror.
+    private func refreshByDaemon(_ keys: [String], done: @escaping (Bool) -> Void) {
+        let projects = refs(keys)
+        guard let daemonRead, !projects.isEmpty else { done(true); return }
+        let request = VendorRefresh(projects: projects, wait: 20, marks: projects.flatMap { writeMarks($0.storeKey) })
+        Task { @MainActor in
+            let answer = await daemonRead(request)
+            DispatchQueue.main.async {
+                let failed = Dictionary(answer.failed.map { ($0.place, $0.error) }, uniquingKeysWith: { a, _ in a })
+                for p in projects { self.errors[p.storeKey] = failed[p.storeKey] }
+                let ok = answer.done && !projects.contains { failed[$0.storeKey] != nil }
+                self.lastError = projects.compactMap { p in failed[p.storeKey].map { "\(p.account.id): \($0)" } }.first
+                self.publish(DataChange(.projects, projects: Set(projects.map(\.storeKey)), origin: .user))
+                done(ok)
+            }
+        }
+    }
+
+    /// The error of the account that the daemon reads, on each of its projects. Nil clears it.
+    func accountError(_ account: AccountID, _ error: String?) {
+        let changed = tracked.filter { $0.ref.account == account }.map(\.ref.storeKey).filter { errors[$0] != error }
+        guard !changed.isEmpty else { return }
+        for k in changed { errors[k] = error }
+        publish(DataChange(.projects, projects: Set(changed), origin: .poll))
+    }
+
+    /// True while a list read or a comment read runs.
+    var reading: Bool { !owner.isEmpty || commentRun != nil }
+
+    /// The actors of the open writes and agent comments of a project. The daemon puts them in its event rows.
+    func writeMarks(_ key: String) -> [VendorMark] {
+        var out: [String: VendorMark] = [:]
+        let snap = snapshots[key]
+        for w in localWrites where w.project == key {
+            let epics = Set(w.epics.map(\.id.rawValue) + (snap?.epics ?? []).map(\.id.rawValue))
+            for id in w.marks {
+                out[id] = VendorMark(kind: epics.contains(id) ? .epic : .item, id: id, status: out[id]?.status, actor: w.actor)
+            }
+            for (id, changes) in w.items {
+                for case .status(let status) in changes { out[id] = VendorMark(kind: .item, id: id, status: status, actor: w.actor) }
+            }
+        }
+        let ids = Set((snap?.items ?? []).map(\.id))
+        for (id, c) in commentActors where c.until > now() && ids.contains(id) {
+            out[id] = VendorMark(kind: .item, id: id, status: out[id]?.status, actor: c.actor)
+        }
+        return out.values.sorted { $0.id < $1.id }
+    }
+
     /// Forced refresh after a write. A failed read runs again after each wait of `writeRetryWaits`.
     /// A new write of the key starts a new plan. `done` gets the result of the first read only.
     func refreshAfterWrite(_ key: String, priority: CallPriority = .user, done: @escaping (Bool) -> Void = { _ in }) {
+        // The daemon does the retries.
+        if daemonRead != nil { refresh([key], force: true, priority: priority, done: done); return }
         writeRetryPlans += 1
         let plan = writeRetryPlans
         writeRetry[key] = (plan, 0, priority)
@@ -609,22 +682,14 @@ final class ProjectStore {
         case .fresh(var snap, let gone):
             // A prune can come while the read runs.
             guard tracked.contains(where: { $0.ref.storeKey == key }) else { break }
-            errors[key] = nil
             let prior = snapshots[key]
             snap = ProjectStore.carried(snap, from: prior)
-            let old = Dictionary((prior?.items ?? []).map { ($0.id, $0.activityAt) }, uniquingKeysWith: { a, _ in a })
-            let moved = snap.items.filter { old[$0.id] != $0.activityAt }
-            changed = Set(moved.map(\.key))
-            changedIds = Set(moved.map(\.id))
-            let away = prior.map { now().timeIntervalSince($0.fetchedAt) > awayAfter } ?? false
-            if away { snap = ProjectStore.settled(snap) }
-            let before = digest(of: key)
             let covered = started.map { s in localWrites.filter { $0.project == key && $0.at <= s } } ?? []
-            absorb(snap, gone: gone, away: away ? Set(moved.map(\.id)) : nil)
-            drop(covered)
-            relations.forget(project: key, keeping: Set(snap.items.map { $0.key.uppercased() } + (snap.index ?? []).compactMap { $0.key?.uppercased() }))
-            if before != digest(of: key) { projects.insert(key) }
-            save()
+            let kept = keep(key, snap, after: prior, gone: gone, covered: covered, rows: true)
+            changed = kept.keys
+            changedIds = kept.ids
+            if kept.drew { projects.insert(key) }
+            let away = kept.away
             queueComments(key, prior: away ? nil : prior, started: started)
         case .failed(let why):
             errors[key] = why
@@ -641,6 +706,24 @@ final class ProjectStore {
         publish(projects.isEmpty ? nil : DataChange([.projects, .intake], projects: projects, origin: force ? .user : .poll))
         runAgain([key])
         pumpComments()
+    }
+
+    /// Keeps a new read of a tracked project, from the tracker or from the daemon. `base` is the read before it, and `covered`
+    /// are the writes that this read shows. `keys` and `ids` name the items that moved. `drew`: the view changed.
+    private func keep(_ key: String, _ snap: ProjectSnapshot, after base: ProjectSnapshot?, gone: Set<String>, covered: [LocalWrite],
+                      rows: Bool) -> (drew: Bool, keys: Set<String>, ids: Set<String>, away: Bool) {
+        errors[key] = nil
+        let old = Dictionary((base?.items ?? []).map { ($0.id, $0.activityAt) }, uniquingKeysWith: { a, _ in a })
+        let moved = snap.items.filter { old[$0.id] != $0.activityAt }
+        let ids = Set(moved.map(\.id))
+        let away = base.map { now().timeIntervalSince($0.fetchedAt) > awayAfter } ?? false
+        let snap = away ? ProjectStore.settled(snap) : snap
+        let before = digest(of: key)
+        absorb(snap, gone: gone, away: away ? ids : nil, rows: rows)
+        drop(covered)
+        relations.forget(project: key, keeping: Set(snap.items.map { $0.key.uppercased() } + (snap.index ?? []).compactMap { $0.key?.uppercased() }))
+        save()
+        return (before != digest(of: key), Set(moved.map(\.key)), ids, away)
     }
 
     /// True while comment reads wait or run.
@@ -671,7 +754,7 @@ final class ProjectStore {
 
     /// Reads the comments of the queued items, one project at a time, when no list read holds a key.
     private func pumpComments() {
-        guard commentRun == nil, owner.isEmpty, !hold else { return }
+        guard commentRun == nil, owner.isEmpty, !hold, daemonRead == nil else { return }
         while !commentOrder.isEmpty {
             let key = commentOrder.removeFirst()
             guard let ids = commentQueue.removeValue(forKey: key), let snap = snapshots[key],
@@ -779,6 +862,14 @@ final class ProjectStore {
             events.isEmpty || events.contains { $0.workspace == ref.workspace && ($0.project == nil || $0.project == ref.id) }
         }.map(\.storeKey)
         if keys.isEmpty { done(true); return }
+        if let daemonRead {
+            let request = VendorRefresh(projects: refs(keys), hint: true)
+            Task { @MainActor in
+                _ = await daemonRead(request)
+                DispatchQueue.main.async { done(true) }
+            }
+            return
+        }
         for hint in comments {
             for ref in tracked.map(\.ref) where ref.workspace == hint.workspace && ref.id == hint.project {
                 if let item = hint.item { commentWant[ref.storeKey, default: []].insert(item) } else if commentAny[ref.storeKey] == nil {
@@ -1349,7 +1440,7 @@ final class ProjectStore {
                 guard let self = self else { return }
                 if failed > 0 { self.lastError = "Could not set \(failed) of \(refs.count) items to \(state.name)" }
                 else if row { self.events.stateSet(found.item, in: snap, to: optionId, actor: actor) }
-                self.record(LocalWrite(project: found.key, at: self.now(), marks: [], items: Dictionary(uniqueKeysWithValues: changed.map { ($0, [.status(optionId)]) }), epics: []))
+                self.record(LocalWrite(project: found.key, at: self.now(), marks: [], items: Dictionary(uniqueKeysWithValues: changed.map { ($0, [.status(optionId)]) }), epics: []), by: actor)
                 done(failed == 0)
                 self.refreshAfterWrite(found.key)
             }
@@ -1498,6 +1589,8 @@ final class ProjectStore {
 
     /// Keeps a finished write in the view until a read that started after it ends.
     private func record(_ w: LocalWrite, by actor: EventActor = .user) {
+        var w = w
+        w.actor = actor
         localWrites.append(w)
         for id in w.marks { mark(id, actor) }
         if polled[w.project] == nil, let cur = snapshots[w.project] { polled[w.project] = cur }
@@ -1544,7 +1637,8 @@ final class ProjectStore {
 
     private func expireLocalWrites() {
         let cutoff = now().addingTimeInterval(-localWriteKeep)
-        let old = localWrites.filter { $0.at <= cutoff }
+        // With a daemon read, a write ends only when the copy covers it: a blocked daemon must not undo a click.
+        let old = daemonRead == nil ? localWrites.filter { $0.at <= cutoff } : []
         let stale = madeItems.filter { now().timeIntervalSince($0.value.at) >= madeKeep }
         var keys = Set(old.map(\.project))
         if !old.isEmpty { drop(old, rebuild: false) }
@@ -1560,7 +1654,8 @@ final class ProjectStore {
     }
 
     private func scheduleExpiry() {
-        let due = localWrites.map { $0.at.addingTimeInterval(localWriteKeep) } + madeItems.values.map { $0.at.addingTimeInterval(madeKeep) }
+        let writes = daemonRead == nil ? localWrites : []
+        let due = writes.map { $0.at.addingTimeInterval(localWriteKeep) } + madeItems.values.map { $0.at.addingTimeInterval(madeKeep) }
         guard let first = due.min() else { return }
         if let at = expiryAt, at <= first { return }
         expiryAt = first
@@ -2006,7 +2101,8 @@ final class ProjectStore {
     }
 
     /// `away`: the ids of the items that changed during a long break. They get one feed line in place of one line each.
-    func absorb(_ snap: ProjectSnapshot, gone: Set<String> = [], away: Set<String>? = nil) {
+    /// `rows`: false for a read of the daemon. The daemon writes the event rows, the item links and the feed lines.
+    func absorb(_ snap: ProjectSnapshot, gone: Set<String> = [], away: Set<String>? = nil, rows: Bool = true) {
         let key = snap.summary.ref.storeKey
         let old = polled[key] ?? snapshots[key]
         let all = ProjectStore.diff(old, snap)
@@ -2030,11 +2126,13 @@ final class ProjectStore {
         digests[key] = nil
         notifyIntake(old: old, new: snap)
         commentActors = commentActors.filter { $0.value.until > now() }
-        events.tracker(changes, old: old, new: snap, skipState: suppressNotify, actors: writeActors.merging(commentActors.mapValues(\.actor)) { a, _ in a })
-        events.epics(old: old, new: snap, actors: writeActors)
+        if rows {
+            events.tracker(changes, old: old, new: snap, skipState: suppressNotify, actors: writeActors.merging(commentActors.mapValues(\.actor)) { a, _ in a })
+            events.epics(old: old, new: snap, actors: writeActors)
+        }
         if let away, old != nil {
             let n = away.subtracting(back).count
-            if n > 0 {
+            if n > 0, rows {
                 append([ActivityEntry.make(projectKey: key, itemId: "", change: .away(items: n), actor: nil, url: snap.summary.url,
                                            at: snap.fetchedAt, itemKey: nil, title: snap.summary.title)])
             }
@@ -2060,7 +2158,7 @@ final class ProjectStore {
             if suppressNotify.contains(pair.itemId) || (me != nil && actor?.lowercased() == me) { own.insert(e.id) }
             return e
         }
-        append(entries)
+        if rows { append(entries) }
         readActivity.formUnion(own)
         let filtered = zip(changes, entries).filter { !own.contains($1.id) }.map(\.0)
         suppressNotify.subtract(changes.map(\.itemId))
@@ -2433,12 +2531,7 @@ extension ProjectStore {
             let prior = snapshots[key]
             let upserts = (orphans.removeValue(forKey: key) ?? []) + (d.items[key] ?? [])
             guard let base = d.projects[key] ?? prior else { orphans[key] = upserts; continue }
-            var items = d.reset ? [] : (prior?.items ?? [])
-            var at = Dictionary(items.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
-            for i in upserts {
-                if let n = at[i.id] { items[n] = i } else { at[i.id] = items.count; items.append(i) }
-            }
-            if let gone = d.removedItems[key].map(Set.init), !gone.isEmpty { items.removeAll { gone.contains($0.id) } }
+            let items = ProjectStore.upserted(d.reset ? [] : (prior?.items ?? []), upserts, removing: Set(d.removedItems[key] ?? []))
             let snap = ProjectStore.localized(ProjectStore.withItems(base, items))
             snapshots[key] = snap
             digests[key] = nil
@@ -2454,6 +2547,55 @@ extension ProjectStore {
         guard !touched.isEmpty || !d.activity.isEmpty || d.reset else { return }
         save()
         publish(DataChange([.projects, .intake], projects: touched, origin: .poll))
+    }
+
+    /// Applies the delta of a pull on the home. The daemon reads the trackers and writes the rows, so each project is taken
+    /// as a poll takes it, with the last read as its base. An open click stays until a read that started after it.
+    func received(_ d: MirrorDelta) {
+        if d.reset { orphans = [:]; orphanGone = [:] }
+        var touched = Set<String>()
+        let keys = Set(d.projects.keys).union(d.items.keys).union(d.removedItems.keys)
+        for key in keys.sorted() where tracked.contains(where: { $0.ref.storeKey == key }) {
+            let new = d.items[key] ?? [], left = Set(d.removedItems[key] ?? [])
+            let removed = (orphanGone[key] ?? []).subtracting(new.map(\.id)).union(left)
+            let upserts = ProjectStore.upserted(orphans[key] ?? [], new, removing: removed)
+            // The daemon writes the project doc last in each good read.
+            guard let doc = d.projects[key] else {
+                orphans[key] = upserts
+                orphanGone[key] = removed
+                continue
+            }
+            orphans[key] = nil
+            orphanGone[key] = nil
+            let base = polled[key] ?? snapshots[key]
+            let items = ProjectStore.upserted(d.reset ? [] : (base?.items ?? []), upserts, removing: removed)
+            let index = doc.index.map { Set($0.map(\.id)) }
+            let gone = index.map { all in Set((base?.items ?? []).map(\.id)).subtracting(all) } ?? []
+            let covered = localWrites.filter { $0.project == key && $0.at <= doc.fetchedAt }
+            let failed = errors[key] != nil
+            let kept = keep(key, ProjectStore.withItems(doc, items), after: base, gone: gone, covered: covered, rows: false)
+            relations.refresh(changed: kept.keys, ids: kept.ids)
+            if kept.drew || failed { touched.insert(key) }
+        }
+        if !d.activity.isEmpty {
+            // Each start of the home reader is a reset. With no feed yet, it is quiet.
+            if d.reset, activityCache.isEmpty { readActivity.formUnion(d.activity.map(\.id)) }
+            append(d.activity)
+            save()
+        }
+        guard !keys.isEmpty || !d.activity.isEmpty else { return }
+        publish(touched.isEmpty && d.activity.isEmpty ? nil : DataChange([.projects, .intake], projects: touched, origin: .poll))
+    }
+
+    /// `items` with the upserts applied by id, then without the removed ids.
+    private static func upserted(_ items: [Item], _ upserts: [Item], removing: Set<String>) -> [Item] {
+        var out = items
+        var at = Dictionary(out.enumerated().map { ($1.id, $0) }, uniquingKeysWith: { a, _ in a })
+        for i in upserts {
+            if let n = at[i.id] { out[n] = i } else { at[i.id] = out.count; out.append(i) }
+        }
+        if !removing.isEmpty { out.removeAll { removing.contains($0.id) } }
+        return out
     }
 
     /// A copy of the snapshot without its stubs.

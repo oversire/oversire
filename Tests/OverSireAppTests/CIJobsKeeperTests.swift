@@ -22,6 +22,16 @@ final class CIJobsKeeperTests: XCTestCase {
 
     private func runDoc(_ k: CIJobsKeeper, _ run: Int, attempt: Int? = 1) -> CIJobsDoc? { k.doc(repo: "o/r", run: "\(run)", attempt: attempt) }
 
+    func testReceivedKeepsTheDocsWithNoCall() {
+        let k = keeper()
+        let doc = CIJobsDoc(repo: "o/r", run: "1", attempt: 1, status: "completed", conclusion: "failure", workflow: "ci", headSha: "a",
+                            headBranch: "main", event: "push", url: "u", jobs: [], failures: [], final: true, fetchedAt: CITestQuota.now)
+        k.received([doc])
+        XCTAssertEqual(runDoc(k, 1), doc)
+        XCTAssertEqual(touched.last, ["o/r"])
+        XCTAssertEqual(reader.count("jobs"), 0)
+    }
+
     func testFetchesOncePerRunState() async {
         reader.setJobs("o/r", run: "1", [.sample("11")])
         let k = keeper()

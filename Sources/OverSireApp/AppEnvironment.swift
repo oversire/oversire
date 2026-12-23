@@ -55,12 +55,18 @@ final class AppEnvironment: @unchecked Sendable {
         set { lock.withLock { owner = newValue } }
     }
 
+    /// The larger budget only when the app leads and reads itself.
+    var planePerMinute: Int {
+        let o = automationOwner
+        return (o?.leads ?? true) && !(o?.daemonReads ?? false) ? Self.planeBudget.lead : Self.planeBudget.other
+    }
+
     /// One gate for each account. It stays when the adapter is made again.
     private func gate(_ a: AccountID) -> RateGate {
         if let g = lock.withLock({ gates[a] }) { return g }
         // Make the gate outside the lock: its init reads the budget, and the budget takes the lock.
         let made = RateGate(perMinute: { [weak self] in
-            (self?.automationOwner?.leads ?? true) ? Self.planeBudget.lead : Self.planeBudget.other
+            self?.planePerMinute ?? Self.planeBudget.other
         }, reserved: Self.planeReserved)
         return lock.withLock {
             if let g = gates[a] { return g }

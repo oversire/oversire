@@ -1,5 +1,6 @@
 import OverSireCore
 import OverSireSync
+import OverSireTestKit
 import XCTest
 @testable import OverSireApp
 
@@ -14,6 +15,13 @@ final class ClientMirrorTests: XCTestCase {
         private var _sourceName: String? = "mbp"
         private var _online = true
         private var _ready = true
+        /// With true, each head waits in `held` until the test releases it.
+        private var _holding = false
+        private var held: [CheckedContinuation<Void, Never>] = []
+
+        var holding: Bool { get { lock.withLock { _holding } } set { lock.withLock { _holding = newValue } } }
+        var waits: Int { lock.withLock { held.count } }
+        func release() { lock.withLock { held.isEmpty ? nil : held.removeFirst() }?.resume() }
 
         var epoch: String { get { lock.withLock { _epoch } } set { lock.withLock { _epoch = newValue } } }
         var fail: Error? { get { lock.withLock { _fail } } set { lock.withLock { _fail = newValue } } }
@@ -27,13 +35,14 @@ final class ClientMirrorTests: XCTestCase {
         }
 
         func head() async throws -> MirrorHead {
+            if holding { await withCheckedContinuation { c in lock.withLock { held.append(c) } } }
             if let e = fail { throw e }
             return lock.withLock {
                 MirrorHead(epoch: _epoch, head: 1, floor: 0, ready: _ready, source: _source, sourceName: _sourceName, appVersion: "1.42", sourceOnline: _online)
             }
         }
 
-        func page(after: Int64, limit: Int, epoch sent: String?) async throws -> MirrorPage {
+        func page(after: Int64, limit: Int, epoch sent: String?, withCI: Bool) async throws -> MirrorPage {
             if let e = fail { throw e }
             let e = epoch
             if let sent, sent != e { return MirrorPage(epoch: e, docs: [], next: 0, more: false, reset: true) }
@@ -51,10 +60,10 @@ final class ClientMirrorTests: XCTestCase {
         var jobs: [@MainActor () -> Void] = []
     }
 
-    private func rig(_ feed: Feed) -> (ClientMirror, Clock, Timers) {
+    private func rig(_ feed: Feed, apply: @escaping (MirrorDelta) -> Void = { _ in }) -> (ClientMirror, Clock, Timers) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("client-mirror-\(UUID().uuidString)").path
         let reader = MirrorReader(fetch: feed, cache: MirrorCache(dir: dir, debounce: 0))
-        let m = ClientMirror(reader: reader) { _ in }
+        let m = ClientMirror(reader: reader, apply: apply)
         let clock = Clock()
         let timers = Timers()
         m.now = { clock.t }
@@ -174,6 +183,41 @@ final class ClientMirrorTests: XCTestCase {
         XCTAssertEqual(calls, 1)
         XCTAssertEqual(during, .moving(to: "box"))
         guard case .live = m.status else { return XCTFail("the old data stays until the new feed is ready: \(m.status)") }
+    }
+
+    func testPullNowWaitsForAPullThatStartsAfterTheCall() async {
+        let feed = Feed()
+        feed.holding = true
+        let (m, _, _) = rig(feed)
+        m.start()
+        defer { m.stop() }
+        _ = await Wait.until { feed.waits == 1 }
+        var result: Bool?
+        let call = Task { result = await m.pullNow() }
+        await Task.yield()
+        feed.release()
+        _ = await Wait.until { feed.waits == 1 }
+        XCTAssertNil(result, "the pull that ran at the call does not count")
+        feed.holding = false
+        feed.release()
+        await call.value
+        XCTAssertEqual(result, true)
+        feed.fail = Down()
+        let failed = await m.pullNow()
+        XCTAssertFalse(failed)
+    }
+
+    func testAnEmptyDeltaReachesTheAppOnlyWithApplyEmpty() async {
+        for (applyEmpty, ready, applies) in [(false, true, 1), (true, true, 2), (true, false, 0)] {
+            let feed = Feed()
+            feed.ready = ready
+            var count = 0
+            let (m, _, _) = rig(feed) { _ in count += 1 }
+            m.applyEmpty = applyEmpty
+            await m.run()
+            await m.run()
+            XCTAssertEqual(count, applies, "applyEmpty \(applyEmpty), ready \(ready)")
+        }
     }
 
     func testNoSource() async {
