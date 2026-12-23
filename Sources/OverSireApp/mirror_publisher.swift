@@ -108,6 +108,9 @@ final class MirrorPublisher {
     private let debounce: TimeInterval
     private let withCI: () -> Bool
     private let withCIHistory: () -> Bool
+    private let kinds: () -> Set<MirrorKind>?
+    /// The kinds of the last full diff.
+    private var scope: Set<MirrorKind>?
 
     private var observation: ChangeBus.Observation?
     private var running = false
@@ -124,7 +127,8 @@ final class MirrorPublisher {
 
     init(home: @escaping () async -> DaemonClient?, rehome: @escaping () async -> Void, docs: MirrorDocSource, bus: ChangeBus = .shared,
          appVersion: String, source: String, sourceName: String, clock: @escaping () -> Date = Date.init, debounce: TimeInterval = 2,
-         withCI: @escaping () -> Bool, withCIHistory: @escaping () -> Bool = { false }) {
+         withCI: @escaping () -> Bool, withCIHistory: @escaping () -> Bool = { false },
+         kinds: @escaping () -> Set<MirrorKind>? = { nil }) {
         self.home = home
         self.rehome = rehome
         self.docs = docs
@@ -136,7 +140,11 @@ final class MirrorPublisher {
         self.debounce = debounce
         self.withCI = withCI
         self.withCIHistory = withCIHistory
+        self.kinds = kinds
     }
+
+    /// The set of kinds changed: a full diff follows.
+    func kindsChanged() { schedule(after: debounce) }
 
     var isRunning: Bool { running }
 
@@ -233,7 +241,7 @@ final class MirrorPublisher {
             guard let client = await home() else { throw NoHome() }
             guard running else { return }
             do {
-                if needsAll || client.base != base { try await sendAll(client) } else { try await sendPending(client) }
+                if needsAll || client.base != base || kinds() != scope { try await sendAll(client) } else { try await sendPending(client) }
                 return
             } catch let e as StoreNotHome {
                 log.info("Mirror: \(e.message, privacy: .public)")
@@ -262,6 +270,7 @@ final class MirrorPublisher {
         let pairs: [(String, Entry)] = index.docs.map { (Self.key($0.kind, $0.id), Entry(kind: $0.kind, id: $0.id, hash: $0.hash)) }
         known = Dictionary(pairs, uniquingKeysWith: { a, _ in a })
         base = client.base
+        scope = kinds()
         pending = Pending()
         var wanted: [MirrorDoc] = docs.projectDocs(nil)
         wanted += docs.runDocs(nil)
@@ -352,6 +361,9 @@ final class MirrorPublisher {
         let now = clock()
         var seen = Set<String>()
         var out: [Out] = []
+        // A tombstone of another kind would delete the data of the daemon.
+        let only = kinds()
+        let wanted = wanted.filter { only?.contains($0.kind) ?? true }
         for d in wanted {
             let k = Self.key(d.kind, d.id)
             seen.insert(k)
@@ -374,7 +386,7 @@ final class MirrorPublisher {
             doc.at = now
             out.append(Out(doc: doc, bytes: size))
         }
-        let gone = known.filter { !seen.contains($0.key) && inScope($0.value) }.sorted { $0.key < $1.key }
+        let gone = known.filter { !seen.contains($0.key) && inScope($0.value) && (only?.contains($0.value.kind) ?? true) }.sorted { $0.key < $1.key }
         for (_, e) in gone {
             out.append(Out(doc: MirrorDoc(kind: e.kind, id: e.id, v: MirrorCodec.version, at: now, deleted: true), bytes: 0))
         }

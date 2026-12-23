@@ -453,6 +453,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let cliClients = "cli-clients"
     public static let usageLimit = "usage-limit"
     public static let vendorAccounts = "vendor-accounts"
+    public static let vendorData = "vendor-data"
 
     public func has(_ feature: String) -> Bool { features?.contains(feature) ?? false }
 

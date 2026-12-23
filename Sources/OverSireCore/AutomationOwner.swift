@@ -16,7 +16,8 @@ public struct LeaseRefused: Error { public let home: String? }
 /// The lease calls of the home daemon. DaemonClient implements it.
 public protocol LeaseClient: Sendable {
     /// Throws StoreNotHome when the daemon is not home, and LeaseRefused when the app is not on the home Mac.
-    func acquire(_ name: String, _ r: LeaseRequest) async throws -> LeaseResult
+    /// `reads` tells who reads the vendor data. Nil: the caller reads.
+    func acquire(_ name: String, _ r: LeaseRequest, reads: String?) async throws -> LeaseResult
     func release(_ name: String, holder: String) async throws
     /// The lease now, or nil when nobody holds it. Throws StoreNotHome when the daemon is not home.
     func current(_ name: String) async throws -> Lease?
@@ -76,6 +77,7 @@ public final class AutomationOwner: @unchecked Sendable {
     private let client: Bool
     private var tail: Task<Void, Never>?
     private var loop: Task<Void, Never>?
+    private var reads = false
 
     /// home: the home of the lease. hint: the home that a 409 named, else nil. name: the machine name that the other apps show.
     /// client: a client only reads the lease. It never acquires or releases it.
@@ -91,6 +93,19 @@ public final class AutomationOwner: @unchecked Sendable {
     }
 
     public var role: AutomationRole { lock.withLock { current } }
+
+    /// True when the daemon reads the vendor data for this app. A change renews at once.
+    public var daemonReads: Bool {
+        get { lock.withLock { reads } }
+        set {
+            let renew = lock.withLock {
+                guard reads != newValue else { return false }
+                reads = newValue
+                return loop != nil
+            }
+            if renew { Task { await refresh() } }
+        }
+    }
 
     /// True when this app may run an automatic action now.
     public var mayAct: Bool {
@@ -178,7 +193,7 @@ public final class AutomationOwner: @unchecked Sendable {
         guard case .member(let m, let c, _) = target else { return nil }
         let r = LeaseRequest(holder: device, holderName: name(), ttlSeconds: Int(ttl))
         do {
-            switch try await c.acquire(Self.leaseName, r) {
+            switch try await c.acquire(Self.leaseName, r, reads: daemonReads ? "daemon" : nil) {
             case .held(let l) where l.holder == device: set(.owner(l))
             case .held, .other: return await observe(target)
             }

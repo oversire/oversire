@@ -84,6 +84,31 @@ final class MemberCallsTests: XCTestCase {
         XCTAssertEqual(lines, [])
     }
 
+    /// The answer to the client comes after the daemon took the read of the click, else after 15 s.
+    @MainActor func testTheAnswerWaitsForTheOpenReadOfTheDaemon() async {
+        for releases in [true, false] {
+            let rig = VendorReaderTests.Rig()
+            rig.daemon.hold = true
+            let reader = rig.reader(kept: true)
+            defer { rig.choice.removePersistentDomain(forName: rig.suite) }
+            let spec = ActionSpec(id: "item.setStatus", title: "Set", help: "", kind: .change) { _ in
+                await MainActor.run { _ = Task { _ = await reader.read(VendorRefresh(repos: ["o/r"])) } }
+                return .ok(summary: "Done.")
+            }
+            var answered = false
+            let call = call("item.setStatus")
+            Task {
+                _ = await MemberCalls().handle(call, actions: ActionList([spec])) { await reader.settle(limit: .seconds(15)) }
+                answered = true
+            }
+            await until { rig.daemon.sent.count == 1 && rig.timers.pending == 1 }
+            XCTAssertFalse(answered)
+            if releases { rig.daemon.release() } else { rig.timers.fire(through: 15) }
+            await until { answered }
+            rig.daemon.release()
+        }
+    }
+
     // OVERSIRE-826
     func testProjectReviewRunsOnTheHome() async throws {
         let review = ProjectReview(project: "SLING", mode: .pr, effective: .pr, detected: "d", root: "/w",

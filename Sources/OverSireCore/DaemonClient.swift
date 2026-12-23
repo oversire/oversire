@@ -280,8 +280,10 @@ public final class DaemonClient: Sendable {
 
     /// 409 with a Lease: another holder has it. 409 with error and home: throws StoreNotHome.
     /// 403 with a home: the app is not on the home Mac. Throws LeaseRefused with that home.
-    public func acquire(_ name: String, _ r: LeaseRequest) async throws -> LeaseResult {
-        let (data, resp) = try await exchange(try json("POST", "/v1/leases/\(Self.escape(name))", r))
+    /// `reads` goes in the query: an old daemon has a strict decode of the body.
+    public func acquire(_ name: String, _ r: LeaseRequest, reads: String?) async throws -> LeaseResult {
+        let path = "/v1/leases/\(Self.escape(name))" + (reads.map { "?reads=\($0)" } ?? "")
+        let (data, resp) = try await exchange(try json("POST", path, r))
         if resp.statusCode == 409 {
             if let l = try? Self.decode(data) as Lease { return .other(l) }
             struct Body: Decodable { let error: String?; let home: String? }

@@ -101,10 +101,11 @@ final class MirrorPublisherTests: XCTestCase {
     private func doc(_ kind: MirrorKind, _ id: String, _ n: Int = 0) -> MirrorDoc { MirrorDoc.make(kind, id: id, Body(n: n))! }
 
     private func publisher(_ docs: FakeDocs, bus: ChangeBus = ChangeBus(delay: 0, schedule: { _, f in f() }),
-                           home: @escaping () async -> DaemonClient?, rehome: @escaping () async -> Void = {}) -> MirrorPublisher {
+                           home: @escaping () async -> DaemonClient?, rehome: @escaping () async -> Void = {},
+                           kinds: @escaping () -> Set<MirrorKind>? = { nil }) -> MirrorPublisher {
         MirrorPublisher(home: home, rehome: rehome, docs: docs, bus: bus, appVersion: "1.0", source: "app-1", sourceName: "mbp",
                         clock: { Date(timeIntervalSince1970: 1_000_000) }, debounce: 3600, withCI: { [unowned self] in self.ci },
-                        withCIHistory: { [unowned self] in self.history })
+                        withCIHistory: { [unowned self] in self.history }, kinds: kinds)
     }
 
     private func started(_ docs: FakeDocs, _ h: FakeMirrorHome, bus: ChangeBus = ChangeBus(delay: 0, schedule: { _, f in f() })) async throws -> MirrorPublisher {
@@ -127,6 +128,24 @@ final class MirrorPublisherTests: XCTestCase {
         XCTAssertEqual(h.puts[0].epoch, "E1")
         XCTAssertEqual(h.puts[0].source, "app-1")
         XCTAssertTrue(h.puts[0].docs.allSatisfy { $0.hash.isEmpty && $0.seq == 0 && $0.v == 1 })
+    }
+
+    func testTheTwoKindsOfTheDaemonCaseSendNoTombstoneForTheOthers() async throws {
+        let docs = FakeDocs()
+        docs.projects = [doc(.project, "ocral/p1")]
+        let h = FakeMirrorHome()
+        h.index = [MirrorIndex.Entry(kind: .item, id: "ocral/p1/i1", hash: "x"), MirrorIndex.Entry(kind: .runs, id: "o/r", hash: "y")]
+        let c = client(h)
+        var only: Set<MirrorKind>? = [.settings, .catalog]
+        let p = publisher(docs, home: { c }, kinds: { only })
+        p.start()
+        try await p.flush()
+        XCTAssertEqual(Set(h.puts.flatMap(\.docs).map(\.kind)), [.settings, .catalog])
+        only = nil
+        try await p.flush()
+        let all = h.puts.last?.docs ?? []
+        XCTAssertEqual(all.filter { $0.deleted == true }.map(\.id).sorted(), ["o/r", "ocral/p1/i1"], "a change of the set compares all")
+        XCTAssertTrue(all.contains { $0.kind == .project })
     }
 
     func testUnchangedDocSendsNothing() async throws {

@@ -17,6 +17,7 @@ final class VendorHandoverTests: XCTestCase {
         var links = [VendorProjectLink(identifier: "FAKE", account: AccountID(provider: .plane, id: "a"))]
         var sends: [VendorAccountsSync] = []
         var error: ProviderError?
+        var refused: [VendorAccountRefusal] = []
         /// A held send waits for `release`.
         var hold = false
         private var held: [CheckedContinuation<Void, Never>] = []
@@ -41,7 +42,7 @@ final class VendorHandoverTests: XCTestCase {
             sends.append(s)
             if hold { await withCheckedContinuation { held.append($0) } }
             if let error { throw error }
-            return VendorAccountsSyncResult(accounts: s.accounts.count)
+            return VendorAccountsSyncResult(accounts: s.accounts.count, refused: refused)
         }
 
         func handover() -> VendorHandover {
@@ -221,4 +222,23 @@ final class VendorHandoverTests: XCTestCase {
         await until { done }
         rig.release()
     }
+
+    func testAcceptedOnlyAfterAGoodAnswerOfThisConnection() async {
+        let rig = Rig()
+        let h = rig.handover()
+        var calls = 0
+        h.onAccepted = { calls += 1 }
+        h.connected()
+        XCTAssertFalse(h.accepted)
+        await until { h.accepted }
+        XCTAssertEqual(calls, 1)
+        rig.refused = [VendorAccountRefusal(account: AccountID(provider: .plane, id: "a"), reason: .needsToken)]
+        h.connected()
+        XCTAssertFalse(h.accepted)
+        await until { rig.sends.count == 2 }
+        await h.flush()
+        XCTAssertFalse(h.accepted)
+        XCTAssertEqual(calls, 1)
+    }
+
 }

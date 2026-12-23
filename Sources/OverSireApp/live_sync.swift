@@ -157,6 +157,13 @@ final class LiveSync {
     private var watchFeed: CIWatchFeed?
     /// The state of the live feed of each tracker account that has one.
     private(set) var feedStates: [AccountID: LiveFeedState] = [:]
+    /// The daemon reads the vendor data, so no source polls a vendor.
+    var daemonReads = false {
+        didSet { if daemonReads != oldValue, plan != nil { start() } }
+    }
+    /// The live feeds of the daemon, while it reads. Nil: the feeds of this app.
+    private var daemonFeeds: [AccountID: LiveFeedState]?
+    private var shownFeeds: [AccountID: LiveFeedState] { daemonFeeds ?? feedStates }
     private var healthTasks: [Task<Void, Never>] = []
     private var consumer: Task<Void, Never>?
     private var watching = false
@@ -204,8 +211,10 @@ final class LiveSync {
     enum SourceKind { case polling, fallback, cloud, daemons, feeds }
 
     /// The sources that run. A client polls no provider and uses no cloud. It reads only the daemons.
-    static func sourceKinds(mode: AppMode, cloud: Bool, fallback: Bool) -> Set<SourceKind> {
+    static func sourceKinds(mode: AppMode, cloud: Bool, fallback: Bool, daemonReads: Bool) -> Set<SourceKind> {
         if mode == .client { return [.daemons] }
+        // The cloud stays: it carries the store, the runner, the questions and the alerts.
+        if daemonReads { return cloud ? [.daemons, .cloud] : [.daemons] }
         var k: Set<SourceKind> = [.polling, .daemons, .feeds]
         if cloud { k.insert(.cloud) }
         if fallback { k.insert(.fallback) }
@@ -229,7 +238,7 @@ final class LiveSync {
             }
         }
         let online: @Sendable () -> Bool = { NetworkPath.shared.isOnline }
-        let kinds = Self.sourceKinds(mode: MODE, cloud: p.cloud, fallback: !p.fallback.isEmpty)
+        let kinds = Self.sourceKinds(mode: MODE, cloud: p.cloud, fallback: !p.fallback.isEmpty, daemonReads: daemonReads)
         let polling = kinds.contains(.polling)
             ? PollingSource(providers: ENV.pollers(repos: polled), cursors: cursors, intervals: intervals, isOnline: online, onPolled: onPolled) : nil
         // Their own cursor file: two pollers of one account must not write the same cursor.
@@ -471,14 +480,35 @@ final class LiveSync {
 
     // MARK: Live feeds
 
-    func feedState(_ a: AccountID) -> LiveFeedState { feedStates[a] ?? .off }
+    func feedState(_ a: AccountID) -> LiveFeedState { shownFeeds[a] ?? .off }
+
+    /// The `live` values of the daemon. Nil: the app reads again.
+    func daemonStates(_ accounts: [VendorAccountState]?) {
+        let new = accounts.map { list in
+            Dictionary(list.compactMap { a -> (AccountID, LiveFeedState)? in
+                switch a.live {
+                case "off": return (a.account, .off)
+                case "connecting": return (a.account, .connecting)
+                case "live": return (a.account, .live)
+                case "retrying": return (a.account, .retrying(.transport(a.error ?? "The daemon connects again.")))
+                case "stopped": return (a.account, .stopped(.transport(a.error ?? "The daemon stopped the live feed.")))
+                default: return nil
+                }
+            }, uniquingKeysWith: { x, _ in x })
+        }
+        let old = shownFeeds
+        guard new != daemonFeeds else { return }
+        daemonFeeds = new
+        bus.post(DataChange(.connection, origin: .event))
+        for a in Set(old.keys).union(shownFeeds.keys) where (old[a] == .live) != isFeedLive(a) { sink?.relayFeedChanged(a, live: isFeedLive(a)) }
+    }
 
     /// For shots only.
     func seedFeed(_ a: AccountID, _ s: LiveFeedState) { feedStates[a] = s }
 
-    func isFeedLive(_ a: AccountID) -> Bool { feedStates[a] == .live }
+    func isFeedLive(_ a: AccountID) -> Bool { shownFeeds[a] == .live }
 
-    var liveFeedCount: Int { feedStates.values.filter { $0 == .live }.count }
+    var liveFeedCount: Int { shownFeeds.values.filter { $0 == .live }.count }
 
     /// "Connect again": ends the backoff, or starts a stopped feed.
     func reconnectFeed(_ a: AccountID) {
