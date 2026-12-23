@@ -3,12 +3,12 @@ import OverSireCore
 @testable import OverSireAI
 import OverSireTestKit
 
-/// Each file in Contract/fixtures decodes, encodes again and gives the same JSON.
+/// Each fixture of a Swift type decodes, encodes again and gives the same JSON.
 final class ContractTests: XCTestCase {
     static let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         .deletingLastPathComponent().appendingPathComponent("Contract")
 
-    // Fixture folder → Swift type. A new folder needs an entry here.
+    // Fixture folder → Swift type, only for the types that the app has.
     static let types: [String: @Sendable (Data) throws -> Data] = [
         "provider-event": roundTrip(ProviderEvent.self),
         "app-call": roundTrip(AppCall.self),
@@ -323,9 +323,6 @@ final class ContractTests: XCTestCase {
         "pace-hold": roundTrip(PaceHold.self),
     ]
 
-    // Fixture folders that hold test cases, not a wire type.
-    static let caseFolders: Set<String> = ["claude-screens", "agent-account-env", "agent-command", "arbor-links"]
-
     // Schema file → x-oversire-schema. store.json is 2: QueueLane lost lastStarted and error.
     // jobs.json and suggestion.json are 2: the job kind and the proposal type sequence became plan.
     // daemon.json is 3: the phase limited. daemon.json was 2: the worker types went away (OVERSIRE-322). actions.json is 2: the relation kind duplicate (OVERSIRE-336).
@@ -363,15 +360,12 @@ final class ContractTests: XCTestCase {
 
     func testFixturesRoundTrip() throws {
         let fm = FileManager.default
-        // claude-screens holds terminal screens for the parsers. agent-account-env and agent-command hold test cases.
-        let folders = try fm.contentsOfDirectory(atPath: Self.root.appendingPathComponent("fixtures").path)
-            .filter { !$0.hasPrefix(".") && !Self.caseFolders.contains($0) }
-        XCTAssertFalse(folders.isEmpty)
         var count = 0
-        for folder in folders.sorted() {
-            let rt = try XCTUnwrap(Self.types[folder], "no Swift type for fixtures/\(folder)")
+        for (folder, rt) in Self.types.sorted(by: { $0.key < $1.key }) {
             let dir = Self.root.appendingPathComponent("fixtures/\(folder)")
-            for name in try fm.contentsOfDirectory(atPath: dir.path).filter({ $0.hasSuffix(".json") }).sorted() {
+            let names = try fm.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".json") }.sorted()
+            XCTAssertFalse(names.isEmpty, "no fixture in fixtures/\(folder)")
+            for name in names {
                 let data = try Data(contentsOf: dir.appendingPathComponent(name))
                 let back = try rt(data)
                 XCTAssertEqual(String(decoding: try canonical(back), as: UTF8.self),
@@ -403,12 +397,10 @@ final class ContractTests: XCTestCase {
 
     func testSchemaFilesCarryTheVersion() throws {
         let dir = Self.root.appendingPathComponent("schema")
-        let names = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".json") }
-        XCTAssertEqual(Set(names), Set(Self.versions.keys))
-        for name in names {
+        for (name, version) in Self.versions {
             let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: dir.appendingPathComponent(name))) as? [String: Any])
             XCTAssertEqual(obj["$schema"] as? String, "https://json-schema.org/draft/2020-12/schema", name)
-            XCTAssertEqual(obj["x-oversire-schema"] as? Int, Self.versions[name], name)
+            XCTAssertEqual(obj["x-oversire-schema"] as? Int, version, name)
         }
     }
 
@@ -514,19 +506,19 @@ final class ContractTests: XCTestCase {
         }
     }
 
-    /// Each kind of event-kinds.json has the fixture event/<kind>.json, and each fixture has a kind of the catalog.
+    /// Each kind of event-kinds.json has the fixture event/<kind>.json, and each fixture follows the catalog.
+    /// A name with a `-` is an extra case. No event kind has a `-`.
     func testEventCatalogMatchesTheFixtures() throws {
         let catalog = try EventCatalog.load(contract: Self.root)
         let dir = Self.root.appendingPathComponent("fixtures/event")
         let names = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter { $0.hasSuffix(".json") }
-        let special: Set<String> = ["parent-unknown.json", "private-prompt.json", "provider-human.json", "system-reopen.json", "epic.updated-health-poll.json", "epic.closed-auto.json", "settings.changed-verify.json", "verify.toolchain.installed-settings.json", "wait.started-turn-end.json", "agent.changed-cli.json", "account.changed-imported.json", "secret.resolved-account.json", "session.started-defined-account.json", "price.changed-account.json", "price.changed-removed.json", "account.changed-vendor.json", "account.removed-vendor.json", "account.changed-cloud.json", "settings.changed-cloud.json", "artifact.saved-draft.json", "artifact.saved-snapshot.json", "hooks.repaired-added.json", "project.settings_changed-runbooks.json", "runbook.changed-fixed.json", "autopilot.turned_on-agent.json", "autopilot.turned_off-scope-done.json", "autopilot.resumed-pause-ended.json", "autopilot.resumed_all-pause-ended.json", "queue.added-batch.json", "plan.started-together.json", "settings.changed-arbor.json", "artifact.session.linked-cleared.json", "artifact.session.linked-wait.json", "pace.parked-stopped.json", "artifact.comment.added-point.json"]
-        XCTAssertEqual(Set(names).subtracting(special), Set(catalog.kinds.keys.map { "\($0).json" }), "one fixture for each kind")
+        XCTAssertEqual(Set(names.filter { !$0.contains("-") }), Set(catalog.kinds.keys.map { "\($0).json" }), "one fixture for each kind")
         let dec = JSONDecoder()
         dec.dateDecodingStrategy = .iso8601
         for name in names {
             let e = try dec.decode(Event.self, from: Data(contentsOf: dir.appendingPathComponent(name)))
             XCTAssertEqual(catalog.problems(e.draft), [], name)
-            if !special.contains(name) { XCTAssertEqual("\(e.kind.rawValue).json", name) }
+            if !name.contains("-") { XCTAssertEqual("\(e.kind.rawValue).json", name) }
         }
         XCTAssertFalse(catalog.problems(EventDraft(id: "x:1", at: Date(), kind: "made.up", actorType: .human, actor: "a", via: "cli", summary: "")).isEmpty)
     }

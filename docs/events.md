@@ -6,7 +6,7 @@ Each change in the work of an item makes one row in the `events` table of the ho
 
 When you add or change a feature, add its events in the same change.
 
-- A new action of a human, an agent, the system or a provider needs an event kind. Add the kind to `Contract/schema/event-kinds.json` first, with the fixture `Contract/fixtures/event/<kind>.json`.
+- A new action of a human, an agent, the system or a provider needs an event kind. Add the kind to `contract/schema/event-kinds.json` in the `oversire/cli` repo first, with its fixture `contract/fixtures/event/<kind>.json`, then copy the contract.
 - Each row has `item`, `actorType` and `actor`. Set `parentItem` when you know it.
 - The id is `<source>:<native id>`. A poll and a webhook of the same change give the same id.
 - Prompt text and `payload` are private. Only `summary` leaves the home daemon.

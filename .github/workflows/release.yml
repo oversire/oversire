@@ -14,6 +14,8 @@ on:
       - 'assets/**'
       - 'LICENSE'
       - 'update.sh'
+      - 'Contract/**'
+      - 'Tests/**'
   workflow_dispatch:
 
 permissions: {}

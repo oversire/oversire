@@ -120,7 +120,7 @@ public struct AgentAccountDef: StoreRecord {
 
     public var id: String
     public var label: String?                 // nil: the harness and the name
-    public var harness: String                // an AgentBinder Harness raw value
+    public var harness: String                // an agent-wire harness name
     public var provider: AgentProvider
     public var login: AgentAccountLogin
     public var secretKey: String?             // the env key of the secret; nil for a subscription

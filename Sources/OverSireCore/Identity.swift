@@ -40,7 +40,7 @@ public struct PersonRef: Hashable, Sendable, Codable {
     }
 }
 
-/// An agent CLI. The raw values are the same as the AgentBinder Harness raw values.
+/// An agent CLI. agent-wire owns the list: the raw values are its harness names. The set is open.
 public struct AgentName: RawRepresentable, Hashable, Sendable, Codable, ExpressibleByStringLiteral, CustomStringConvertible {
     public let rawValue: String
     public init(rawValue: String) { self.rawValue = rawValue }

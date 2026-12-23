@@ -279,7 +279,7 @@ To run a suite against the real vendor, add a test to `Tests/LiveTests`. These t
 The app maps each poll to rows of the events table (see `docs/events.md`). The mappers work on the protocol, not on the vendor: `TrackerEvents`, `EpicEvents`, `ChangeEvents` and `CIEvents` in `Sources/OverSireSync/ProviderEvents.swift`. Thus an adapter that fills the protocol types needs no event code.
 
 1. Give stable ids. The row id is `<provider>:<native id>`. The cloud webhook of the same change must give the same id.
-2. Add a kind only for activity that the protocol does not cover. Add it to `Contract/schema/event-kinds.json` first, with the fixture `Contract/fixtures/event/<kind>.json`, and map it in the mapper of the layer.
+2. Add a kind only for activity that the protocol does not cover. Add it to `contract/schema/event-kinds.json` in the `oversire/cli` repo first, with its fixture `contract/fixtures/event/<kind>.json`, then copy the contract. Map it in the mapper of the layer.
 3. Put no token and no body text in a row. A row holds ids, states and a short title.
 4. The layer suites (`TrackerConformance`, `CodeHostConformance`, `CIConformance`) check that each row follows the catalog.
 
