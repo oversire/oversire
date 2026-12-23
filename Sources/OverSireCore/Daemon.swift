@@ -1101,12 +1101,15 @@ public struct Lease: Codable, Hashable, Sendable {
     public var holderName: String
     public var epoch: Int
     public var until: Date
+    /// "daemon": the holder takes the vendor data from the home daemon. Nil: the holder reads the vendors.
+    public var reads: String?
 
-    public init(name: String, holder: String, holderName: String, epoch: Int, until: Date) {
+    public init(name: String, holder: String, holderName: String, epoch: Int, until: Date, reads: String? = nil) {
         self.name = name
         self.holder = holder
         self.holderName = holderName
         self.epoch = epoch
         self.until = until
+        self.reads = reads
     }
 }

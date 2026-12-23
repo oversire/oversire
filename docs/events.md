@@ -148,13 +148,15 @@ A change of the Verify placement writes `settings.changed` with `section: verify
 
 The CI poll of the app writes `ci.stuck` once for each run attempt that waits more than 1 h, or that a newer run of the same workflow and branch passed. The actor is `stuck-runs` (type system).
 
-`oversire vendor run` writes one `vendor.call` row for each run of a vendor CLI. The summary has the CLI name, the subcommand words and the exit code, never the args. The app writes no row for a refused call.
+`oversire vendor run` writes one `vendor.call` row for each run of a vendor CLI. The summary has the CLI name, the subcommand words and the exit code, never the args. The daemon writes this row for the runs that it does, as the app does for its own. The app writes no row for a refused call.
 
 `oversire vendor skill` is a read. It writes no row.
 
 `oversire ticket new|plan|work` writes one `session.claimed` row when the start key of the session changes. A second bind with the same key writes no row.
 
-`oversire vendor install` writes one `vendor.installed` row for a new or updated OverSire copy of a vendor CLI, and `oversire vendor remove` writes one `vendor.removed` row. An install of the version that is there already, or a remove with no OverSire copy, writes no row.
+`oversire vendor install` writes one `vendor.installed` row for a new or updated OverSire copy of a vendor CLI, and `oversire vendor remove` writes one `vendor.removed` row. An install of the version that is there already, or a remove with no OverSire copy, writes no row. The daemon also writes these rows.
+
+The daemon writes the vendor rows of the changes that it does: `oversire vendor account add|rm` on a machine with no app, and `rm` of an account that the daemon added. The id is `account:<machine>:<call id>`. The actor is the person of the CLI, with `via` `cli`. A hand-over from the app writes no row.
 
 `item.edit` (the title and description editor of the app, and the `oversire item edit` command) writes one `item.updated` row. The `fields` list has `title` and `body`, for each field that changed. The summary tells the size of the change, for example `Description (+71 characters)`. The row holds no title or body text. A write of dates only writes no edit row.
 
@@ -164,6 +166,7 @@ A write from an `oversire` command (an app call) names the agent as the actor. T
 
 1. **The daemon.** `cli/capture` writes the rows of the hook calls, the session book, the questions, the reviews, the runbook steps and the queue. `cli/gitwatch` reads the reflogs and writes the git rows. A working session in a worktree makes its git rows agent rows.
 2. **The app.** `ProviderEvents` (`TrackerEvents`, `ChangeEvents`, `CIEvents`) maps each poll to rows. A poll with no change gives no row. `EventDesk` writes the rows of your actions in the app. An action from a notification runs the same app action, and writes the same rows. `EventSender` keeps the rows until a daemon takes them: the local daemon first, else the home daemon.
+   **The daemon reader.** The home daemon (`cli/poll`) reads the repos and the tracker projects, compares each answer with the stored state, and writes one row for each difference: `ci.*`, `pr.*`, `item.*`, `comment.created`, `intake.created` and `epic.*`. The ids are those of the app and of a webhook, so a repeat is dropped. A pull request or epic of a first read gives no row, and a run older than 3 days gives none. `VendorMark` of a refresh names the agent or the system as the actor.
 3. **The outbox.** A member daemon sends its rows to `POST /v1/events` of the home daemon, in `seq` order, at least once. When the home does not answer, the rows wait and the outbox tries again: 2 s, then twice as long, at most 5 min. The home drops a repeat by its id. The `at` time stays the time of the change.
 4. **The spool.** When the daemon does not answer a writer, the writer keeps the rows in `<data>/events.spool`. `oversire ticket applied` is such a writer. A refusal or a server error is not spooled. The daemon reads the spool at the start and each 10 s.
 5. **The readers.** `GET /v1/items/{key}/events?tree=1&after=&kinds=&limit=` gives the rows of an item and its sub-items. A new row also goes out as an `event` frame on the daemon socket. The app adds the frame to each open item tree with no new read.

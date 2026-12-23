@@ -146,6 +146,16 @@ final class EventDesk: @unchecked Sendable {
         return rerunBy[rerunKey(repo, run, attempt)]?.actor
     }
 
+    /// The run marks of the reruns that the app started on these repos.
+    func rerunMarks(_ repos: [String]) -> [VendorMark] {
+        let at = now(), want = Set(repos)
+        return rerunBy.sorted { $0.key < $1.key }.compactMap { key, rerun in
+            let part = key.split(separator: "|").map(String.init)
+            guard at.timeIntervalSince(rerun.at) < Self.rerunKept, part.count == 3, want.contains(part[0]) else { return nil }
+            return VendorMark(kind: .run, id: part[1], attempt: Int(part[2]), actor: rerun.actor)
+        }
+    }
+
     /// The app started attempt `attempt` of a run. The next poll names `actor` in the ci.rerun row.
     func ciRerunBy(repo: String, run: String, attempt: Int, actor: EventActor) {
         rerunBy[rerunKey(repo, run, attempt)] = (named(actor), now())
