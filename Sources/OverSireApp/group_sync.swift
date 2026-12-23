@@ -24,6 +24,9 @@ final class GroupSync {
     private let leases: LeaseDirectory
     private let http: any HTTPTransport
     private var group: Group?
+    /// `isHome` of the local link changed.
+    var onHomeChanged: (() -> Void)?
+    private var localHome = true
     // True when the group came after the first read of the daemons. Before it, nil does not mean solo.
     private var loaded = false
     private(set) var runtimes: [String: [ProviderID]] = [:]
@@ -130,6 +133,10 @@ final class GroupSync {
     func apply() {
         if leases.update(read: loaded, group: group, links: hub.links, live: live.map(\.machine)) {
             Task { [owner] in await owner.refresh() }
+        }
+        if let l = hub.links.first(where: \.local), isHome(machine: l.machine, local: true) != localHome {
+            localHome.toggle()
+            onHomeChanged?()
         }
         writes.use(storeHome(group: group, cloud: cloud, links: live))
         desk.update(choice)

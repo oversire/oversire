@@ -452,6 +452,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let agentTimeTie = "agent-time-tie"
     public static let cliClients = "cli-clients"
     public static let usageLimit = "usage-limit"
+    public static let vendorAccounts = "vendor-accounts"
 
     public func has(_ feature: String) -> Bool { features?.contains(feature) ?? false }
 
@@ -473,6 +474,70 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
         self.listen = listen
         self.alerts = alerts
         self.arbor = arbor
+    }
+}
+
+/// The body of PUT /v1/vendor-accounts: the vendor accounts of the app of this machine. Loopback only.
+public struct VendorAccountsSync: Codable, Sendable, Equatable {
+    public var accounts: [VendorAccountSecret]
+    /// Nil keeps the stored links of the daemon.
+    public var projects: [VendorProjectLink]?
+
+    public init(accounts: [VendorAccountSecret], projects: [VendorProjectLink]? = nil) {
+        self.accounts = accounts
+        self.projects = projects
+    }
+}
+
+/// One vendor account. No description and no mirror shows the token.
+public struct VendorAccountSecret: Codable, Sendable, Equatable, CustomStringConvertible, CustomReflectable {
+    public var account: AccountID
+    public var values: [String: String]
+    /// Nil keeps the stored token of the daemon.
+    public var token: String?
+
+    public init(account: AccountID, values: [String: String], token: String? = nil) {
+        self.account = account
+        self.values = values
+        self.token = token
+    }
+
+    public var description: String { "\(account.provider.rawValue):\(account.id)" }
+    public var customMirror: Swift.Mirror { Swift.Mirror(self, children: ["account": account, "values": values]) }
+}
+
+/// The tracker account of a project identifier.
+public struct VendorProjectLink: Codable, Sendable, Equatable {
+    public var identifier: String
+    public var account: AccountID
+
+    public init(identifier: String, account: AccountID) {
+        self.identifier = identifier
+        self.account = account
+    }
+}
+
+public struct VendorAccountsSyncResult: Codable, Sendable, Equatable {
+    /// The number of accounts that the daemon keeps.
+    public var accounts: Int
+    public var refused: [VendorAccountRefusal]
+
+    public init(accounts: Int, refused: [VendorAccountRefusal] = []) {
+        self.accounts = accounts
+        self.refused = refused
+    }
+}
+
+/// A row that the daemon did not take.
+public struct VendorAccountRefusal: Codable, Sendable, Equatable {
+    public enum Reason: String, Codable, Sendable { case needsToken, noTokenAllowed }
+
+    public var account: AccountID
+    public var reason: Reason
+
+    public init(account: AccountID, reason: Reason) {
+        self.account = account
+        self.reason = reason
     }
 }
 
