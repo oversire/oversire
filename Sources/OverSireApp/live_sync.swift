@@ -134,6 +134,8 @@ final class LiveSync {
     var unhooked: () -> [String] = { [] }
     /// Runs the CLI calls of the local daemon. Nil: the calls time out.
     var appCalls: ((MachineLink) -> AppCalls?)?
+    /// The link to the local daemon connected. Runs after each connect.
+    var onLocalLive: ((MachineLink) -> Void)?
     /// A mirror frame of the group home. A client pulls then.
     var onMirror: (() -> Void)?
     /// A test map changed on the group home.
@@ -389,7 +391,9 @@ final class LiveSync {
                     await MainActor.run {
                         guard let self, self.generation == gen else { return }
                         hub.setHealth(machine, h)
-                        if h == .live { self.loadWatches(l) }
+                        guard h == .live else { return }
+                        self.loadWatches(l)
+                        if l.local { self.onLocalLive?(l) }
                     }
                 }
             })

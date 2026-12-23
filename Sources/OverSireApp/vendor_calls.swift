@@ -433,7 +433,7 @@ private actor VendorJobs {
 }
 
 /// Resumes once: with the first value of the job or of the timer.
-private final class FirstOf<T: Sendable>: @unchecked Sendable {
+final class FirstOf<T: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var cont: CheckedContinuation<T, Never>?
 

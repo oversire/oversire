@@ -21,6 +21,11 @@ public final class DaemonClient: Sendable {
 
     public func whoami() async throws -> DaemonInfo { try await get("/v1/whoami") }
 
+    /// Loopback only. 409: this daemon is not home.
+    public func sync(_ s: VendorAccountsSync) async throws -> VendorAccountsSyncResult {
+        try await call("PUT", "/v1/vendor-accounts", s)
+    }
+
     public func sessions() async throws -> DaemonSessionsPage { try await get("/v1/sessions?schema=\(Self.sessionSchema)") }
 
     /// Member route. 404: the daemon has no session with this id.

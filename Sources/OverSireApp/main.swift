@@ -420,10 +420,31 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         c.onOpenRoute = { [weak self] o, _ in self?.openFromLink(o) }
         c.appCalls = { [weak self] link in
             let client = link.client(http: DaemonTransport.shared)
-            return self.map { AppCalls(catalog: $0.actions, vendor: $0.vendorCalls) { try await client.send($0) } }
+            return self.map {
+                AppCalls(catalog: $0.actions, vendor: $0.vendorCalls, flush: { @MainActor [weak self] in await self?.vendorHandover.flush() }) {
+                    try await client.send($0)
+                }
+            }
         }
+        c.onLocalLive = { [weak self] _ in MainActor.assumeIsolated { self?.vendorHandover.connected() } }
+        c.group?.onHomeChanged = { [weak self] in MainActor.assumeIsolated { self?.vendorHandover.homeChanged() } }
         return c
     }()
+    lazy var vendorHandover: VendorHandover = MainActor.assumeIsolated {
+        let daemon = machineHub.local
+        return VendorHandover(world: VendorHandover.World(
+            mode: { MODE },
+            configRead: { CONFIG_READ },
+            isHome: { [unowned self] in
+                guard let l = machineHub.links.first(where: \.local), machineHub.isLive(l.machine) else { return false }
+                return relay.group?.isHome(machine: l.machine, local: true) == true
+            },
+            info: { try? await daemon.whoami() },
+            accounts: { ENV.accounts },
+            secret: { ENV.secrets.secret($0) },
+            links: { [unowned self] in projectStore.snapshots.values.map { VendorProjectLink(identifier: $0.summary.identifier, account: $0.summary.ref.account) } },
+            send: { try await daemon.sync($0) }))
+    }
     // Targeted refreshes that arrive while another refresh runs.
     var pendingPartial: (repos: Set<String>, prs: Bool, runs: [(String, String)], jobs: [(String, String)], started: [(String, String)], dones: [(Bool) -> Void])?
 
@@ -625,6 +646,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             self.applyProjectSelection()
             self.touchMirror(.catalog, nil)
             self.bus.post(DataChange(.all, origin: .user))
+            MainActor.assumeIsolated { self.vendorHandover.changed() }
         }
         cloudSetup.trackedWorkspaces = { [weak self] in self?.trackedPlaneWorkspaces() ?? [] }
         let resolved = projectCatalog.resolve(PROJECTS_CFG)
@@ -634,7 +656,11 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         projectStore.track(resolved, live: liveProjectKeys())
         touchMirror(.catalog, nil)
         syncPlaneWorkspaces()
-        onConfigSaved = { [weak self] in self?.touchMirror(.settings, nil) }
+        // The repo picker posts no notification: the saved config tells of its change.
+        onConfigSaved = { [weak self] in
+            self?.touchMirror(.settings, nil)
+            Task { @MainActor in self?.vendorHandover.linksChanged() }
+        }
         startConfigWatcher()
         MainActor.assumeIsolated { clientMirror?.start() }
         if MODE == .client { connectClient() }
@@ -692,6 +718,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         NotificationCenter.default.addObserver(forName: ProjectStore.changed, object: projectStore, queue: .main) { [weak self] _ in
             self?.enhanceAgent.autoStart()
             self?.binder.reconcileParents()
+            MainActor.assumeIsolated { self?.vendorHandover.linksChanged() }
         }
         NotificationCenter.default.addObserver(forName: ReviewBook.changed, object: nil, queue: .main) { [weak self] _ in
             self?.binder.adopt(REVIEWS.rows)
