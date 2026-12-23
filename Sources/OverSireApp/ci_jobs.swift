@@ -87,6 +87,18 @@ final class CIJobsKeeper {
         Array(CILog.clean(log).suffix(max(0, lines)))
     }
 
+    /// Takes the docs that the daemon read. It makes no vendor call.
+    func received(_ docs: [CIJobsDoc]) {
+        guard !docs.isEmpty else { return }
+        for d in docs {
+            let id = Self.id(d)
+            // With no `updatedAt`, an app that reads for itself again fetches a running run at once.
+            held[id] = Held(doc: d, updatedAt: "")
+            made[id] = nil
+        }
+        changed(Array(Set(docs.map(\.repo))))
+    }
+
     // MARK: Watching
 
     func observe(_ grouped: [(String, [Run])]) {

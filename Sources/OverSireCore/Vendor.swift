@@ -193,3 +193,94 @@ public struct VendorSkillOutput: Codable, Hashable, Sendable {
         self.markdown = markdown
     }
 }
+
+// ─── Vendor data (vendor-data.json) ──────────────────────────────────────────
+
+/// The poll state of one account.
+public struct VendorAccountState: Codable, Hashable, Sendable {
+    public var account: AccountID
+    /// Each feed of the account had a first read.
+    public var ready: Bool
+    public var polledAt: Date?
+    public var blockedUntil: Date?
+    public var error: String?
+    /// Only an account with a live feed: off, connecting, live, retrying or stopped.
+    public var live: String?
+}
+
+/// Who reads the vendor data, and if it is complete.
+public struct VendorDataState: Codable, Hashable, Sendable {
+    public enum Reader: String, Codable, Sendable { case daemon, app, nobody = "none" }
+
+    public var ready: Bool
+    public var polling: Bool
+    public var reader: Reader
+    public var missing: [String]
+    public var accounts: [VendorAccountState]
+}
+
+/// Names the actor of a change that the app or an agent made.
+public struct VendorMark: Codable, Hashable, Sendable {
+    public enum Kind: String, Codable, Sendable { case item, epic, run }
+
+    public var kind: Kind
+    public var id: String
+    /// Only a run.
+    public var attempt: Int?
+    /// The status option id that the app wrote. The poll then gives no state row.
+    public var status: String?
+    public var actorType: ActorType
+    public var actor: String?
+    public var via: String?
+
+    public init(kind: Kind, id: String, attempt: Int? = nil, status: String? = nil, actor: EventActor) {
+        self.kind = kind
+        self.id = id
+        self.attempt = attempt
+        self.status = status
+        actorType = actor.type
+        self.actor = actor.name
+        via = actor.via
+    }
+}
+
+/// A request for a read now.
+public struct VendorRefresh: Codable, Hashable, Sendable {
+    public var projects: [ProjectRef]?
+    public var repos: [String]?
+    /// The most seconds that the answer waits for the reads.
+    public var wait: Int?
+    public var marks: [VendorMark]?
+    /// Read soon and answer at once.
+    public var hint: Bool?
+
+    public init(projects: [ProjectRef]? = nil, repos: [String]? = nil, wait: Int? = nil, marks: [VendorMark]? = nil, hint: Bool? = nil) {
+        self.projects = projects
+        self.repos = repos
+        self.wait = wait
+        self.marks = marks
+        self.hint = hint
+    }
+}
+
+public struct VendorFailure: Codable, Hashable, Sendable {
+    /// A repo, or `<account id>/<project id>`.
+    public var place: String
+    public var error: String
+
+    public init(place: String, error: String) {
+        self.place = place
+        self.error = error
+    }
+}
+
+public struct VendorRefreshAnswer: Codable, Hashable, Sendable {
+    /// Each read ended.
+    public var done: Bool
+    public var failed: [VendorFailure]
+
+    public init(done: Bool, failed: [VendorFailure] = []) {
+        self.done = done
+        self.failed = failed
+    }
+}

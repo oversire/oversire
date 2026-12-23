@@ -111,6 +111,17 @@ final class PRLandingTests: XCTestCase {
         XCTAssertEqual(r.source.prUpdates.count, 0)
     }
 
+    func testALandingIsOpenUntilItsDoneWorks() async throws {
+        let r = try await make(prs: [pr(1)])
+        let item = try XCTUnwrap(r.rig.d.projectStore.item(key: "FAKE-1")?.item.id)
+        r.rig.fake.failWrites(to: item, times: 2)
+        let failed = await r.landing.landed(key: "FAKE-1", pr: pr(1), caller: nil)
+        XCTAssertFalse(failed.done)
+        XCTAssertTrue(r.landing.hasOpen)
+        await r.landing.reconcile()
+        XCTAssertFalse(r.landing.hasOpen)
+    }
+
     func testReconcileAfterARestart() async throws {
         let r = try await make(prs: [])
         let c = try await r.host.open(r.host.repo, ChangeDraft(head: "FAKE-1/work", base: "main", title: "T", body: "B"))

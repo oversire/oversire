@@ -23,6 +23,9 @@ final class ContractTests: XCTestCase {
         "vendor-account-row": roundTrip(VendorAccountRow.self),
         "vendor-accounts-sync": roundTrip(VendorAccountsSync.self),
         "vendor-accounts-sync-result": roundTrip(VendorAccountsSyncResult.self),
+        "vendor-data-state": roundTrip(VendorDataState.self),
+        "vendor-refresh": roundTrip(VendorRefresh.self),
+        "vendor-refresh-answer": roundTrip(VendorRefreshAnswer.self),
         "member-call": roundTrip(MemberCall.self),
         "member-call-request": roundTrip(MemberCallRequest.self),
         "member-call-frame": roundTrip(MemberCallFrame.self),
@@ -341,7 +344,7 @@ final class ContractTests: XCTestCase {
         "verify-findings-ai.json": 1, "cli-access.json": 1, "alerts.json": 1,
         "agent-account.json": 1, "approvals.json": 1, "token-usage.json": 1, "agent-span.json": 1, "agents.json": 1, "prices.json": 1,
         "artifact.json": 3, "arbor.json": 1,
-        "pace.json": 1,
+        "pace.json": 1, "vendor-data.json": 1,
     ]
 
     static func roundTrip<T: Codable>(_: T.Type) -> @Sendable (Data) throws -> Data {

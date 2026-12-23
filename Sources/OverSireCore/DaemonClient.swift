@@ -608,6 +608,16 @@ public final class DaemonClient: Sendable {
         try await call("PUT", "/v1/artifact-targets", t)
     }
 
+    /// Who reads the vendor data on the home daemon.
+    public func vendorData() async throws -> VendorDataState { try await get("/v1/vendor-data") }
+
+    /// Asks the daemon to read now. The call can take as long as `wait`.
+    public func refreshVendorData(_ r: VendorRefresh) async throws -> VendorRefreshAnswer {
+        var req = try json("POST", "/v1/vendor-data/refresh", r)
+        req.timeoutInterval = TimeInterval((r.wait ?? 0) + 10)
+        return try Self.decode(try await send(req))
+    }
+
     package func request(_ path: String) -> URLRequest {
         var r = URLRequest(url: URL(string: base.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + path)!,
                            timeoutInterval: timeout)
