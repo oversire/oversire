@@ -190,39 +190,188 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                 await group?.rereadAndWait()
             }, docs: docs, appVersion: version, source: AppEnvironment.appDevice, sourceName: name,
                withCI: { [weak self] in self?.homeFeatures.contains(DaemonInfo.mirrorCI) ?? false },
-               withCIHistory: { [weak self] in self?.homeFeatures.contains(DaemonInfo.ciHistory) ?? false })
+               withCIHistory: { [weak self] in self?.homeFeatures.contains(DaemonInfo.ciHistory) ?? false },
+               kinds: { [weak self] in self?.readsCopy == true ? [.settings, .catalog] : nil })
         }
     }
     /// Reads the mirror of the home daemon. Nil in Full mode.
     lazy var clientMirror: ClientMirror? = {
         guard MODE == .client else { return nil }
         return MainActor.assumeIsolated {
-            let fetch = HomeMirrorFetch { [weak self] in
-                let group = await MainActor.run { [weak self] in self?.relay.group }
-                return await group?.mirrorHome()
-            }
-            let m = ClientMirror(reader: MirrorReader(fetch: fetch, cache: MirrorCache(dir: MIRROR_DIR))) { [weak self] in self?.applyMirror($0) }
+            let m = makeMirror(dir: MIRROR_DIR, withCI: false) { [weak self] in self?.applyMirror($0) }
             m.counts = { [weak self] in
                 guard let self else { return (0, 0) }
                 return (self.projectStore.snapshots.values.reduce(0) { $0 + $1.items.count }, Set(self.grouped.map(\.0) + self.prGrouped.map(\.0)).count)
             }
-            m.homeName = { [weak self] in self?.relay.group?.places(sessions: nil).home }
-            m.rehome = { [weak self] in
-                let group = await MainActor.run { self?.relay.group }
-                await group?.rereadAndWait()
-            }
-            m.socketUp = { [weak self] in self?.relay.group?.places(sessions: nil).homeOnline ?? false }
             m.onStatus = { [weak self] _ in
                 // The pages watch .config. A banner and the off controls change with the link.
                 self?.bus.post(DataChange([.connection, .config], origin: .event))
                 NotificationCenter.default.post(name: AppActionCatalog.availabilityChanged, object: nil)
             }
-            NotificationCenter.default.addObserver(forName: MachineHub.changed, object: nil, queue: .main) { [weak m] _ in
-                MainActor.assumeIsolated { m?.socketChanged() }
-            }
             return m
         }
     }()
+    /// The mirror of the home app, while its daemon reads.
+    var homeMirror: ClientMirror?
+
+    @MainActor private func makeMirror(dir: String, withCI: Bool, apply: @escaping (MirrorDelta) -> Void) -> ClientMirror {
+        let fetch = HomeMirrorFetch { [weak self] in
+            let (group, local) = await MainActor.run { [weak self] in (self?.relay.group, self?.localDaemon()) }
+            return await group?.mirrorHome() ?? local
+        }
+        let m = ClientMirror(reader: MirrorReader(fetch: fetch, cache: MirrorCache(dir: dir), withCI: withCI), apply: apply)
+        m.homeName = { [weak self] in self?.relay.group?.places(sessions: nil).home }
+        m.rehome = { [weak self] in
+            let group = await MainActor.run { self?.relay.group }
+            await group?.rereadAndWait()
+        }
+        m.socketUp = { [weak self] in self?.relay.group?.places(sessions: nil).homeOnline ?? false }
+        NotificationCenter.default.addObserver(forName: MachineHub.changed, object: nil, queue: .main) { [weak m] _ in
+            MainActor.assumeIsolated { m?.socketChanged() }
+        }
+        return m
+    }
+
+    // MARK: Who reads the vendor data
+
+    lazy var vendorReader: VendorReader = MainActor.assumeIsolated {
+        VendorReader(
+            client: { [weak self] in await MainActor.run { self?.machineHub.local } },
+            choice: .standard,
+            isHome: { [unowned self] in
+                guard MODE == .full else { return false }
+                guard let l = machineHub.links.first(where: \.local) else { return true }
+                return relay.group?.isHome(machine: l.machine, local: true) ?? true
+            },
+            pull: { [weak self] in await self?.homeMirror?.pullNow() ?? false },
+            accepted: { [unowned self] in vendorHandover.accepted })
+    }
+    /// True on a home whose daemon reads: the app shows the shared copy.
+    var readsCopy: Bool { MODE == .full && MainActor.assumeIsolated { vendorReader.reader == .daemon } }
+    private var switching: Task<Void, Never>?
+    private var accountErrors: [AccountID: String?] = [:]
+    private var lastReconcile = Date.distantPast
+
+    /// One change at a time.
+    @MainActor private func changeReader(_ r: VendorReader.Reader) {
+        let before = switching
+        switching = Task { @MainActor in
+            await before?.value
+            if r == .daemon { await readByDaemon() } else { await readByApp() }
+        }
+    }
+
+    /// Stops the reads of the app.
+    @MainActor private func stopOwnReads() {
+        projectStore.daemonRead = { [weak self] r in await self?.vendorReader.read(r) ?? VendorRefreshAnswer(done: false) }
+        projectStore.restartTimer()
+        relay.daemonReads = true
+    }
+
+    @MainActor private func readByDaemon() async {
+        stopOwnReads()
+        // The open reads end first. A stuck read does not hold the change for more than a minute.
+        for _ in 0..<300 where refreshInFlight || projectStore.reading {
+            try? await Task.sleep(for: .milliseconds(200))
+        }
+        if let o = automations {
+            o.daemonReads = true
+            await o.refresh()
+        }
+        guard vendorReader.reader == .daemon else { return }
+        // An empty folder: the first pull is the whole feed, and nothing depends on an old cursor.
+        let dir = (CONFIG_DIR as NSString).appendingPathComponent("mirror-home")
+        homeMirror?.stop()
+        try? FileManager.default.removeItem(atPath: dir)
+        let m = makeMirror(dir: dir, withCI: true) { [weak self] d in MainActor.assumeIsolated { self?.applyHome(d) } }
+        m.applyEmpty = true
+        homeMirror = m
+        m.start()
+        madePublisher?.kindsChanged()
+    }
+
+    @MainActor private func readByApp() async {
+        homeMirror?.stop()
+        homeMirror = nil
+        projectStore.daemonRead = nil
+        accountErrors = [:]
+        if let o = automations {
+            o.daemonReads = vendorReader.keepsChoice
+            await o.refresh()
+        }
+        guard vendorReader.reader == .app else { return }
+        relay.daemonReads = false
+        relay.daemonStates(nil)
+        projectStore.restartTimer()
+        madePublisher?.kindsChanged()
+        refresh(force: true)
+        projectStore.refresh(projectStore.tracked.map(\.ref.storeKey), force: true) { _ in }
+    }
+
+    /// A delta of the shared copy on the home. The settings and the catalog are those of this app.
+    @MainActor private func applyHome(_ d: MirrorDelta) {
+        guard readsCopy else { return }
+        projectStore.received(d)
+        ciJobs.received(d.ciJobs)
+        let lists = HomeLists(d, repos: REPOS, runs: grouped, prs: prGrouped, login: catalog.user)
+        if d.runs != nil {
+            detectTransitions(lists.runs)
+            ciAssist.observe(lists.runs)
+            DeployLog.shared.record(lists.runs)
+        }
+        grouped = lists.runs
+        prGrouped = lists.prs
+        for m in lists.merged { Task { await prLanding.ended(m.changes, repo: m.repo) } }
+        if d.prs != nil { stats.refreshMerged() }
+        if d.prs != nil || firstLoad || (Date().timeIntervalSince(lastReconcile) >= 300 && prLanding.hasOpen) {
+            lastReconcile = Date()
+            Task { await prLanding.reconcile() }
+        }
+        ciQuota.evaluate()
+        lastFetch = Date()
+        let first = firstLoad
+        firstLoad = false
+        updateIcon()
+        reloadList(first ? DataChange(.all) : nil, origin: .poll)
+    }
+
+    /// The account errors and the live feeds of the daemon.
+    @MainActor private func daemonState(_ s: VendorDataState) {
+        guard readsCopy else { return }
+        for a in s.accounts {
+            projectStore.accountError(a.account, a.error)
+            if accountErrors[a.account] != .some(a.error) {
+                accountErrors[a.account] = .some(a.error)
+                APP_LOG.write(VendorReader.pollLine(a, name: ENV.trackerName(a.account)))
+            }
+        }
+        let github = s.accounts.filter { $0.account.provider == .github }
+        let error = github.compactMap(\.error).first
+        if !github.isEmpty, error != lastFetchError {
+            lastFetchError = error
+            reloadList(DataChange([.runs, .prs], origin: .poll))
+        }
+        relay.daemonStates(s.accounts)
+    }
+
+    /// A read of the repos by the daemon. The data comes in a delta of the mirror.
+    private func readByDaemon(_ repos: [String], done: @escaping (Bool) -> Void) {
+        guard !repos.isEmpty else { done(true); return }
+        let request = VendorRefresh(repos: repos, wait: 20, marks: EVENTS.rerunMarks(repos))
+        Task { @MainActor in
+            let a = await vendorReader.read(request)
+            done(a.done && !a.failed.contains { repos.contains($0.place) })
+        }
+    }
+
+    /// A signal of the cloud is a hint for the daemon.
+    private func hintDaemon(_ r: VendorRefresh, done: @escaping (Bool) -> Void) {
+        Task { @MainActor in
+            _ = await vendorReader.read(r)
+            done(true)
+        }
+    }
+
     var clientLink: ClientLink? { MainActor.assumeIsolated { clientMirror?.status } }
     var clientName: String { MainActor.assumeIsolated { clientMirror?.name ?? "home" } }
     var clientCounts: (items: Int, repos: Int) { MainActor.assumeIsolated { clientMirror?.counts() ?? (0, 0) } }
@@ -405,13 +554,17 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         c.machines = machineHub
         c.unhooked = { [weak self] in self?.cloudSetup.unhookedRepos(REPOS) ?? [] }
         c.ciDegraded = { [weak self] in MainActor.assumeIsolated { self?.ciQuota.degraded ?? false } }
-        c.onMirror = { [weak self] in Task { @MainActor in self?.clientMirror?.pull() } }
+        c.onMirror = { [weak self] in Task { @MainActor in (self?.clientMirror ?? self?.homeMirror)?.pull() } }
         c.onTestMap = { [weak self] f in self?.testMaps.received(f) }
         c.onMemberCall = { [weak self] call, link in
             guard let self else { return }
             let client = link.client(http: DaemonTransport.shared)
             Task { @MainActor in
-                let r = await MemberCalls().handle(call, actions: self.actions) { try? await self.publisher.flush() }
+                let r = await MemberCalls().handle(call, actions: self.actions) {
+                    // The daemon reads a change of this call first. The client then finds it.
+                    if self.readsCopy { await self.vendorReader.settle(limit: .seconds(15)) }
+                    try? await self.publisher.flush()
+                }
                 do { try await client.send(memberResult: r, id: call.id) } catch {
                     log.error("member call \(call.id, privacy: .public) \(call.action, privacy: .public): the result did not post: \(error.localizedDescription, privacy: .public)")
                 }
@@ -426,8 +579,14 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                 }
             }
         }
-        c.onLocalLive = { [weak self] _ in MainActor.assumeIsolated { self?.vendorHandover.connected() } }
-        c.group?.onHomeChanged = { [weak self] in MainActor.assumeIsolated { self?.vendorHandover.homeChanged() } }
+        c.onLocalLive = { [weak self] _ in
+            MainActor.assumeIsolated { self?.vendorHandover.connected() }
+            self?.syncPublisher()
+        }
+        c.group?.onHomeChanged = { [weak self] in
+            MainActor.assumeIsolated { self?.vendorHandover.homeChanged() }
+            self?.syncPublisher()
+        }
         return c
     }()
     lazy var vendorHandover: VendorHandover = MainActor.assumeIsolated {
@@ -465,6 +624,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     private func launch() {
         WorkstreamIndex.formats = ENV.keyFormats
         startLogs()
+        // Before the first refresh, the automations, the machines, the relay and the store: each starts vendor reads.
+        if readsCopy { MainActor.assumeIsolated { stopOwnReads() } }
         installMainMenu()
         applyShowIn()
         REPOS = catalog.resolve(picked: PICKED_REPOS, orgs: PICKED_ORGS)
@@ -523,7 +684,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                     self.showSettings()
                 }
             }
-        } else {
+        } else if !readsCopy {
             // Polling gives events for changes only, so the first load reads the PRs too.
             refresh(force: true)
         }
@@ -593,6 +754,15 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         DaemonSetup.shared.offerUpdateOnce()
         Task { @MainActor in await DaemonSetup.shared.migrateOnce() }
         relay.start()
+        if MODE == .full {
+            MainActor.assumeIsolated {
+                vendorReader.onChange = { [weak self] in self?.changeReader($0) }
+                vendorReader.onState = { [weak self] in self?.daemonState($0) }
+                vendorHandover.onAccepted = { [weak self] in self?.vendorReader.accountsAccepted() }
+                if readsCopy { changeReader(.daemon) }
+                vendorReader.start()
+            }
+        }
         updatePolling()
         rateLimit.onChange = { [weak self] in
             ((self?.popover.contentViewController as? TabVC)?.footerView as? Footer)?.showQuota(self?.rateLimit.latest)
@@ -1048,6 +1218,15 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             completion?()
             return
         }
+        if readsCopy {
+            guard force else {
+                MainActor.assumeIsolated { homeMirror?.pull() }
+                completion?()
+                return
+            }
+            readByDaemon(REPOS) { _ in completion?() }
+            return
+        }
         guard !REPOS.isEmpty else { completion?(); return }
         // Never let refreshes overlap: a slow network poll that outlives the timer
         // interval would otherwise stack concurrent gh-process storms.
@@ -1113,6 +1292,10 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     /// The CI keepers see the new runs. They fetch only on the app that sends the CI docs to a home that takes them.
     func observeCI(polled: [String], jobRuns: [(String, String)] = [], startedJobRuns: [(String, String)] = []) {
         MainActor.assumeIsolated {
+            if readsCopy {
+                ciQuota.evaluate()
+                return
+            }
             ciState.polled(polled, at: Date())
             ciState.changed()
             touchMirror(.ciState, nil)
@@ -1141,6 +1324,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     // `done` gets false if a run fetch failed, so the relay does not ack those events.
     func refreshRepos(_ repos: [String], includePRs: Bool, completedRuns: [(String, String)], jobRuns: [(String, String)] = [], startedJobRuns: [(String, String)] = [],
                       origin: DataChange.Origin = .event, done: @escaping (Bool) -> Void) {
+        if readsCopy { readByDaemon(repos, done: done); return }
         guard !refreshInFlight else {
             var p = pendingPartial ?? (Set<String>(), false, [], [], [], [])
             p.repos.formUnion(repos); p.prs = p.prs || includePRs
@@ -1243,7 +1427,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             DeployLog.shared.record(runs)
             grouped = runs
         }
-        if let p = d.prs { prGrouped = Self.mirrorOrder(p) }
+        if let p = d.prs { prGrouped = Self.mirrorOrder(p).map { repo, list in (repo, list.map { $0.marked(login: catalog.user) }) } }
         if d.runs != nil || d.prs != nil {
             REPOS = grouped.map(\.0) + prGrouped.map(\.0).filter { r in !grouped.contains { $0.0 == r } }
             assignRepoColors(REPOS)
@@ -1279,7 +1463,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         guard REPOS != previous else { return }
         log.info("Repo catalog changed the tracked repos: \(previous.count) -> \(REPOS.count)")
         syncRelayRepos(previous: previous)
-        refresh(force: true)
+        // The new settings doc starts a new repo in the daemon.
+        if !readsCopy { refresh(force: true) }
         relay.update()
         updatePolling()
     }
@@ -1507,6 +1692,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             self?.reloadList(DataChange(.connection, origin: .event))
             self?.syncPublisher()
         }
+        o.daemonReads = MODE == .full && MainActor.assumeIsolated { vendorReader.keepsChoice }
         o.start()
     }
 
@@ -1574,13 +1760,17 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     /// The app that holds the lease sends its data to home. Home must have the mirror feed.
     /// A change of the `mirror-ci` or `ci-history` feature of home starts the publisher again, so that it diffs all docs with the new index.
     func syncPublisher() {
-        guard MODE == .full, case .owner? = automations?.role else { MainActor.assumeIsolated { madePublisher?.stop() }; return }
+        guard MODE == .full else { MainActor.assumeIsolated { madePublisher?.stop() }; return }
+        if case .owner? = automations?.role {} else { MainActor.assumeIsolated { madePublisher?.stop() } }
         Task { [weak self] in
-            let client = await self?.relay.group?.mirrorHome()
+            // The home is this Mac when the app owns the automations or reads by the daemon.
+            let client = await MainActor.run { self?.machineHub.local }
             let info = try? await client?.whoami()
             await MainActor.run {
-                guard let self, let info, case .owner? = self.automations?.role else { return }
+                guard let self, let info else { return }
                 let features = Set(info.features ?? [])
+                self.vendorReader.featuresChanged(Array(features))
+                guard case .owner? = self.automations?.role else { return }
                 let ciChanged = features.contains(DaemonInfo.mirrorCI) != self.homeFeatures.contains(DaemonInfo.mirrorCI)
                     || features.contains(DaemonInfo.ciHistory) != self.homeFeatures.contains(DaemonInfo.ciHistory)
                 self.homeFeatures = features
@@ -2007,6 +2197,7 @@ extension GHActionsBar: RelaySink {
 
     func relayRefresh(repos: [String], includePRs: Bool, completedRuns: [(String, String)], jobRuns: [(String, String)],
                       startedJobRuns: [(String, String)], done: @escaping (Bool) -> Void) {
+        if readsCopy { hintDaemon(VendorRefresh(repos: repos, hint: true), done: done); return }
         refreshRepos(repos, includePRs: includePRs, completedRuns: completedRuns, jobRuns: jobRuns, startedJobRuns: startedJobRuns, done: done)
     }
 
@@ -2014,6 +2205,11 @@ extension GHActionsBar: RelaySink {
     func relayFeedChanged(_ account: AccountID, live: Bool) { projectStore.feedLiveChanged() }
 
     func relayFullRefresh(done: @escaping (Bool) -> Void) {
+        if readsCopy {
+            let projects = projectStore.refs(projectStore.tracked.map(\.ref.storeKey))
+            hintDaemon(VendorRefresh(projects: projects, repos: REPOS, hint: true), done: done)
+            return
+        }
         refreshRepos(REPOS, includePRs: true, completedRuns: []) { ok in
             self.projectStore.refresh(self.projectStore.tracked.map(\.ref.storeKey), force: true) { projectOK in
                 done(ok && projectOK)

@@ -129,7 +129,7 @@ final class ProjectStore {
     /// The ids of the items that left before their project doc came, by store key. Only `received` fills it.
     private var orphanGone: [String: Set<String>] = [:]
     /// Set on a home whose daemon reads the trackers. The store then asks the daemon and reads no tracker.
-    var daemonRead: ((VendorRefresh) async -> VendorRefreshAnswer)?
+    var daemonRead: (@MainActor (VendorRefresh) async -> VendorRefreshAnswer)?
     private(set) var liveKeys: Set<String> = []
     private(set) var intakeKeys: [String: Int] = [:]   // work item id → number, for keys such as TREBI-264
     private var loadingKeys: Set<String> = []
@@ -427,7 +427,8 @@ final class ProjectStore {
         }
     }
 
-    private func projects(_ keys: [String]) -> [ProjectRef] {
+    /// The refs of the tracked projects in `keys`, for a request to the daemon.
+    func refs(_ keys: [String]) -> [ProjectRef] {
         tracked.filter { keys.contains($0.ref.storeKey) }.map { p in
             var ref = p.ref
             ref.key = p.identifier
@@ -437,10 +438,10 @@ final class ProjectStore {
 
     /// One forced read by the daemon. The data comes later, in a delta of the mirror.
     private func refreshByDaemon(_ keys: [String], done: @escaping (Bool) -> Void) {
-        let projects = projects(keys)
+        let projects = refs(keys)
         guard let daemonRead, !projects.isEmpty else { done(true); return }
         let request = VendorRefresh(projects: projects, wait: 20, marks: projects.flatMap { writeMarks($0.storeKey) })
-        Task {
+        Task { @MainActor in
             let answer = await daemonRead(request)
             DispatchQueue.main.async {
                 let failed = Dictionary(answer.failed.map { ($0.place, $0.error) }, uniquingKeysWith: { a, _ in a })
@@ -452,6 +453,17 @@ final class ProjectStore {
             }
         }
     }
+
+    /// The error of the account that the daemon reads, on each of its projects. Nil clears it.
+    func accountError(_ account: AccountID, _ error: String?) {
+        let changed = tracked.filter { $0.ref.account == account }.map(\.ref.storeKey).filter { errors[$0] != error }
+        guard !changed.isEmpty else { return }
+        for k in changed { errors[k] = error }
+        publish(DataChange(.projects, projects: Set(changed), origin: .poll))
+    }
+
+    /// True while a list read or a comment read runs.
+    var reading: Bool { !owner.isEmpty || commentRun != nil }
 
     /// The actors of the open writes and agent comments of a project. The daemon puts them in its event rows.
     func writeMarks(_ key: String) -> [VendorMark] {
@@ -851,8 +863,8 @@ final class ProjectStore {
         }.map(\.storeKey)
         if keys.isEmpty { done(true); return }
         if let daemonRead {
-            let request = VendorRefresh(projects: projects(keys), hint: true)
-            Task {
+            let request = VendorRefresh(projects: refs(keys), hint: true)
+            Task { @MainActor in
                 _ = await daemonRead(request)
                 DispatchQueue.main.async { done(true) }
             }

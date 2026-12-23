@@ -65,6 +65,20 @@ final class AutomationOwnerTests: XCTestCase {
     private let lease = "POST /v1/leases/\(AutomationOwner.leaseName)"
     private let read = "GET /v1/leases/\(AutomationOwner.leaseName)"
 
+    func testDaemonReadsGoesInTheURL() async throws {
+        let w = World()
+        let a = w.owner("app-1", "mbp")
+        a.daemonReads = true   // a kept choice: the first lease has it
+        a.start()
+        defer { a.stop() }
+        _ = await Wait.until { w.posts().count == 1 }
+        a.daemonReads = false   // renews at once, long before ttl / 3
+        _ = await Wait.until { w.posts().count == 2 }
+        let posts = w.mbp.requests.filter { $0.httpMethod == "POST" }
+        XCTAssertEqual(posts.map { $0.url?.query }, ["reads=daemon", nil])
+        for p in posts { XCTAssertFalse(String(decoding: try XCTUnwrap(p.httpBody), as: UTF8.self).contains("reads")) }
+    }
+
     func testNoActionBeforeTheFirstRefresh() {
         let o = World().owner("app-1", "mbp")
         XCTAssertEqual(o.role, .paused(""))
