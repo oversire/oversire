@@ -82,8 +82,6 @@ codesign --verify --deep --strict OverSire.app
 echo "Done. $(ls -lh OverSire.app/Contents/MacOS/oversire | awk '{print $5}') binary"
 # CI, release and Verify builds only package the app. NO_RESTART=1 does the same locally.
 if [ -n "$CI" ] || [ "$RELEASE" = 1 ] || [ "$NO_RESTART" = 1 ] || [ -n "$OVERSIRE_VERIFY_RUN" ]; then exit 0; fi
-# The daemon binary is also named oversire. Stop only the app.
-pkill -f '\.app/Contents/MacOS/oversire( |$)' 2>/dev/null && sleep 0.5 || true
 DEST="$PWD/OverSire.app"
 # Refresh an installed copy only if it is a real directory with our bundle id.
 # rsync --delete on the wrong target removes an unrelated app.
@@ -92,5 +90,8 @@ if [ -n "$RUNNING_APP" ] && [ "$RUNNING_APP" != "$DEST" ] && [ -d "$RUNNING_APP"
   rsync -a --delete OverSire.app/ "$RUNNING_APP/"
   DEST="$RUNNING_APP"
 fi
+# Stop the app after the copy: the daemon opens the app again at once when a call waits (OVERSIRE-1299).
+# The daemon binary is also named oversire. Stop only the app.
+pkill -f '\.app/Contents/MacOS/oversire( |$)' 2>/dev/null && sleep 0.5 || true
 open "$DEST"
 echo "Restarted: $DEST"
