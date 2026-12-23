@@ -12,9 +12,10 @@ final class StoreHomeSwitchTests: XCTestCase {
     override func setUp() { root = FileManager.default.temporaryDirectory.appendingPathComponent("oversire-home-\(UUID().uuidString)") }
     override func tearDown() { try? FileManager.default.removeItem(at: root) }
 
-    func client(_ replica: StoreReplica?, rehome: @escaping @Sendable (StoreNotHome) async -> StoreReplica? = { _ in nil }) -> SyncedStore {
+    func client(_ replica: StoreReplica?, rehome: @escaping @Sendable (StoreNotHome) async -> StoreReplica? = { _ in nil },
+                now: @escaping @Sendable () -> Date = Date.init) -> SyncedStore {
         SyncedStore(local: LocalStore(dir: root.appendingPathComponent("store")), replica: replica, device: "app", dir: root.appendingPathComponent("sync"),
-                    cursors: CursorStore(url: root.appendingPathComponent("cursors.json")), autoSync: false, rehome: rehome)
+                    cursors: CursorStore(url: root.appendingPathComponent("cursors.json")), now: now, autoSync: false, rehome: rehome)
     }
 
     func note(_ text: String, id: String = "n1") -> Note { Note(id: id, subject: subject, text: text, at: Date(timeIntervalSince1970: 0)) }
@@ -80,6 +81,21 @@ final class StoreHomeSwitchTests: XCTestCase {
         let ops = await mba.ops().sorted { $0.id < $1.id }
         XCTAssertEqual(ops.map(\.id), ["n1", "n2"])
         XCTAssertEqual(ops.map(\.op), [.delete, .put], "the tombstone goes with its hlc")
+    }
+
+    func testANewHomeGetsADeleteOfLastMonth() async throws {
+        let mbp = FakeStoreHub(), mba = FakeStoreHub()
+        let ms = Locked<Double>(1_790_000_000_000)
+        let s = client(replica("member:g/mbp", mbp), now: { Date(timeIntervalSince1970: ms.get() / 1000) })
+        try await s.put(note("gone"))
+        try await s.delete(Note.self, id: "n1")
+        await s.sync()
+        ms.with { $0 += 31 * 86_400_000 }
+        await s.sync()
+        await s.use(replica("member:g/mba", mba))
+        await s.sync()
+        let ops = await mba.ops()
+        XCTAssertEqual(ops.map(\.op), [.delete])
     }
 
     func testTheFullPushKeepsTheHLC() async throws {

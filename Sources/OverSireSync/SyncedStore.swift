@@ -10,7 +10,8 @@ import OverSireCore
 /// and the held ops go again after `holdRetry` or with a new app version.
 public actor SyncedStore: Store {
     public static let cursorKey = "store"
-    public static let tombstoneDays = 30
+    /// A new home learns the deletes only from this list, so keep them much longer than the 30 days of a hub.
+    public static let tombstoneDays = 365
     /// The time until a held collection goes again.
     public static let holdRetry: TimeInterval = 3600
     /// The collections that sync. Derived state and caches do not. The agents and the agent accounts live on the home
