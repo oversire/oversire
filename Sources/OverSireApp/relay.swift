@@ -209,14 +209,6 @@ struct RelayAPI {
         exchange(method, path, body: body.flatMap { try? JSONSerialization.data(withJSONObject: $0) }, decoder: JSONDecoder())
     }
 
-    /// A typed body. The answer may have ISO 8601 times.
-    func send<B: Encodable, T: Decodable>(_ method: String, _ path: String, json: B, as: T.Type = T.self) -> Result<T, RelayFailure> {
-        let enc = JSONEncoder()
-        enc.dateEncodingStrategy = .iso8601
-        guard let data = try? enc.encode(json) else { return .failure(.decode) }
-        return exchange(method, path, body: data, decoder: DaemonClient.decoder)
-    }
-
     /// The codes whose `{error}` text goes to the user.
     static let refusals: Set<Int> = [400, 402, 403, 409, 422]
 
@@ -254,11 +246,6 @@ struct RelayAPI {
 
     struct OK: Decodable {}
     struct Secret: Decodable { let secret: String }
-    struct PairingCode: Decodable { let code: String }
-
-    /// A pairing code of the reporter role, for the home daemon.
-    func reporterCode() -> Result<PairingCode, RelayFailure> { send("POST", "/v1/pairing", json: ["role": "reporter"]) }
-    static func pathID(_ id: String) -> String { id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? id }
 
     func health() -> Result<RelayHealth, RelayFailure> { send("GET", "/v1/health") }
     func registerSelf(name: String, repos: [String], orgs: [String] = []) -> Result<OK, RelayFailure> {
@@ -272,35 +259,6 @@ struct RelayAPI {
         (try? send("PUT", "/v1/plane-hooks/\(workspace)", body: ["hookId": id, "secret": secret], as: OK.self).get()) != nil
     }
     func deletePlaneHook(workspace: String) -> Bool { (try? send("DELETE", "/v1/plane-hooks/\(workspace)", as: OK.self).get()) != nil }
-}
-
-// ─── Cloud alerts ────────────────────────────────────────────────────────────
-
-/// The alert routes of the cloud (alerts.json). Blocking calls: use them off the main thread.
-protocol AlertsAPI: Sendable {
-    func alerts() -> Result<AlertsState, RelayFailure>
-    func setAlerts(_ p: AlertSettingsPatch) -> Result<AlertsState, RelayFailure>
-    func addAlertChannel(_ a: AlertChannelAdd) -> Result<AlertChannel, RelayFailure>
-    func removeAlertChannel(_ id: String) -> Result<RelayAPI.OK, RelayFailure>
-    func testAlertChannel(_ id: String) -> Result<AlertTestResult, RelayFailure>
-    func testAlertTarget(_ t: AlertChannelTest) -> Result<AlertTestResult, RelayFailure>
-    func alertHistory(days: Int) -> Result<AlertHistoryPage, RelayFailure>
-    /// POST /v1/pairing {role: reporter}.
-    func reporterCode() -> Result<RelayAPI.PairingCode, RelayFailure>
-}
-
-extension RelayAPI: AlertsAPI {
-    func alerts() -> Result<AlertsState, RelayFailure> { exchange("GET", "/v1/alerts", body: nil, decoder: DaemonClient.decoder) }
-    func setAlerts(_ p: AlertSettingsPatch) -> Result<AlertsState, RelayFailure> { send("PUT", "/v1/alerts/settings", json: p) }
-    func addAlertChannel(_ a: AlertChannelAdd) -> Result<AlertChannel, RelayFailure> { send("POST", "/v1/alerts/channels", json: a) }
-    func removeAlertChannel(_ id: String) -> Result<OK, RelayFailure> { send("DELETE", "/v1/alerts/channels/\(Self.pathID(id))") }
-    func testAlertChannel(_ id: String) -> Result<AlertTestResult, RelayFailure> {
-        exchange("POST", "/v1/alerts/channels/\(Self.pathID(id))/test", body: nil, decoder: DaemonClient.decoder)
-    }
-    func testAlertTarget(_ t: AlertChannelTest) -> Result<AlertTestResult, RelayFailure> { send("POST", "/v1/alerts/channels/test", json: t) }
-    func alertHistory(days: Int) -> Result<AlertHistoryPage, RelayFailure> {
-        exchange("GET", "/v1/alerts/history?days=\(min(max(days, 1), 7))", body: nil, decoder: DaemonClient.decoder)
-    }
 }
 
 // ─── Webhooks on GitHub ──────────────────────────────────────────────────────
