@@ -197,8 +197,6 @@ final class DaemonSourceTests: XCTestCase {
         let head = try await DaemonClient(base: URL(string: "http://mbp:7690")!, token: nil, http: Canned(200, try contractFixture("mirror-head", "no-source"))).mirrorHead()
         XCTAssertEqual(head.head, 0)
         XCTAssertNil(head.source)
-        let index = try await DaemonClient(base: URL(string: "http://mbp:7690")!, token: nil, http: Canned(200, try contractFixture("mirror-index", "index"))).mirrorIndex()
-        XCTAssertEqual(index.docs.map(\.kind), [.catalog, .item])
     }
 
     func testMirrorNotHomeGivesStoreNotHome() async throws {

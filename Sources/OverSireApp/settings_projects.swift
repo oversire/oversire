@@ -23,7 +23,6 @@ final class ProjectListView: NSStackView {
         observer = NotificationCenter.default.addObserver(forName: ProjectCatalog.changed, object: catalog, queue: .main) { [weak self] _ in self?.render() }
         accountObserver = NotificationCenter.default.addObserver(forName: AgentCatalog.changed, object: nil, queue: .main) { [weak self] _ in self?.render() }
         render()
-        if NSApp.delegate is GHActionsBar { catalog.refreshIfStale() }
     }
     required init(coder: NSCoder) { fatalError() }
     deinit {
@@ -46,8 +45,8 @@ final class ProjectListView: NSStackView {
     }
 
     private func emptyText() -> String {
+        guard let mirrored = catalog.mirrored else { return "Waiting for \(ClientWords.source?() ?? "the daemon")." }
         guard MODE == .client, let home = ClientWords.source?() else { return "Add a tracker account in Accounts and sync." }
-        guard let mirrored = catalog.mirrored else { return "Waiting for \(home)." }
         return mirrored.workspaces == nil ? "Update OverSire on \(home) to track projects here." : "\(home) has no tracker account. Add one on \(home)."
     }
 
@@ -119,7 +118,7 @@ final class ProjectListView: NSStackView {
             let t = ActionButton(all ? "Untrack all" : "Track all", style: .link) { [weak self] in self?.toggleAll(slug) }
             t.toolTip = "Track all projects of \(slug), also projects added later"
             head.append(t)
-            let r = ActionButton("", symbol: "arrow.clockwise") { [weak self] in self?.catalog.refresh(slug, force: true) }
+            let r = ActionButton("", symbol: "arrow.clockwise") { [weak self] in self?.catalog.refresh(slug) }
             r.setAccessibilityLabel("Refresh \(slug)")
             head.append(r)
             d.add(Row(head, height: 36, inset: 26, label: slug))
@@ -202,8 +201,6 @@ final class ProjectListView: NSStackView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
             self?.applyQueued = false
             (NSApp.delegate as? GHActionsBar)?.applyProjectSelection()
-            // The home refreshes after it applies the picks.
-            if MODE == .full { self?.catalog.refreshAll() }
         }
     }
 }
@@ -240,7 +237,7 @@ struct ArtifactsPopupModel: Equatable {
     func title(for target: String) -> String { ArtifactTargetText.title(target, accounts: accounts) }
 }
 
-/// Saves the artifact target of a project, pushes it to the daemons and writes the settings row. A change from the
+/// Saves the artifact target of a project and writes the settings row. A change from the
 /// popup then asks to move the artifacts that have another target.
 enum ArtifactMoveConfirm {
     /// The question of the move. Tests replace it: the answer says yes or no.
@@ -252,7 +249,7 @@ enum ArtifactMoveConfirm {
     /// The event desk of the settings row.
     static var desk: () -> EventDesk = { EVENTS }
 
-    /// Saves the target of `project`, pushes it to the daemons and writes `project.settings_changed` with the field artifacts.
+    /// Saves the target of `project` and writes `project.settings_changed` with the field artifacts.
     /// Gives the title of the target.
     @discardableResult
     static func set(project: String, to: String?, accounts: [AgentAccountDef], events: EventDesk? = nil, actor: EventActor = .user) -> String {
@@ -261,7 +258,6 @@ enum ArtifactMoveConfirm {
         PROJECTS_CFG.setLocal(project, l)
         saveConfig()
         ChangeBus.shared.post(.config())
-        NotificationCenter.default.post(name: ArtifactTargetPush.changed, object: nil)
         (events ?? desk()).action(.projectSettingsChanged, item: nil, project: project, verb: "settings",
                                   "Settings of \(project) changed: artifacts",
                                   payload: ["project": .string(project), "fields": .array([.string("artifacts")])],

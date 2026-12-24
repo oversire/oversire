@@ -609,12 +609,6 @@ public final class DaemonClient: Sendable {
     /// The project targets that this daemon has. Member route. Errors: `ProviderError.notFound` from an old daemon.
     public func artifactTargets() async throws -> ArtifactTargets { try await get("/v1/artifact-targets") }
 
-    /// Pushes the project targets of the app to this daemon, and gives the new value. An app may
-    /// call it; a daemon or a paired CLI gets 403.
-    public func putArtifactTargets(_ t: ArtifactTargets) async throws -> ArtifactTargets {
-        try await call("PUT", "/v1/artifact-targets", t)
-    }
-
     /// Who reads the vendor data on the home daemon.
     public func vendorData() async throws -> VendorDataState { try await get("/v1/vendor-data") }
 

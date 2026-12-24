@@ -102,16 +102,11 @@ final class DaemonClientArtifactTests: XCTestCase {
         XCTAssertEqual(http.requests.last?.url?.query, "limit=100")
     }
 
-    func testTargetsGetAndPut() async throws {
+    func testTargetsGet() async throws {
         let http = RecordedHTTP()
         http.on("GET", base + "/v1/artifact-targets", 200, try body("artifact-targets", "projects"))
         let t = try await client(http).artifactTargets()
         XCTAssertEqual(t.projects["ACME"], "claude:btd")
-        http.on("PUT", base + "/v1/artifact-targets", 200, try body("artifact-targets", "projects"))
-        let back = try await client(http).putArtifactTargets(t)
-        XCTAssertEqual(back, t)
-        XCTAssertEqual(http.requests.last?.httpMethod, "PUT")
-        XCTAssertEqual(try sent(http), try fixture("artifact-targets", "projects"))
     }
 
     /// OVERSIRE-1124: GET reads the link page. POST sends one of session, here or clear. A 409 keeps the message of the daemon.

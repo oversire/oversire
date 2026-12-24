@@ -112,27 +112,11 @@ final class MemberCallsTests: XCTestCase {
         let review = ProjectReview(project: "SLING", mode: .pr, effective: .pr, detected: "d", root: "/w",
                                    repos: [.init(folder: "w", repo: "o/w", base: "dev", githubDefault: "main")], line: "- Review: pull request.")
         let spec = ActionSpec(id: "project.review", title: "Review setting", help: "", kind: .read) { _ in
-            .ok(summary: review.line, data: ProjectActions.reviewData(review))
+            .ok(summary: review.line, data: try? JSONValue.encoded(review))
         }
         let r = await MemberCalls().handle(call("project.review"), actions: ActionList([spec])) {}
         XCTAssertEqual(r.status, .ok)
         XCTAssertEqual(ProjectActions.review(from: try XCTUnwrap(r.data)), review)
-    }
-
-    // OVERSIRE-534
-    func testCatalogRefreshRefreshesTheWorkspace() async throws {
-        let rig = try await EpicRig(tracking: false)
-        let ws = rig.fake.account.id
-        let r = await rig.d.actions.run("project.catalogRefresh", ActionArgs(.object(["workspace": .string(ws)])))
-        guard case .ok = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(rig.fake.projectCalls, 1)
-        XCTAssertEqual(rig.d.projectCatalog.projects(of: ws).count, 1)
-        let all = await rig.d.actions.run("project.catalogRefresh", ActionArgs(.object([:])))
-        guard case .ok = all else { return XCTFail("\(all)") }
-        XCTAssertEqual(rig.fake.projectCalls, 2)
-        let bad = await rig.d.actions.run("project.catalogRefresh", ActionArgs(.object(["workspace": .string("nope")])))
-        XCTAssertEqual(bad, .notAllowed("No workspace nope."))
-        XCTAssertEqual(rig.fake.projectCalls, 2)
     }
 
     // OVERSIRE-536
@@ -195,13 +179,6 @@ final class MemberCallsTests: XCTestCase {
         let b = await MemberCalls().handle(call("pr.merge"), actions: list) {}
         XCTAssertEqual(b.status, .notAllowed)
         XCTAssertEqual(b.summary, "No PR.")
-    }
-
-    func testSettingsConflictCarriesAFlag() async {
-        let spec = ActionSpec(id: "settings.patch", title: "Patch", help: "", kind: .settings) { _ in .failed("Changed on mbp. Look again.") }
-        let r = await MemberCalls().handle(call("settings.patch"), actions: ActionList([spec])) {}
-        XCTAssertEqual(r.status, .failed)
-        XCTAssertEqual(r.data, .object(["conflict": .bool(true)]))
     }
 
     func testUnknownActionIsRefused() async {

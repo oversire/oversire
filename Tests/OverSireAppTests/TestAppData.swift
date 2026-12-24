@@ -73,8 +73,8 @@ final class TestAppData: AppData {
     lazy var epicAutoClose = EpicAutoClose(path: nil, store: projectStore)
     lazy var updater = Updater()
     lazy var cloudSetup = CloudSetup()
-    lazy var repoCatalog = RepoCatalog(path: tmp + "/repo-cache.json")
-    lazy var projectCatalog = ProjectCatalog(trackers: trackers ?? ENV, path: tmp + "/plane-cache.json")
+    lazy var repoCatalog = RepoCatalog()
+    lazy var projectCatalog = ProjectCatalog()
     lazy var agentCatalog: AgentCatalog = {
         let c = AgentCatalog(home: { .failure(.noHome) })
         c.record = { _, _, _, _ in }

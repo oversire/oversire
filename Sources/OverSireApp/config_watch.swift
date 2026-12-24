@@ -127,16 +127,11 @@ final class ConfigWatcher {
 
 struct ConfigDiff: Equatable {
     var parts: Set<ConfigPart> = []
-    /// The project keys whose `projects.settings` entry changed.
-    var projects: [String] = []
 
     var isEmpty: Bool { parts.isEmpty }
 
     /// `old` is the config of the globals, `new` the config of the file. A section that is absent in `new` is unchanged.
     init(old: AppConfig, new: AppConfig) {
-        for s in homeSettings(from: new).changed(since: homeSettings(from: old)) { parts.insert(.shared(s)) }
-        let oldSettings = old.projects?.settings ?? [:], newSettings = new.projects?.settings ?? [:]
-        projects = Set(oldSettings.keys).union(newSettings.keys).filter { oldSettings[$0] != newSettings[$0] }.sorted()
         if let p = new.projects, !sameJSON(p, old.projects ?? ProjectsConfig()) { parts.insert(.shared(.projects)) }
         if max(5, new.pollInterval ?? 30) != max(5, old.pollInterval ?? 30) || max(5, new.pollActiveInterval ?? 10) != max(5, old.pollActiveInterval ?? 10) {
             parts.insert(.polling)
@@ -181,12 +176,9 @@ extension ConfigPart {
 /// The hooks of the app that a reload runs after it sets the globals. `GHActionsBar` conforms.
 @MainActor
 protocol ConfigApplying: AnyObject {
-    func applyRepoSelection()
     func applyProjectSelection()
-    func refresh(force: Bool, completion: (() -> Void)?)
     func applyShowIn()
     @discardableResult func applyWindowHotKey() -> Bool
-    @discardableResult func applyCaptureHotKey() -> Bool
     func showRestartNotice(_ text: String)
 }
 
@@ -198,7 +190,7 @@ enum ConfigReload {
     static func apply(_ new: AppConfig, app: ConfigApplying?, desk: EventDesk, mode: AppMode = MODE, bus: ChangeBus = .shared,
                        file: ConfigFile = .shared) -> ConfigDiff {
         var effective = new
-        if mode == .client { ClientSettings.shared.overlay(&effective) }
+        keepShared(&effective)
         let diff = ConfigDiff(old: currentConfig(), new: effective)
         let restart = adoptLive(new, mode: mode)
         // The file keeps these values in the next saves. They apply at the next start.
@@ -206,13 +198,8 @@ enum ConfigReload {
         guard !diff.isEmpty else { return diff }
         let live = diff.parts.subtracting(restart)
         if let app {
-            if live.contains(.shared(.repos)) { app.applyRepoSelection() }
-            if live.contains(.shared(.ci)) || live.contains(.shared(.repos)) { app.refresh(force: true, completion: nil) }
             if live.contains(.shared(.projects)) {
                 app.applyProjectSelection()
-                app.applyCaptureHotKey()
-                // The artifact targets of the projects live in the shared settings: the daemons get them again (OVERSIRE-700).
-                NotificationCenter.default.post(name: ArtifactTargetPush.changed, object: nil)
             }
             if live.contains(.general) { app.applyShowIn(); app.applyWindowHotKey() }
             if !restart.isEmpty {
@@ -222,11 +209,8 @@ enum ConfigReload {
             }
         }
         bus.post(.config(.event))
-        if mode == .full { onConfigSaved() }
-        var summary = "config.json changed: \(diff.parts.map(\.name).sorted().joined(separator: ", "))"
-        if !diff.projects.isEmpty { summary += " (\(diff.projects.joined(separator: ", ")))" }
+        let summary = "config.json changed: \(diff.parts.map(\.name).sorted().joined(separator: ", "))"
         var payload: [String: JSONValue] = ["parts": .array(diff.parts.map(\.name).sorted().map(JSONValue.string))]
-        if !diff.projects.isEmpty { payload["projects"] = .array(diff.projects.map(JSONValue.string)) }
         if !restart.isEmpty { payload["restart"] = .array(restart.map(\.name).sorted().map(JSONValue.string)) }
         desk.system(.settingsReloaded, item: nil, project: nil, actor: "config-watch", verb: "reload", summary, payload: payload)
         return diff

@@ -65,9 +65,9 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     var configWatcher: ConfigWatcher?
     var appearanceObs: NSKeyValueObservation?
     let cloudSetup = CloudSetup()
-    let catalog = RepoCatalog(path: REPO_CACHE_PATH)
+    let catalog = RepoCatalog()
     var repoCatalog: RepoCatalog { catalog }
-    lazy var projectCatalog = ProjectCatalog(trackers: ENV, path: PROJECT_CACHE_PATH)
+    lazy var projectCatalog = ProjectCatalog()
     lazy var projectNotifier: ProjectNotifier = {
         ProjectNotifier(post: { [weak self] in self?.notify($0) }, withdraw: { [weak self] in self?.notices.withdraw([$0]) })
     }()
@@ -160,11 +160,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
 
     private func makePublisher() -> MirrorPublisher {
         MainActor.assumeIsolated {
-            let docs = AppMirrorDocs(store: projectStore,
-                                     projects: { [weak self] in self?.projectCatalog.resolve(PROJECTS_CFG) ?? [] },
-                                     layers: { ENV.capabilities($0) }, trackers: { ENV.trackerIds },
-                                     workspaces: { [weak self] in self?.projectCatalog.mirrorWorkspaces() ?? [] },
-                                     repos: { [weak self] in self?.catalog.mirrorRepos() })
             let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
             let name = relay.group?.selfName ?? ProcessInfo.processInfo.hostName.components(separatedBy: ".").first ?? "Mac"
             return MirrorPublisher(home: { [weak self] in
@@ -173,7 +168,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             }, rehome: { [weak self] in
                 let group = await MainActor.run { self?.relay.group }
                 await group?.rereadAndWait()
-            }, docs: docs, appVersion: version, source: AppEnvironment.appDevice, sourceName: name)
+            }, appVersion: version, source: AppEnvironment.appDevice, sourceName: name)
         }
     }
     /// Reads the mirror of the home daemon. Nil in Full mode.
@@ -242,8 +237,17 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         vendorReader.start()
     }
 
-    /// A delta of the shared copy on the home. The settings and the catalog are those of this app.
+    /// A delta of the shared copy on the home. The daemon owns the settings and the catalog.
     @MainActor private func applyHome(_ d: MirrorDelta) {
+        if let c = d.catalog {
+            projectCatalog.mirrored = c
+            catalog.mirrored = c.repos
+        }
+        if let s = d.settings {
+            let before = homeSettings(from: currentConfig())
+            ClientSettings.shared.received(s)
+            homeSettings(from: currentConfig()).changed(since: before).forEach(applySettings)
+        }
         projectStore.received(d)
         ciJobs.received(d.ciJobs)
         let lists = HomeLists(d, repos: REPOS, runs: grouped, prs: prGrouped, login: catalog.user)
@@ -326,11 +330,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         guard let hub = self?.machineHub else { return [] }
         return hub.active.map { $0.local ? hub.local : $0.client(http: hub.http) }
     }, triggers: [WorktreeBindingBook.changed, MachineHub.changed])
-    /// The project artifact targets go to each daemon the same way (OVERSIRE-700).
-    lazy var artifactTargetPush = ArtifactTargetPush(clients: { [weak self] in
-        guard let hub = self?.machineHub else { return [] }
-        return hub.active.map { $0.local ? hub.local : $0.client(http: hub.http) }
-    }, triggers: [ArtifactTargetPush.changed, MachineHub.changed])
     lazy var worktreeScan = WorktreeScanBook(sources: WorktreeScanBook.groupSources, bindings: bindings, binder: binder,
                                              known: { [weak self] in self?.projectStore.item(key: $0) != nil })
     lazy var suggestions = SuggestionBook(writes: STORE_WRITES)
@@ -476,7 +475,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                 let r = await MemberCalls().handle(call, actions: self.actions) {
                     // The daemon reads a change of this call first. The client then finds it.
                     if MODE == .full { await self.vendorReader.settle(limit: .seconds(15)) }
-                    try? await self.publisher.flush()
                 }
                 do { try await client.send(memberResult: r, id: call.id) } catch {
                     log.error("member call \(call.id, privacy: .public) \(call.action, privacy: .public): the result did not post: \(error.localizedDescription, privacy: .public)")
@@ -675,13 +673,9 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         NotificationCenter.default.addObserver(forName: RepoCatalog.changed, object: catalog, queue: .main) { [weak self] _ in
             guard let self = self, !self.catalog.refreshing else { return }
             self.applyRepoSelection()
-            if MODE == .full { self.touchMirror(.catalog) }
         }
-        if MODE == .full { catalog.refreshIfStale() }
         catalogTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             if MODE == .full {
-                self?.catalog.refreshIfStale()
-                self?.projectCatalog.refreshIfStale()
                 MainActor.assumeIsolated { self?.ciJobs.prune(now: Date()) }
             }
             self?.scanImportGraphs()
@@ -697,9 +691,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             self.applyRepoSelection()
             self.relay.update()
             self.startQuestions()
-            for w in ENV.trackerIds where self.projectCatalog.projects(of: w).isEmpty { self.projectCatalog.refresh(w, force: true) }
             self.applyProjectSelection()
-            self.touchMirror(.catalog)
             self.bus.post(DataChange(.all, origin: .user))
             MainActor.assumeIsolated { self.vendorHandover.changed() }
         }
@@ -709,18 +701,13 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         PROJECTS_CFG.migrateRoots(resolved)
         if PROJECTS_CFG.settings != before { saveConfig() }
         projectStore.track(resolved, live: liveProjectKeys())
-        touchMirror(.catalog)
         syncPlaneWorkspaces()
-        // The repo picker posts no notification: the saved config tells of its change.
-        onConfigSaved = { [weak self] in
-            self?.touchMirror(.settings)
-            Task { @MainActor in self?.vendorHandover.linksChanged() }
-        }
+        // A saved config can change the project links of the vendor accounts.
+        onConfigSaved = { [weak self] in Task { @MainActor in self?.vendorHandover.linksChanged() } }
         startConfigWatcher()
         MainActor.assumeIsolated { clientMirror?.start() }
         connectDaemon()
         if MODE == .client { connectClient() }
-        if MODE == .full { projectCatalog.refreshIfStale() }
         applyCaptureHotKey()
         applyWindowHotKey()
         snap.applyHotKeys()
@@ -779,7 +766,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             self?.binder.adopt(REVIEWS.rows)
         }
         bindingPush.schedule()
-        artifactTargetPush.schedule()
         projectStore.onAccepted = { [weak self] key, title, project, actor in
             guard let self, let snap = projectStore.snapshot(project) else { return }
             binder.ensure(key: key, title: title, parent: nil, project: snap.summary, source: .intake, actor: actor)
@@ -801,7 +787,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         NotificationCenter.default.addObserver(forName: ProjectCatalog.changed, object: projectCatalog, queue: .main) { [weak self] _ in
             guard let self = self, MODE == .full, !self.projectCatalog.refreshing else { return }
             self.projectStore.track(self.projectCatalog.resolve(PROJECTS_CFG), live: self.liveProjectKeys())
-            self.touchMirror(.catalog)
             self.syncPlaneWorkspaces()
         }
     }
@@ -1118,6 +1103,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     func applyRepoSelection() {
         // A client takes its repos from the mirror.
         guard MODE == .full else { return }
+        // A pick changes the repo accounts.
+        Task { @MainActor in self.vendorHandover.linksChanged() }
         let previous = REPOS
         REPOS = catalog.resolve(picked: PICKED_REPOS, orgs: PICKED_ORGS)
         assignRepoColors(REPOS)
@@ -1162,7 +1149,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     func applyProjectSelection() {
         agentIndex.poll()
         projectStore.track(projectCatalog.resolve(PROJECTS_CFG), live: liveProjectKeys())
-        touchMirror(.catalog)
         syncPlaneWorkspaces()
         updateIcon()
     }
@@ -1368,19 +1354,11 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                 if id.hasPrefix("cloud.") { self.relay.refreshCloud(self.actions) }
             }
         }
-        DaemonBanner.oldHome = { [weak self] in
-            guard let feed = self?.homeDefsFeed else { return nil }
-            return VendorReader.tooOld(feed.features, machine: feed.machine)
-        }
-    }
-
-    /// A client sends each live read and each setting to the source app, through the home daemon.
-    private func connectClient() {
+        // Each Mac sends a change of a shared setting to the home daemon.
         let settings = ClientSettings.shared
         settings.call = actions.forward
         settings.sourceName = actions.sourceName
-        settings.sent = { [weak self] in Task { @MainActor in self?.clientMirror?.pull() } }
-        ClientWords.source = { [weak self] in self?.clientName }
+        settings.sent = { [weak self] in Task { @MainActor in (self?.clientMirror ?? self?.homeMirror)?.pull() } }
         projectCatalog.forwardRefresh = { [weak self] workspace, done in
             guard let self else { return }
             Task {
@@ -1405,6 +1383,15 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                 }
             }
         }
+        DaemonBanner.oldHome = { [weak self] in
+            guard let feed = self?.homeDefsFeed else { return nil }
+            return VendorReader.tooOld(feed.features, machine: feed.machine)
+        }
+    }
+
+    /// A client sends each live read to the source app, through the home daemon.
+    private func connectClient() {
+        ClientWords.source = { [weak self] in self?.clientName }
         RepoClient.home = { [weak self] what, args in
             guard let self else { throw ProviderError.notFound }
             var values = args
@@ -1420,17 +1407,15 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
     }
 
-    func touchMirror(_ kind: MirrorKind) { MainActor.assumeIsolated { madePublisher?.touched(kind) } }
-
-    /// The app that holds the lease sends its settings and catalog to home. Home must have the mirror feed.
+    /// The app that holds the lease registers as the source of the home mirror. Home must have the mirror feed.
     func syncPublisher() {
         guard MODE == .full, case .owner? = automations?.role else { MainActor.assumeIsolated { madePublisher?.stop() }; return }
         Task { [weak self] in
             let client = await MainActor.run { self?.machineHub.local }
             guard let info = try? await client?.whoami(), info.has(DaemonInfo.mirror) else { return }
             await MainActor.run {
-                guard let self, case .owner? = self.automations?.role, self.madePublisher?.isRunning != true else { return }
-                self.publisher.start()
+                guard let self, case .owner? = self.automations?.role else { return }
+                if self.publisher.isRunning { self.publisher.check() } else { self.publisher.start() }
             }
         }
     }
@@ -1803,7 +1788,9 @@ extension GHActionsBar: ConfigApplying {
     func applySettings(_ s: SettingsSection) {
         switch s {
         case .repos: applyRepoSelection()
-        case .projects: applyProjectSelection()
+        case .projects:
+            applyProjectSelection()
+            applyCaptureHotKey()
         case .ci: refresh(force: true, completion: nil)
         case .linking, .agents, .aiJobs, .sessions: break
         }

@@ -21,7 +21,7 @@ Client mode lets a Mac show the data of another Mac. The other Mac is the home. 
 - Projects, items, pull requests, CI runs, activity and the catalog.
 - The settings of the sections Projects, Repos, CI, Linking, Agents, AI jobs and Sessions. A change goes to the home. See `ClientSettings`.
 
-- The review setting of a project (Project settings › Review). The client asks the source app for it, because the workspace folder is on the source Mac. An agent on a client gets the same answer from the source app. The call `project.review` goes to the source app. An older source app shows "Update OverSire on <source> to use this."
+- The review setting of a project (Project settings › Review). The home daemon reads the workspace folder and answers `project.review`. The app, a client and an agent get the same answer. An older home shows "Update OverSire on <source> to use this."
 
 Not shared: the accounts and the tokens of each Mac, the window state and the local preferences.
 

@@ -2,8 +2,8 @@ import Foundation
 import OverSireCore
 import OverSireSync
 
-// The shared settings on a client (OVERSIRE-529). The home settings come from the mirror and sit over the config.
-// A change to a shared section goes to the source app as `settings.patch`. A conflict puts back the home value.
+// The shared settings of the home daemon (OVERSIRE-529, OVERSIRE-1253). They come from the mirror and sit over the config.
+// A change to a shared section goes to the daemon as `settings.patch`. A conflict puts back the home value.
 
 final class ClientSettings: @unchecked Sendable {
     enum SaveState: Equatable {
@@ -15,7 +15,7 @@ final class ClientSettings: @unchecked Sendable {
 
     static let shared = ClientSettings()
 
-    /// Sends a call to the source app. Set when the client connects.
+    /// Sends a call to the home daemon. Set when the app connects.
     var call: Call?
     /// The name of the source Mac, for the texts.
     var sourceName: @Sendable () -> String = { "home" }
@@ -25,11 +25,19 @@ final class ClientSettings: @unchecked Sendable {
     var changed: @Sendable () -> Void = { ChangeBus.shared.post(.config(.event)) }
     var cached: () -> JSONValue? = { MirrorCache(dir: MIRROR_DIR).settings() }
     var current: () -> HomeSettings = { homeSettings(from: currentConfig()) }
+    /// The values of config.json. A save asks before it writes the file.
+    var saved: () -> HomeSettings = {
+        let file = FileManager.default.contents(atPath: CONFIG_PATH).flatMap { try? JSONDecoder().decode(AppConfig.self, from: $0) }
+        return homeSettings(from: file ?? AppConfig(repos: []))
+    }
     var adopt: (HomeSettings) -> Void = { h in
         var c = currentConfig()
         apply(h, to: &c)
         adoptShared(c)
     }
+    /// The config.json of the home Mac holds all values. A client does not write the shared ones.
+    var isHome: () -> Bool = { MODE == .full }
+    var keep: () -> Void = { saveConfig(send: false) }
 
     private let lock = NSLock()
     private var _home: HomeSettings?
@@ -74,30 +82,45 @@ final class ClientSettings: @unchecked Sendable {
     }
 
     /// A new home value from the mirror. A section with a change that is not saved yet keeps the local value.
+    /// A section with no hash has no value on the daemon: the home Mac keeps its own and sends it.
     func received(_ body: JSONValue) {
         guard let h = Self.decode(body) else { return }
-        let keep = lock.withLock { () -> Set<SettingsSection> in
+        let unset = isHome() ? Set(SettingsSection.allCases.filter { h.hashes[$0.rawValue] == nil }) : []
+        let (keep, first) = lock.withLock { () -> (Set<SettingsSection>, Bool) in
+            let first = _home == nil
             _home = h
             if _held.isEmpty, case .failed = _state { _state = .idle }
-            return _held
+            return (_held.union(unset), first)
         }
         var merged = h
         if !keep.isEmpty {
             let mine = current()
             for s in keep { merged = merged.adopting(s, from: mine) }
         }
-        adopt(merged)
+        // The changes from before the first doc go now.
+        let late = first && lock.withLock { () -> Bool in
+            _held.formIntersection(merged.changed(since: h))
+            return !_held.isEmpty
+        }
+        take(merged)
         changed()
+        if late || !unset.isEmpty { sync() }
     }
 
-    /// Sends each shared section that differs from the home value. Called after each save of a client.
+    private func take(_ h: HomeSettings) {
+        adopt(h)
+        if isHome() { keep() }
+    }
+
+    /// Sends each shared section that differs from the home value. Called at each save, before config.json changes.
     func sync() {
-        guard let call else { return }
         guard let home else {
-            lock.withLock { _state = .failed(Self.noAnswer(sourceName())) }
-            changed()
+            // The daemon gave no doc yet. The changes of this save wait for it.
+            let list = current().changed(since: saved())
+            lock.withLock { _held.formUnion(list) }
             return
         }
+        guard let call else { return }
         let now = current()
         let todo = lock.withLock { () -> [SettingsSection] in
             let list = now.changed(since: home).filter { !_flying.contains($0) }
@@ -109,7 +132,8 @@ final class ClientSettings: @unchecked Sendable {
         guard !todo.isEmpty else { return }
         changed()
         for s in todo {
-            let base = home.hashes[s.rawValue] ?? ""
+            // With no value on the daemon, the doc shows the default. The daemon checks the hash of what it shows.
+            let base = home.hashes[s.rawValue] ?? HomeSettings.hash(home.value(s))
             let value = now.value(s)
             Task { await self.send(s, value, base: base, now: now, call: call) }
         }
@@ -149,7 +173,7 @@ final class ClientSettings: @unchecked Sendable {
         } catch {
             end = .failed(Self.noAnswer(sourceName()))
         }
-        finish(s, end, now: now)
+        await MainActor.run { finish(s, end, now: now) }
     }
 
     private func finish(_ s: SettingsSection, _ end: End, now: HomeSettings) {
@@ -173,7 +197,7 @@ final class ClientSettings: @unchecked Sendable {
             sent()
             sync()
         case .conflict:
-            if let known { adopt(current().adopting(s, from: known)) }
+            if let known { take(current().adopting(s, from: known)) }
             sent()
         case .failed: break
         }

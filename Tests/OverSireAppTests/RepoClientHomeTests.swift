@@ -147,34 +147,12 @@ final class RepoClientHomeTests: XCTestCase {
         let r = await rig.d.actions.run("mirror.read", ActionArgs(.object(["what": .string("jobs"), "repo": .string("fake/app"), "runId": .string("404")])))
         guard case .failed = r else { return XCTFail("\(r)") }
     }
-
-    func testRepoCatalogRefreshRuns() async throws {
-        let accounts = FakeAccounts()
-        REPO_CLIENT = RepoClient(accounts: accounts)
-        let d = TestAppData()
-        RepoCatalogCache(user: "me", owners: [RepoOwner(login: "fake", repos: [], fetchedAt: nil)], fetchedAt: Date()).write(atPath: d.tmp + "/repo-cache.json", makeDir: true)
-        let r = await d.actions.run("repo.catalogRefresh", ActionArgs(.object(["owner": .string("fake")])))
-        guard case .ok = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(d.repoCatalog.repos(of: "fake"), ["fake/app"])
-        let bad = await d.actions.run("repo.catalogRefresh", ActionArgs(.object(["owner": .string("nope")])))
-        XCTAssertEqual(bad, .notAllowed("No owner nope."))
-    }
-
-    func testRepoCatalogRefreshFailureShows() async throws {
-        REPO_CLIENT = RepoClient(accounts: NoAccounts())
-        let d = TestAppData()
-        RepoCatalogCache(user: "me", owners: [RepoOwner(login: "fake", repos: [], fetchedAt: nil)], fetchedAt: Date()).write(atPath: d.tmp + "/repo-cache.json", makeDir: true)
-        let r = await d.actions.run("repo.catalogRefresh", ActionArgs(.object(["owner": .string("fake")])))
-        guard case .failed(let m) = r else { return XCTFail("\(r)") }
-        XCTAssertFalse(m.isEmpty)
-        XCTAssertEqual(try XCTUnwrap(d.repoCatalog.mirrorRepos().owners.first).error, m)
-    }
 }
 
 /// A client picks repos from the catalog of the home (OVERSIRE-538).
 final class RepoCatalogClientTests: XCTestCase {
     private func client(_ repos: CatalogRepos?) -> RepoCatalog {
-        let c = RepoCatalog(path: NSTemporaryDirectory() + "repo-cache-\(UUID().uuidString).json")
+        let c = RepoCatalog()
         c.mirrored = repos
         return c
     }
@@ -232,7 +210,7 @@ final class RepoCatalogClientTests: XCTestCase {
         XCTAssertTrue(c.fetch("me").isIdle)
     }
 
-    func testClientRefreshAllForwardsOnceAndDoesNotRefreshByAge() {
+    func testClientRefreshAllForwardsOnce() {
         let c = client(sample)
         var asked: [String?] = []
         var finish: ((String?) -> Void)?
@@ -240,8 +218,6 @@ final class RepoCatalogClientTests: XCTestCase {
             asked.append(owner)
             finish = done
         }
-        c.refreshIfStale()
-        XCTAssertEqual(asked, [], "the home refreshes by age")
         c.refreshAll()
         c.refreshAll()
         XCTAssertEqual(asked, [nil], "a running refresh blocks the next")
@@ -260,12 +236,5 @@ final class RepoCatalogClientTests: XCTestCase {
         guard case .loading = c.fetch("acme") else { return XCTFail("the other refresh still runs") }
         finish[1](nil)
         XCTAssertFalse(c.refreshing)
-    }
-
-    func testTheHomeMirrorsItsOwners() {
-        let path = NSTemporaryDirectory() + "repo-cache-\(UUID().uuidString).json"
-        RepoCatalogCache(user: "me", owners: [RepoOwner(login: "me", repos: ["me/a"], fetchedAt: Date(timeIntervalSince1970: 5))], fetchedAt: Date()).write(atPath: path, makeDir: true)
-        let c = RepoCatalog(path: path)
-        XCTAssertEqual(c.mirrorRepos(), CatalogRepos(user: "me", owners: [CatalogRepoOwner(login: "me", repos: ["me/a"], fetchedAt: Date(timeIntervalSince1970: 5))]))
     }
 }

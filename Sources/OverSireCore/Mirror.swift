@@ -362,11 +362,6 @@ extension DaemonClient {
         return try await mirrorCall(r)
     }
 
-    /// Member route, apps only. The kind, id and hash of each live doc.
-    public func mirrorIndex() async throws -> MirrorIndex {
-        try await mirrorCall(request("/v1/mirror/index"))
-    }
-
     /// Member route, apps only. Only the holder of the automations lease can put.
     /// 409 with an epoch: the feed changed, send all docs again (vendor code "409"). 413: the batch is too large.
     public func mirrorPut(_ p: MirrorPut) async throws -> MirrorPutResult {
