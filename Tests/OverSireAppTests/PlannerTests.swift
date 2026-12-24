@@ -26,64 +26,23 @@ final class PlannerTests: XCTestCase {
                   areas: [PlanDraft.AreaLine(item: ref(2), add: ["api"], reason: "r2"), PlanDraft.AreaLine(item: ref(3), remove: ["ui"], reason: "r3")])
     }
 
-    func testAcceptSendsTheClearedLines() {
+    func testAcceptAndDismissRunTheDaemonActions() {
         XCTAssertEqual(draft.lines.count, 4)
         let book = SuggestionBook(writes: writes())
+        var sent: [String] = [], args: [[String: JSONValue]] = []
+        book.run = { sent.append($0); args.append($1) }
         book.seed(suggestion(draft))
         XCTAssertEqual(book.openPlan(lane: project.storeKey)?.id, "s1")
         XCTAssertEqual(book.openPlan(naming: "oversire-3")?.id, "s1")
         XCTAssertNil(book.openPlan(naming: "OVERSIRE-9"))
-        let at = Date(timeIntervalSince1970: 100)
-        book.accept("s1", drop: [3, 1], by: "dev-1", now: at)
-        let s = book.all[0]
-        XCTAssertEqual(s.state, .accepted)
-        XCTAssertEqual(s.edit, SuggestionEdit(drop: [1, 3]), "the indexes of the cleared lines, sorted")
-        XCTAssertEqual(s.decidedAt, at)
-        XCTAssertEqual(s.decidedBy, "dev-1")
-        let kept = draft.dropping(Set(s.edit!.drop))
+        book.accept("s1", drop: [3, 1], by: "dev-1")
+        book.dismiss("s1")
+        XCTAssertEqual(sent, ["plan.accept", "plan.dismiss"])
+        XCTAssertEqual(args, [["id": .string("s1"), "drop": .array([.string("1"), .string("3")])], ["id": .string("s1")]], "the indexes of the cleared lines, sorted")
+        let kept = draft.dropping([1, 3])
         XCTAssertEqual(kept.order, draft.order)
         XCTAssertTrue(kept.relations.isEmpty)
         XCTAssertEqual(kept.areas.map(\.reason), ["r2"])
-        XCTAssertNil(book.openPlan(lane: project.storeKey))
-        book.dismiss("s1", by: nil)
-        XCTAssertEqual(book.all[0].state, .accepted, "a decided suggestion stays decided")
-    }
-
-    func testAcceptAllAndDismiss() {
-        let book = SuggestionBook(writes: writes())
-        book.seed(suggestion(draft))
-        book.accept("s1", drop: [], by: nil)
-        XCTAssertNil(book.all[0].edit, "no cleared line, no edit")
-        let other = SuggestionBook(writes: writes())
-        other.seed(suggestion(draft))
-        other.dismiss("s1", by: nil)
-        XCTAssertEqual(other.all[0].state, .dismissed)
-        XCTAssertNil(other.all[0].edit)
-    }
-
-    // OVERSIRE-659
-    func testPlanListGivesIdsAndLineIndexes() async throws {
-        let d = TestAppData()
-        let empty = await d.actions.run("plan.list", ActionArgs(.object([:])))
-        guard case .ok(let s0, let none) = empty else { return XCTFail("\(empty)") }
-        XCTAssertEqual(s0, "0 open plan changes.")
-        XCTAssertEqual(none?["plans"]?.array?.count, 0)
-        d.suggestions.seed(suggestion(draft))
-        let r = await d.actions.run("plan.list", ActionArgs(.object([:])))
-        guard case .ok(let summary, let data) = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(summary, "1 open plan change.")
-        let plan = try XCTUnwrap(data?["plans"]?.array?.first)
-        XCTAssertEqual(plan["id"]?.string, "s1")
-        XCTAssertEqual(plan["project"]?.string, "OVERSIRE")
-        let lines = try XCTUnwrap(plan["lines"]?.array)
-        XCTAssertEqual(lines.compactMap { $0["index"]?.int }, [0, 1, 2, 3])
-        XCTAssertEqual(lines.compactMap { $0["kind"]?.string }, ["order", "relation", "area", "area"])
-        XCTAssertEqual(lines[0]["text"]?.string, "Move OVERSIRE-3 to the start.")
-        XCTAssertEqual(lines[1]["text"]?.string, "Add blockedBy OVERSIRE-1 on OVERSIRE-2.")
-        XCTAssertEqual(lines[3]["reason"]?.string, "r3")
-        let drop = await d.actions.run("plan.accept", ActionArgs(.object(["id": .string("s1"), "drop": .array([.int(1)])])))
-        guard case .ok = drop else { return XCTFail("\(drop)") }
-        XCTAssertEqual(d.suggestions.all[0].edit, SuggestionEdit(drop: [1]))
     }
 
     func testBoardModelAppliesThePlan() {

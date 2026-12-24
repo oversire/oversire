@@ -134,8 +134,7 @@ final class WorkContextTests: XCTestCase {
 
     func testReadToolsAreReadKind() {
         let kind = Dictionary(uniqueKeysWithValues: TestAppData().actions.all.map { ($0.id, $0.kind) })
-        for id in ["work.context", "session.list", "question.list",
-                   "queue.list", "cloud.status"] {
+        for id in ["work.context", "session.list", "question.list", "cloud.status"] {
             XCTAssertEqual(kind[id], .read, id)
         }
     }
@@ -143,7 +142,6 @@ final class WorkContextTests: XCTestCase {
     func testReadToolsGiveTheDataOfTheirHelp() async {
         let d = seeded()
         await MainActor.run { MachinesController.shared.use(remote("sling-1/fix")) }
-        _ = await d.actions.run("queue.add", ActionArgs(.object(["key": .string("SLING-3")])))
 
         var (s, o) = await call(d, "work.context", ["key": .string("SLING-1")])
         XCTAssertTrue(s.hasPrefix("SLING-1"), s)
@@ -160,16 +158,6 @@ final class WorkContextTests: XCTestCase {
         let q = (o["questions"] as? [[String: Any]])?.first
         XCTAssertEqual(q?["key"] as? String, "SLING-1")
         XCTAssertEqual(q?["state"] as? String, "open")
-
-        (s, o) = await call(d, "queue.list")
-        let lane = (o["lanes"] as? [[String: Any]])?.first
-        XCTAssertEqual(lane?["project"] as? String, "SLING")
-        XCTAssertEqual((lane?["entries"] as? [[String: Any]])?.first?["key"] as? String, "SLING-3")
-        XCTAssertNotNil(o["plans"])
-        (_, o) = await call(d, "queue.list", ["project": .string("sling")])
-        XCTAssertEqual((o["lanes"] as? [Any])?.count, 1)
-        (_, o) = await call(d, "queue.list", ["project": .string("OTHER")])
-        XCTAssertEqual((o["lanes"] as? [Any])?.count, 0)
     }
 
     // MARK: Byte limit

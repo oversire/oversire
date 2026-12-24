@@ -1,16 +1,10 @@
 import Foundation
 
-/// The start order of a queue lane. Relations hold an item. Inside the items with no open blocker, priority sets the order.
+/// The order of the priorities.
 public enum LaneOrder {
     /// Urgent is 0. None and an unknown name come last.
     public static func rank(_ priority: String?) -> Int {
         StatusOption.priorities.firstIndex { $0.id == priority?.lowercased() || $0.name == priority } ?? StatusOption.priorities.count
-    }
-
-    /// The index for a new entry: after the last entry with the same or a higher priority.
-    public static func insert(_ priority: String?, into keys: [String], priority of: (String) -> String?) -> Int {
-        let r = rank(priority)
-        return (keys.lastIndex { rank(of($0)) <= r }).map { $0 + 1 } ?? 0
     }
 }
 

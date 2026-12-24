@@ -16,7 +16,7 @@ enum AutopilotPauseAll {
 
     /// The global state as one line. Nil: no project is on and no global pause holds. Pure over the state of the pilot.
     static func line(_ pilot: QueuePilot, now: Date, calendar: Calendar) -> Line? {
-        let o = pilot.overview(here: nil)
+        let o = pilot.overview()
         if let until = o.allPausedUntil {
             let t = AutopilotSwitch.timeText(until, now: now, calendar: calendar)
             return Line(text: "‖ All paused until \(t)", paused: true, label: "All projects are paused until \(t)")

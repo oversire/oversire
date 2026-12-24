@@ -7,7 +7,7 @@ struct ReadActions {
     let link: ActionLink
 
     var specs: [ActionSpec] {
-        [workContext, sessionList, questionList, queueList]
+        [workContext, sessionList, questionList]
     }
 
     private var workContext: ActionSpec {
@@ -74,48 +74,6 @@ struct ReadActions {
                     ])
                 }
                 done(Self.ok("\(rows.count) question\(rows.count == 1 ? "" : "s").", .object(["questions": .array(rows)])))
-            }
-        }
-    }
-
-    private var queueList: ActionSpec {
-        let link = link
-        return ActionSpec(id: "queue.list", title: "Queue", help: "Lists the queue lanes: slots, running items, the pins, the ready items of the map (`ready`, Up next), "
-                   + "and the entries in map order with their start condition, `why` each has its place (pinned, critical, slack N d, not planned) and why each waits. "
-                   + "Also the open Planner plan changes. `project` keeps one lane and its plan changes. Returns {lanes, plans}.", kind: .read,
-                   input: ActionSpec.args(["project": ItemActions.project])) { a in
-            await link.run { d, done in
-                let q = d.queue, ctx = WorkContext(d)
-                let world = q.world(workstreams: d.workstreams)
-                let only = a.string("project").flatMap { $0.isEmpty ? nil : $0.uppercased() }
-                let shown = q.lanes.filter { only == nil || $0.identifier.uppercased() == only }
-                let lanes: [JSONValue] = shown.map { lane in
-                    let rules = PROJECTS_CFG.local(lane.identifier).queue ?? ProjectQueueSettings()
-                    // OVERSIRE-1091: the pins, the ready items of the map (Up next), and the place reason of each entry.
-                    let plan = q.plan(lane), pins = lane.pins ?? [], running = Set(q.running(lane))
-                    let ready = plan.map { QueueOrder.ready(graph: $0.graph, schedule: $0.schedule, pins: pins, excluding: running) } ?? []
-                    func why(_ key: String) -> QueueWhy { plan.map { QueueOrder.why(key, graph: $0.graph, schedule: $0.schedule, pins: pins) } ?? .notPlanned }
-                    var o: [String: JSONValue] = ["project": .string(lane.identifier), "slots": .int(world.slots(lane)),
-                                                  "running": .array(running.sorted().map(JSONValue.string)),
-                                                  "startWhen": .string(rules.startWhen.rawValue), "afterPlan": .string(rules.afterPlan.rawValue),
-                                                  "pins": .array(pins.map(JSONValue.string)),
-                                                  "ready": .array(ready.map(JSONValue.string))]
-                    if let e = q.state(lane.project)?.error { o["error"] = .string(e) }
-                    o["entries"] = .array(lane.entries.map { e in
-                        var x: [String: JSONValue] = ["key": .string(e.key), "title": .string(e.title), "condition": .string(e.condition.rawValue),
-                                                      "source": .string(e.source.rawValue), "pinned": .bool(pins.contains { $0.uppercased() == e.key.uppercased() }),
-                                                      "why": .string(why(e.key).text)]
-                        if let f = ctx.queue(e.key) {
-                            x["position"] = .int(f.position)
-                            if let w = f.waits { x["waits"] = .string(w) }
-                        }
-                        return .object(x)
-                    })
-                    return .object(o)
-                }
-                let plans = d.suggestions.openPlans().filter { s in only == nil || shown.contains { $0.project == s.lane } }.map { s in JSONValue.object(["id": .string(s.id), "lane": s.lane.map(JSONValue.string) ?? .null]) }
-                done(Self.ok("\(q.count) item\(q.count == 1 ? "" : "s") in \(q.lanes.count) lane\(q.lanes.count == 1 ? "" : "s").",
-                             .object(["lanes": .array(lanes), "plans": .array(plans)])))
             }
         }
     }

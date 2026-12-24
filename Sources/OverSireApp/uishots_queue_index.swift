@@ -13,14 +13,13 @@ extension UIShots {
     func seedQueueScene() -> Bool {
         guard let over = projectStore.snapshot("OVERSIRE") else { return false }
         let ref = over.summary.ref, pk = ref.storeKey, now = Date()
-        for e in queue.lane(pk)?.entries ?? [] { queue.remove(e.key) }
+        seedLane(over, [])
         guard let run = over.rootItems.first(where: { !projectStore.isDone(key: $0.key) }), let item = run.ref(in: ref) else { return false }
         let plan = PlanModel.build(data: self, snap: over, controls: PlanControls())
         let ready = Set(PlanQueueModel.upNext(plan: plan, lane: nil, running: [run.key]))
         let todo = over.rootItems.filter { ready.contains($0.key.uppercased()) }
         guard let pin = todo.dropFirst(2).first else { print("UISHOTS queue: needs three ready items in OVERSIRE"); return false }
-        for i in todo.prefix(2) { queue.add(i, snap: over) }
-        queue.reorder(pk, keys: [pin.key])
+        seedLane(over, todo.prefix(2).map { $0.key.uppercased() }, pins: [pin.key.uppercased()])
         AGENTS.slots[pk] = 3
         let ship = Runbook(id: Runbook.shipID, name: "Ship", steps: [
             RunbookStep(id: "implement", name: "Implement", agent: "claude", prompt: ""),
@@ -44,8 +43,7 @@ extension UIShots {
               let snap = projectStore.snapshot(next.ref.storeKey) else { return }
         // The second project waits: two entries, no run.
         let sk = snap.summary.ref.storeKey
-        for e in queue.lane(sk)?.entries ?? [] { queue.remove(e.key) }
-        for i in snap.rootItems.filter({ !projectStore.isDone(key: $0.key) }).prefix(2) { queue.add(i, snap: snap) }
+        seedLane(snap, snap.rootItems.filter { !projectStore.isDone(key: $0.key) }.prefix(2).map { $0.key.uppercased() })
         AGENTS.slots[sk] = 2
         w.router.go(.work(.lanes))
     }

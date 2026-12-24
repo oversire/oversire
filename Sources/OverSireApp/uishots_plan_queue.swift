@@ -27,11 +27,7 @@ extension UIShots {
                                                        me: snap.me, meId: snap.meId, index: snap.index, intake: snap.intake, epics: snap.epics))
             }
             // The lane: two entries and one pin. A pin of a ready item that is no entry.
-            for e in self.queue.lane(pk)?.entries ?? [] { self.queue.remove(e.key) }
-            for (key, book) in [("OVERSIRE-433", Runbook.shipID), ("OVERSIRE-440", nil)] {
-                if let f = self.projectStore.item(key: key) { self.queue.add(f.item, snap: f.snap, runbook: book) }
-            }
-            self.queue.reorder(pk, keys: ["OVERSIRE-441"])
+            self.seedLane(snap, ["OVERSIRE-433", "OVERSIRE-440"], runbooks: ["OVERSIRE-433": Runbook.shipID], pins: ["OVERSIRE-441"])
             AGENTS.slots[pk] = 3
             var local = PROJECTS_CFG.local("OVERSIRE")
             local.queue = ProjectQueueSettings(startWhen: .ciPassed, afterPlan: .ship)

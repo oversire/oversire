@@ -673,10 +673,11 @@ final class ProjectSettingsPage: Page {
             + "On: OverSire plans, ships, merges on this Mac and sets Done, in the slots of the project. It never pushes."))
         c.add(SwitchRow("Let agents turn on autopilot", note: "With no question. Off: the app asks you each time an agent turns it on.",
                         on: data.pilot.setting(p.ref.storeKey)?.agentsMay == true, saves: false) { [weak self] on in
-            guard let self else { return }
-            // The pilot writes the synced record and the event row, as the autopilot actions do.
-            self.data.pilot.setAgentsMay(on, project: p, by: .user)
-            self.reload()
+            // The daemon writes the record. A refusal puts the switch back.
+            self?.data.actions.daemonCall("autopilot.agents", ["project": .string(p.identifier), "on": .bool(on)]) { r in
+                if case .ok = r { return }
+                self?.reload()
+            }
         })
         return c
     }

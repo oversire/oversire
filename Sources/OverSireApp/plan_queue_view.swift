@@ -245,7 +245,7 @@ final class PlanQueuePane: NSStackView {
     }
 
     private func dismiss(_ s: Suggestion) {
-        host?.data.suggestions.dismiss(s.id, by: host?.data.relay.cloudDevice)
+        host?.data.suggestions.dismiss(s.id)
         updated = false
         controls.queuePreview = false
         render()
@@ -258,7 +258,7 @@ final class PlanQueuePane: NSStackView {
         if !keys.isEmpty { data.queue.reorder(storeKey, keys: keys) }
     }
 
-    /// The review of the plan change, in a sheet on the window. Accept and Dismiss write the decision through the store.
+    /// The review of the plan change, in a sheet on the window. Accept and Dismiss send the decision to the daemon.
     private func review(_ s: Suggestion, _ draft: PlanDraft) {
         guard let data = host?.data, let win = window, sheet == nil else { return }
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 200), styleMask: [.titled, .docModalWindow], backing: .buffered, defer: false)
@@ -293,7 +293,7 @@ final class PlanQueuePane: NSStackView {
                                   book.accept(s.id, drop: drop, by: device)
                                   decided(true)
                               },
-                              dismiss: { book.dismiss(s.id, by: device); decided(false) })
+                              dismiss: { book.dismiss(s.id); decided(false) })
     }
 
     /// "● 1 of 3 slots busy · ◉ 2 merged today · ▲ 1 needs you · Forecast ends ◆ Dec 28".

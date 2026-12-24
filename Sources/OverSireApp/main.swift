@@ -712,15 +712,13 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
         queue.areaBook = { [unowned self] in UIShots.cloud ?? self.relay.canRun ? self.areas : nil }
         queue.planner = { [unowned self] in UIShots.cloud ?? self.relay.canRun ? self.planner : nil }
-        // OVERSIRE-1091: the lanes follow the map order.
-        queue.plan = { [unowned self] in WorkQueue.plan(of: $0, store: self.projectStore) }
+        suggestions.run = { [unowned self] id, args in self.actions.click(id, args, in: nil) }
         QueueMany.installMenuHandlers(actions: { [unowned self] in self.actions }, runbook: { PROJECTS_CFG.runbook(for: $0.identifier, use: .ship) })
         wirePilot()
         PlanTogether.installMenuHandler(actions: { [weak self] in self?.actions }, agents: { [weak self] in self?.agentIndex })
         // A loaded blocker can free or hold a queue entry.
         NotificationCenter.default.addObserver(forName: RelationCache.changed, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            self.queue.tick(workstreams: self.workstreams)
             self.pilot.tick(workstreams: self.workstreams)
             self.bus.post(DataChange(.relations, origin: .event))
         }
@@ -742,21 +740,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             case .solo, .none: return nil
             }
         }
-        pilot.applySlots = { [unowned self] p, n in
-            AGENTS.slots[p.ref.storeKey] = n
-            saveConfig()
-            // The hub gate reads the slots from the Planner settings, as queue.setSlots does.
-            if self.planner.settings(p.ref.storeKey).slots != n { self.planner.update(p.ref.storeKey) { $0.slots = n } }
-        }
-        queue.startSession = { [unowned self] key, root, done in
-            self.actions.run("session.start", ["key": .string(key), "root": .string(root)]) { r in
-                if case .ok = r { done(nil) } else { done(r.summary) }
-            }
-        }
-        // Only the lanes of projects with autopilot on write their held rows.
-        queue.autopilotOn = { [unowned self] in self.pilot.phase($0) == .on }
-        // A status names the ask of an agent to turn autopilot on (OVERSIRE-1100).
-        pilot.ask = { AUTOPILOT_ASKS.current($0)?.status }
+        // An agent that asks to turn autopilot on gets a sheet (OVERSIRE-1100).
+        pilot.asked = { AUTOPILOT_ASKS.show() }
         // The Limits tab shows the held starts of each account (OVERSIRE-1146). A held step counts one time.
         MainActor.assumeIsolated {
             LIMITS.held = { [unowned self] in
@@ -1177,7 +1162,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         // A client runs no automation, also with no group.
         let mode = MODE
         let may: () -> Bool = { [weak self] in ClientMode.mayAct(mode, owner: self?.automations?.mayAct) }
-        queue.mayAct = may
         pilot.mayAct = may
         cleaner.mayAct = may
         writeBack.mayAct = may
@@ -1328,7 +1312,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     /// Rebuilds the derived state and posts what changed: `change` plus the repos whose runs or PRs differ.
     func reloadList(_ change: DataChange? = nil, origin: DataChange.Origin = .poll) {
         workstreams.rebuild(store: projectStore, agents: agentIndex, runs: grouped, prs: prGrouped)
-        queue.tick(workstreams: workstreams)
+        queue.loadRelations()
         pilot.tick(workstreams: workstreams)
         statusJob.tick(workstreams: workstreams, store: projectStore)
         sessions.tick()

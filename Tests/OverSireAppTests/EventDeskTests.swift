@@ -107,23 +107,6 @@ final class EventDeskTests: XCTestCase {
         XCTAssertEqual(Set(all.map(\.id)).count, 2)
     }
 
-    func testHeldOnlyOnANewReason() async {
-        let o = Outlet()
-        var t = start
-        let d = desk(o) { t }
-        d.held("OVERSIRE-384", project: "OVERSIRE", lane: "plane:ocral:p1", reason: "Waits for OVERSIRE-383")
-        t += 1
-        d.held("OVERSIRE-384", project: "OVERSIRE", lane: "plane:ocral:p1", reason: "Waits for OVERSIRE-383")
-        d.released("OVERSIRE-384")
-        t += 1
-        d.held("OVERSIRE-384", project: "OVERSIRE", lane: "plane:ocral:p1", reason: "Waits for OVERSIRE-383")
-        let r = await rows(o, count: 2)
-        XCTAssertEqual(r.count, 2)
-        XCTAssertEqual(r[0].actorType, .system)
-        XCTAssertEqual(r[0].onBehalf, "fritz@example.com")
-        XCTAssertEqual(EventCatalog.repo.problems(r[0]), [])
-    }
-
     /// OVERSIRE-1099: a row of the autopilot engine keeps its fixed id, so a second owner writes no second row.
     func testPilotKeepsTheFixedId() async {
         let o = Outlet()

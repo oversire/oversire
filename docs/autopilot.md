@@ -133,13 +133,13 @@ An account limit also holds the new starts that use that agent. The Queue page s
 An agent turns autopilot on with `oversire autopilot on` or `/oversire autopilot`. The app asks you first, because autopilot starts sessions and merges code.
 
 1. The agent runs `oversire autopilot on --dry-run` and shows you the plan: the order, the runbooks, the merge rule, the stop rules and the forecast.
-2. The agent runs `oversire autopilot on`. The app opens the Queue page of the project and shows a sheet: **Turn on autopilot for <project>?**, the agent that asks, the plan in short form, and **Dry run…** for the lines of the dry run.
-3. Click **Turn on** or **Cancel**. The sheet has the check box **Let agents turn on autopilot for this project with no question**.
+2. The agent runs `oversire autopilot on`. The daemon keeps the question. The app opens the Queue page of the project and shows a sheet: **Turn on autopilot for <project>?**, the agent that asks, the plan in short form, and **Dry run…** for the lines of the dry run.
+3. Click **Turn on** or **Cancel**. The sheet has the check box **Let agents turn on autopilot for this project with no question**. With no app, answer with `oversire autopilot answer yes|no|always [--project P]`. An agent cannot answer.
 
-- The call waits 45 s for your answer. Then `oversire autopilot on` prints "Waits for your yes in OverSire…" and reads the state again for at most 10 min. The sheet stays open: your answer applies when it comes.
+- `oversire autopilot on` prints "Waits for your yes in OverSire…" and reads the state again for at most 10 min. The question stays after a restart: your answer applies when it comes.
 - **Turn on** turns autopilot on and writes `autopilot.turned_on` with `asked: true` and `confirmed: true`. **Cancel** writes `autopilot.declined`, and the command ends with "You said no in OverSire."
 - When you do not answer in 10 min, the command ends with "No answer yet". The question stays open in the app.
-- With **Let agents turn on autopilot** on, no sheet comes and the command ends at once. The setting is in Settings › Projects › <project> › Queue. A change writes `project.settings_changed` with the field `autopilotAgents`.
+- With **Let agents turn on autopilot** on, no sheet comes and the command ends at once. The setting is in Settings › Projects › <project> › Queue, and in `oversire autopilot agents on|off [--project P]`. A change writes `project.settings_changed` with the field `autopilotAgents`.
 
 Pause, resume, Pause all, Resume all and off need no confirm.
 
@@ -189,7 +189,7 @@ oversire autopilot log [--project P] [--since T]
 
 | Text of the app | Fix |
 |---|---|
-| `<project> reviews code in pull requests. Autopilot merges only on this Mac.` | Set the review of the project to In OverSire, or keep autopilot off. |
+| `<project> reviews code in pull requests. Autopilot merges only on the home.` | Set the review of the project to In OverSire, or keep autopilot off. |
 | `<project> has no Orca workspace. Set it in Settings › Projects.` | Set the workspace folder of the project. |
 | `<project> has no Ship runbook. Set it in Settings › Runbooks.` | Give the project a Ship runbook. |
 | `No daemon answers on this Mac.` | Start the daemon (`oversire daemon status`). |

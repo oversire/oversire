@@ -153,7 +153,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         RepoClient.home = { try await Self.sampleRead($0, .object($1)) }
         queue.areaBook = { [unowned self] in UIShots.cloud == true ? self.areas : nil }
         queue.planner = { [unowned self] in UIShots.cloud == true ? self.planner : nil }
-        queue.plan = { [unowned self] in WorkQueue.plan(of: $0, store: self.projectStore) }
         if UIShots.loading { RunPage.source = NeverAnswers() }
     }
 
@@ -365,9 +364,16 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         guard let found = projectStore.item(key: "OVERSIRE-137") else { print("UISHOTS no OVERSIRE project"); return }
         let snap = found.snap, pk = snap.summary.ref.storeKey
         AGENTS.slots[pk] = 7
-        for k in ["OVERSIRE-145", "OVERSIRE-139"] {
-            if let f = projectStore.item(key: k), queue.lane(pk)?.entries.contains(where: { $0.key == k }) != true { queue.add(f.item, snap: snap) }
+        let queued = queue.lane(pk)?.entries.map(\.key) ?? []
+        seedLane(snap, queued + ["OVERSIRE-145", "OVERSIRE-139"].filter { !queued.contains($0) })
+    }
+
+    /// Seeds the lane of a project with these items and pins, with no write.
+    func seedLane(_ snap: ProjectSnapshot, _ keys: [String], runbooks: [String: String] = [:], pins: [String]? = nil) {
+        let entries = keys.compactMap { k in
+            snap.items.first { $0.key.uppercased() == k }.map { QueueEntry(key: k, title: $0.title, added: Date(), runbook: runbooks[k]) }
         }
+        queue.seed(QueueLane(project: snap.summary.ref.storeKey, identifier: snap.summary.identifier, entries: entries, pins: pins))
     }
 
     /// No daemon answers: the sessions come from the seeds.
@@ -438,11 +444,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
                 .compactMap { $0 })
         case "lane":
             // The run holds a slot. One entry waits to start with Small.
-            let pk = found.snap.summary.ref.storeKey
-            for k in queue.lane(pk)?.entries.map(\.key) ?? [] { queue.remove(k) }
-            if let next = found.snap.items.first(where: { $0.key != found.item.key && !projectStore.isDone(key: $0.key) }) {
-                queue.add(next, snap: found.snap, runbook: "small")
-            }
+            let next = found.snap.items.first { $0.key != found.item.key && !projectStore.isDone(key: $0.key) }
+            seedLane(found.snap, next.map { [$0.key.uppercased()] } ?? [], runbooks: next.map { [$0.key.uppercased(): "small"] } ?? [:])
             RunbookTab.seed(run, pick: nil)
         case "history":
             let d = SessionDigest(harness: .claude, sessionId: "s-plan", source: .orcaTerminal, turns: 3,
@@ -902,10 +905,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         agentIndex.seed("OVERSIRE-83", AgentSession(phase: .working, since: now.addingTimeInterval(-900), repo: "oversire"))
         guard let found = projectStore.item(key: "OVERSIRE-84") else { print("UISHOTS no OVERSIRE project"); return }
         let snap = found.snap, pk = snap.summary.ref.storeKey
-        for k in queue.lane(pk)?.entries.map(\.key) ?? [] { queue.remove(k) }
-        for k in ["OVERSIRE-84", "OVERSIRE-86", "OVERSIRE-87", "OVERSIRE-89"] {
-            if let f = projectStore.item(key: k) { queue.add(f.item, snap: snap) }
-        }
+        seedLane(snap, ["OVERSIRE-84", "OVERSIRE-86", "OVERSIRE-87", "OVERSIRE-89"])
         try? memory.saveVision("A small, native macOS menu bar app that shows the state of developer work in one place. "
                                + "Minimal by default, accessible, no telemetry. Paid features need the server; each provider works without it.",
                                of: snap.summary.ref)

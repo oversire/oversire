@@ -99,7 +99,7 @@ extension Page {
 
     var hasCloud: Bool { UIShots.cloud ?? data.relay.canRun }
 
-    /// The review of a plan change. Accept and Dismiss write the decision through the store.
+    /// The review of a plan change. Accept and Dismiss send the decision to the daemon.
     func planReview(_ s: Suggestion, draft: PlanDraft, done: (() -> Void)? = nil) -> PlanReviewView {
         let book = data.suggestions
         let device = data.relay.cloudDevice
@@ -107,6 +107,6 @@ extension Page {
         let planner = data.planner
         return PlanReviewView(s, draft: draft, store: data.projectStore, kind: { planner.kind($0, project: project) },
                               accept: { [weak self] drop in book.accept(s.id, drop: drop, by: device); done?(); self?.reload() },
-                              dismiss: { [weak self] in book.dismiss(s.id, by: device); done?(); self?.reload() })
+                              dismiss: { [weak self] in book.dismiss(s.id); done?(); self?.reload() })
     }
 }

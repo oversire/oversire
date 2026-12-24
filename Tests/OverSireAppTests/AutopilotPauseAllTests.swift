@@ -40,11 +40,9 @@ final class AutopilotPauseAllTests: XCTestCase {
     }
 
     func testControlCallsTheActions() async throws {
-        let d = r.d, key = r.key
+        let d = r.d, now = Date()
         XCTAssertNil(AutopilotPauseAll.control(d), "no project is on: no control")
-        d.actions.click("autopilot.set", ["project": .string("OVERSIRE"), "on": .bool(true)], in: nil, asked: true)
-        let on = await Wait.until(timeout: .seconds(2)) { d.pilot.phase(key) == .on }
-        XCTAssertTrue(on)
+        d.pilot.seed(records: [r.record(r.over, at: now)])
 
         let pauseAll = try XCTUnwrap(AutopilotPauseAll.control(d) as? PauseMenuButton, "one project is on: Pause all")
         XCTAssertEqual(pauseAll.title, "Pause all ▾")
@@ -52,19 +50,17 @@ final class AutopilotPauseAllTests: XCTestCase {
         let item = try XCTUnwrap(pauseAll.prepare().items.first { $0.representedObject as? String == "4h" })
         // As a click on the menu item. The selector goes to the item itself.
         _ = item.target?.perform(item.action, with: item)
-        let paused = await Wait.until(timeout: .seconds(2)) { d.pilot.global()?.pausedUntil(at: Date()) != nil }
-        XCTAssertTrue(paused, "a menu item runs autopilot.pauseAll with its spec")
-        XCTAssertEqual(d.pilot.global()?.spec, "4h")
-        XCTAssertEqual(d.pilot.setting(key)?.mode, .on, "the switch of the project stays on")
-        XCTAssertEqual(AutopilotPauseAll.line(d.pilot, now: Date(), calendar: d.pilot.calendar)?.paused, true)
+        _ = await r.sent(1)
 
+        let until = now.addingTimeInterval(4 * 3600)
+        d.pilot.seed(records: [r.record(r.over, at: now)], global: QueueAutopilotGlobal(pausedUntil: until, spec: "4h", by: "human", updatedAt: now))
         let row = try XCTUnwrap(AutopilotPauseAll.control(d) as? NSStackView, "the global pause holds: the line and Resume all")
-        let until = try XCTUnwrap(d.pilot.global()?.pausedUntil)
         XCTAssertEqual(row.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }, ["‖ All paused until \(AutopilotSwitch.timeText(until, now: Date(), calendar: d.pilot.calendar))"])
         let resumeAll = try XCTUnwrap(row.arrangedSubviews.first { ($0 as? NSButton)?.title == "Resume all" } as? ActionButton)
         resumeAll.onClick?()
-        let back = await Wait.until(timeout: .seconds(2)) { d.pilot.global()?.pausedUntil(at: Date()) == nil }
-        XCTAssertTrue(back, "Resume all runs autopilot.resumeAll")
-        XCTAssertEqual(d.pilot.phase(key), .on, "the switch still stands")
+
+        let sent = await r.sent(2)
+        XCTAssertEqual(sent.map(\.action), ["autopilot.pauseAll", "autopilot.resumeAll"])
+        XCTAssertEqual(sent.first?.args, .object(["for": .string("4h")]))
     }
 }
