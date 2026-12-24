@@ -767,20 +767,8 @@ private func selfTestSessionStatus() {
 }
 
 private func selfTestCIAssist() {
-    // CI assist: flaky runs and old configs.
+    // CI assist: old configs.
     do {
-        func run(_ id: Int, _ sha: String, _ c: String, _ at: String, wf: String = "ci") -> Run {
-            Run(id: String(id), name: wf, displayTitle: "t", status: "completed", conclusion: c, headBranch: "main", headSha: sha, event: "push",
-                url: "u/ci-\(id)", updatedAt: at, createdAt: at, startedAt: nil, number: id, workflowName: wf, actorLogin: nil)
-        }
-        let hist = [run(1, "a", "failure", "2026-10-01T10:00:00Z"), run(2, "a", "success", "2026-10-01T10:10:00Z"),
-                    run(3, "b", "success", "2026-10-01T11:00:00Z"), run(4, "b", "failure", "2026-10-01T11:10:00Z"),
-                    run(5, "c", "failure", "2026-10-01T12:00:00Z"), run(6, "c", "success", "2026-10-01T12:05:00Z", wf: "lint")]
-        check(CIAssist.flakyRuns(hist) == ["2"], "flaky: fail then pass on one commit and workflow \(CIAssist.flakyRuns(hist))")
-        var retry = run(7, "d", "success", "2026-10-01T13:00:00Z"); retry.attempt = 2
-        check(CIAssist.passedOnRetry(old: (1, true), new: retry), "flaky: attempt 2 passed after attempt 1 failed")
-        check(!CIAssist.passedOnRetry(old: (2, true), new: retry), "flaky: same attempt is not a retry")
-        check(!CIAssist.passedOnRetry(old: nil, new: retry), "flaky: no history, no mark")
         let oldAI = try? JSONDecoder().decode(AIConfig.self, from: Data(#"{"enabled":true,"model":"m","tidy":false}"#.utf8))
         check(oldAI?.enabled == true && oldAI?.tidy == false && oldAI?.flaky == true && oldAI?.digest == false && oldAI?.digestHour == 8, "old AI config decodes with the new defaults")
         // An old config still has the key of the global auto start (OVERSIRE-1101). It decodes, and the key does not come back.
@@ -800,20 +788,8 @@ private func selfTestCIAssist() {
     }
 }
 
-private func selfTestBlock() {
-    // OverSire block: replace between the markers, keep the text around it.
+private func selfTestEvents() {
     do {
-        let body = "<p>Author text</p><ul><li>a</li></ul>"
-        let once = OverSireBlock.merge(body, block: "<p>v1</p>")
-        check(once == body + "<p>\(OverSireBlock.start)</p><p>v1</p><p>\(OverSireBlock.end)</p>", "block: added at the end")
-        let twice = OverSireBlock.merge(once + "<p>Later note</p>", block: "<p>v2</p>")
-        check(twice == body + "<p>\(OverSireBlock.start)</p><p>v2</p><p>\(OverSireBlock.end)</p><p>Later note</p>", "block: replaced in place")
-        check(OverSireBlock.current(twice) == "</p><p>v2</p><p>", "block: read back")
-        let plane = "<p>x</p><p class=\"editor-paragraph-block\">\(OverSireBlock.start)</p><p>old</p><p class=\"editor-paragraph-block\">\(OverSireBlock.end)</p>"
-        check(OverSireBlock.merge(plane, block: "<p>new</p>") == "<p>x</p>" + OverSireBlock.wrap("<p>new</p>"), "block: Plane classes on the marker lines")
-        let legacy = "<p>x</p><p>Cat Eye block ▾ (Cat Eye updates this part)</p><p>old</p><p>Cat Eye block ▴</p>"
-        check(OverSireBlock.current(legacy) == "</p><p>old</p><p>", "block: reads the Cat Eye markers")
-        check(OverSireBlock.merge(legacy, block: "<p>new</p>") == "<p>x</p>" + OverSireBlock.wrap("<p>new</p>"), "block: replaces the Cat Eye block")
         // A relay event that changes a run names its repo; the same poll result names none.
         func fr(_ status: String, _ c: String?) -> Run {
             Run(id: "9", name: "ci", displayTitle: "t", status: status, conclusion: c, headBranch: "fritz-1/x", headSha: "s", event: "push",
@@ -868,13 +844,6 @@ private func selfTestBlock() {
         }
         let daily = InsightsPage.daily([dr("success", ago: 60), dr("failure", ago: 120), dr("success", ago: 86_400 * 2)], days: 3, now: noon)
         check(daily.count == 3 && daily[2].rate == 0.5 && daily[1].rate == nil && daily[0].rate == 1, "insights: daily pass rate with a gap")
-        var ws = Workstream(key: "FRITZ-1")
-        ws.agent = AgentSession(phase: .working, since: Date().addingTimeInterval(-3_000))
-        let md = PlaneWriteBack.blockMarkdown(ws)
-        check(md.contains("Working since") && !md.contains("50m"), "block: no running time, so it does not change each minute")
-        let bound = PlaneWriteBack.blockMarkdown(ws, binding: WorktreeBinding(key: "FRITZ-1", machine: "mbp", root: "/w", group: ".wt/fritz-1",
-                                                                              branch: "fritz-1", parent: "FRITZ-0"))
-        check(bound.contains("- Worktree: `.wt/fritz-1` on mbp") && bound.contains("- Review in: FRITZ-0"), "block: binding lines")
     }
 }
 
@@ -968,7 +937,7 @@ func runSelfTest() {
     selfTestQueue()
     selfTestSessionStatus()
     selfTestCIAssist()
-    selfTestBlock()
+    selfTestEvents()
     selfTestSnapStatus()
     selfTestSessionPrompts()
     print("SELFTEST OK — \(report.insights) insights, report \(report.chars) chars")

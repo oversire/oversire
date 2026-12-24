@@ -1,33 +1,40 @@
 # Automations
 
-When you use OverSire on two or more Macs of one group, only one app runs the automatic actions: the app on the home Mac. The other apps show the results. Thus two Macs do not start the same agent, write the same Plane comment or pay for the same AI job (OVERSIRE-319, OVERSIRE-1023).
+The daemon of the home runs the automatic actions. The apps show the results. Thus two machines do not start the same agent, write the same Plane comment or pay for the same AI job (OVERSIRE-319, OVERSIRE-1023, OVERSIRE-1252).
 
 ## What is an automatic action
 
 - **Autopilot** of each project (the header switch), and **Pause all** (the Work page). See [autopilot.md](autopilot.md).
 - **Enhance vague items**: the auto start of Enhance on a new intake item. The home daemon does it.
 - **Cleanup**: the automatic removal of done worktrees.
-- **Plane write-back**: the status, the session comment and the PR links that OverSire writes to Plane.
-- **Parent guard**: a Done parent with open sub-items goes back to its last open state, with one comment (Settings › General). The guard does this one time for each close. If you close the parent again, it stays Done.
-- **Epic auto-close**: an open epic with all its items done goes to Done (Settings › Project › Epics, on by default). It does this one time for each change to "all items done". If you reopen the epic, it stays open until an item opens. An epic with no items never closes. The first run closes each epic that is ready to close. The next poll writes `epic.closed` with the actor `epic-auto-close`.
+- **Plane write-back** (Settings › Projects and repos › Linking and write-back): the links to pull requests and runs, the `session:*` label, the OverSire block in the item text, the move to review and the session summary comment. The home daemon does it, also when the app is closed. At the first write for an item, it reads the links, the labels and the block that are there.
+- **Worktree binds**: the home daemon binds a new worktree to its item when the guess is sure.
+- **Parent guard**: a Done parent with open sub-items goes back to its last open state, with one comment (Settings › General). The home daemon does this one time for each close. If you close the parent again, it stays Done. Only a close of the last 7 days counts.
+- **Epic auto-close**: an open epic with all its items done goes to Done (Settings › Project › Epics, on by default). The home daemon does this one time for each change to "all items done". If you reopen the epic, it stays open until an item opens. An epic with no items never closes. The first run closes each epic that is ready to close. The next poll writes `epic.closed` with the actor `epic-auto-close`.
+- **Flaky re-run**: a new failure of a flaky workflow gets one run of its failed jobs (Settings › AI). The home daemon does it, also when the app is closed. The app sends no alert for this failure. The next failure gives the alert.
 - **AI jobs**: the CI failure reason, the CI digest and the session status. The daemon of the home runs them, also when the app is closed.
 
 An action that you start with a click runs on the Mac where you click. A click is never an automatic action.
 
 ## The lease
 
-The home daemon of the group (Settings › Machines, the HOME chip) keeps the lease `automations`. The home daemon keeps it also when the group has a cloud.
+The daemon of the home (Settings › Machines, the HOME chip) holds the lease `automations`, also when the group has a cloud.
 
-1. Only the app on the home machine asks for the lease.
-2. The other apps only read the holder.
-3. When the home app quits or sleeps, it gives the lease back, and the automations pause.
-4. To move them, make another machine the home.
+1. The daemon takes the lease after it has the state of the app. A new app on the home Mac gives this state one time at its start.
+2. A home that never had an app takes the lease at once.
+3. The apps only read the holder. An app does not ask for the lease.
+4. An app of release 1 can still take the lease. Then the daemon waits for the next start of a new app.
+5. To move the automations, make another machine the home.
 
-The app on the home asks at the start and each 30 s, through its local link. The time limit of the lease is 90 s. The daemon refuses the lease to an app of another machine (403). That app then reads the holder.
+The daemon routes are in the README of the CLI (sections "Leases" and "Automations").
 
-Each automatic action asks the owner first. An app that is not the owner does nothing. The owner stops 10 s before the end of its lease, so that a late renew does not overlap a new owner. When the owner does not renew, the lease ends after 90 s. Then the automations pause. An action that started before the owner quit runs to its end.
+## Memory
 
-The daemon routes are in the README of the CLI (section "Leases").
+Each job of the daemon keeps what it did in a file of `<data>/automation`: `guard.json` (parent guard), `epics.json` (epic auto-close), `flaky.json` (flaky re-run) and `writeback.json` (write-back and session summary). A job writes its file before it writes to the tracker. Thus a restart does not make a second write.
+
+The first run takes the marks of the files of the app (`parent-guard.json`, `epic-autoclose.json`, `ci-assist.json` and `writeback.json` in `~/.config/oversire`). The daemon never writes these files. A new home copies the memory of the old home.
+
+A job uses only the data that the daemon read after its start. Before the first read of the tracker, it writes nothing.
 
 ## The roles of a machine
 
@@ -35,7 +42,7 @@ Each machine of the group has one role. Settings › Machines shows it as a chip
 
 | Chip | Machine | Shown on |
 |---|---|---|
-| HOME | The home of the group (`group.home`). Its daemon keeps the store and the lease. Only its app runs the automations. | The machine row |
+| HOME | The home of the group (`group.home`). Its daemon keeps the store and the lease, and runs the automations. | The machine row |
 | WORKER | Another member of the group. Its app shows the results of the automations, in Full mode or in Client mode. | The machine row |
 | CLIENT | A machine with an `app` or `cli` device and no member daemon. Its devices get their data from the home. | The device row (APP or CLI) |
 
@@ -47,18 +54,16 @@ The last row of the My machines card tells which Mac runs the automations. The r
 
 | Pill | Button | Meaning |
 |---|---|---|
-| Run on this Mac | | This app is on the home Mac and holds the lease. |
-| Run on mbp, the home | | The app on mbp, the home Mac, runs the automations. This Mac shows the results. |
-| Paused · OverSire is closed on mbp | | The app on the home Mac (mbp) is closed. No Mac runs the automations. Open OverSire on mbp. To move the automations, make another Mac the home. |
-| Paused · home offline | Retry | The app cannot reach the home daemon. No app runs the automations, so that two Macs do not do the same work. They start again when the home is online. **Retry** asks the home daemon now. |
+| Run on mbp, the home | | The daemon of mbp, the home, runs the automations. Each Mac shows this pill. |
+| Paused · home offline | Retry | This Mac cannot reach the home daemon. **Retry** connects to the home again now. |
 
 The app on the home Mac cannot be a client. Its Mode row is off and says why.
 
 Only the app on the home Mac shows **Make home** in the row menu of a machine. A confirm tells that the store and the automations move. It also gives the command `oversire group home <machine>` for a terminal on any Mac.
 
-When a project has **Autopilot** on and the app on the home runs the automations, Work › Queues tells it: **Autopilot runs on mbp, the home.** When the app on the home is closed, it tells **Autopilot waits for OverSire on mbp.** When the home daemon is offline, it tells **Autopilot waits for devbox.** with **Retry**. See [autopilot.md](autopilot.md).
+When a project has **Autopilot** on, Work › Queues tells where it runs. See [autopilot.md](autopilot.md).
 
-Before the first read of the group, the automations also wait. A Mac with no group (one machine) is always the owner.
+`oversire group show` tells who runs the automations: "automations: mbp". Before the daemon has the state of the app, it tells "automations: wait for the OverSire app on mbp".
 
 ## Recover the home
 
@@ -88,6 +93,7 @@ The owner writes the AI results to the synced store, collection `ai-outputs` (`A
 | `ci-explanation` | the run | the failure reason |
 | `ci-digest` | `today` | the digest of the day |
 | `session-status` | the item key | the status of its session |
+| `ci-flaky` | the repo and the workflow (`repo\|workflow`) | empty; `at` is the last flaky run |
 
 The other apps read the records. When the hash of the text agrees, they make no AI call. A dismiss of the digest stays on the Mac where you dismiss it.
 

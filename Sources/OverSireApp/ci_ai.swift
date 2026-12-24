@@ -24,8 +24,6 @@ final class CIAssist {
 
     private struct State: Codable {
         var explanations: [String: RunExplanation] = [:]
-        var flaky: [String: Date] = [:]      // "repo|workflow" → last flaky run
-        var retried: [String] = []           // run URLs that OverSire re-ran once
         var digest: Digest?
     }
 
@@ -33,12 +31,9 @@ final class CIAssist {
     private(set) var busy: Set<String> = []
     private(set) var errors: [String: String] = [:]
     private var flights: [String: Task<Result<RunExplanation, AIError>, Never>] = [:]
-    private var seen: [String: (attempt: Int, failed: Bool)] = [:]   // run URL → last state
     private let path: String
     private let ai: () -> AIClient?
     private let client: () async -> DaemonClient?
-    /// False when another app owns the automations (AutomationOwner).
-    var mayAct: () -> Bool = { true }
     /// The explanations and the digest that the Macs of the user share.
     var outputs: AIOutputBook? { didSet { attach() } }
     private var outputsObserver: NSObjectProtocol?
@@ -56,61 +51,13 @@ final class CIAssist {
     static func workflowKey(repo: String, _ r: Run) -> String { "\(repo)|\(r.workflowName ?? r.name)" }
 
     func explanation(_ r: Run) -> RunExplanation? { state.explanations[CIAssist.runKey(r)] }
-    func retried(_ r: Run) -> Bool { state.retried.contains(r.url) }
 
     // MARK: Flaky
 
-    // Runs of one workflow and commit that failed first and passed later. Pure, for the selftest.
-    static func flakyRuns(_ runs: [Run]) -> Set<String> {
-        var out = Set<String>()
-        let groups = Dictionary(grouping: runs.filter { $0.status == "completed" }) { "\($0.workflowName ?? $0.name)|\($0.headSha)" }
-        for g in groups.values {
-            let sorted = g.sorted { $0.createdAt < $1.createdAt }
-            guard let firstFail = sorted.firstIndex(where: \.isFailure) else { continue }
-            for r in sorted[(firstFail + 1)...] where r.conclusion == "success" { out.insert(r.id) }
-        }
-        return out
-    }
-
-    // A re-run attempt that passed after a failed attempt.
-    static func passedOnRetry(old: (attempt: Int, failed: Bool)?, new r: Run) -> Bool {
-        guard let old, old.failed, r.conclusion == "success" else { return false }
-        return (r.attempt ?? 1) > old.attempt
-    }
-
+    // The home daemon marks a flaky workflow with a record (kind ci-flaky) and runs its new failure one time again.
     func isFlaky(repo: String, _ r: Run) -> Bool {
-        guard let at = state.flaky[CIAssist.workflowKey(repo: repo, r)] else { return false }
-        return -at.timeIntervalSinceNow < CIAssist.flakyDays * 86_400
-    }
-
-    // Learn from each poll. Returns true when something changed.
-    @discardableResult
-    func observe(_ grouped: [(String, [Run])]) -> Bool {
-        guard AI_CFG.flaky else { return false }
-        var changed = false
-        for (repo, runs) in grouped {
-            let marked = CIAssist.flakyRuns(runs)
-            for r in runs {
-                let retry = CIAssist.passedOnRetry(old: seen[r.url], new: r)
-                if marked.contains(r.id) || retry {
-                    let k = CIAssist.workflowKey(repo: repo, r)
-                    let at = r.lastActivity
-                    if (state.flaky[k] ?? .distantPast) < at { state.flaky[k] = at; changed = true }
-                }
-                if r.status == "completed" { seen[r.url] = (r.attempt ?? 1, r.isFailure) }
-            }
-        }
-        if changed { save() }
-        return changed
-    }
-
-    // A new failure of a flaky workflow gets one re-run before the alert. True: re-run it now, do not alert.
-    func shouldRetry(repo: String, _ r: Run, watched: Bool) -> Bool {
-        guard AI_CFG.flaky, mayAct(), r.isFailure, !watched, (r.attempt ?? 1) == 1,
-              isFlaky(repo: repo, r), !state.retried.contains(r.url) else { return false }
-        state.retried = Array((state.retried + [r.url]).suffix(200))
-        save()
-        return true
+        let key = CIAssist.workflowKey(repo: repo, r)
+        return outputs?.all(.ciFlaky, as: [String: String].self).contains { $0.subject == key && -$0.at.timeIntervalSinceNow < CIAssist.flakyDays * 86_400 } == true
     }
 
     // MARK: Explain

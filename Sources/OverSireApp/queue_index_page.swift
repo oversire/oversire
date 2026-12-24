@@ -67,13 +67,17 @@ final class QueueIndexPage: Page {
             return PageHeader("Queues", caption: "One queue for each project. The map gives the order. A row opens Plan › Queue.", actions: [settings])
         }] + DaemonBanner.rows()
         // Why autopilot does not run on this Mac.
-        let owner = MachinesController.shared.owner()
+        let owner = (NSApp?.delegate as? GHActionsBar)?.automations
         if on, let note = Self.autopilotNote(UIShots.autoRole ?? owner?.role, this: data.agentPlaces.this) {
             top.append(PageRow("auto", note.title, note.action) {
                 guard let verb = note.action else { return Banner(.info, title: note.title, body: note.body, actions: []) }
-                let c = MachinesController.shared
                 // The only action is "Retry": it asks the home daemon again.
-                let b = ActionButton(verb) { if verb == "Retry" { c.retryAutomations() } }
+                let b = ActionButton(verb) { [weak self] in
+                    Task { @MainActor in
+                        await owner?.refresh()
+                        self?.reload()
+                    }
+                }
                 b.setAccessibilityLabel("Retry the automations")
                 return Banner(.info, title: note.title, body: note.body, actions: [b])
             })

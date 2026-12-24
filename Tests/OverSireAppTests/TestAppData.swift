@@ -73,7 +73,6 @@ final class TestAppData: AppData {
         return b
     }()
     lazy var memory = ProjectMemory(writes: writes)
-    lazy var epicAutoClose = EpicAutoClose(path: nil, store: projectStore)
     lazy var updater = Updater()
     lazy var repoCatalog = RepoCatalog()
     lazy var projectCatalog = ProjectCatalog()
@@ -99,8 +98,7 @@ final class TestAppData: AppData {
                                      enhance: enhanceAgent, journal: GroomJournal(store: writes.store), actions: actions)
     lazy var attachments = MainActor.assumeIsolated { AttachmentBook(store: projectStore) }
     let descriptionDrafts = DescriptionDrafts()
-    lazy var sessions = SessionNotes(path: tmp + "/sessions.json", agents: agentIndex, store: projectStore,
-                                     writeBack: PlaneWriteBack(path: tmp + "/wb.json", store: projectStore, trackers: ENV))
+    lazy var sessions = SessionNotes(path: tmp + "/sessions.json", agents: agentIndex, store: projectStore)
     let busy = BusyTracker()
     lazy var ciAssist = CIAssist(path: tmp + "/ci.json")
     lazy var questions = QuestionHub(agents: agentIndex, writes: writes)

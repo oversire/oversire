@@ -23,12 +23,4 @@ final class WebLinkTests: XCTestCase {
                        "[OVERSIRE-400 Fix \\[x\\]](http://mbp.t.ts.net:7690/go/item/OVERSIRE-400)")
         XCTAssertEqual(WebLink.markdown(t, title: "OVERSIRE-400", base: nil), "[OVERSIRE-400](oversire://item/OVERSIRE-400)")
     }
-
-    func testTheBlockHasAWebLineOnlyWithABase() {
-        let ws = Workstream(key: "FRITZ-1")
-        let plain = PlaneWriteBack.blockMarkdown(ws)
-        XCTAssertEqual(plain, "- Open in OverSire: oversire://item/FRITZ-1", "no base keeps the block of today")
-        XCTAssertEqual(PlaneWriteBack.blockMarkdown(ws, web: base),
-                       plain + "\n- Open (web): http://mbp.t.ts.net:7690/go/item/FRITZ-1")
-    }
 }

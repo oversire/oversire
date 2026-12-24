@@ -271,9 +271,6 @@ final class ProjectStoreRemoteTests: XCTestCase {
     func testWriteMarks() async throws {
         let agent = EventActor(type: .agent, name: "codex", via: "cli@mba")
         typealias Case = (name: String, run: @MainActor (Home) async throws -> [VendorMark])
-        func ok(_ call: (@escaping (Bool) -> Void) -> Void) async {
-            _ = await withCheckedContinuation { c in call { c.resume(returning: $0) } }
-        }
         let cases: [Case] = [
             ("no open write", { _ in [] }),
             ("a status of a person", { h in
@@ -283,10 +280,6 @@ final class ProjectStoreRemoteTests: XCTestCase {
             ("a status of an agent", { h in
                 await h.click(by: agent)
                 return [VendorMark(kind: .item, id: h.item(1).id, status: h.done, actor: agent)]
-            }),
-            ("a comment of an agent", { h in
-                await ok { h.store.comment(itemId: h.item(1).id, body: "b", by: agent, done: $0) }
-                return [VendorMark(kind: .item, id: h.item(1).id, actor: agent)]
             }),
         ]
         for c in cases {

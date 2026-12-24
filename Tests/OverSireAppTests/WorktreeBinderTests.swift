@@ -26,11 +26,4 @@ final class WorktreeBindingBookTests: XCTestCase {
         await fulfillment(of: [seen], timeout: 2)
         XCTAssertEqual(d.bindings.binding("p-1")?.group, ".wt/p-1")
     }
-
-    func testTheBlockHasTheBindingLines() {
-        let md = PlaneWriteBack.blockMarkdown(Workstream(key: "P-2"), binding: b("P-2", parent: "P"))
-        XCTAssertTrue(md.contains("- Worktree: `.wt/p-2` on mbp"), md)
-        XCTAssertTrue(md.contains("- Review in: P"), md)
-        XCTAssertTrue(md.hasSuffix("- Open in OverSire: oversire://item/P-2"), md)
-    }
 }

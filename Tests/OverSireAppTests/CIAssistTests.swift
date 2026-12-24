@@ -1,5 +1,6 @@
 import OverSireAI
 import OverSireCore
+import OverSireSync
 import OverSireTestKit
 import XCTest
 @testable import OverSireApp
@@ -15,6 +16,19 @@ final class CIAssistTests: XCTestCase {
     private func assist(_ http: ScriptedHTTP, ai: @escaping () -> AIClient? = { nil }) -> CIAssist {
         let c = DaemonClient(base: URL(string: "http://127.0.0.1:1")!, token: nil, http: http)
         return CIAssist(path: NSTemporaryDirectory() + "ci-assist-\(UUID().uuidString).json", ai: ai, client: { c })
+    }
+
+    func testARecordOfTheDaemonMarksAFlakyWorkflow() {
+        let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("ci-flaky-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let book = AIOutputBook(writes: StoreWrites(store: LocalStore(dir: dir)))
+        let cia = assist(ScriptedHTTP())
+        cia.outputs = book
+        XCTAssertFalse(cia.isFlaky(repo: "o/r", run))
+        book.put(.ciFlaky, "o/r|CI", hash: "", [String: String](), at: Date().addingTimeInterval(-86_400), keep: 9)
+        XCTAssertTrue(cia.isFlaky(repo: "o/r", run))
+        book.put(.ciFlaky, "o/r|CI", hash: "", [String: String](), at: Date().addingTimeInterval(-15 * 86_400), keep: 9)
+        XCTAssertFalse(cia.isFlaky(repo: "o/r", run), "a mark holds 14 days")
     }
 
     func testExplainNeedsAnEngine() {

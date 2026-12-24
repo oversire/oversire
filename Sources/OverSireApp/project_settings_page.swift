@@ -783,7 +783,7 @@ final class ProjectSettingsPage: Page {
     private func epics(_ body: NSStackView, _ p: ProjectSummary) {
         let c = card("Epics", local: true)
         c.add(SwitchRow("Close an epic when all items are done",
-                        note: "OverSire sets the epic to Done when its last item is done. The Mac that runs the automations does it. An epic with no items stays open.",
+                        note: "OverSire sets the epic to Done when its last item is done. The home does it. An epic with no items stays open.",
                         on: local.closeDoneEpics) { [weak self] on in
             guard let self else { return }
             EpicAutoCloseSetting.set(on, project: p, events: self.data.projectStore.events, actor: .user)

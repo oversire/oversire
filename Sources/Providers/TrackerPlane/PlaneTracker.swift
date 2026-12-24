@@ -244,23 +244,6 @@ public final class PlaneTracker: Tracker, IntakeCreating, AttachmentUploading, A
                                body: ["comment_html": PlaneMarkup.html(fromMarkdown: markdown)])
     }
 
-    // MARK: Plane description HTML (for the OverSire block merge)
-
-    public func descriptionHTML(_ i: ItemRef) async throws -> String {
-        let o = try await api.send("GET", "\(ws)/projects/\(i.project.id)/issues/\(i.id)/") as? [String: Any]
-        return o?["description_html"] as? String ?? ""
-    }
-
-    public func setDescription(_ i: ItemRef, html: String) async throws {
-        defer { dropIndex(i.project) }
-        _ = try await api.send("PATCH", "\(ws)/projects/\(i.project.id)/issues/\(i.id)/", body: ["description_html": html])
-    }
-
-    public func labelIds(_ i: ItemRef) async throws -> [String] {
-        let o = try await api.send("GET", "\(ws)/projects/\(i.project.id)/issues/\(i.id)/") as? [String: Any]
-        return (o?["labels"] as? [Any] ?? []).compactMap { PlaneAPI.id($0) ?? PlaneAPI.id(($0 as? [String: Any])?["id"]) }
-    }
-
     // MARK: Index and trees
 
     /// Kept for 10 s, so a call right after items(...) costs nothing.
@@ -523,16 +506,6 @@ public final class PlaneTracker: Tracker, IntakeCreating, AttachmentUploading, A
             if let body = a.planeBody { _ = try await api.send("PATCH", path + "status/", body: body) }
             lock.withLock { _ = pendingIntake[p.id]?.remove(i.workItemId) }
         }
-    }
-
-    public func intakeHTML(_ p: ProjectRef, workItem: String) async throws -> String {
-        let obj = try await api.send("GET", "\(ws)/projects/\(p.id)/intake-issues/\(workItem)/")
-        return ((obj as? [String: Any])?["issue_detail"] as? [String: Any])?["description_html"] as? String ?? ""
-    }
-
-    public func setIntakeDescription(_ p: ProjectRef, workItem: String, html: String) async throws {
-        defer { dropIndex(p) }
-        _ = try await api.send("PATCH", "\(ws)/projects/\(p.id)/intake-issues/\(workItem)/", body: ["issue": ["description_html": html]])
     }
 
     /// Work item id → sequence number, for all intake items. Only v1 has the number, in the full work item.

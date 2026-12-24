@@ -27,28 +27,4 @@ final class ItemCliActionsTests: XCTestCase {
         XCTAssertTrue(options.labels.isEmpty)
         XCTAssertTrue(options.members.isEmpty)
     }
-
-    // MARK: Search
-
-    // MARK: Agent actor in the marks of the poll rows
-
-    /// The comment read picks only my items, and it matches the display name of the token owner.
-    private func mine(_ rig: EpicRig, _ i: ItemRef) async throws {
-        let me = await rig.snapshot()?.me ?? ""
-        try await rig.fake.update(i, ItemPatch(assignees: [me]))
-        await rig.reload()
-    }
-
-    func testUIWriteKeepsHuman() async throws {
-        let rig = try await EpicRig()
-        try await mine(rig, rig.items[0])
-        let ok: Bool = await withCheckedContinuation { c in
-            DispatchQueue.main.async {
-                rig.d.projectStore.comment(itemId: rig.items[0].id, body: "From the UI.") { c.resume(returning: $0) }
-            }
-        }
-        XCTAssertTrue(ok)
-        let marks = await MainActor.run { rig.marks }
-        XCTAssertEqual(marks, [], "the daemon gives no agent actor")
-    }
 }

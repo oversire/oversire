@@ -238,7 +238,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         let lists = HomeLists(d, repos: REPOS, runs: grouped, prs: prGrouped, login: catalog.user)
         if d.runs != nil {
             detectTransitions(lists.runs)
-            ciAssist.observe(lists.runs)
             DeployLog.shared.record(lists.runs)
         }
         grouped = lists.runs
@@ -305,22 +304,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     private var orderLog: WorkOrderLog?
     lazy var planner = PlannerBook(writes: STORE_WRITES)
     lazy var statusJob = StatusJob(path: STATUS_PATH, agents: agentIndex, queue: queue)
-    lazy var writeBack: PlaneWriteBack = {
-        let w = PlaneWriteBack(path: WRITEBACK_PATH, store: projectStore, trackers: ENV)
-        w.onError = { log.error("\($0)") }
-        w.binding = { [weak self] in self?.bindings.binding($0) }
-        return w
-    }()
-    lazy var parentGuard: ParentGuard = {
-        let g = ParentGuard(path: PARENT_GUARD_PATH, store: projectStore)
-        g.onError = { log.error("\($0)") }
-        return g
-    }()
-    lazy var epicAutoClose: EpicAutoClose = {
-        let c = EpicAutoClose(path: EPIC_AUTOCLOSE_PATH, store: projectStore)
-        c.onError = { log.error("\($0)") }
-        return c
-    }()
     lazy var enhanceAgent = EnhanceAgent(store: projectStore, questions: questions, agents: agentIndex, actions: actions)
     lazy var groomAgent: GroomAgent = {
         let g = GroomAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, queue: queue, enhance: enhanceAgent,
@@ -330,7 +313,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     }()
     lazy var attachments = MainActor.assumeIsolated { AttachmentBook(store: projectStore) }
     let descriptionDrafts = DescriptionDrafts()
-    lazy var sessions = SessionNotes(path: SESSIONS_PATH, agents: agentIndex, store: projectStore, writeBack: writeBack)
+    lazy var sessions = SessionNotes(path: SESSIONS_PATH, agents: agentIndex, store: projectStore)
     let busy = BusyTracker()
     lazy var ciAssist = CIAssist(path: CI_ASSIST_PATH)
     lazy var questions: QuestionHub = {
@@ -1005,7 +988,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         if let r = d.runs {
             let runs = Self.mirrorOrder(r)
             detectTransitions(runs)
-            ciAssist.observe(runs)
             DeployLog.shared.record(runs)
             grouped = runs
         }
@@ -1164,11 +1146,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         let may: () -> Bool = { [weak self] in ClientMode.mayAct(mode, owner: self?.automations?.mayAct) }
         pilot.mayAct = may
         cleaner.mayAct = may
-        writeBack.mayAct = may
-        parentGuard.mayAct = may
-        epicAutoClose.mayAct = may
-        sessions.mayAct = may
-        ciAssist.mayAct = may
         VERIFY.rank = (may, { [weak self] in
             _ = try? await self?.actions.forward?(MemberCallRequest(action: "finding.rank"))
         })
@@ -1315,10 +1292,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         queue.loadRelations()
         pilot.tick(workstreams: workstreams)
         statusJob.tick(workstreams: workstreams, store: projectStore)
-        sessions.tick()
-        writeBack.sync(Array(workstreams.streams.values))
-        parentGuard.check(Array(projectStore.snapshots.values))
-        epicAutoClose.check(Array(projectStore.snapshots.values))
         var c = change ?? DataChange([], origin: origin)
         let runs = RunDiff.repos(postedRuns, grouped), prs = RunDiff.repos(postedPRs, prGrouped)
         postedRuns = grouped
@@ -1355,11 +1328,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                     if let key = link?.key, let agent = workstreams.stream(key)?.agent {
                         watched = agent.phase == .working || agent.phase == .waiting
                     }
-                    if MODE == .full, ciAssist.shouldRetry(repo: repo, run, watched: watched) {
-                        log.info("Flaky: re-running \(wf) on \(run.headBranch) once before the alert")
-                        rerun(repo: repo, runs: [run], failedOnly: true)
-                        continue
-                    }
+                    // The home daemon runs this failure one time again. The alert comes for the next failure.
+                    if AI_CFG.flaky, !watched, run.isFailure, (run.attempt ?? 1) == 1, ciAssist.isFlaky(repo: repo, run) { continue }
                     if endingNotified(run) {
                         // The jobs doc is in only when the keeper read the run before. Else the body has no failed job.
                         let failure = run.isFailure ? MainActor.assumeIsolated {
