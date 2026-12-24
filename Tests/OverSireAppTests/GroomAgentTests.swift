@@ -127,7 +127,9 @@ final class GroomAgentTests: XCTestCase {
 
     func testPlanCountsAndSkips() async throws {
         let r = try await make()
-        await MainActor.run { _ = r.queue.add(key: "FAKE-2") }
+        await MainActor.run {
+            r.queue.seed(QueueLane(project: r.pk, identifier: "FAKE", entries: [QueueEntry(key: "FAKE-2", title: "Two", added: Date())]))
+        }
         let all = try XCTUnwrap(r.agent.plan(r.pk, .init()))
         XCTAssertEqual(all.backlog.map(\.key).sorted(), ["FAKE-1", "FAKE-3"])
         XCTAssertEqual(all.intake.count, 2)

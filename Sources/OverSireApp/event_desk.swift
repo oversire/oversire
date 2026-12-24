@@ -22,7 +22,6 @@ final class EventDesk: @unchecked Sendable {
     private let outlet: any EventOutlet
     private let sends = Sends()
     private var viewed: [String: Date] = [:]
-    private var held: [String: String] = [:]
 
     /// This Mac in the machine group.
     var machine: () -> String = { EventDesk.hostName }
@@ -83,14 +82,6 @@ final class EventDesk: @unchecked Sendable {
         action(.itemViewed, item: k, verb: "viewed", "Opened \(page)", payload: ["page": .string(page)])
     }
 
-    /// The queue holds an item. A new reason gives a new row; the same reason again gives none.
-    func held(_ key: String, project: String, lane: String, reason: String) {
-        guard held[key] != reason else { return }
-        held[key] = reason
-        system(.queueHeld, item: key, project: project, actor: "queue", verb: "held", reason,
-               payload: ["lane": .string(lane), "reason": .string(reason)])
-    }
-
     /// You, or an agent through a CLI call, set the state of an item in OverSire. The next tracker poll skips this change.
     func stateSet(_ i: Item, in snap: ProjectSnapshot, to optionId: String, actor: EventActor = .user) {
         guard let to = snap.option(optionId) else { return }
@@ -101,9 +92,6 @@ final class EventDesk: @unchecked Sendable {
         action(.itemStateChanged, item: i.key, project: snap.summary.identifier, verb: "state", "\(from ?? "None") → \(to.name)", payload: p,
                actorType: actor.type, actor: actor.name, via: actor.via)
     }
-
-    /// The queue no longer holds the item.
-    func released(_ key: String) { held[key] = nil }
 
     // MARK: Daemon frames
 

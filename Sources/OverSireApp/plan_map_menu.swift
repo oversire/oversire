@@ -284,9 +284,7 @@ final class MapMenu: NSObject, NSMenuDelegate {
         case .planTogether(let keys): MapMany.planTogether.map { $0(keys, snap.summary, snap, window) } ?? unavailable(anchor)
         case .pin(let keys):
             guard let k = keys.first else { return }
-            data.actions.click("queue.pin", ["key": .string(k), "off": .bool(false)], in: window, done: { r in
-                if case .ok = r { self.toast(r.summary, in: window) }
-            })
+            data.actions.click("queue.pin", ["key": .string(k), "off": .bool(false)], in: window)
         case .selectChains(let keys):
             var s = selection()
             for k in keys { s.add(chain(of: k)) }

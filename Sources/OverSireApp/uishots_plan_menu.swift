@@ -23,7 +23,10 @@ extension UIShots {
         let keys = scene.hasSuffix("-menu-many") ? [431, 432, 433, 435].map { "OVERSIRE-\($0)" }
             : [scene.hasSuffix("-menu-external") ? "SLING-940" : "OVERSIRE-426"]
         // The shot counts each item: no selected key is in the queue of the shot.
-        for k in keys { queue.remove(k) }
+        for var lane in queue.lanes {
+            lane.entries.removeAll { keys.contains($0.key) }
+            queue.seed(lane)
+        }
         // The menu takes the place of the tip of the node: the shot shows no tip, whatever the pointer covers.
         map.onHover(nil, .zero)
         map.onHover = { _, _ in }

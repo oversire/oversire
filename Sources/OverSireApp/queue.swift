@@ -157,54 +157,21 @@ extension QueueLane {
     }
 }
 
-/// What `WorkQueue.add(keys:)` did with the keys. Each list is in the given order.
-struct QueueAddResult: Equatable {
-    var added: [String] = []
-    var queued: [String] = []     // the keys that were in the queue
-    var unknown: [String] = []    // the keys of no tracked project
-
-    /// "A", "A and B", "A, B and C".
-    static func line(_ keys: [String]) -> String {
-        guard let last = keys.last else { return "" }
-        return keys.count == 1 ? last : keys.dropLast().joined(separator: ", ") + " and " + last
-    }
-}
-
+// The lanes of the queue. The daemon writes them (OVERSIRE-1273). Only the pins of an accepted plan and a freed slot are written here.
 final class WorkQueue {
     static let changed = Notification.Name("WorkQueueChanged")
 
     private(set) var lanes: [QueueLane] = []
     private(set) var states: [String: QueueLaneState] = [:]   // by project
-    private var seen: Set<String> = []       // keys added by a Plane trigger once; a removal stays removed
     private var released: Set<String> = []   // agents that hold no slot, for example after an approved "looks done"
     private let writes: StoreWrites
-    private var saved: [String: QueueLane] = [:]
-    private var savedStates: [String: QueueLaneState] = [:]
-    private var savedSeen: Set<String> = []
     private let store: ProjectStore
     private let agents: AgentIndex
     private var observer: NSObjectProtocol?
     /// The area book with a cloud account, else nil.
     var areaBook: () -> ItemAreaBook? = { nil }
     var planner: () -> PlannerBook? = { nil }
-    /// The plan of a lane: its graph and its schedule. The entries follow the map order. Nil: the lane keeps its order.
-    var plan: (QueueLane) -> (graph: PlanGraph, schedule: PlanSchedule)? = { _ in nil }
-    /// False when another app owns the automations (AutomationOwner).
-    var mayAct: () -> Bool = { true }
-    /// Autopilot is on for the project (store key). Only then do the lanes write their `queue.held` rows (OVERSIRE-1099).
-    var autopilotOn: (String) -> Bool = { _ in false }
     var runs: () -> [RunbookRun] = { RUNBOOKS.open }
-    /// Starts a run of an entry with a runbook. `done` gets the error text, on the main thread.
-    var startRun: (Runbook, Item, ProjectSummary, @escaping (String?) -> Void) -> Void = { book, item, summary, done in
-        Task {
-            let e: String?
-            do { _ = try await RunbookStarter().start(book, item: item, in: summary); e = nil } catch { e = RunbookActions.why(error) }
-            await MainActor.run { done(e) }
-        }
-    }
-
-    /// Starts the session of an entry with no runbook: the key and the workspace path. `done` as in `startRun`.
-    var startSession: (String, String, @escaping (String?) -> Void) -> Void = { _, _, done in done(nil) }
 
     init(writes: StoreWrites, store: ProjectStore, agents: AgentIndex) {
         self.writes = writes
@@ -212,8 +179,9 @@ final class WorkQueue {
         self.agents = agents
         load()
         observer = NotificationCenter.default.addObserver(forName: StoreWrites.remoteChanged, object: writes, queue: .main) { [weak self] n in
-            guard let c = n.userInfo?["collection"] as? String, [QueueLane.collection, QueueTrigger.collection, QueueLaneState.collection].contains(c) else { return }
-            self?.load()
+            guard let self, let c = n.userInfo?["collection"] as? String, [QueueLane.collection, QueueLaneState.collection].contains(c) else { return }
+            self.load()
+            self.publish()
         }
     }
 
@@ -239,125 +207,15 @@ final class WorkQueue {
     // The first item of each lane.
     func upNext(store: ProjectStore) -> [QueueEntry] { lanes.compactMap(\.entries.first) }
 
-    // MARK: Edits
-
-    /// `runbook`: the Runbook id that starts in place of one session.
-    func add(_ item: Item, snap: ProjectSnapshot, source: QueueEntry.Source = .you, runbook: String? = nil) {
-        let key = item.key.uppercased()
-        guard !contains(key) else { return }
-        let pk = snap.summary.ref.storeKey
-        if !lanes.contains(where: { $0.project == pk }) {
-            lanes.append(QueueLane(project: pk, identifier: snap.summary.identifier))
-        }
-        let li = lanes.firstIndex { $0.project == pk }!
-        let at = LaneOrder.insert(item.fields["Priority"], into: lanes[li].entries.map(\.key)) { [store] in store.item(key: $0)?.item.fields["Priority"] }
-        lanes[li].entries.insert(QueueEntry(key: key, title: item.title, added: Date(), source: source, runbook: runbook), at: at)
-        seen.insert(key)
-        sortLanes()
-        save()
-    }
-
-    /// Adds the item of a key to the lane of its project. False when no tracked project has the key.
-    @discardableResult
-    func add(key: String, runbook: String? = nil) -> Bool {
-        add(keys: [key], runbook: runbook).unknown.isEmpty
-    }
-
-    /// Adds the items of the keys, in the given order, as one block in the lane of each project (OVERSIRE-1089): the first
-    /// new key of a lane goes to its priority place, each next new key of the lane right after the one before it.
-    /// Keys in the queue and keys of no tracked project are skipped. As each add, the lane follows the map order. One save.
-    @discardableResult
-    func add(keys: [String], runbook: String? = nil, source: QueueEntry.Source = .you) -> QueueAddResult {
-        var r = QueueAddResult()
-        var last: [Int: Int] = [:]   // lane index → the place of the last new entry of the block
-        for raw in keys {
-            let key = raw.uppercased()
-            if contains(key) { r.queued.append(key); continue }
-            guard let f = store.item(key: key) else { r.unknown.append(key); continue }
-            let pk = f.snap.summary.ref.storeKey
-            if !lanes.contains(where: { $0.project == pk }) {
-                lanes.append(QueueLane(project: pk, identifier: f.snap.summary.identifier))
-            }
-            let li = lanes.firstIndex { $0.project == pk }!
-            let at: Int
-            if let prev = last[li] {
-                at = prev + 1
-            } else {
-                at = LaneOrder.insert(f.item.fields["Priority"], into: lanes[li].entries.map(\.key)) { [store] in store.item(key: $0)?.item.fields["Priority"] }
-            }
-            lanes[li].entries.insert(QueueEntry(key: key, title: f.item.title, added: Date(), source: source, runbook: runbook), at: at)
-            last[li] = at
-            r.added.append(key)
-            seen.insert(key)
-        }
-        guard !r.added.isEmpty else { return r }
-        sortLanes()
-        save()
-        return r
-    }
-
-    func remove(_ key: String) {
-        for i in lanes.indices { lanes[i].entries.removeAll { $0.key == key.uppercased() } }
-        sortLanes()
-        save()
-    }
-
-    /// Moves the key by `delta` places among the pins of its lane. False when the key is not pinned: it then follows the map order.
-    /// True also when a pinned key is already at the end of the pins.
-    @discardableResult
-    func move(_ key: String, by delta: Int) -> Bool {
-        let k = key.uppercased()
-        for i in lanes.indices {
-            guard var pins = lanes[i].pins, let at = pins.firstIndex(where: { $0.uppercased() == k }) else { continue }
-            let to = at + delta
-            guard pins.indices.contains(to) else { return true }
-            let k = pins.remove(at: at)
-            pins.insert(k, at: to)
-            lanes[i].pins = pins
-            sortLanes()
-            save()
-            return true
-        }
-        return false
-    }
-
-    func set(_ c: QueueEntry.Condition, for key: String) {
-        for i in lanes.indices {
-            if let at = lanes[i].entries.firstIndex(where: { $0.key == key }) { lanes[i].entries[at].condition = c }
-        }
-        save()
-    }
+    // MARK: Writes
 
     /// Sets the pins of the project in this order: an accepted Planner order becomes pins.
     func reorder(_ project: String, keys: [String]) {
-        guard let i = lanes.firstIndex(where: { $0.project == project }) else { return }
+        guard var lane = lane(project) else { return }
         let pins = keys.map { $0.uppercased() }
-        lanes[i].pins = pins.isEmpty ? nil : pins
-        sortLanes()
-        save()
-    }
-
-    /// Pins the item of the key to the top of the pins of its project, or unpins it. The lane stays, also with no entry.
-    /// Writes one `queue.pinned` event. False when no tracked project has the key.
-    @discardableResult
-    func pin(_ key: String, on: Bool, by actor: EventActor) -> Bool {
-        let k = key.uppercased()
-        guard let f = store.item(key: k) else { return false }
-        let pk = f.snap.summary.ref.storeKey, id = f.snap.summary.identifier
-        if !lanes.contains(where: { $0.project == pk }) { lanes.append(QueueLane(project: pk, identifier: id)) }
-        let li = lanes.firstIndex { $0.project == pk }!
-        var pins = (lanes[li].pins ?? []).filter { $0.uppercased() != k }
-        if on { pins.insert(k, at: 0) }
-        let old = lanes[li].pins ?? []
-        lanes[li].pins = pins.isEmpty ? nil : pins
-        sortLanes()
-        save()
-        guard old != pins else { return true }
-        let verb = on ? "pin" : "unpin"
-        store.events.action(.queuePinned, item: k, project: id, verb: verb,
-                            on ? "Pinned \(k) first in the queue of \(id)" : "Unpinned \(k) in the queue of \(id)",
-                            payload: ["on": .bool(on)], actorType: actor.type, actor: actor.name, via: actor.via)
-        return true
+        lane.pins = pins.isEmpty ? nil : pins
+        writes.put(lane)
+        seed(lane)
     }
 
     // The agent of the key holds no slot now.
@@ -366,7 +224,13 @@ final class WorkQueue {
         publish()
     }
 
-    // MARK: Ticks
+    /// The lane in memory, with no write. `--uishots` and the tests also use it.
+    func seed(_ lane: QueueLane) {
+        if let i = lanes.firstIndex(where: { $0.project == lane.project }) { lanes[i] = lane } else { lanes.append(lane) }
+        publish()
+    }
+
+    // MARK: Slots
 
     // Agents of the lane that hold a slot and are not released, and the runs of the lane with a step that runs.
     // A background command holds its slot, "Blocked on you" and "Session done" free it. A run at a gate or paused holds none.
@@ -411,139 +275,15 @@ final class WorkQueue {
             startWhen: { lane in PROJECTS_CFG.local(lane.identifier).queue?.startWhen })
     }
 
-    // Adds items from Plane triggers, puts the lanes in the map order, then writes the held rows. It starts no entry:
-    // Start now and autopilot (QueuePilot) start the entries. Call it after each data change.
-    func tick(workstreams: WorkstreamIndex) {
-        absorbTriggers()
-        sortLanes()
-        store.relations.load(lanes.flatMap { $0.entries.map(\.key) })
-        guard agents.ready != nil, mayAct() else { return }
-        let world = world(workstreams: workstreams)
-        for lane in lanes {
-            let p = lane.pick(state: states[lane.project], world: world)
-            let id = store.snapshots[lane.project]?.summary.identifier ?? lane.project
-            for e in lane.entries {
-                if autopilotOn(lane.project), let h = p.holds[e.key], h != .unknown { EVENTS.held(e.key, project: id, lane: lane.project, reason: h.reason) } else { EVENTS.released(e.key) }
-            }
-        }
-    }
-
-    // Starts the entry now. `root` saves the Orca workspace of a project that has none. Without one, the lane shows an error.
-    @discardableResult
-    func start(_ key: String, project: String, root new: String? = nil) -> String? {
-        guard let li = lanes.firstIndex(where: { $0.project == project }),
-              let snap = store.snapshots[project], let item = snap.items.first(where: { $0.key.uppercased() == key }) else { return "\(key) is not in the queue of \(project)." }
-        if let new, !new.isEmpty, PROJECTS_CFG.orca.roots[project]?.isEmpty ?? true {
-            PROJECTS_CFG.orca.roots[project] = new
-            saveConfig()
-        }
-        let root = PROJECTS_CFG.orca.roots[project] ?? ""
-        if root.isEmpty {
-            let e = "Choose an Orca workspace for \(snap.summary.identifier): use Start now once."
-            setState(project) { $0.error = e }
-            save()
-            return e
-        }
-        let failed: (String?) -> Void = { [weak self] e in
-            guard let e else { return }
-            self?.setState(project) { $0.error = "\(key): \(e)" }
-            self?.save()
-        }
-        if let id = lanes[li].entries.first(where: { $0.key == key })?.runbook {
-            guard let book = PROJECTS_CFG.runtime.runbook(id) else {
-                let e = "\(key) waits for the runbook \(id), and it is gone. Remove the entry and add it again."
-                setState(project) { $0.error = e }
-                save()
-                return e
-            }
-            startRun(book, item, snap.summary, failed)
-        } else {
-            startSession(key, root, failed)
-        }
-        let runbook = lanes[li].entries.first { $0.key == key }?.runbook
-        var payload: [String: JSONValue] = ["lane": .string(project)]
-        if let runbook { payload["runbook"] = .string(runbook) }
-        EVENTS.system(.queuePicked, item: key, project: snap.summary.identifier, actor: "queue", verb: "picked", "Started from the \(project) lane",
-                      payload: payload)
-        EVENTS.released(key)
-        lanes[li].entries.removeAll { $0.key == key }
-        setState(project) {
-            $0.lastStarted = key
-            $0.error = nil
-        }
-        released.remove(key)
-        save()
-        return nil
-    }
-
-    private func setState(_ project: String, _ edit: (inout QueueLaneState) -> Void) {
-        var st = states[project] ?? QueueLaneState(project: project, updatedAt: Date())
-        edit(&st)
-        st.updatedAt = Date()
-        states[project] = st
-    }
-
-    // Items with the start label or the bot assignee join the lane of their project, once.
-    private func absorbTriggers() {
-        let label = AGENTS.startLabel.lowercased(), bot = AGENTS.botUser.lowercased()
-        guard !label.isEmpty || !bot.isEmpty else { return }
-        for (_, snap) in store.snapshots {
-            for item in snap.items where !seen.contains(item.key.uppercased()) {
-                let byLabel = !label.isEmpty && item.labels.contains { $0.lowercased() == label }
-                let byBot = !bot.isEmpty && item.assignees.contains { $0.lowercased() == bot }
-                guard byLabel || byBot, agents.agent(item.key) == nil,
-                      !snap.isClosed(item.statusOptionId) else { continue }
-                add(item, snap: snap, source: byLabel ? .label : .assignee)
-            }
-        }
-    }
-
     // MARK: Store
 
-    /// Puts the entries of each lane in the order of the map (QueueOrder): pins, critical, least slack, most unblocked work.
-    /// An entry outside the map goes by priority. A lane with no plan keeps its order. Saves only a lane that changed.
-    private func sortLanes() {
-        var changed = false
-        for i in lanes.indices where lanes[i].entries.count > 1 {
-            guard let p = plan(lanes[i]) else { continue }
-            let entries = lanes[i].entries
-            let order = QueueOrder.sorted(entries.map(\.key), graph: p.graph, schedule: p.schedule, pins: lanes[i].pins ?? []) { [store] k in
-                LaneOrder.rank(store.item(key: k)?.item.fields["Priority"])
-            }
-            let byKey = Dictionary(entries.map { ($0.key.uppercased(), $0) }, uniquingKeysWith: { a, _ in a })
-            let sorted = order.compactMap { byKey[$0] }
-            guard sorted.map(\.key) != entries.map(\.key) else { continue }
-            lanes[i].entries = sorted
-            changed = true
-        }
-        if changed { save() }
-    }
+    /// Reads the relations of the entries: a lane shows why each entry waits. Call it after each data change.
+    func loadRelations() { store.relations.load(lanes.flatMap { $0.entries.map(\.key) }) }
 
     private func load() {
         lanes = writes.load(QueueLane.self).sorted { $0.identifier < $1.identifier }
-        saved = Dictionary(lanes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         states = Dictionary(writes.load(QueueLaneState.self).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        savedStates = states
-        seen = Set(writes.load(QueueTrigger.self).map(\.key))
-        savedSeen = seen
-    }
-
-    // Writes only the lanes, lane states and trigger keys that changed. Posts a change only when one was written.
-    // A lane with no entry stays when it has a pin or a state.
-    private func save() {
-        lanes.removeAll { l in l.entries.isEmpty && (l.pins ?? []).isEmpty && states[l.project].map { $0.lastStarted == nil && $0.error == nil } ?? true }
-        let now = Dictionary(lanes.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        states = states.filter { now[$0.key] != nil }
-        for (id, lane) in now where saved[id] != lane { writes.put(lane) }
-        for id in saved.keys where now[id] == nil { writes.delete(QueueLane.self, id: id) }
-        for (id, st) in states where savedStates[id] != st { writes.put(st) }
-        for id in savedStates.keys where states[id] == nil { writes.delete(QueueLaneState.self, id: id) }
-        for key in seen.subtracting(savedSeen) { writes.put(QueueTrigger(key: key, at: Date())) }
-        let changed = saved != now || savedStates != states || savedSeen != seen
-        saved = now
-        savedStates = states
-        savedSeen = seen
-        if changed { publish() }
+        loadRelations()
     }
 
     private func publish() { NotificationCenter.default.post(name: WorkQueue.changed, object: self) }

@@ -448,14 +448,14 @@ final class MapMenuTests: XCTestCase {
 
     func testPinPutsTheFirstKeyAtTheTopOfTheQueue() async throws {
         let rig = try await EpicRig()
+        let calls = ForwardCalls()
+        rig.d.actions.forward = calls.forward
         let host = MenuHost(rig.d)
         let menu = try await rigMenu(rig, host: host)
         menu.perform(.pin([rig.items[0].key, rig.items[1].key]), anchor: map)
-        let storeKey = rig.fake.project.storeKey
-        let pinned = await Wait.until { await MainActor.run { PageToast.current?.text == "\(rig.items[0].key) is first in the queue of FAKE." } }
-        XCTAssertTrue(pinned, "the first key in map order goes to the top, and the result shows")
-        let pins = await MainActor.run { rig.d.queue.pins(storeKey) }
-        XCTAssertEqual(pins, [rig.items[0].key])
+        _ = await Wait.until { !calls.actions.isEmpty }
+        XCTAssertEqual(calls.actions, ["queue.pin"])
+        XCTAssertEqual(calls.args, [.object(["key": .string(rig.items[0].key), "off": .bool(false)])], "the first key in map order goes to the top")
     }
 
     // MARK: Rigs

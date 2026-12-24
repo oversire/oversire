@@ -47,14 +47,6 @@ final class AutomationGatesTests: XCTestCase {
         func link(_ links: [ItemLink]) async {}
     }
 
-    /// The held rows need the lease, as the start did before OVERSIRE-1099.
-    func testQueueAsksBeforeItStarts() {
-        let q = WorkQueue(writes: writes, store: projects, agents: agents)
-        q.mayAct = { [unowned self] in self.no() }
-        q.tick(workstreams: WorkstreamIndex())
-        XCTAssertEqual(asked, 1)
-    }
-
     /// OVERSIRE-1099: the start gate moved from the queue to the pilot.
     func testPilotAsksBeforeItStarts() async throws {
         try await writes.store.put(QueueAutopilot(project: "plane:ocral:p1", identifier: "OVERSIRE", mode: .on, updatedAt: Date()))
@@ -126,8 +118,6 @@ final class AutomationGatesTests: XCTestCase {
 
         let gate = { ClientMode.mayAct(.client, owner: nil) }
         let q = WorkQueue(writes: writes, store: projects, agents: agents)
-        q.mayAct = { [unowned self] in self.asked += 1; return gate() }
-        q.tick(workstreams: WorkstreamIndex())
         let p = QueuePilot(writes: writes, store: projects, queue: q, reviews: ReviewBook(sources: { [] }, bus: ChangeBus(schedule: { _, _ in })),
                            agents: agents, events: EventDesk(outlet: NoRows()))
         p.mayAct = { [unowned self] in self.asked += 1; return gate() }
@@ -144,7 +134,7 @@ final class AutomationGatesTests: XCTestCase {
         e.enabled = { _ in true }
         e.mayAct = { [unowned self] in self.asked += 1; return gate() }
         e.check([Self.readyEpicSnapshot()])
-        XCTAssertEqual(asked, 5)
+        XCTAssertEqual(asked, 4)
         XCTAssertTrue(e.inFlight.isEmpty)
         XCTAssertTrue(c.running.isEmpty)
     }

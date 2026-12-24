@@ -128,7 +128,8 @@ final class PageSectionsTests: XCTestCase {
         d.projectStore.track([snap.summary], live: [])
         let saved = AGENTS
         defer { AGENTS = saved; ProjectPage.pending = [:] }
-        for i in items.prefix(2) { d.queue.add(i, snap: snap) }
+        d.queue.seed(QueueLane(project: ref.storeKey, identifier: "SLING",
+                               entries: items.prefix(2).map { QueueEntry(key: $0.key, title: $0.title, added: Date()) }))
         AGENTS.slots[ref.storeKey] = 2
         let router = Router()
         let page = QueueIndexPage(.work(.lanes), data: d, router: router)

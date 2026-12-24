@@ -53,6 +53,8 @@ final class SuggestionBook {
     private var observer: NSObjectProtocol?
     /// The runner path of a workOrder proposal. nil: the hub makes each order.
     var desk: RunnerDesk?
+    /// Runs a daemon action: the daemon writes the decision of a plan change.
+    var run: (_ id: String, _ args: [String: JSONValue]) -> Void = { _, _ in }
 
     /// The book of the app store uses the runner desk of the app.
     init(writes: StoreWrites, desk: RunnerDesk? = nil) {
@@ -89,14 +91,17 @@ final class SuggestionBook {
 
     /// `drop`: the indexes of PlanDraft.lines that the user cleared. The hub applies the rest.
     func accept(_ id: String, drop: Set<Int>, by device: String?, now: Date = Date()) {
-        if let desk, let s = all.first(where: { $0.id == id }), s.state == .open, case .workOrder(let draft)? = s.proposal,
+        let s = all.first { $0.id == id }
+        if s?.plan != nil {
+            run("plan.accept", ["id": .string(id), "drop": .array(drop.sorted().map { .string(String($0)) })])
+            return
+        }
+        if let desk, let s, s.state == .open, case .workOrder(let draft)? = s.proposal,
            acceptOrder(s, draft: draft, by: device, now: now, desk: desk) { return }
         decide(id, .accepted, by: device, now: now) { $0.edit = drop.isEmpty ? nil : SuggestionEdit(drop: drop.sorted()) }
     }
 
-    func dismiss(_ id: String, by device: String?, now: Date = Date()) {
-        decide(id, .dismissed, by: device, now: now) { _ in }
-    }
+    func dismiss(_ id: String) { run("plan.dismiss", ["id": .string(id)]) }
 
     /// Keeps the suggestion in memory, and writes it when `write` is true.
     func replace(_ s: Suggestion, write: Bool) {
