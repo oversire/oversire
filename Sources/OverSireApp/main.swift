@@ -331,7 +331,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         c.onError = { log.error("\($0)") }
         return c
     }()
-    lazy var enhanceAgent = EnhanceAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, actions: actions)
+    lazy var enhanceAgent = EnhanceAgent(store: projectStore, questions: questions, agents: agentIndex, actions: actions)
     lazy var groomAgent: GroomAgent = {
         let g = GroomAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, queue: queue, enhance: enhanceAgent,
                            journal: GroomJournal(store: STORE_WRITES.files ?? STORE_WRITES.store), actions: actions)
@@ -721,7 +721,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             }
         }
         NotificationCenter.default.addObserver(forName: ProjectStore.changed, object: projectStore, queue: .main) { [weak self] _ in
-            self?.enhanceAgent.autoStart()
             self?.binder.reconcileParents()
         }
         NotificationCenter.default.addObserver(forName: ReviewBook.changed, object: nil, queue: .main) { [weak self] _ in
@@ -1191,7 +1190,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         let may: () -> Bool = { [weak self] in ClientMode.mayAct(mode, owner: self?.automations?.mayAct) }
         queue.mayAct = may
         pilot.mayAct = may
-        enhanceAgent.mayAct = may
         cleaner.mayAct = may
         writeBack.mayAct = may
         binder.mayAct = may

@@ -98,7 +98,7 @@ final class TestAppData: AppData {
     }()
     lazy var suggestions = SuggestionBook(writes: writes)
     lazy var planner = PlannerBook(writes: writes)
-    lazy var enhanceAgent = EnhanceAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, actions: actions)
+    lazy var enhanceAgent = EnhanceAgent(store: projectStore, questions: questions, agents: agentIndex, actions: actions)
     lazy var groomAgent = GroomAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, queue: queue,
                                      enhance: enhanceAgent, journal: GroomJournal(store: writes.store), actions: actions)
     lazy var attachments = MainActor.assumeIsolated { AttachmentBook(store: projectStore) }

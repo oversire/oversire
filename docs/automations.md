@@ -5,7 +5,7 @@ When you use OverSire on two or more Macs of one group, only one app runs the au
 ## What is an automatic action
 
 - **Autopilot** of each project (the header switch), and **Pause all** (the Work page). See [autopilot.md](autopilot.md).
-- **Enhance vague items**: the auto start of Enhance on a new intake item.
+- **Enhance vague items**: the auto start of Enhance on a new intake item. The home daemon does it.
 - **Cleanup**: the automatic removal of done worktrees.
 - **Plane write-back**: the status, the session comment and the PR links that OverSire writes to Plane.
 - **Parent guard**: a Done parent with open sub-items goes back to its last open state, with one comment (Settings › General). The guard does this one time for each close. If you close the parent again, it stays Done.

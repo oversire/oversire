@@ -71,7 +71,7 @@ final class GroomAgentTests: XCTestCase {
             hub.tellAfter = { nil }
             let memory = ProjectMemory(writes: writes)
             let queue = WorkQueue(writes: writes, store: store, agents: agents)
-            let enhance = EnhanceAgent(store: store, memory: memory, questions: hub, agents: agents, actions: data.actions)
+            let enhance = EnhanceAgent(store: store, questions: hub, agents: agents, actions: data.actions)
             enhance.host = { host }
             let journal = GroomJournal(store: writes.store)
             let agent = GroomAgent(store: store, memory: memory, questions: hub, agents: agents, queue: queue, enhance: enhance,
@@ -229,6 +229,13 @@ final class GroomAgentTests: XCTestCase {
         end(r, block)
         try await absorb(r)
         await wait(r) { if case .ready = $0 { return true } else { return false } }
+        // The catalog actions run here. Only the Enhance start goes to the daemon.
+        let calls = Calls()
+        r.data.actions.full = true
+        r.data.actions.forward = { req in
+            calls.list.append(req)
+            return AppCallResult(id: "m-1", status: .ok, summary: "ok")
+        }
         await MainActor.run { r.agent.apply(r.pk, enhance: true) }
         await wait(r) { $0?.isApplied == true }
         guard case .applied(_, let out) = r.agent.states[r.pk] else { return XCTFail() }
@@ -242,8 +249,9 @@ final class GroomAgentTests: XCTestCase {
         // The stop is async.
         _ = await Wait.until(timeout: .seconds(2)) { !r.daemon.sessions.contains(where: { $0.key == "groom:FAKE" }) }
         XCTAssertFalse(r.daemon.sessions.contains { $0.key == "groom:FAKE" }, "Apply stops the Groom session")
-        _ = await Wait.until(timeout: .seconds(2)) { r.daemon.sessions.contains(where: { $0.key == "enhance:FAKE-7" }) }
-        XCTAssertTrue(r.daemon.sessions.contains { $0.key == "enhance:FAKE-7" }, "\(r.daemon.sessions.map(\.key))")
+        _ = await Wait.until(timeout: .seconds(2)) { !calls.list.isEmpty }
+        XCTAssertEqual(calls.list.map(\.action), ["enhance.start"])
+        XCTAssertEqual(calls.list.first?.args["item"], .string("FAKE-7"))
         XCTAssertNil(r.agent.outputs?.all(.groomReview, as: GroomAgent.Review.self).first, "the review goes after Apply")
     }
 

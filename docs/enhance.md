@@ -18,9 +18,9 @@ Plan was Refine before OVERSIRE-373. See [runbooks.md](runbooks.md) for Plan and
 
 ## Flow
 
-1. Click **Enhance** on an intake row, in the intake detail, or on the item page. "Enhance vague items" (Settings › Agents) starts it for a new intake item with a short note.
-2. OverSire sends one `sessionStart` order to the daemon of the sessions machine (Settings › Machines › Run sessions on). The order starts `claude` in place, in the main checkout of the project, with the Enhance prompt. "Enhance in a scratch worktree" uses `.wt/enhance-<key>` instead.
-3. The order has the start key `enhance:<KEY>`, for example `enhance:OVERSIRE-317`. The daemon keeps at most one live session for each key. A second app that starts the same key gets the same session.
+1. Click **Enhance** on an intake row, in the intake detail, or on the item page, or run `oversire intake enhance <KEY>`. "Enhance vague items" (Settings › Agents) makes the home daemon start it for a new intake item with a short note.
+2. The home daemon starts the session (action `enhance.start`). It starts `claude` in place, in the main checkout of the project, with the Enhance prompt. "Enhance in a scratch worktree" uses `.wt/enhance-<key>` instead.
+3. The session has the start key `enhance:<KEY>`, for example `enhance:OVERSIRE-317`. The daemon keeps at most one live session for each key. A start of a key with a session that works or waits is refused. A done or failed session closes first.
 4. The row shows the pill **Enhancing on mbp · 2m**. The session is a normal agent session: open it in Orca to look.
 5. The agent asks with the `AskUserQuestion` tool, at most 4 questions in one round. The questions show on the Enhance panel and in the session. Answer in either place.
 6. The agent ends with one message. The result is one fenced code block with the info string `oversire-result` and one JSON object: `verdict`, `description`, `priority`, `labels`, `relations` and `findings`.

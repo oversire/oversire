@@ -3,10 +3,11 @@ import OverSireCore
 import OverSireAI
 
 // ─── Enhance ─────────────────────────────────────────────────────────────────
-// A read-only session on the sessions machine reads the code for an intake item or a ticket, asks the user what the code cannot
-// tell (the native AskUserQuestion form, shown with QuestionCard), and ends with an `oversire-result` block. The start key
-// `enhance:<KEY>` keeps one session for each item, and each app finds it in the daemon sessions. The user then checks the
-// properties to write. An intake item can be accepted in the same step.
+// The home daemon starts a read-only session that reads the code for an intake item or a ticket, on request and for new vague
+// intake items (OVERSIRE-1287). The session asks the user what the code cannot tell (the native AskUserQuestion form, shown with
+// QuestionCard), and ends with an `oversire-result` block. The start key `enhance:<KEY>` keeps one session for each item, and
+// each app finds it in the daemon sessions. The user then checks the properties to write. An intake item can be accepted in the
+// same step.
 
 /// The calls of a runtime that runs an Enhance session.
 typealias EnhanceHost = SessionIO & SessionHistoryReading
@@ -76,15 +77,6 @@ final class EnhanceAgent {
         case description, priority, label(String), relation(String)
     }
 
-    /// What a start needs to know of the target.
-    struct Spec {
-        var kind: EnhancePrompt.Kind
-        var ref: ItemRef
-        var title: String
-        var url: String
-        var body: String
-    }
-
     private(set) var states: [String: State] = [:]     // target id → state
     private(set) var picks: [String: Set<Pick>] = [:]  // target id → the unchecked properties
     private var held: [String: Run] = [:]              // target id → the run whose session can be open
@@ -92,17 +84,13 @@ final class EnhanceAgent {
     private var recovering: Set<String> = []
     private var reading: Set<String> = []
     private var timer: Timer?
-    private var autoTried: Set<String> = []
     private var observers: [NSObjectProtocol] = []
     private let store: ProjectStore
-    private let memory: ProjectMemory
     private let questions: QuestionHub
     private let agents: AgentIndex
     private let actions: AppActionCatalog
     var host: () -> (any EnhanceHost)? = { ENV.runtime as? any EnhanceHost }
     var now: () -> Date = { Date() }
-    /// False when another app owns the automations (AutomationOwner).
-    var mayAct: () -> Bool = { true }
     /// For `--uishots`: a state for a target that has none.
     var sample: ((EnhanceTarget) -> State?)?
     /// The "Written" marks, shared with the other Macs. A mark stays until a new run or a dismiss.
@@ -112,9 +100,8 @@ final class EnhanceAgent {
 
     private struct Written: Codable { var accepted: Bool }
 
-    init(store: ProjectStore, memory: ProjectMemory, questions: QuestionHub, agents: AgentIndex, actions: AppActionCatalog) {
+    init(store: ProjectStore, questions: QuestionHub, agents: AgentIndex, actions: AppActionCatalog) {
         self.store = store
-        self.memory = memory
         self.questions = questions
         self.agents = agents
         self.actions = actions
@@ -161,59 +148,44 @@ final class EnhanceAgent {
 
     func state(_ t: EnhanceTarget) -> State? { states[t.id] ?? sample?(t) }
 
-    func spec(_ kind: EnhancePrompt.Kind, key: String, title: String, url: String, body: String, vision: String?) -> String {
-        EnhancePrompt.render(AGENTS.intakePrompt, EnhancePrompt.input(kind: kind, key: key, title: title, url: url, body: body, vision: vision))
-    }
-
-    /// enhance:<KEY>. An intake item with no number yet uses its id.
-    static func startKey(_ t: EnhanceTarget, ref: ItemRef) -> String {
-        if AgentIndex.keyRE.firstMatch(in: ref.key, range: NSRange(ref.key.startIndex..., in: ref.key)) != nil { return StartKey.enhance(ref.key) }
-        switch t {
-        case .intake(let i): return StartKey.enhance(i.id)
-        case .item(let r): return StartKey.enhance(r.id)
-        }
-    }
-
-    /// A short body with no steps. Quick triage starts Enhance for it when the setting is on.
-    static func vague(_ body: String) -> Bool {
-        body.split { $0.isWhitespace || $0.isNewline }.count < 25
-    }
-
-    /// Starts Enhance for the new vague items of the last day, at most two at a time.
-    func autoStart() {
-        guard AGENTS.enhanceVague, ready, mayAct() else { return }
-        var room = 2 - states.values.filter { $0 == .starting || $0.run != nil && !$0.isReady }.count
-        for (pk, snap) in store.snapshots {
-            for item in snap.intake ?? [] where room > 0 && states[item.id] == nil && !autoTried.contains(item.id) {
-                autoTried.insert(item.id)
-                guard now().timeIntervalSince(item.createdAt) < 86400 else { continue }
-                store.intakeDetail(projectKey: pk, item: item) { [weak self] r in
-                    if case .success(let d) = r, EnhanceAgent.vague(d.body) { self?.start(projectKey: pk, target: .intake(item)) }
-                }
-                room -= 1
-            }
-        }
-    }
-
-    // Starts the session in the Orca workspace of the project. A run that failed stops its old session first.
+    // The home daemon starts the session. The app then follows it by its key.
     func start(projectKey: String, target: EnhanceTarget) {
         guard let rt = host() else { set(target.id, .failed("Install the OverSire daemon in Settings › Machines.", kept: nil)); return }
         guard ready else { set(target.id, .failed("Update the daemon on \(rt.account.id) to use Enhance.", kept: nil)); return }
         guard let snap = store.snapshots[projectKey] else { return }
-        guard let root = PROJECTS_CFG.orca.roots[projectKey], !root.isEmpty else {
-            set(target.id, .failed("Choose an Orca workspace for \(snap.summary.identifier) first: start any item of the project once.", kept: nil))
-            return
-        }
+        if let old = held.removeValue(forKey: target.id) { forget(old) }
         set(target.id, .starting)
-        prepare(projectKey, target) { [weak self] s in
+        prepare(projectKey, target) { [weak self] ref, original in
             guard let self else { return }
-            guard let s else { self.set(target.id, .failed("The project is not loaded.", kept: nil)); return }
-            self.launch(target, s, root: root)
+            let item: String = if case .intake(let i) = target { i.id } else { ref.key }
+            let call = MemberCallRequest(action: "enhance.start", args: .object(["project": .string(snap.summary.identifier), "item": .string(item)]))
+            let send = self.actions.forward
+            Task {
+                let r = await Result(awaiting: {
+                    guard let send else { throw ProviderError.transport(AppActionCatalog.noDaemon) }
+                    return try await send(call)
+                })
+                DispatchQueue.main.async {
+                    switch r {
+                    case .success(let a):
+                        let s = a.data?["session"]
+                        guard a.status == .ok, let key = a.data?["key"]?.string, let id = s?["id"]?.string, let ws = s?["workspace"]?["id"]?.string else {
+                            self.set(target.id, .failed(a.summary, kept: nil))
+                            return
+                        }
+                        self.begin(target.id, Run(key: key, session: SessionRef(workspace: WorkspaceRef(account: rt.account, id: ws), id: id),
+                                                  pane: a.data?["paneKey"]?.string, item: ref, original: original, since: self.now()))
+                        self.agents.poll()
+                    case .failure(let e): self.set(target.id, .failed(e.message, kept: nil))
+                    }
+                }
+            }
         }
     }
 
-    private func prepare(_ projectKey: String, _ target: EnhanceTarget, done: @escaping (Spec?) -> Void) {
-        guard let snap = store.snapshots[projectKey] else { done(nil); return }
+    /// The item of the target and its text before the session.
+    private func prepare(_ projectKey: String, _ target: EnhanceTarget, done: @escaping (ItemRef, String) -> Void) {
+        guard let snap = store.snapshots[projectKey] else { return }
         switch target {
         case .intake(let item):
             let url = store.intakeURL(of: snap)
@@ -221,40 +193,10 @@ final class EnhanceAgent {
                 guard let self else { return }
                 let detail = try? r.get()
                 let key = (self.store.intakeKeys[item.workItemId] ?? detail?.sequence).map { "\(snap.summary.identifier)-\($0)" } ?? snap.summary.identifier
-                let ref = ItemRef(project: snap.summary.ref, id: item.workItemId, key: key, url: URL(string: url) ?? URL(fileURLWithPath: "/"))
-                done(Spec(kind: .intake, ref: ref, title: item.name, url: url, body: detail?.body ?? ""))
+                done(ItemRef(project: snap.summary.ref, id: item.workItemId, key: key, url: URL(string: url) ?? URL(fileURLWithPath: "/")), detail?.body ?? "")
             }
         case .item(let ref):
-            let item = store.item(key: ref.key)?.item
-            done(Spec(kind: .ticket, ref: ref, title: item?.title ?? ref.key, url: ref.url.absoluteString, body: item?.body ?? ""))
-        }
-    }
-
-    /// Starts one keyed session in place. The daemon gives the live session of the key when one runs.
-    func launch(_ target: EnhanceTarget, _ s: Spec, root: String) {
-        guard let rt = host() else { set(target.id, .failed("Install the OverSire daemon in Settings › Machines.", kept: nil)); return }
-        let old = held.removeValue(forKey: target.id)
-        if let old { forget(old) }
-        let vision = memory.vision(of: s.ref.project)?.text
-        let path = AGENTS.intakeScratch ? root + "/.wt/enhance-" + s.ref.key.lowercased() : root
-        var req = LaunchRequest(repo: path, agent: .claude, prompt: spec(s.kind, key: s.ref.key, title: s.title, url: s.url, body: s.body, vision: vision),
-                                title: "Enhance " + s.ref.key, inPlace: true, key: Self.startKey(target, ref: s.ref))
-        req.applyEnv(PROJECTS_CFG.runtime.launch("claude", name: s.ref.key, key: s.ref.key, title: s.title))
-        Task {
-            // The stop frees the key, so the start makes a new session.
-            if let t = old?.session { _ = try? await rt.close(t) }
-            if AGENTS.intakeScratch { try? FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true) }
-            let r = await Result(awaiting: { try await rt.launch(req) })
-            DispatchQueue.main.async {
-                switch r {
-                case .success(let l):
-                    let session = SessionRef(workspace: WorkspaceRef(account: rt.account, id: l.card), id: l.handle)
-                    self.begin(target.id, Run(key: req.key!, session: session, pane: l.paneKey.isEmpty ? nil : l.paneKey, item: s.ref,
-                                              original: s.body, since: self.now()))
-                    self.agents.poll()
-                case .failure(let e): self.set(target.id, .failed(e.message, kept: nil))
-                }
-            }
+            done(ref, store.item(key: ref.key)?.item.body ?? "")
         }
     }
 
@@ -379,19 +321,23 @@ final class EnhanceAgent {
         guard !live.isEmpty, let rt = host(), ready else { return }
         let known = Set(held.values.compactMap(\.pane)).union(dropped).union(recovering)
         for a in live where a.phase != .failed {
-            guard let pane = a.paneKey, let key = a.key, let card = a.card, !known.contains(pane),
-                  let (pk, target) = find(String(key.dropFirst(Self.keyPrefix.count))), states[target.id] == nil || states[target.id]?.isApplied == true,
+            guard let pane = a.paneKey, let key = a.key, let card = a.card, !known.contains(pane) else { continue }
+            guard let (pk, target) = find(String(key.dropFirst(Self.keyPrefix.count))) else {
+                // The key of an intake item that the daemon started needs the number of the item.
+                for pk in store.snapshots.keys { store.loadIntakeKeys(projectKey: pk) { [weak self] in self?.sync() } }
+                continue
+            }
+            guard states[target.id] == nil || states[target.id]?.isApplied == true,
                   (writtenAt(target.id) ?? .distantPast) < (a.startedAt ?? a.since) else { continue }
             recovering.insert(pane)
-            prepare(pk, target) { [weak self] s in
+            prepare(pk, target) { [weak self] ref, original in
                 guard let self else { return }
-                guard let s else { self.recovering.remove(pane); return }
                 Task {
                     let t = try? await rt.sessions(WorkspaceRef(account: rt.account, id: card)).first { $0.paneKey == pane }?.ref
                     DispatchQueue.main.async {
                         self.recovering.remove(pane)
                         guard self.states[target.id] == nil || self.states[target.id]?.isApplied == true else { return }
-                        self.begin(target.id, Run(key: key, session: t, pane: pane, item: s.ref, original: s.body, since: a.startedAt ?? a.since,
+                        self.begin(target.id, Run(key: key, session: t, pane: pane, item: ref, original: original, since: a.startedAt ?? a.since,
                                                   seen: true, recovered: self.now()))
                         self.sync()
                     }
