@@ -79,6 +79,16 @@ final class LiveSync {
     let secrets: SecretStore
     let cursors: CursorStore
 
+    /// The last `cloud.status` of a home with the feature actions. The home then holds the cloud link.
+    var daemonCloud: CloudStatus? {
+        didSet {
+            guard daemonCloud != oldValue else { return }
+            update()
+            if cloud == nil { state = daemonCloud.map(State.init) ?? .off }
+            bus.post(DataChange(.connection, origin: .event))
+        }
+    }
+
     /// The state of the cloud.
     private(set) var state: State = .off {
         didSet {
@@ -142,7 +152,6 @@ final class LiveSync {
         if old > 0, cursors[CloudSource.cursorKey] == nil { cursors[CloudSource.cursorKey] = Cursor(rawValue: String(old)) }
     }
 
-    var canRun: Bool { RELAY.enabled && !RELAY.workerURL.isEmpty && !RELAY.deviceID.isEmpty }
     var isHealthy: Bool { state == .live }
 
     // MARK: Lifecycle
@@ -171,7 +180,7 @@ final class LiveSync {
         self.cloud = cloud
         self.daemons = daemons
         self.merger = merger
-        if cloud == nil { state = .off }
+        if cloud == nil { state = daemonCloud.map(State.init) ?? .off }
         watchNetwork()
         let stream = merger.events()
         consumer = Task { @MainActor [weak self] in
@@ -185,7 +194,7 @@ final class LiveSync {
         start()
     }
 
-    private func currentPlan() -> Plan { Plan(cloud: canRun, links: machines?.active ?? []) }
+    private func currentPlan() -> Plan { Plan(cloud: canRun && daemonCloud == nil, links: machines?.active ?? []) }
 
     func stop() {
         plan = nil
@@ -195,9 +204,6 @@ final class LiveSync {
         pathWatch = nil
         state = .off
     }
-
-    /// The cloud starts over from the first event.
-    func forgetCloudCursor() { cursors[CloudSource.cursorKey] = nil }
 
     private func stopSources() {
         consumer?.cancel()

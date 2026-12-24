@@ -55,7 +55,7 @@ final class RepoListView: NSStackView, NSSearchFieldDelegate {
     // A new model from the catalog, the saved picks and the hooks. The hooks count only with the cloud on.
     private func update() {
         model = RepoListModel(catalog: catalog.owners.map { ($0.login, $0.repos) }, picked: Set(PICKED_REPOS), orgs: Set(PICKED_ORGS),
-                              hooks: setup.state.joined ? setup.hooks.statuses : nil)
+                              hooks: setup.hooks.statuses.isEmpty ? nil : setup.hooks.statuses)
         model.text = Self.text
         model.filter = filter
         model.limits = Self.limits

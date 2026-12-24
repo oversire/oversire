@@ -34,6 +34,7 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     private var _update: DaemonUpdate?
     private var _leases: [String: Lease] = [:]
     private var _storeDown = false
+    private var _cloudHandover: CloudHandoverAnswer?
     private var _leaseCallers: ((String) -> Bool)?
     private var _models: [String: AgentModels] = [:]
     private var _runtimeAgents: [String: RuntimeAgentsPage] = [:]
@@ -99,6 +100,8 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     public var online: Bool { get { with { _online } } set { with { _online = newValue } } }
     /// True: the store routes answer 503.
     public var storeDown: Bool { get { with { _storeDown } } set { with { _storeDown = newValue } } }
+    /// The answer of PUT /v1/cloud/account. nil gives 404, like an old daemon.
+    public var cloudHandover: CloudHandoverAnswer? { get { with { _cloudHandover } } set { with { _cloudHandover = newValue } } }
     public var info: DaemonInfo { get { with { _info } } set { with { _info = newValue } } }
     public var group: Group? { get { with { _group } } set { with { _group = newValue } } }
     public var sessions: [DaemonSession] { get { with { _sessions } } set { with { _sessions = newValue } } }
@@ -440,6 +443,7 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
             if method == "GET" { return (200, Data(#"{"ops":[],"cursor":0,"more":false,"reset":false}"#.utf8)) }
             let sent = try JSONSerialization.jsonObject(with: body ?? Data()) as? [String: Any]
             return (200, try JSONSerialization.data(withJSONObject: ["accepted": sent?["ops"] ?? []]))
+        case ("PUT", ["v1", "cloud", "account"]): return try _cloudHandover.map(ok) ?? missing
         case ("POST", ["v1", "state-owner"]): return (200, Data(#"{"ok":true}"#.utf8))
         case ("GET", let p) where p.count == 4 && p[1] == "agents" && p[3] == "models": return try _models[p[2]].map(ok) ?? missing
         case ("GET", let p) where p.count == 4 && p[1] == "runtimes" && p[3] == "agents": return try _runtimeAgents[p[2]].map(ok) ?? missing

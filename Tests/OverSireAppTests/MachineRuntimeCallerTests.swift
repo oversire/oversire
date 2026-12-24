@@ -37,7 +37,7 @@ final class MachineRuntimeCallerTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("group-sync-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = LocalStore(dir: dir)
-        let desk = RunnerDesk(store: store, hub: RelayAnswers { RelayAPI(base: "http://relay", token: nil) }, http: d)
+        let desk = RunnerDesk(store: store, hub: CloudAnswers(), http: d)
         let sync = GroupSync(hub: h, writes: StoreWrites(store: store), desk: desk, http: d)
         sync.apply()
         await sync.owner.refresh()
@@ -58,7 +58,7 @@ final class MachineRuntimeCallerTests: XCTestCase {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("group-sync-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = LocalStore(dir: dir)
-        let desk = RunnerDesk(store: store, hub: RelayAnswers { RelayAPI(base: "http://relay", token: nil) }, http: d)
+        let desk = RunnerDesk(store: store, hub: CloudAnswers(), http: d)
         let sync = GroupSync(hub: h, writes: StoreWrites(store: store), desk: desk, http: d)
         sync.refresh()
         try await Task.sleep(nanoseconds: 200_000_000)
@@ -80,7 +80,7 @@ final class MachineRuntimeCallerTests: XCTestCase {
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("group-sync-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: dir) }
             let store = LocalStore(dir: dir)
-            let desk = RunnerDesk(store: store, hub: RelayAnswers { RelayAPI(base: "http://relay", token: nil) }, http: d)
+            let desk = RunnerDesk(store: store, hub: CloudAnswers(), http: d)
             let sync = GroupSync(hub: h, writes: StoreWrites(store: store), desk: desk, http: d)
             h.setHealth("mba", .live)
             sync.apply()
@@ -89,14 +89,29 @@ final class MachineRuntimeCallerTests: XCTestCase {
         }
     }
 
-    /// The daemon on this Mac gets the records of the app, then the mark of the hand-over (OVERSIRE-1256).
+    /// The daemon on this Mac gets the records of the app, then its sign-in to the cloud, then the mark of the hand-over
+    /// (OVERSIRE-1256, OVERSIRE-1279).
     @MainActor
     func testTheHandOverComesAfterTheRecords() async throws {
+        let before = RELAY
+        defer { RELAY = before }
+        // A sign-out on the home turns the live updates off here. An error of the sign-in does not stop the mark.
+        for (answer, on) in [(CloudHandoverAnswer(taken: false, signedOut: true), false), (nil, true)] {
+            RELAY = RelayConfig(enabled: true, workerURL: "https://cloud.test", deviceID: "d1", hookRoute: "r1")
+            try await handOver(answer)
+            XCTAssertEqual(RELAY.enabled, on)
+            XCTAssertEqual(RELAY.deviceID, "d1", "the sync folder has this name")
+        }
+    }
+
+    @MainActor
+    private func handOver(_ answer: CloudHandoverAnswer?) async throws {
         let g = Group(id: "g", name: "My machines", home: "mba", version: 1,
                       members: [GroupMember(machine: "mba", host: "mba", addrs: [], port: 7690, roles: ["serve"], joinedAt: t0)], devices: [])
         let d = FakeDaemon(machine: "mba", group: g)
         d.info.features = [DaemonInfo.actions]
         d.storeDown = true
+        d.cloudHandover = answer
         let h = hub(d)
         h.read = true
         h.use([mba])
@@ -108,8 +123,9 @@ final class MachineRuntimeCallerTests: XCTestCase {
         writes.put(Note(id: "n1", subject: .item(ItemRef(project: ProjectRef(account: AccountID(provider: "plane", id: "ocral"), id: "p", key: "OVERSIRE"),
                                                          id: "i1", key: "OVERSIRE-1", url: URL(string: "https://app.plane.so/")!)),
                         text: "at start", at: t0))
-        let desk = RunnerDesk(store: LocalStore(dir: dir), hub: RelayAnswers { RelayAPI(base: "http://relay", token: nil) }, http: d)
+        let desk = RunnerDesk(store: LocalStore(dir: dir), hub: CloudAnswers(), http: d)
         let sync = GroupSync(hub: h, writes: writes, desk: desk, http: d)
+        sync.cloudToken = { "tok" }
         sync.stateLimit = .zero
         let waits = expectation(description: "one try, then a wait")
         sync.statePause = {
@@ -130,7 +146,10 @@ final class MachineRuntimeCallerTests: XCTestCase {
         _ = await Wait.until(timeout: .seconds(1)) { d.calls.contains("POST /v1/state-owner") }
         let calls = d.calls
         let records = try XCTUnwrap(calls.lastIndex(of: "POST /v1/store/ops"))
-        XCTAssertLessThan(records, try XCTUnwrap(calls.firstIndex(of: "POST /v1/state-owner"), "one more try at the next link"))
+        let signIn = try XCTUnwrap(calls.firstIndex(of: "PUT /v1/cloud/account"))
+        XCTAssertLessThan(records, signIn)
+        XCTAssertLessThan(signIn, try XCTUnwrap(calls.firstIndex(of: "POST /v1/state-owner"), "one more try at the next link"))
+        XCTAssertEqual(d.body(of: "PUT /v1/cloud/account")?["token"] as? String, "tok")
         XCTAssertEqual((d.body(of: "POST /v1/store/ops")?["ops"] as? [[String: Any]])?.compactMap { $0["id"] as? String }, ["n1"])
     }
 
@@ -147,14 +166,19 @@ final class MachineRuntimeCallerTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: dir) }
         let writes = StoreWrites(store: LocalStore(dir: dir), http: d)
         writes.open(mode: .client, relay: RelayConfig())
-        let desk = RunnerDesk(store: LocalStore(dir: dir), hub: RelayAnswers { RelayAPI(base: "http://relay", token: nil) }, http: d)
+        let desk = RunnerDesk(store: LocalStore(dir: dir), hub: CloudAnswers(), http: d)
         let sync = GroupSync(hub: h, writes: writes, desk: desk, http: d)
+        let before = RELAY
+        defer { RELAY = before }
+        RELAY = RelayConfig(enabled: true, workerURL: "https://cloud.test", deviceID: "d1", hookRoute: "r1")
+        sync.cloudToken = { "tok" }
         h.setHealth("mbp", .live)
         sync.reread()
         _ = await Wait.until(timeout: .seconds(1)) { d.calls.contains("GET /v1/store/ops") }
         let settled = await writes.settled(within: .seconds(1))
         XCTAssertTrue(settled, "the store syncs with the remote home")
         XCTAssertFalse(d.calls.contains("POST /v1/state-owner"))
+        XCTAssertFalse(d.calls.contains("PUT /v1/cloud/account"))
     }
 
     // MARK: MachineHub

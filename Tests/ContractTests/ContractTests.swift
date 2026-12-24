@@ -43,6 +43,8 @@ final class ContractTests: XCTestCase {
         "pair-result": roundTrip(PairResult.self),
         "cloud-login-result": roundTrip(CloudLoginResult.self),
         "whoami": roundTrip(WhoAmI.self),
+        "cloud-handover": roundTrip(CloudHandover.self),
+        "cloud-handover-answer": roundTrip(CloudHandoverAnswer.self),
         "queue-lane": roundTrip(QueueLane.self),
         "queue-trigger": roundTrip(QueueTrigger.self),
         "ignored-failure": roundTrip(IgnoredFailure.self),

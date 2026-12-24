@@ -11,6 +11,9 @@ final class LiveForm {
     weak var unit: NSPopUpButton?
     var checked = false
     var lastHookCheck = Date.distantPast
+    /// The card on the screen. While it shows, `timer` reads `cloud.status` each 30 s.
+    weak var card: NSView?
+    var timer: Timer?
 }
 
 // Settings › Accounts and sync: services and live updates.
@@ -41,34 +44,37 @@ extension SettingsPage {
         // No app delegate in --uishots: the shots never call the cloud.
         if !lf.checked, setup.busy == nil, app != nil { checkCloud() }
 
-        let s = setup.state
+        let joined = data.relay.cloudSignedIn
         let idle = setup.busy == nil
         let (tone, title) = liveStatus()
         var rows: [NSView] = []
         var acts: [NSView] = []
-        if s.joined {
+        if joined {
             let check = ActionButton("Check again") { [weak self] in self?.checkCloud() }
             check.isEnabled = idle
             let disc = ActionButton("Disconnect") { [weak self] in self?.disconnect() }
             disc.isEnabled = idle
             acts = [check, disc]
         } else {
-            let conn = ActionButton("Connect", style: .primary) { [weak self] in self?.connect() }
+            let conn = ActionButton("Connect", style: .primary)
+            conn.onClick = { [weak self, weak conn] in self?.connect(conn) }
             conn.isEnabled = idle
             acts = [conn]
         }
         rows.append(Row([Glyph(tone, size: 14), TwoLine(title, liveDetail(), weight: .medium), Spacer()] + acts, height: 56, label: title))
 
-        if s.joined {
-            rows.append(SwitchRow("Live updates", note: "Off: this Mac polls, and the cloud keeps the webhooks.", on: RELAY.enabled) { [weak self] in
-                _ = CLOUD_CONTROL.setEnabled($0, actor: .user)
-                self?.reload()
+        if joined {
+            rows.append(SwitchRow("Live updates", note: "Off: this Mac polls, and the cloud keeps the webhooks.", on: data.relay.cloudEnabled) { [weak self] in
+                guard let self else { return }
+                self.data.actions.click("cloud.setEnabled", ["on": .bool($0)], in: self.view.window) { [weak self] _ in self?.reload() }
             })
-            rows.append(githubHooks())
-            rows += planeHooks()
+            if hooksHere {
+                rows.append(githubHooks())
+                rows += planeHooks()
+            }
             rows += streamRows()
         } else {
-            let url = NSTextField(string: lf.url?.stringValue ?? RELAY.workerURL)
+            let url = NSTextField(string: lf.url?.stringValue ?? data.relay.cloudURL)
             url.placeholderString = "https://oversire-cloud.example.workers.dev"
             url.setAccessibilityLabel("Cloud URL")
             url.widthAnchor.constraint(equalToConstant: 300).isActive = true
@@ -82,7 +88,7 @@ extension SettingsPage {
             rows.append(FieldRow("Pairing code", note: "Get one in the console. OverSire keeps the device token in the Keychain.", code))
             rows += streamRows()
         }
-        if let h = s.health {
+        if let h = data.relay.daemonCloud?.hub {
             let q = WriteQuota(rowsToday: h.rowsWrittenToday, now: Date())
             if q.warn {
                 rows.append(Padded(Banner(.warning, title: "Near the free write quota.",
@@ -96,6 +102,7 @@ extension SettingsPage {
         let card = ListCard()
         rows.forEach { card.add($0) }
         v.addFull(card)
+        watchCloud(card)
         let direct = ENV.accounts.contains { ENV.hasLiveFeed($0.account) } ? " Big Timer sends its changes to this Mac directly, with no cloud." : ""
         v.addFull(NSTextField.text("OverSire cloud sends GitHub and Plane webhooks to this Mac, so pages update in seconds." + direct,
                                    size: 11.5, color: Palette.dim, lines: 0))
@@ -104,26 +111,23 @@ extension SettingsPage {
     }
 
     func liveStatus() -> (Tone, String) {
-        let s = setup.state
         if let busy = setup.busy { return (.running, busy) }
-        if s.joined {
-            if !RELAY.enabled { return (.idle, "Off · polling") }
-            if data.relay.isHealthy || UIShots.live != nil { return (.ok, "Live via OverSire cloud") }
-            return (.warning, data.relay.statusDot?.1 ?? "Connecting · polling meanwhile")
-        }
-        if RELAY.workerURL.isEmpty { return (.idle, "Not connected") }
-        if !lf.checked { return (.running, "Checks the cloud…") }
-        return (.bad, s.joinError ?? "Cannot reach the cloud")
+        guard data.relay.cloudSignedIn else { return (.idle, "Not connected") }
+        if !data.relay.cloudEnabled { return (.idle, "Off · polling") }
+        if data.relay.isHealthy || UIShots.live != nil { return (.ok, "Live via OverSire cloud") }
+        return (.warning, data.relay.statusDot?.1 ?? "Connecting · polling meanwhile")
     }
 
     private func liveDetail() -> String {
-        let s = setup.state
-        guard s.joined else { return "Pair this Mac to get webhooks in place of polls." }
-        guard let h = s.health else { return "This Mac is connected" + (s.version.map { " · cloud v\($0)" } ?? "") }
+        guard data.relay.cloudSignedIn else { return "Pair this Mac to get webhooks in place of polls." }
+        guard let h = data.relay.daemonCloud?.hub else { return "This Mac is connected" }
         let n = h.devices.count
-        let last = h.lastWebhookAt.map { "last event " + relativeAgo(Date(timeIntervalSince1970: $0 / 1000)) } ?? "no event yet"
+        let last = h.lastWebhookAt.map { "last event " + relativeAgo($0) } ?? "no event yet"
         return "\(n) device\(n == 1 ? "" : "s") · \(last) · \(h.rowsWrittenToday.formatted()) of \(FREE_ROWS_PER_DAY / 1000)k writes today"
     }
+
+    /// The webhook rows and the retention use the sign-in of this app, until OVERSIRE-1281.
+    private var hooksHere: Bool { UIShots.live != nil || !RELAY.workerURL.isEmpty }
 
     /// One row for each tracker account with a live feed. It needs no cloud.
     private func streamRows() -> [NSView] {
@@ -224,8 +228,8 @@ extension SettingsPage {
     }
 
     private func advanced() -> NSView {
-        let d = Disclosure("Advanced: event retention, devices, log", id: "live-advanced")
-        if let h = setup.state.health {
+        let d = Disclosure("Advanced: event retention, log", id: "live-advanced")
+        if let h = data.relay.daemonCloud?.hub, hooksHere {
             let days = h.retentionHours % 24 == 0 && h.retentionHours >= 24
             let n = NSTextField(string: String(days ? h.retentionHours / 24 : h.retentionHours))
             n.alignment = .right
@@ -243,17 +247,6 @@ extension SettingsPage {
             lf.unit = unit
             d.add(FieldRow("Keep events for", note: "1 hour to 30 days.", NSStackView(h: [n, unit], spacing: 6)))
         }
-        for dev in setup.state.health?.devices ?? [] {
-            let me = dev.id == RELAY.deviceID
-            let seen = dev.connected ? "Connected" : (dev.lastSeen.map { "Seen " + relativeAgo(Date(timeIntervalSince1970: $0 / 1000)) } ?? "Never seen")
-            var row: [NSView] = [Glyph(dev.connected ? .ok : .idle, size: 13), TwoLine((dev.name ?? dev.id) + (me ? " (this Mac)" : ""), "\(seen) · lag \(dev.lag)"), Spacer()]
-            if !me {
-                let rm = ActionButton("Remove") { [weak self] in self?.removeDevice(dev.id) }
-                rm.isEnabled = setup.busy == nil
-                row.append(rm)
-            }
-            d.add(Row(row, height: 44, label: dev.name ?? dev.id))
-        }
         let log = TermView(lines: setup.log, height: 140)
         log.setAccessibilityLabel("Cloud log")
         lf.log = log
@@ -265,31 +258,40 @@ extension SettingsPage {
 
     private func checkCloud() {
         lf.checked = true
-        setup.refreshState { [weak self] in
-            guard let self else { return }
-            if self.setup.state.joined, Date().timeIntervalSince(self.lf.lastHookCheck) > 5 {
-                self.setup.checkHooks(repos: REPOS)
-                self.setup.checkPlaneHooks(self.setup.trackedWorkspaces())
-                self.lf.lastHookCheck = Date()
+        data.relay.refreshCloud(data.actions)
+        guard data.relay.cloudSignedIn, !RELAY.workerURL.isEmpty, Date().timeIntervalSince(lf.lastHookCheck) > 5 else { return }
+        setup.checkHooks(repos: REPOS)
+        setup.checkPlaneHooks(setup.trackedWorkspaces())
+        lf.lastHookCheck = Date()
+    }
+
+    private func watchCloud(_ card: NSView) {
+        lf.card = card
+        guard lf.timer == nil, app != nil else { return }
+        lf.timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, self.lf.card?.window != nil else {
+                    timer.invalidate()
+                    SettingsPage.liveForm.timer = nil
+                    return
+                }
+                self.data.relay.refreshCloud(self.data.actions)
             }
         }
     }
 
-    private func connect() {
-        let url = lf.url?.stringValue ?? ""
-        let typed = lf.code?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard let token = typed.isEmpty ? setup.secrets.get(SecretStore.deviceToken) : typed else {
+    private func connect(_ button: ActionButton?) {
+        let code = lf.code?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !code.isEmpty else {
             setup.append("Enter a pairing code from the console")
             return
         }
-        Task { @MainActor [weak self] in
-            switch await CLOUD_CONTROL.login(url: url, credential: token, actor: .user) {
-            case .success:
-                self?.lf.lastHookCheck = .distantPast
-                self?.lf.checked = false
-            case .failure(.failed): break
-            case .failure(let e): self?.setup.append(e.message)
-            }
+        var args: [String: JSONValue] = ["credential": .string(code)]
+        let url = lf.url?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !url.isEmpty { args["url"] = .string(url) }
+        button?.busy("Connecting…")
+        data.actions.click("cloud.login", args, in: view.window) { [weak self, weak button] _ in
+            button?.done()
             self?.reload()
         }
     }
@@ -299,8 +301,7 @@ extension SettingsPage {
                                        info: "OverSire deletes the device token from the Keychain and goes back to polling. The webhooks and the other Macs stay.",
                                        buttons: ["Disconnect", "Cancel"], style: .warning))
         guard r.button == 0 else { return }
-        if case .failure(let e) = CLOUD_CONTROL.logout(actor: .user) { setup.append(e.message) }
-        reload()
+        data.actions.click("cloud.logout", in: view.window) { [weak self] _ in self?.reload() }
     }
 
     private func installHooks(_ repos: [String]) {
@@ -321,13 +322,8 @@ extension SettingsPage {
         let n = Int(lf.retention?.stringValue.trimmingCharacters(in: .whitespaces) ?? "") ?? 0
         let hours = lf.unit?.indexOfSelectedItem == 1 ? n * 24 : n
         guard (1...720).contains(hours) else { setup.append("Retention must be from 1 hour to 30 days."); return }
-        guard hours != setup.state.health?.retentionHours else { return }
+        guard hours != data.relay.daemonCloud?.hub?.retentionHours else { return }
         let s = setup
         s.perform("Set retention to \(hours) h", { s.setRetention(hours: hours) }) { [weak self] _ in self?.checkCloud() }
-    }
-
-    private func removeDevice(_ id: String) {
-        let s = setup
-        s.perform("Remove device \(id)", { s.removeDevice(id) }) { [weak self] _ in self?.checkCloud() }
     }
 }

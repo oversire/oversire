@@ -137,7 +137,7 @@ final class AppCalls: @unchecked Sendable {
 
     /// Actions that change the setup or the Keychain of this Mac. A paired CLI on another Mac cannot run them.
     static let thisMacOnly: Set<String> = [
-        "cloud.login", "cloud.logout", "cloud.setEnabled", "vendorAccount.add", "vendorAccount.remove", "app.setLoginItem",
+        "vendorAccount.add", "vendorAccount.remove", "app.setLoginItem",
     ]
 
     /// The actions about the app or the setup of the Mac where the command runs. A daemon with no app does not send them to the home (OVERSIRE-1027). `run(_:)` does not use it.

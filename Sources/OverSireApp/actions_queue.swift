@@ -9,7 +9,6 @@ struct QueueActions {
     var specs: [ActionSpec] {
         let link = link
         let key = ItemActions.key
-        let device: () -> String? = { RELAY.deviceID.isEmpty ? nil : RELAY.deviceID }
         return [
             ActionSpec(id: "queue.add", title: "Add to queue", help: "Adds the item to the queue lane of its project. The queue starts it when a slot is free. "
                        + "The queue holds an item in Backlog or Triage with \"Plan first\", except with the plan runbook. "
@@ -150,7 +149,7 @@ struct QueueActions {
                        input: ActionSpec.args(["id": ("string", "The suggestion id."), "drop": ("array", "Line indexes to leave out.")], required: ["id"])) { a in
                 await link.run { d, done in
                     guard let id = a.string("id"), d.suggestions.openPlans().contains(where: { $0.id == id }) else { done(.notAllowed("No open plan change \(a.string("id") ?? "").")); return }
-                    d.suggestions.accept(id, drop: Set((a["drop"]?.array ?? []).compactMap { $0.int ?? $0.string.flatMap { Int($0) } } + a.list("drop").compactMap { Int($0) }), by: device())
+                    d.suggestions.accept(id, drop: Set((a["drop"]?.array ?? []).compactMap { $0.int ?? $0.string.flatMap { Int($0) } } + a.list("drop").compactMap { Int($0) }), by: d.relay.cloudDevice)
                     done(.ok(summary: "The plan change is applied."))
                 }
             },
@@ -158,7 +157,7 @@ struct QueueActions {
                        input: ActionSpec.args(["id": ("string", "The suggestion id.")], required: ["id"])) { a in
                 await link.run { d, done in
                     guard let id = a.string("id") else { done(.notAllowed("Give the suggestion id.")); return }
-                    d.suggestions.dismiss(id, by: device())
+                    d.suggestions.dismiss(id, by: d.relay.cloudDevice)
                     done(.ok(summary: "The plan change is dismissed."))
                 }
             },
