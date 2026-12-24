@@ -95,10 +95,9 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     let busy = BusyTracker()
     lazy var ciAssist = CIAssist(path: UIShots.tmp + "/ci.json")
     lazy var ciJobs: CIJobsKeeper = MainActor.assumeIsolated {
-        CIJobsKeeper(reader: NoCIReader(), store: URL(fileURLWithPath: UIShots.tmp + "/ci-jobs.json"))
+        CIJobsKeeper(store: URL(fileURLWithPath: UIShots.tmp + "/ci-jobs.json"))
     }
 
-    func ciRefresh(_ repo: String, done: @escaping (Bool) -> Void) { done(true) }
     lazy var questions = QuestionHub(agents: agentIndex, writes: writes)
     lazy var stats: WorkStats = {
         let s = WorkStats(path: UIShots.tmp + "/work-stats.json") { _ in nil }
@@ -160,7 +159,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     }
 
     func rerun(repo: String, runs: [Run], failedOnly: Bool) { log.info("uishots: re-run skipped") }
-    func setIgnored(_ runs: [Run], ignored: Bool) { IGNORED.set(runs, ignored: ignored) }
+    func setIgnored(repo: String, runs: [Run], ignored: Bool) {}
 
     static let tmp = NSTemporaryDirectory() + "oversire-uishots"
 
@@ -2736,14 +2735,6 @@ extension UIShots {
         "\u{1b}[2m╰──────────────────────────────────────────────────────────────────────────────╯\u{1b}[0m",
         "  \u{1b}[2m⏵⏵ accept edits on\u{1b}[0m",
     ].joined(separator: "\r\n")
-}
-
-/// A CI reader with no data, for the fixed screenshots.
-struct NoCIReader: CIDetailReading {
-    func run(_ repo: String, id: String) async -> Run? { nil }
-    func jobs(_ repo: String, runId: String) async -> [Job]? { nil }
-    func failures(_ repo: String, runId: String, jobs: [Job]) async -> [Failure] { [] }
-    func rawLog(_ repo: String, jobId: String) async -> String? { nil }
 }
 
 extension UIShots {

@@ -3,7 +3,7 @@ import OverSireCore
 
 // The `oversire` commands that the app runs (app-call.json). The local daemon sends each call on its WebSocket.
 // The app runs only the actions of `allowed` and `humanOnly`, with no confirm. The event rows name the agent as the actor.
-// Some of them leave the Mac (ci.dispatch, ci.approve). The agent rights of CIOps guard them (see `guarded`).
+// Some of them leave the Mac (ci.dispatch, ci.approve). The agent rights of the daemon guard them (see `guarded`).
 // Each action of the catalog has one decision: `allowed`, `humanOnly` or `excluded` (AppActionsParityTests).
 // Each family sub-item of OVERSIRE-652 edits only its own block in the three sets. Keep one comment line for each block.
 final class AppCalls: @unchecked Sendable {

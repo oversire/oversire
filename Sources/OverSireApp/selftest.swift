@@ -92,11 +92,11 @@ private func selfTestRunsIcon() {
     check(MenuIconState(runs: [], waitingAgents: 0, unread: 0, unreadDot: false, verifyStalls: 1).label.contains("1 test stalled"), "icon: label tells the Verify stalls")
     check(statusBadgedIcon(NSImage(size: NSSize(width: 18, height: 18)), color: C_SUCCESS, badge: nil, wait: true).tiffRepresentation != statusBadgedIcon(NSImage(size: NSSize(width: 18, height: 18)), color: C_SUCCESS, badge: nil).tiffRepresentation,
           "icon: the wait mark changes the icon")
-    IGNORED.set([bad], ignored: true)
+    IGNORED.keys[IgnoredFailures.key(bad)] = Date()
     check(overallStatus([("o/r", [bad])]).color == C_SUCCESS, "ignored failure does not turn the icon red")
     var again = bad; again.attempt = 2
     check(!IGNORED.contains(again), "a new attempt is not ignored")
-    IGNORED.set([bad], ignored: false)
+    IGNORED.keys = [:]
     func passed(_ wf: String) -> Run {
         Run(id: "5", name: wf, displayTitle: "t", status: "completed", conclusion: "success", headBranch: "main",
             headSha: "s", event: "push", url: "u/selftest-\(wf)", updatedAt: "", createdAt: "", startedAt: nil,
@@ -110,9 +110,9 @@ private func selfTestRunsIcon() {
                        number: 4, workflowName: "ci", actorLogin: nil)
     check(failingRuns([("o/r", [onBranch, bad])]).isEmpty, "a newer pass on any branch clears the failure")
     check(Tone(bad).word == "Failed", "a failed run shows as failed")
-    IGNORED.set([bad], ignored: true)
+    IGNORED.keys[IgnoredFailures.key(bad)] = Date()
     check(Tone(bad).word == "Ignored" && failingRuns([("o/r", [bad])]).isEmpty, "an ignored failure shows as ignored and does not count")
-    IGNORED.set([bad], ignored: false)
+    IGNORED.keys = [:]
     check(Badge("main", maxChars: 15).subviews.compactMap { $0 as? NSTextField }.first?.stringValue == "main", "short branch is not cut")
 }
 

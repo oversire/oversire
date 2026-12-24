@@ -134,7 +134,7 @@ final class WorkContextTests: XCTestCase {
 
     func testReadToolsAreReadKind() {
         let kind = Dictionary(uniqueKeysWithValues: TestAppData().actions.all.map { ($0.id, $0.kind) })
-        for id in ["work.context", "pr.list", "pr.get", "run.list", "run.get", "session.list", "question.list",
+        for id in ["work.context", "pr.list", "pr.get", "session.list", "question.list",
                    "queue.list", "insights.summary", "cloud.status"] {
             XCTAssertEqual(kind[id], .read, id)
         }
@@ -158,15 +158,6 @@ final class WorkContextTests: XCTestCase {
         (s, o) = await call(d, "pr.get", ["repo": .string("o/r"), "number": .int(11)])
         XCTAssertEqual(o["body"] as? String, "Body 11")
         XCTAssertEqual((o["runs"] as? [[String: Any]])?.first?["id"] as? String, "29")
-
-        (s, o) = await call(d, "run.list", ["failed": .bool(true)])
-        XCTAssertEqual(o["total"] as? Int, 1)
-        XCTAssertEqual((o["runs"] as? [[String: Any]])?.first?["key"] as? String, "SLING-1")
-
-        (s, o) = await call(d, "run.get", ["repo": .string("o/r"), "runId": .string("29")])
-        let jobs = o["jobs"] as? [[String: Any]]
-        XCTAssertEqual(jobs?.count, 2)
-        XCTAssertEqual(jobs?.first?["failedSteps"] as? [String], ["swift test"])
 
         (s, o) = await call(d, "session.list")
         let sessions = o["sessions"] as? [[String: Any]]

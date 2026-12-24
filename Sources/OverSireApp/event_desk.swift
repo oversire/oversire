@@ -23,16 +23,12 @@ final class EventDesk: @unchecked Sendable {
     private let sends = Sends()
     private var viewed: [String: Date] = [:]
     private var held: [String: String] = [:]
-    private var rerunBy: [String: (actor: EventActor, at: Date)] = [:]
-    static let rerunKept: TimeInterval = 3600
 
     /// This Mac in the machine group.
     var machine: () -> String = { EventDesk.hostName }
     /// The email of the user. config.json keeps it.
     var email: () -> String? = { MY_EMAIL }
     var now: () -> Date = Date.init
-    /// The item key of a run.
-    var runItem: (String, Run) -> String? = { _, _ in nil }
     /// The item key of a change. PR landing reads it.
     var changeItem: (String, ChangeRequest) -> String? = { _, _ in nil }
     /// The adapter of the CI and the code host of a repo.
@@ -45,38 +41,12 @@ final class EventDesk: @unchecked Sendable {
     var actor: String { email() ?? NSUserName() }
     var via: String { "app@\(machine())" }
 
-    // MARK: CI writes
-
-    private func rerunKey(_ repo: String, _ run: String, _ attempt: Int) -> String { "\(repo)|\(run)|\(attempt)" }
+    // MARK: PR writes
 
     private func named(_ a: EventActor) -> EventActor {
         var a = a
         if a.type == .human, a.name == nil { a.name = actor }
         return a
-    }
-
-    /// The run marks of the reruns that the app started on these repos.
-    func rerunMarks(_ repos: [String]) -> [VendorMark] {
-        let at = now(), want = Set(repos)
-        return rerunBy.sorted { $0.key < $1.key }.compactMap { key, rerun in
-            let part = key.split(separator: "|").map(String.init)
-            guard at.timeIntervalSince(rerun.at) < Self.rerunKept, part.count == 3, want.contains(part[0]) else { return nil }
-            return VendorMark(kind: .run, id: part[1], attempt: Int(part[2]), actor: rerun.actor)
-        }
-    }
-
-    /// The app started attempt `attempt` of a run. The next read of the daemon names `actor` in the ci.rerun row.
-    func ciRerunBy(repo: String, run: String, attempt: Int, actor: EventActor) {
-        rerunBy[rerunKey(repo, run, attempt)] = (named(actor), now())
-    }
-
-    /// A row of a CI write of the app: ci.cancelled, ci.dispatched or ci.approved. The poll gives no such rows.
-    func ciActed(_ kind: Event.Kind, verb: String, repo: String, run: Run?, attempt: Int, actor: EventActor, extra: [String: JSONValue]) {
-        let p = provider(repo)
-        var d = CIEvents(source: CIEvents.source(of: p), provider: p)
-            .acted(kind, verb: verb, repo: repo, run: run, attempt: attempt, actor: named(actor), machine: machine(), now: now(), extra: extra)
-        d.item = run.flatMap { runItem(repo, $0) }
-        send([d])
     }
 
     /// A row of a PR write of the app: pr.opened, pr.updated or pr.merged. `c` is the PR after the write.
@@ -263,12 +233,6 @@ extension GHActionsBar {
     /// Gives the desk the links of this app, and finds your email once.
     func startEvents() {
         EVENTS.machine = { [weak self] in self?.machineHub.links.first(where: \.local)?.machine ?? EventDesk.hostName }
-        EVENTS.runItem = { [weak self] repo, r in
-            guard let self else { return nil }
-            let known = Set(self.projectStore.tracked.map { $0.identifier.uppercased() })
-            let prs = self.prGrouped.flatMap { g in g.1.map { (repo: g.0, pr: $0) } }
-            return WorkstreamIndex.match(repo: repo, run: r, checkouts: self.workstreams.checkouts, prs: prs, known: known, rules: LINKING)?.0
-        }
         EVENTS.changeItem = { [weak self] repo, c in
             guard let self else { return nil }
             let known = Set(self.projectStore.tracked.map { $0.identifier.uppercased() })
