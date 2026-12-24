@@ -18,6 +18,7 @@ extension SettingsPage {
         AgentKeyCache.load(data.agentSecrets)
         ImportScan.shared.scanIfDue(env.calls)
         homeDefsWatch(b)
+        movedAgentsNote(b)
         // The warnings of the table follow the agent kinds that Orca lists (OVERSIRE-1077).
         b.addArrangedSubview(AlertsWatch(OrcaAgentBook.changed) { [weak self] in self?.reloadWhenIdle() })
         orcaStatus(b)
@@ -37,6 +38,20 @@ extension SettingsPage {
         b.addFull(table)
         allAgentsEnv(b, env)
         prompts(b)
+    }
+
+    /// The notes of the move of the agents of this Mac (OVERSIRE-1282). A banner shows 4 lines, so each note has its own.
+    private func movedAgentsNote(_ b: NSStackView) {
+        let catalog = data.agentCatalog
+        for line in catalog.config().localAgentsNote {
+            let close = ActionButton("Close") {
+                var cfg = catalog.config()
+                cfg.localAgentsNote.removeAll { $0 == line }
+                catalog.setConfig(cfg)
+                catalog.post()
+            }
+            b.addFull(Banner(.info, title: "Agent moved", body: line, actions: [close]))
+        }
     }
 
     // A model id to its name, from the lists of the harnesses.

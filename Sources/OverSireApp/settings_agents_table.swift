@@ -43,10 +43,10 @@ final class AgentDraft {
     }
 
     /// A new agent, or the first edit of a built-in agent.
-    init(name: String = "", cli: String? = "claude", scope: CatalogAgent.Scope = .shared) {
+    init(name: String = "", cli: String? = "claude") {
         original = nil
         originalScope = nil
-        self.scope = scope
+        scope = .shared
         def = AgentDef(name: name, cli: cli)
         flagsText = ""
     }
@@ -111,7 +111,7 @@ final class AgentsSection: NSStackView {
             AgentDraft.filter = AgentsTableModel.Filter(rawValue: i) ?? .all
             self?.env.changed()
         }
-        let add = ActionButton("+ New agent") { [weak self] in self?.open(AgentDraft(scope: self?.env.places.home == nil ? .local : .shared)) }
+        let add = ActionButton("+ New agent") { [weak self] in self?.open(AgentDraft()) }
         add.setAccessibilityLabel("New agent")
         let title = NSStackView(h: [NSTextField.text("Agents", size: 13, weight: .semibold),
                                     NSTextField.text("an agent = an account + a model + an effort + flags", size: 11.5, color: Palette.mut), Spacer(), filter, add], spacing: 8)
@@ -220,7 +220,7 @@ final class AgentsSection: NSStackView {
         if let existing, r.scope != nil {
             open(AgentDraft(editing: existing))
         } else {
-            open(AgentDraft(name: r.name, cli: RuntimeConfig.baseCLI(r.name), scope: env.places.home == nil ? .local : .shared))
+            open(AgentDraft(name: r.name, cli: RuntimeConfig.baseCLI(r.name)))
         }
     }
 
@@ -291,7 +291,9 @@ final class AgentEditor: NSStackView {
         share.isEnabled = env.places.home != nil || draft.scope == .shared
         share.setAccessibilityLabel("Share with all Macs")
         let scopeNote = NSTextField.text(draft.scope == .shared ? "On all Macs" : "This Mac only", size: 11.5, color: Palette.mut)
-        body.addFull(NSStackView(h: [NSTextField.text(title, size: 13, weight: .semibold), Spacer(), scopeNote, share], spacing: 8))
+        // Only an agent that did not move to home has a choice (OVERSIRE-1282).
+        body.addFull(NSStackView(h: [NSTextField.text(title, size: 13, weight: .semibold), Spacer()]
+                                     + (draft.originalScope == .local ? [scopeNote, share] : []), spacing: 8))
 
         let name = ChangeField(d.name, placeholder: "claude-fast", label: "Name", mono: false)
         name.onChange = { [weak self] v in

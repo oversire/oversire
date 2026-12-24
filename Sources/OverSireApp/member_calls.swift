@@ -17,12 +17,6 @@ struct MemberCalls {
         "app.loginItem", "app.setLoginItem",
         // They call the cloud with the device token of this Mac, as the Cloud alerts section does.
         "alerts.show", "alerts.history", "alerts.set", "alerts.channelAdd", "alerts.channelTest", "alerts.channelRemove",
-        // They call the home daemon with the link of this Mac.
-        "limits.show", "limits.ack", "limits.setLevels",
-        "prices.list", "prices.card", "prices.saveCard", "prices.removeCard", "prices.setAccount", "time.tie",
-        // They use the store and the daemon of this Mac.
-        "agent.list", "agent.get", "agent.save", "agent.remove", "agent.test",
-        "account.list", "account.get", "account.save", "account.remove", "account.check", "account.importScan", "account.import",
         // They hold a token or change the Keychain of this Mac.
         "vendorAccount.add", "vendorAccount.remove", "cloud.login", "cloud.logout", "cloud.setEnabled",
     ]
