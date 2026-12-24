@@ -203,6 +203,9 @@ final class WorkQueue {
         }
     }
 
+    /// Starts the session of an entry with no runbook: the key and the workspace path. `done` as in `startRun`.
+    var startSession: (String, String, @escaping (String?) -> Void) -> Void = { _, _, done in done(nil) }
+
     init(writes: StoreWrites, store: ProjectStore, agents: AgentIndex) {
         self.writes = writes
         self.store = store
@@ -441,6 +444,11 @@ final class WorkQueue {
             save()
             return e
         }
+        let failed: (String?) -> Void = { [weak self] e in
+            guard let e else { return }
+            self?.setState(project) { $0.error = "\(key): \(e)" }
+            self?.save()
+        }
         if let id = lanes[li].entries.first(where: { $0.key == key })?.runbook {
             guard let book = PROJECTS_CFG.runtime.runbook(id) else {
                 let e = "\(key) waits for the runbook \(id), and it is gone. Remove the entry and add it again."
@@ -448,13 +456,9 @@ final class WorkQueue {
                 save()
                 return e
             }
-            startRun(book, item, snap.summary) { [weak self] e in
-                guard let e else { return }
-                self?.setState(project) { $0.error = "\(key): \(e)" }
-                self?.save()
-            }
+            startRun(book, item, snap.summary, failed)
         } else {
-            agents.start(item, root: root) { _ in }
+            startSession(key, root, failed)
         }
         let runbook = lanes[li].entries.first { $0.key == key }?.runbook
         var payload: [String: JSONValue] = ["lane": .string(project)]

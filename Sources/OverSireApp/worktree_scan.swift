@@ -3,7 +3,7 @@ import OverSireCore
 
 // ─── Worktree scan ───────────────────────────────────────────────────────────
 // The git worktrees of each active machine (OVERSIRE-588). A worktree with changes and no binding shows in
-// Work › "Not linked to an item". A sure guess binds it at once.
+// Work › "Not linked to an item".
 
 final class WorktreeScanBook {
     static let changed = Notification.Name("WorktreeScanBook.changed")
@@ -13,12 +13,17 @@ final class WorktreeScanBook {
         var machine: String
         var info: WorktreeInfo
         var dir: String
+
+        /// The args of item.bindWorktree that link this folder to the item.
+        func bindArgs(_ key: String) -> [String: JSONValue] {
+            var a: [String: JSONValue] = ["key": .string(key), "worktree": .string(dir), "machine": .string(machine)]
+            if !info.branch.isEmpty { a["branch"] = .string(info.branch) }
+            return a
+        }
     }
 
     private let sources: () -> [any WorktreeSource]
     private let bindings: WorktreeBindingBook
-    private let binder: WorktreeBinder
-    private let known: (String) -> Bool
     private var pages: [String: WorktreesPage] = [:]   // machine → page
     /// The machines whose daemon has no worktree route.
     private(set) var old: Set<String> = []
@@ -27,12 +32,9 @@ final class WorktreeScanBook {
     /// False for `--uishots`: the seeded rows stay.
     var reads = true
 
-    init(sources: @escaping () -> [any WorktreeSource], bindings: WorktreeBindingBook, binder: WorktreeBinder,
-         known: @escaping (String) -> Bool) {
+    init(sources: @escaping () -> [any WorktreeSource], bindings: WorktreeBindingBook) {
         self.sources = sources
         self.bindings = bindings
-        self.binder = binder
-        self.known = known
         observer = NotificationCenter.default.addObserver(forName: WorktreeBindingBook.changed, object: bindings, queue: .main) { [weak self] _ in
             guard let self else { return }
             NotificationCenter.default.post(name: Self.changed, object: self)
@@ -108,17 +110,6 @@ final class WorktreeScanBook {
     /// For tests and `--uishots`.
     func set(_ next: [String: WorktreesPage]) {
         pages = next
-        autoBind()
         NotificationCenter.default.post(name: Self.changed, object: self)
-    }
-
-    /// Binds a worktree when the guess comes from the path or a session, the key is known and has no binding.
-    /// A branch guess is never bound alone.
-    private func autoBind() {
-        for u in unlinked {
-            guard let g = u.info.guess, g.from != .branch, known(g.key), bindings.binding(g.key) == nil, binder.mayAct() else { continue }
-            _ = binder.link(key: g.key, dir: u.dir, machine: u.machine, branch: u.info.branch, source: .auto,
-                            actor: EventActor(type: .system, name: "binder"))
-        }
     }
 }

@@ -2,7 +2,6 @@ import AppKit
 import OverSireCore
 
 // The tab rule of a start in a tab (OVERSIRE-1073): one tab for each epic, else the tab of the parent item, else the tab of the item.
-// Only the app knows the epic and the parent of an item, so the app gives the tab key and the tab title. The daemon does not read the tracker.
 enum SessionTab {
     /// The longest tab title.
     static let maxTitle = 60
@@ -19,25 +18,12 @@ enum SessionTab {
         return LaunchTab(key: "item:\(item.key)", title: item.key)
     }
 
-    /// The tab that items share: their one epic. Nil when a key has no epic, or when they have more than one epic.
-    static func of(keys: [String], in snap: ProjectSnapshot) -> LaunchTab? {
-        var tab: LaunchTab?
-        for key in keys {
-            guard let item = snap.items.first(where: { $0.key.caseInsensitiveCompare(key) == .orderedSame }),
-                  let id = item.epicId, snap.epics?.contains(where: { $0.id == id }) == true else { return nil }
-            let t = of(item, in: snap)
-            if let tab, tab != t { return nil }
-            tab = t
-        }
-        return tab
-    }
-
     /// The title of the pane of a Work start: "CAR-153 · claude-max". An agent kind of Orca shows its id: "CAR-153 · opencode" (OVERSIRE-1077).
     static func paneTitle(_ key: String, agent: AgentLaunch) -> String {
         "\(key) · " + (OrcaAgentName.id(agent.profile) ?? agent.profile)
     }
 
-    /// The `in` arg of session.start and runbook.start. Nil: the project setting. A failure gives the reason.
+    /// The `in` arg of runbook.start. Nil: the project setting. A failure gives the reason.
     static func place(_ raw: String?) -> Result<SessionPlace?, PlaceArgError> {
         guard let raw, !raw.isEmpty else { return .success(nil) }
         guard let place = SessionPlace(rawValue: raw.lowercased()) else { return .failure(PlaceArgError()) }
@@ -49,11 +35,6 @@ enum SessionTab {
         MainActor.assumeIsolated {
             ClickToast.show("\(machine) does not know tabs: the session opens in an own workspace. Update oversire on \(machine).", bad: true)
         }
-    }
-
-    /// The note of a start that the daemon gives (OVERSIRE-1077): for example why an Orca agent opened in its own tab.
-    static let launchNote: (String) -> Void = { note in
-        MainActor.assumeIsolated { ClickToast.show(note, bad: false) }
     }
 
     static func cut(_ title: String) -> String { String(title.prefix(maxTitle)) }

@@ -75,10 +75,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     ])
     lazy var areas = ItemAreaBook(writes: writes)
     lazy var bindings = WorktreeBindingBook(writes: writes)
-    lazy var binder = WorktreeBinder(book: bindings, store: projectStore, events: projectStore.events, machine: { "mbp" },
-                                     root: { _ in "/Users/fritz/Projects/oversire-workspace" })
     lazy var worktreeScan: WorktreeScanBook = {
-        let b = WorktreeScanBook(sources: { [] }, bindings: bindings, binder: binder, known: { _ in false })
+        let b = WorktreeScanBook(sources: { [] }, bindings: bindings)
         b.reads = false
         return b
     }()

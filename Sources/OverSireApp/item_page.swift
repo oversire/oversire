@@ -1003,9 +1003,10 @@ final class ItemPage: Page, NSTextFieldDelegate {
         for u in rows {
             menu.addItem(ClosureItem("\(u.dir) on \(u.machine)") { [weak self] in
                 guard let self else { return }
-                let r = self.data.binder.link(key: item.key, dir: u.dir, machine: u.machine, branch: u.info.branch, source: .link, actor: .user)
-                if case .failure(let e)? = r { self.note = (.bad, "Could not link: \(e.message)") }
-                self.reload()
+                self.data.actions.run("item.bindWorktree", u.bindArgs(item.key)) { [weak self] r in
+                    if case .ok = r {} else { self?.note = (.bad, "Could not link: \(r.summary)") }
+                    self?.reload()
+                }
             })
         }
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)

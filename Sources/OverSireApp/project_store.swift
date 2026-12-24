@@ -129,8 +129,6 @@ final class ProjectStore {
     var commentMarkTTL: TimeInterval = 300
     /// Takes the epic rows. Tests set their own desk.
     var events: EventDesk = EVENTS
-    /// An intake item became a work item. The binder binds its worktree.
-    var onAccepted: ((_ key: String, _ title: String, _ project: String, _ actor: EventActor) -> Void)?
     private(set) lazy var relations = RelationCache(
         read: { [weak self] key, fresh in
             let r: Result<[String: [ItemRelation]], ProviderError> = await self?.remoteRows("relations", ["items": .array([.string(key)]), "fresh": .bool(fresh)])
@@ -969,7 +967,6 @@ final class ProjectStore {
         case .accept:
             kind = .intakeAccepted
             payload["commented"] = .bool(commented)
-            if let key { onAccepted?(key, item.name, project, actor) }
         case .decline: kind = .intakeDeclined; payload["commented"] = .bool(commented)
         case .snooze(let until): kind = .intakeSnoozed; payload["until"] = .string(isoFmt.string(from: until))
         case .duplicate(let of): kind = .intakeDuplicated; payload["of"] = .string(of)

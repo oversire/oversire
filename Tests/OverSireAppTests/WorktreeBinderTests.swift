@@ -4,71 +4,14 @@ import OverSireSync
 import OverSireTestKit
 @testable import OverSireApp
 
-final class WorktreeBinderTests: XCTestCase {
-    func bind(_ rig: EpicRig, _ key: String, parent: String? = nil, _ r: BindRequest = BindRequest()) async throws -> Result<WorktreeBinding, BindError> {
-        let s = try await rig.summary
-        return await MainActor.run { rig.d.binder.bind(key: key, title: "Add quick capture", parent: parent, project: s, r, source: .create, actor: .user) }
-    }
-
-    func testABindGivesTheDefaultGroupTheBranchTemplateAndOneEvent() async throws {
-        let rig = try await EpicRig()
-        let b = try await bind(rig, "X-1").get()
-        XCTAssertEqual(b.group, ".wt/x-1")
-        XCTAssertEqual(b.dir, "/w/.wt/x-1")
-        XCTAssertEqual(b.branch, "x-1/add-quick-capture")
-        XCTAssertEqual(b.mode, .own)
-        XCTAssertEqual(b.machine, "mbp")
-        let row = await rig.row(.itemWorktreeBound)
-        XCTAssertEqual(row?.summary, ".wt/x-1 on mbp")
-        XCTAssertEqual(row.map { EventCatalog.repo.problems($0) }, [])
-        let saved = await MainActor.run { rig.d.bindings.binding("x-1") }
-        XCTAssertEqual(saved, b)
-    }
-
-    func testParentModeUsesTheGroupAndBranchOfTheParent() async throws {
-        let rig = try await EpicRig()
-        _ = try await bind(rig, "X-1").get()
-        let b = try await bind(rig, "X-2", parent: "X-1", BindRequest(shareParentGroup: true)).get()
-        XCTAssertEqual(b.group, ".wt/x-1")
-        XCTAssertEqual(b.branch, "x-1/add-quick-capture")
-        XCTAssertEqual(b.mode, .parent)
-        XCTAssertEqual(b.parent, "X-1")
-        let row = await rig.rows(count: 2).last
-        XCTAssertEqual(row?.parentItem, "X-1")
-    }
-
-    func testASecondOwnBindingOfTheSameFolderIsRefused() async throws {
-        let rig = try await EpicRig()
-        _ = try await bind(rig, "X-1").get()
-        let r = try await bind(rig, "X-2", BindRequest(worktree: ".wt/x-1"))
-        XCTAssertEqual(r, .failure(.taken(dir: "/w/.wt/x-1", by: "X-1")))
-        let bad = try await bind(rig, "X-3", BindRequest(worktree: "../out"))
-        XCTAssertEqual(bad, .failure(.badPath("../out")))
-    }
-}
-
 final class WorktreeBindingBookTests: XCTestCase {
     func b(_ key: String, parent: String? = nil) -> WorktreeBinding {
         WorktreeBinding(key: key, machine: "mbp", root: "/w", group: ".wt/\(key.lowercased())", parent: parent)
     }
 
-    func testAReviewGroupOfAnOldSubItemGetsABindingWithItsParent() async throws {
-        let rig = try await EpicRig()
-        let child = try await rig.fake.create(ItemDraft(title: "Child", parent: rig.items[0].id), in: rig.fake.project)
-        await rig.reload()
-        let row = ReviewSummary(key: child.key, kind: .code, machine: "mbp", state: .ready, root: "/src", group: ".wt/\(child.key.lowercased())", updatedAt: Date())
-        let top = ReviewSummary(key: rig.items[1].key, kind: .code, machine: "mbp", state: .ready, root: "/src", group: ".wt/x", updatedAt: Date())
-        await MainActor.run { rig.d.binder.adopt([row, top]) }
-        let (b, other) = await MainActor.run { (rig.d.bindings.binding(child.key), rig.d.bindings.binding(rig.items[1].key)) }
-        XCTAssertEqual(b?.parent, rig.items[0].key)
-        XCTAssertEqual(b?.dir, "/src/.wt/\(child.key.lowercased())")
-        XCTAssertEqual(b?.source, .auto)
-        XCTAssertNil(other, "an item with no parent keeps no binding")
-    }
-
     func testChildrenOfAParentAreSortedByKey() {
         let d = TestAppData()
-        for r in [b("P-3", parent: "P"), b("P-2", parent: "P"), b("Q-1", parent: "Q")] { d.bindings.save(r) }
+        for r in [b("P-3", parent: "P"), b("P-2", parent: "P"), b("Q-1", parent: "Q")] { d.bindings.seed(r) }
         XCTAssertEqual(d.bindings.children(of: "p").map(\.key), ["P-2", "P-3"])
         XCTAssertEqual(d.bindings.owner(of: "/w/.wt/p-2/oversire", machine: "mbp")?.key, "P-2")
         XCTAssertNil(d.bindings.owner(of: "/w/.wt/p-2", machine: "mba"))

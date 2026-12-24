@@ -106,13 +106,6 @@ final class PlaneWriteBack {
         return lines.joined(separator: "\n")
     }
 
-    /// The block of an item with a binding and no session yet.
-    static func blockMarkdown(binding b: WorktreeBinding, web: URL? = nil) -> String {
-        var lines = bindingLines(b) + ["- Open in OverSire: oversire://item/\(b.key)"]
-        if let web { lines.append("- Open (web): \(WebLink.url(Target(.item(b.key, .overview)), base: web).absoluteString)") }
-        return lines.joined(separator: "\n")
-    }
-
     static func bindingLines(_ b: WorktreeBinding) -> [String] {
         var lines = ["- Worktree: `\(b.group)` on \(b.machine)"]
         if !b.branch.isEmpty { lines.append("- Branch: `\(b.branch)`") }
@@ -177,36 +170,6 @@ final class PlaneWriteBack {
                     self.done[key] = state
                     self.save()
                     if let e = errors.first { self.onError?("Write-back to \(key): \(e)") }
-                }
-            }
-        }
-    }
-
-    // Writes the block of a new binding. A later `sync` keeps the binding lines.
-    /// A new item is often not in the snapshot yet, so it tries again `tries` times.
-    func writeBinding(_ b: WorktreeBinding, tries: Int = 3) {
-        let cfg = AGENTS.writeBack
-        guard cfg.enabled, cfg.block, mayAct(), !inFlight.contains(b.key) else { return }
-        guard let (_, snap, item) = store.item(key: b.key) else {
-            if tries > 0 { DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.writeBinding(b, tries: tries - 1) } }
-            return
-        }
-        guard let client = trackers.tracker(snap.summary.ref.workspace) as? any HTMLBodies, let ref = item.ref(in: snap.summary.ref) else { return }
-        let block = PlaneWriteBack.blockMarkdown(binding: b, web: WebLink.base())
-        guard block != done[b.key]?.block else { return }
-        inFlight.insert(b.key)
-        let key = b.key
-        Task { [weak self] in
-            let r = await Result(awaiting: {
-                let html = try await client.descriptionHTML(ref)
-                try await client.setDescription(ref, html: OverSireBlock.merge(html, block: client.html(fromMarkdown: block)))
-            })
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.inFlight.remove(key)
-                switch r {
-                case .success: self.done[key, default: Done()].block = block; self.save()
-                case .failure(let e): self.onError?("Write-back to \(key): \(e.message)")
                 }
             }
         }

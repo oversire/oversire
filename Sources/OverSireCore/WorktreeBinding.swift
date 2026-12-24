@@ -1,6 +1,6 @@
 import Foundation
 
-/// The fixed worktree folder of one item, in the home store. The app writes it when it makes the item.
+/// The fixed worktree folder of one item, in the home store. The daemon writes it.
 public struct WorktreeBinding: StoreRecord {
     public static let collection = "worktree-bindings"
 
@@ -40,13 +40,4 @@ public struct WorktreeBinding: StoreRecord {
     }
 
     public static func defaultGroup(_ key: String) -> String { ".wt/\(key.lowercased())" }
-
-    /// The group folder from a template with `{key}`. Nil when the result is empty or has a `..` part.
-    public static func group(from template: String, key: String) -> String? {
-        let raw = template.trimmingCharacters(in: .whitespaces)
-            .replacingOccurrences(of: "{key}", with: key.lowercased())
-            .replacingOccurrences(of: "{KEY}", with: key.uppercased())
-        guard !raw.isEmpty, !raw.split(separator: "/").contains("..") else { return nil }
-        return raw
-    }
 }
