@@ -3,7 +3,7 @@ import Cocoa
 // The sections of the settings pages. A route anchor and the search scroll to them.
 enum SettingsAnchor: String, CaseIterable {
     case appearance, menubar, runs, capture, startup, shortcuts
-    case services, vendors, live
+    case services, live
     case projects, refresh, repos, linking, writeback
     case sessions, agentsList = "agents", agentAccounts = "accounts", importAccounts = "import", queue, limits, worktrees, agentCI = "agent-ci", agentPR = "agent-pr", planner, runbooks, prices
     case approvals, alwaysAsk = "always-ask", keepGoing = "keep-going", afterLimit = "after-limit"
@@ -23,7 +23,6 @@ enum SettingsAnchor: String, CaseIterable {
         case .startup: return "Startup and updates"
         case .shortcuts: return "Keyboard shortcuts"
         case .services: return "Services"
-        case .vendors: return "Vendor CLIs"
         case .live: return "Live updates"
         case .projects: return "Projects"
         case .refresh: return "Refresh"
@@ -80,7 +79,7 @@ enum SettingsAnchor: String, CaseIterable {
     var page: Route.SettingsPage {
         switch self {
         case .appearance, .menubar, .runs, .capture, .startup, .shortcuts: return .general
-        case .services, .vendors, .live: return .accounts
+        case .services, .live: return .accounts
         case .projects, .refresh, .repos, .linking, .writeback: return .projects
         case .sessions, .agentsList, .agentAccounts, .importAccounts, .queue, .limits, .worktrees, .agentCI, .agentPR, .planner, .prices, .approvals, .alwaysAsk, .keepGoing, .afterLimit,
              .pacing, .paceAccounts: return .agents
@@ -160,8 +159,6 @@ struct SettingsIndex {
         Entry("New session", .shortcuts, "hotkey agent"),
         Entry("Add a service", .services, "account tracker plane github orca token login"),
         Entry("GitHub login", .services, "gh auth"),
-        Entry("Install a vendor CLI", .vendors, "plane-cli big-timer-cli gh install update remove version path"),
-        Entry("Check vendor CLI updates", .vendors, "update newer release"),
         Entry("Cloud URL", .live, "server worker"),
         Entry("Pairing code", .live, "connect device"),
         Entry("Poll every", .live, "polling interval refresh"),

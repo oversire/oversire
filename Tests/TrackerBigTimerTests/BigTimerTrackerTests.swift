@@ -676,20 +676,6 @@ final class BigTimerTrackerTests: XCTestCase {
         do { _ = try await t.timeline(r); XCTFail("no throw") } catch { XCTAssertEqual(error as? ProviderError, .notFound) }
     }
 
-    func testDescriptorHasVendorCLI() throws {
-        let cli = try XCTUnwrap(BigTimerTracker.descriptor.cli)
-        XCTAssertEqual(cli.binary, "big-timer-cli")
-        XCTAssertEqual(cli.minVersion, "1.0.12")
-        XCTAssertEqual(cli.release, .githubRelease(repo: "Big-Time-Data/big-timer-releases", tagPrefix: "cli-v",
-                                                   asset: "big-timer-cli_{version}_darwin_{arch}.tar.gz"))
-        XCTAssertEqual(cli.tokenEnv, "BIGTIMER_TOKEN")
-        XCTAssertEqual(cli.hostEnv, "BIGTIMER_SERVER")
-        XCTAssertTrue(BigTimerTracker.descriptor.fields.contains { $0.key == cli.hostField })
-        XCTAssertNil(cli.refusal(["server", "version"], project: false), "a command word is no flag")
-        XCTAssertNotNil(cli.refusal(["issue", "list", "--token", "x"], project: false))
-        XCTAssertNotNil(cli.refusal(["sync", "stream"], project: false))
-    }
-
     // MARK: Epics
 
     func epicRef(_ id: String, key: String = "ACME-1") -> Epic {

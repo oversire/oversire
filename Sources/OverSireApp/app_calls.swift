@@ -17,7 +17,6 @@ final class AppCalls: @unchecked Sendable {
         "item.create", "item.bindWorktree", "item.relate", "item.link", "item.attach", "project.statuses", "project.labels", "project.people", "search.all",
         "ci.log", "ci.jobs", "ci.workflows", "ci.refresh", "ci.explain",
         "ci.rerun", "ci.rerunJob", "ci.cancel", "ci.dispatch", "ci.approve",
-        "vendor.list", "vendor.run", "vendor.skill", "vendor.install", "vendor.remove",
         "item.setLabels", "item.setAreas", "project.addLabel", "project.refresh", "intake.create", "intake.list", "intake.accept", "intake.decline", "intake.snooze", "intake.merge", "intake.edit", "people.list", "activity.list",
         // F-SES sessions and questions
         "question.list", "question.answer", "question.dismiss", "session.reveal", "session.history", "session.tail",
@@ -139,27 +138,24 @@ final class AppCalls: @unchecked Sendable {
     /// Actions that change the setup or the Keychain of this Mac. A paired CLI on another Mac cannot run them.
     static let thisMacOnly: Set<String> = [
         "cloud.login", "cloud.logout", "cloud.setEnabled", "vendorAccount.add", "vendorAccount.remove", "app.setLoginItem",
-        "vendor.install", "vendor.remove",
     ]
 
     /// The actions about the app or the setup of the Mac where the command runs. A daemon with no app does not send them to the home (OVERSIRE-1027). `run(_:)` does not use it.
     static let stayOnThisMac: Set<String> = thisMacOnly.union(["app.loginItem"])
 
     private let catalog: any ActionCatalog
-    private let vendor: VendorCalls?
     private let humanOnlyIds: Set<String>
     private let machine: @Sendable () -> String
     private let flush: @Sendable () async -> Void
     private let post: @Sendable (AppCallResult) async throws -> Void
 
     /// `flush` gives the accounts to the daemon. It runs before the post of an account add or remove.
-    /// `post` sends the result to the daemon that sent the call. `vendor` runs the vendor CLI calls. Not in the catalog.
+    /// `post` sends the result to the daemon that sent the call.
     /// `humanOnly` is a test hook. The app uses `AppCalls.humanOnly`. `machine` is the name of this Mac in the group.
-    init(catalog: any ActionCatalog, vendor: VendorCalls? = nil, humanOnly: Set<String> = AppCalls.humanOnly,
+    init(catalog: any ActionCatalog, humanOnly: Set<String> = AppCalls.humanOnly,
          machine: @escaping @Sendable () -> String = { EVENTS.machine() }, flush: @escaping @Sendable () async -> Void = {},
          post: @escaping @Sendable (AppCallResult) async throws -> Void) {
         self.catalog = catalog
-        self.vendor = vendor
         humanOnlyIds = humanOnly
         self.machine = machine
         self.flush = flush
@@ -185,10 +181,6 @@ final class AppCalls: @unchecked Sendable {
         let caller = call.caller(thisMac: thisMac)
         if case .remoteCLI = caller, Self.thisMacOnly.contains(call.action) {
             return AppCallResult(id: call.id, status: .notAllowed, summary: "\(call.action) runs only from a CLI on \(thisMac).")
-        }
-        if VendorCalls.actions.contains(call.action) {
-            guard let vendor else { return AppCallResult(id: call.id, status: .notAllowed, summary: "The app does not run \(call.action) from the CLI.") }
-            return await vendor.handle(call)
         }
         switch await catalog.runFrame(call.action, ActionArgs(call.args, caller: caller)) {
         case .ok(let summary, let data): return AppCallResult(id: call.id, status: .ok, summary: summary, data: data)

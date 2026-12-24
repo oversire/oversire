@@ -148,13 +148,13 @@ A change of the Verify placement writes `settings.changed` with `section: verify
 
 The CI poll of the app writes `ci.stuck` once for each run attempt that waits more than 1 h, or that a newer run of the same workflow and branch passed. The actor is `stuck-runs` (type system).
 
-`oversire vendor run` writes one `vendor.call` row for each run of a vendor CLI. The summary has the CLI name, the subcommand words and the exit code, never the args. The daemon writes this row for the runs that it does, as the app does for its own. The app writes no row for a refused call.
+`oversire vendor run` writes one `vendor.call` row for each run of a vendor CLI. The summary has the CLI name, the subcommand words and the exit code, never the args. The daemon writes this row. A refused call writes no row.
 
 `oversire vendor skill` is a read. It writes no row.
 
 `oversire ticket new|plan|work` writes one `session.claimed` row when the start key of the session changes. A second bind with the same key writes no row.
 
-`oversire vendor install` writes one `vendor.installed` row for a new or updated OverSire copy of a vendor CLI, and `oversire vendor remove` writes one `vendor.removed` row. An install of the version that is there already, or a remove with no OverSire copy, writes no row. The daemon also writes these rows.
+`oversire vendor install` writes one `vendor.installed` row for a new or updated OverSire copy of a vendor CLI, and `oversire vendor remove` writes one `vendor.removed` row. An install of the version that is there already, or a remove with no OverSire copy, writes no row. The daemon writes these rows.
 
 The daemon writes the vendor rows of the changes that it does: `oversire vendor account add|rm` on a machine with no app, and `rm` of an account that the daemon added. The id is `account:<machine>:<call id>`. The actor is the person of the CLI, with `via` `cli`. A hand-over from the app writes no row.
 
