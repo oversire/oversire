@@ -393,12 +393,6 @@ struct ProjectsConfig: Codable {
     /// What happens to an item of the project that has no spec. No value: plan it first.
     func noSpec(for key: String) -> NoSpecRule { local(key).noSpec ?? .planFirst }
 
-    /// The read model of project.runbooks: the Plan and Ship runbooks of a project as ids, and the rule for an item with no spec.
-    func runbooks(of p: ProjectSummary) -> ProjectRunbooks {
-        ProjectRunbooks(project: p.identifier, plan: runbook(for: p.identifier, use: .plan)?.id, ship: runbook(for: p.identifier)?.id,
-                        noSpec: noSpec(for: p.identifier).rawValue, agent: local(p.identifier).agent.flatMap { $0.isEmpty ? nil : $0 })
-    }
-
     mutating func setLocal(_ key: String, _ s: ProjectLocalSettings) { settings[key.uppercased()] = s }
 
     /// Where the sessions of a project open (OVERSIRE-1073). Tab is the default.

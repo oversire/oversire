@@ -397,6 +397,15 @@ final class ProjectSettingsPageTests: XCTestCase {
         let summary = ProjectSummary(ref: ref, identifier: "SLING", title: "Sling", url: "", closed: false)
         data.projectStore.seed(ProjectSnapshot(summary: summary, statusOptions: [], items: [], fetchedAt: Date()))
         data.projectStore.track([summary], live: [])
+        data.actions.forward = { r in
+            await MainActor.run {
+                guard let agent = r.args["agent"]?.string else { return }
+                var l = PROJECTS_CFG.local("SLING")
+                l.agent = agent.isEmpty ? nil : agent
+                PROJECTS_CFG.setLocal("SLING", l)
+            }
+            return AppCallResult(id: "m-0", status: .ok, summary: "Changed.")
+        }
         return ProjectSettingsPage(.projectSettings("SLING", .sessions), data: data, router: Router())
     }
 
@@ -555,24 +564,13 @@ final class ProjectSettingsPageTests: XCTestCase {
         }
         XCTAssertTrue(back, "the page builds again after the pick; the home has not changed this Mac")
 
-        // The catalog of the app saves the runbook and writes the event row.
-        data.actions.forward = nil
-        let outlet = EpicRig.Outlet()
-        data.projectStore.events = EventDesk(outlet: outlet)
         let ship = try popup(page, "Ship with")
         XCTAssertEqual(ship.titleOfSelectedItem, "Ship · 3 steps")
         ship.selectItem(at: 2)
         ship.sendAction(ship.action, to: ship.target)
-        let stored = await Wait.until(timeout: .seconds(3)) { await MainActor.run { PROJECTS_CFG.local("SLING").runbook == "fix" } }
-        XCTAssertTrue(stored, "the pick saves the runbook")
-        let row = await Wait.until(timeout: .seconds(3)) {
-            await outlet.rows.contains { $0.kind == .projectSettingsChanged && $0.payload?["fields"] == .array([.string("shipRunbook")]) }
-        }
-        XCTAssertTrue(row, "the pick writes the event row")
-        let shown = await Wait.until(timeout: .seconds(3)) {
-            await MainActor.run { (self.popups(page.view).last { $0.accessibilityLabel() == "Ship with" })?.titleOfSelectedItem == "Fix · 4 steps" }
-        }
-        XCTAssertTrue(shown, "the page shows the saved runbook")
+        let shipped = await Wait.until(timeout: .seconds(3)) { calls.sent.count == 2 }
+        XCTAssertTrue(shipped, "the runbook pick runs project.setRunbooks")
+        XCTAssertEqual(calls.sent.last?.args, .object(["project": .string("SLING"), "ship": .string("fix")]))
     }
 
     @MainActor

@@ -716,7 +716,7 @@ final class ProjectSettingsPage: Page {
     private func setAgent(_ name: String?) {
         let hadModel = local.agentModel, before = local.agent
         setRunbooks(["agent": .string(name ?? "")]) { [weak self] in
-            guard let self, hadModel != nil, self.local.agent != before else { return }
+            guard let self, hadModel != nil, name != before else { return }
             self.saveSessions(SessionsChange(model: .some(nil)))
         }
     }

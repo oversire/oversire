@@ -5,6 +5,8 @@ import XCTest
 final class RunbookEditorTests: XCTestCase {
     private var saved = ProjectsConfig()
     private var e: RunbookEditor!
+    /// The actions that the editor sent.
+    private var sent: [String] = []
 
     override func setUp() {
         saved = PROJECTS_CFG
@@ -12,8 +14,20 @@ final class RunbookEditorTests: XCTestCase {
         cfg.runtime.add("claude-max", cli: "claude")
         cfg.runtime.runbooks = cfg.runtime.oldRunbooks
         PROJECTS_CFG = cfg
-        e = RunbookEditor(undo: RunbookUndo(bus: ChangeBus()))
+        e = RunbookEditor()
+        e.run = { [unowned self] id, args in daemon(id, args) }
         e.follow()
+    }
+
+    /// The daemon keeps what the editor sends, and the app takes the settings.
+    private func daemon(_ id: String, _ args: [String: JSONValue]) {
+        sent.append(id)
+        guard let v = args["runbook"], let b = try? JSONDecoder().decode(Runbook.self, from: Data(v.text.utf8)) else { return }
+        switch id {
+        case "runbook.update": PROJECTS_CFG.runtime.runbooks = PROJECTS_CFG.runtime.runbooks.map { $0.id == args["id"]?.string ? b : $0 }
+        case "runbook.create": PROJECTS_CFG.runtime.runbooks.append(b)
+        default: break
+        }
     }
 
     override func tearDown() { PROJECTS_CFG = saved }
@@ -25,10 +39,9 @@ final class RunbookEditorTests: XCTestCase {
         XCTAssertEqual(e.problems, [])
         XCTAssertEqual(e.valid, "✓ Valid: 6 steps, all agents exist, each prompt has {done}, each review has a fix step after it.")
         XCTAssertEqual(e.reviewText(e.runbook!.steps[1]), "↻ fix 3 · 1 round")
-        XCTAssertNil(e.undoLabel)
     }
 
-    func testEditsSaveAtOnce() {
+    func testEachEditSendsTheRunbook() {
         e.set("plan") { $0.name = "Plan" }
         e.set("implement") { $0.agent = "codex" }
         e.setPause("implement", false)
@@ -38,7 +51,7 @@ final class RunbookEditorTests: XCTestCase {
         XCTAssertEqual(b.steps[0].name, "Plan")
         XCTAssertEqual(b.step("implement")?.agent, "codex")
         XCTAssertNil(b.step("implement")?.pauseBefore)
-        XCTAssertEqual(e.undoLabel, "Change Full")
+        XCTAssertEqual(Set(sent), ["runbook.update"])
     }
 
     func testMoveAddAndRemove() {
@@ -65,7 +78,7 @@ final class RunbookEditorTests: XCTestCase {
             "Review Implementation: the fix step must be a step after the review.",
         ])
         XCTAssertEqual(e.problems.map(\.step), ["implement", "review"])
-        XCTAssertEqual(PROJECTS_CFG.runtime.runbook("full")?.step("review")?.review?.fix, "plan-fixes", "an invalid edit saves too")
+        XCTAssertEqual(PROJECTS_CFG.runtime.runbook("full")?.step("review")?.review?.fix, "plan-fixes")
         e.setReview("review", fix: nil)
         XCTAssertNil(PROJECTS_CFG.runtime.runbook("full")?.step("review")?.review)
     }
@@ -98,62 +111,22 @@ final class RunbookEditorTests: XCTestCase {
         XCTAssertEqual(e.runbook?.id, "docs")
     }
 
-    func testRunbooksAndUndo() {
-        XCTAssertEqual(e.duplicate(), "full-copy")
+    func testRunbookActions() {
+        e.duplicate()
+        e.follow()
         XCTAssertEqual(e.runbook?.name, "Full copy")
-        XCTAssertEqual(e.addRunbook(), "runbook")
+        XCTAssertEqual(e.runbook?.id, "full-copy", "a new runbook shows at once")
+        e.addRunbook()
+        e.follow()
         XCTAssertEqual(e.runbook?.steps.map(\.id), ["implement"])
         e.delete("runbook")
-        XCTAssertEqual(PROJECTS_CFG.runtime.runbooks.map(\.id), ["full", "small", "plan-only", "full-copy"])
-        XCTAssertEqual(e.undoLast(), "Delete New runbook")
-        XCTAssertEqual(e.undoLast(), "New New runbook")
-        XCTAssertEqual(e.undoLast(), "New Full copy")
-        XCTAssertEqual(PROJECTS_CFG.runtime.runbooks.map(\.id), ["full", "small", "plan-only"])
-        XCTAssertNil(e.undoLast())
-    }
-
-    func testDeleteClearsTheProjectDefault() {
-        PROJECTS_CFG.setRunbook("small", for: "SLING")
-        XCTAssertEqual(e.uses(PROJECTS_CFG.runtime.runbook("small")!, of: ["SLING"]), [RunbookUse(project: "SLING", role: .ship)])
-        e.delete("small")
-        XCTAssertNil(PROJECTS_CFG.local("SLING").runbook)
-        XCTAssertEqual(PROJECTS_CFG.runbook(for: "SLING")?.id, "full")
-    }
-
-    func testAnEmptyListCanGetTheDefaultsBack() {
+        e.undoLast()
         PROJECTS_CFG.runtime.runbooks = []
         e.follow()
         XCTAssertNil(e.runbook)
         XCTAssertNil(e.addStep())
         e.restoreDefaults()
-        e.follow()
-        XCTAssertEqual(e.runbooks.map(\.id), ["plan", "ship", "fix"])
-    }
-
-    // OVERSIRE-1080: each edit of the editor writes one runbook.changed row for the user.
-
-    func testEachEditWritesAnEvent() async {
-        let outlet = EventDeskTests.Outlet()
-        let desk = EventDesk(outlet: outlet)   // as EventDeskTests.desk(_:clock:)
-        desk.now = Date.init
-        e = RunbookEditor(undo: RunbookUndo(bus: ChangeBus(), events: { desk }))
-        e.follow()
-        e.rename("Full and tests")
-        e.set("plan") { $0.agent = "codex" }
-        XCTAssertEqual(e.addRunbook(), "runbook")
-        e.delete("runbook")
-        for _ in 0..<4 { XCTAssertNotNil(e.undoLast()) }
-        PROJECTS_CFG.runtime.runbooks = []
-        e.restoreDefaults()
-        await desk.settled()
-        let rows = await outlet.rows
-        XCTAssertEqual(rows.map { $0.payload?["action"]?.string }, ["saved", "saved", "created", "deleted", "undone", "undone", "undone", "undone", "restored"])
-        XCTAssertEqual(rows.map { $0.payload?["fields"]?.array?.compactMap(\.string) },
-                       [["name"], ["steps"], nil, nil, nil, nil, ["steps"], ["name"], nil], "an undone row keeps the fields of its change")
-        XCTAssertEqual(rows.map { $0.payload?["runbook"]?.string }, ["full", "full", "runbook", "runbook", "runbook", "runbook", "full", "full", "plan, ship, fix"])
-        XCTAssertEqual(rows.first?.summary, "Runbook full saved: name")
-        XCTAssertEqual(rows.last?.summary, "Runbook plan, ship, fix restored")
-        XCTAssertTrue(rows.allSatisfy { $0.kind == .runbookChanged && $0.actorType == .human && $0.payload?["fix"] == nil })
+        XCTAssertEqual(sent, ["runbook.create", "runbook.create", "runbook.delete", "runbook.undo", "runbook.restore"])
     }
 
     func testTheEditorTakesTheOrcaList() {

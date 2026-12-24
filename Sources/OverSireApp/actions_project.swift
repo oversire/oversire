@@ -4,11 +4,9 @@ import OverSireCore
 // The project actions. The north star is the vision entry of the project memory.
 struct ProjectActions {
     let link: ActionLink
-    /// The undo stack of the runbooks. project.setRunbooks goes through it, so Undo reverts the four values.
-    var undo = RUNBOOK_UNDO
 
     var specs: [ActionSpec] {
-        let link = link, undo = undo
+        let link = link
         return [
             ActionSpec(id: "project.setNorthStar", title: "Set north star", help: "Sets the north star of a project: 1 to \(MemoryDraft.maxText) characters.",
                        kind: .change, input: ActionSpec.args(["project": EpicActions.project, "text": ("string", "The north star text.")],
@@ -130,16 +128,7 @@ struct ProjectActions {
                             + "Returns {project, plan, ship, noSpec, agent}. No plan, ship or agent is the default of the app.",
                         kind: .read,
                         input: ActionSpec.args(["project": ("string", "The project identifier. Optional."),
-                                                "dirs": ("array", "Folders of the caller. The workspace folder that holds one of them picks the project.")])) { a in
-                await link.run { d, done in
-                    guard let p = ProjectMatch.forReview(project: a.string("project"), key: nil, dirs: a.list("dirs"), config: PROJECTS_CFG,
-                                                         projects: d.projectStore.tracked) else {
-                        let at = a.string("project") ?? a.list("dirs").first ?? "here"
-                        done(.failed("No project matches \(at). Pass --project.")); return
-                    }
-                    ProjectActions.answer(p, done)
-                }
-            },
+                                                "dirs": ("array", "Folders of the caller. The workspace folder that holds one of them picks the project.")])),
             ActionSpec(id: "project.setRunbooks", title: "Set the project runbooks",
                         help: "Changes the runbooks of a project. A missing arg stays. `plan` and `ship`: a runbook id, or \"\" for the default of the app. "
                             + "`noSpec`: plan or hold. `agent`: an agent name, or \"\" for the default agent of the app. Returns the new runbooks, as project.runbooks does.",
@@ -148,50 +137,7 @@ struct ProjectActions {
                                                 "plan": ("string", "The runbook that plans an item. Empty: the runbook Plan."),
                                                 "ship": ("string", "The runbook that ships an item. Empty: the runbook Ship."),
                                                 "noSpec": ("string", "plan: an item with no spec is planned first. hold: it waits."),
-                                                "agent": ("string", "The agent of one session. Empty: the default agent of the app.")], required: ["project"])) { a in
-                await link.run { d, done in
-                    guard let p = d.projectStore.snapshot(a.string("project") ?? "")?.summary else {
-                        done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
-                    }
-                    guard ["plan", "ship", "noSpec", "agent"].contains(where: { a[$0] != nil }) else { done(.notAllowed("Give a change.")); return }
-                    let key = p.identifier
-                    var l = PROJECTS_CFG.local(key)
-                    var fields: [String] = []
-                    func set<T: Equatable>(_ field: String, _ kp: WritableKeyPath<ProjectLocalSettings, T?>, _ v: T?) {
-                        if l[keyPath: kp] != v { l[keyPath: kp] = v; fields.append(field) }
-                    }
-                    let roles: [(field: String, arg: String, kp: WritableKeyPath<ProjectLocalSettings, String?>)] = [
-                        ("planRunbook", "plan", \.planRunbook), ("shipRunbook", "ship", \.runbook),
-                    ]
-                    for r in roles where a[r.arg] != nil {
-                        guard let id = a.string(r.arg) else { done(.failed("\(r.arg) is a runbook id, or \"\" for the default.")); return }
-                        if id.isEmpty { set(r.field, r.kp, nil); continue }
-                        guard let b = PROJECTS_CFG.runtime.runbook(id.lowercased()) else { done(RunbookActions.unknown(id)); return }
-                        set(r.field, r.kp, b.id)
-                    }
-                    if a["noSpec"] != nil {
-                        guard let rule = NoSpecRule(rawValue: a.string("noSpec") ?? "") else { done(.failed("noSpec is plan or hold.")); return }
-                        set("noSpec", \.noSpec, rule)
-                    }
-                    if a["agent"] != nil {
-                        guard let name = a.string("agent") else { done(.failed("agent is an agent name, or \"\" for the default.")); return }
-                        if name.isEmpty {
-                            set("agent", \.agent, nil)
-                        } else {
-                            let agents = ProjectActions.agentNames()
-                            guard agents.contains(name) else { done(.notAllowed("There is no agent \(name). The agents: \(agents.joined(separator: ", ")).")); return }
-                            set("agent", \.agent, name)
-                        }
-                    }
-                    guard !fields.isEmpty else { ProjectActions.answer(p, done); return }
-                    undo.change("Runbooks of \(key)") { $0.setLocal(key, l) }
-                    d.projectStore.events.action(.projectSettingsChanged, item: nil, project: key, verb: "settings",
-                                                 "Settings of \(key) changed: \(fields.joined(separator: ", "))",
-                                                 payload: ["project": .string(key), "fields": .array(fields.map(JSONValue.string))],
-                                                 actorType: a.caller.actor.type, actor: a.caller.actor.name, via: a.caller.actor.via)
-                    ProjectActions.answer(p, done)
-                }
-            },
+                                                "agent": ("string", "The agent of one session. Empty: the default agent of the app.")], required: ["project"])),
             ActionSpec(id: "project.addLabel", title: "Add label", help: "Makes a label in the tracker project. Returns {id}.", kind: .change,
                        input: ActionSpec.args(["project": EpicActions.project, "name": ("string", "The label name."), "color": ("string", "The color, for example #3B82F6.")],
                                               required: ["project", "name", "color"]),
@@ -228,30 +174,8 @@ struct ProjectActions {
         ]
     }
 
-    /// The agents that `project.setRunbooks` takes for `agent`: the Start menu, then the Orca agents (OVERSIRE-1077).
-    static func agentNames() -> [String] {
-        let menu = PROJECTS_CFG.runtime.startAgents
-        return menu + PROJECTS_CFG.runtime.runbookAgents.subtracting(menu).sorted()
-    }
-
     /// Reads the answer of project.review or project.setReview.
     static func review(from data: JSONValue) -> ProjectReview? {
         try? MirrorCodec.value(ProjectReview.self, from: data)
-    }
-
-    /// The answer of project.runbooks and project.setRunbooks: the runbooks of the project as JSON, with their text.
-    static func answer(_ p: ProjectSummary, _ done: @escaping (ActionResult) -> Void) {
-        let r = PROJECTS_CFG.runbooks(of: p)
-        guard let data = try? JSONValue.encoded(r) else { done(.failed("The runbooks did not encode.")); return }
-        done(.ok(summary: r.line, data: data))
-    }
-}
-
-extension ProjectRunbooks {
-    /// The text of the project.runbooks and project.setRunbooks results.
-    var line: String {
-        func name(_ id: String?) -> String { id.flatMap { PROJECTS_CFG.runtime.runbook($0)?.name } ?? "no runbook" }
-        let rule = NoSpecRule(rawValue: noSpec) == .hold ? "hold it" : "plan it first"
-        return "\(project) plans with \(name(plan)) and ships with \(name(ship)). An item with no spec: \(rule)."
     }
 }
