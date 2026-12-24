@@ -25,6 +25,8 @@ The lane board (Work › Lane board) shows each lane as a card. The Board view h
 - **Waits**: the items with a hold: `⏸ Waits for KEY` (an open blocker) or `⊘ Area used by KEY` (a busy area).
 - **Held**: the work orders that the hub holds (cloud). A card shows `⏸ Waits for KEY` for a blocker, or `⊘ Area busy: AREA`.
 
+A start of autopilot does not go through the order gate of the cloud. It obeys the blockers and the busy areas of the map.
+
 A card in Running or Up next that shares an area with another card that runs at the same time gets a red border and the line `▲ Same area as KEY (area)`. The List view shows the same items as one line each. The actions (↑, ↓, Start now, ✕) show when the pointer is on a card or the card has focus. `oversire://plan` and `oversire://queue` open the lane board.
 
 ## The plan change

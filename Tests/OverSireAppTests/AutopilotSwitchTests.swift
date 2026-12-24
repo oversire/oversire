@@ -12,7 +12,7 @@ private final class SentCalls: @unchecked Sendable {
 }
 
 /// An app with two projects that can turn autopilot on: an Orca workspace, the default runbooks and a fake runtime.
-/// The pilot writes no timer and reads no daemon. Use it on the main thread.
+/// The pilot reads no daemon. Use it on the main thread.
 @MainActor
 final class AutopilotTestRig {
     private actor Rows: EventOutlet {
@@ -53,10 +53,7 @@ final class AutopilotTestRig {
         d.projectStore.track([over, sling], live: [])
         PROJECTS_CFG.setOrcaRoot(over, "/Users/fritz/Projects/oversire-workspace")
         PROJECTS_CFG.setOrcaRoot(sling, "/Users/fritz/Projects/sling-workspace")
-        d.pilot.after = { _, _, _ in }
         d.pilot.order = { _ in [] }
-        d.pilot.limits = { [] }
-        d.pilot.rows = { _ in [] }
         d.pilot.calendar = calendar
         d.actions.forward = { [daemon] call in
             daemon.add(call)
@@ -92,7 +89,7 @@ final class AutopilotTestRig {
 
     /// A pilot on the same store with a fixed clock, for the pure texts.
     func pilot(at now: Date) -> QueuePilot {
-        let p = QueuePilot(writes: d.writes, store: d.projectStore, queue: d.queue, reviews: d.reviews, agents: d.agentIndex, events: d.projectStore.events, now: { now })
+        let p = QueuePilot(writes: d.writes, store: d.projectStore, agents: d.agentIndex, now: { now })
         p.calendar = calendar
         return p
     }

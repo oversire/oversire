@@ -129,8 +129,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     let workstreams = WorkstreamIndex()
     let cleaner = Cleaner()
     lazy var queue = WorkQueue(writes: STORE_WRITES, store: projectStore, agents: agentIndex)
-    /// The autopilot engine of each project (OVERSIRE-1099).
-    lazy var pilot = QueuePilot(writes: STORE_WRITES, store: projectStore, queue: queue, reviews: REVIEWS, agents: agentIndex, events: EVENTS)
+    /// The Autopilot switch of each project, for the pages (OVERSIRE-1099).
+    lazy var pilot = QueuePilot(writes: STORE_WRITES, store: projectStore, agents: agentIndex)
     lazy var queueLog = QueueLogBook()
     lazy var actions = AppActionCatalog(data: self)
     /// One instance, so the per-account gate holds across calls.
@@ -699,7 +699,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         // A loaded blocker can free or hold a queue entry.
         NotificationCenter.default.addObserver(forName: RelationCache.changed, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            self.pilot.tick(workstreams: self.workstreams)
             self.bus.post(DataChange(.relations, origin: .event))
         }
         NotificationCenter.default.addObserver(forName: ProjectCatalog.changed, object: projectCatalog, queue: .main) { [weak self] _ in
@@ -708,17 +707,14 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
     }
 
-    /// OVERSIRE-1099: autopilot reads the map order and the start rule (OVERSIRE-1090), and the runbooks of the project (OVERSIRE-1078).
+    /// OVERSIRE-1099: the pages read the map order (OVERSIRE-1090) and the holds of the home daemon.
     private func wirePilot() {
         pilot.order = { [unowned self] k in QueuePilot.candidates(project: k, queue: self.queue, store: self.projectStore, workstreams: self.workstreams) }
-        pilot.mayStartNow = { [unowned self] k in QueuePilot.mayStart(project: k, queue: self.queue, store: self.projectStore, workstreams: self.workstreams) }
         pilot.planEnd = { [unowned self] k in QueuePilot.forecastEnd(project: k, queue: self.queue, store: self.projectStore) }
-        pilot.runsOn = { [unowned self] in
-            switch self.automations?.role {
-            case .owner(let l): return l.holderName
-            case .away(let home, _), .paused(let home): return home.isEmpty ? nil : home
-            case .solo, .none: return nil
-            }
+        pilot.read = { [unowned self] project in
+            let call = MemberCallRequest(action: "autopilot.get", args: .object(["project": .string(project)]))
+            guard let data = try await self.actions.forward?(call).data else { throw ProviderError.transport("No home daemon.") }
+            return try DaemonClient.decode(JSONEncoder().encode(data))
         }
         // An agent that asks to turn autopilot on gets a sheet (OVERSIRE-1100).
         pilot.asked = { AUTOPILOT_ASKS.show() }
@@ -727,11 +723,9 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             LIMITS.held = { [unowned self] in
                 guard let page = LIMITS.page else { return [:] }
                 var out: [AgentAccountID: Int] = [:]
-                for steps in self.pilot.held.values {
-                    for held in steps.values {
-                        for a in page.accounts where held.agents.contains(where: { QueuePilot.agents(of: a, page: page, runtime: PROJECTS_CFG.runtime).contains($0) }) {
-                            out[a.id, default: 0] += 1
-                        }
+                for hold in self.pilot.holds() {
+                    for a in page.accounts where hold.agents.contains(where: { QueuePilot.agents(of: a, page: page, runtime: PROJECTS_CFG.runtime).contains($0) }) {
+                        out[a.id, default: 0] += 1
                     }
                 }
                 return out
@@ -1139,7 +1133,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         // A client runs no automation, also with no group.
         let mode = MODE
         let may: () -> Bool = { [weak self] in ClientMode.mayAct(mode, owner: self?.automations?.mayAct) }
-        pilot.mayAct = may
         VERIFY.rank = (may, { [weak self] in
             _ = try? await self?.actions.forward?(MemberCallRequest(action: "finding.rank"))
         })
@@ -1285,7 +1278,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     func reloadList(_ change: DataChange? = nil, origin: DataChange.Origin = .poll) {
         workstreams.rebuild(store: projectStore, agents: agentIndex, runs: grouped, prs: prGrouped)
         queue.loadRelations()
-        pilot.tick(workstreams: workstreams)
+        pilot.asked()
         statusJob.tick(workstreams: workstreams, store: projectStore)
         var c = change ?? DataChange([], origin: origin)
         let runs = RunDiff.repos(postedRuns, grouped), prs = RunDiff.repos(postedPRs, prGrouped)

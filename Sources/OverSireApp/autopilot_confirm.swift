@@ -32,7 +32,7 @@ final class AutopilotAsks {
     }
 }
 
-/// The book of the app. `wirePilot` runs it on each tick of QueuePilot.
+/// The book of the app. It runs on each data change.
 let AUTOPILOT_ASKS = AutopilotAsks(data: { NSApp.delegate as? AppData })
 
 /// The sheet that asks you to turn autopilot on for an agent.

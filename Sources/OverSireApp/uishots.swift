@@ -40,7 +40,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     let workstreams = WorkstreamIndex()
     let cleaner = Cleaner()
     lazy var queue = WorkQueue(writes: writes, store: projectStore, agents: agentIndex)
-    lazy var pilot = QueuePilot(writes: writes, store: projectStore, queue: queue, reviews: REVIEWS, agents: agentIndex, events: projectStore.events)
+    lazy var pilot = QueuePilot(writes: writes, store: projectStore, agents: agentIndex)
     lazy var queueLog: QueueLogBook = {
         let b = QueueLogBook()
         b.reads = false
