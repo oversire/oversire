@@ -2,25 +2,17 @@ import Foundation
 import OverSireCore
 
 // ─── Work context ────────────────────────────────────────────────────────────
-// The facts of one work item from the data that the app holds. The item page and the read actions use it,
-// so they show the same facts. `facts` reads on the main thread and makes no calls.
-// `load` adds the tracker timeline and the failed jobs of failed runs.
+// The facts of one work item from the data that the app holds, for the item page.
+// `facts` reads on the main thread and makes no calls.
 
 struct WorkContext {
     let data: AppData
     var machines: () -> MachinesSnapshot = { MachinesController.shared.snapshot }
     /// The cloud work orders. Empty without a cloud account.
     var orders: (AppData) -> [WorkOrder] = { $0.relay.canRun ? CloudAIRecords.load(STORE_WRITES).orders : [] }
-    var jobs: (_ repo: String, _ runId: String) async -> [Job]? = { await WorkContext.readJobs($0, $1) }
-
-    /// The job read of `load` and run.get. Tests replace it.
-    static var readJobs: (_ repo: String, _ runId: String) async -> [Job]? = { await REPO_CLIENT.jobs($0, runId: $1) }
-
     static let maxBody = 4_000
     static let maxText = 300
     static let maxActivity = 10
-    /// `load` reads the jobs of at most this many failed runs.
-    static let maxJobRuns = 3
 
     init(_ data: AppData) { self.data = data }
 
@@ -159,36 +151,6 @@ struct WorkContext {
             why = nil
         }
         return WorkFacts.Queue(project: lane.identifier, position: i + 1, length: lane.entries.count, condition: e.condition.rawValue, waits: why)
-    }
-
-    // MARK: Load
-
-    /// The facts plus the tracker timeline and the failed jobs. At most `maxJobRuns` job calls.
-    func load(key: String) async -> WorkFacts {
-        let data = data
-        await data.projectStore.relations.loaded(key)
-        var f = await MainActor.run { facts(key) }
-        let timeline: [ActivityEntry] = await withCheckedContinuation { c in
-            DispatchQueue.main.async {
-                guard let found = data.projectStore.item(key: key) else { c.resume(returning: []); return }
-                data.projectStore.timeline(itemId: found.item.id) { c.resume(returning: $0) }
-            }
-        }
-        if !timeline.isEmpty {
-            f.activity = timeline.sorted { $0.at > $1.at }.prefix(Self.maxActivity).map { e in
-                if case .comments(_, let c) = e.change {
-                    return WorkFacts.Activity(at: c.createdAt, text: "Comment: " + Self.short(c.body ?? ""), actor: c.author)
-                }
-                return WorkFacts.Activity(at: e.at, text: e.text, actor: e.actor)
-            }
-        }
-        for i in f.runs.indices.filter({ f.runs[$0].failed && f.runs[$0].failedJobs == nil }).prefix(Self.maxJobRuns) {
-            let r = f.runs[i]
-            guard let list = await jobs(r.repo, r.id) else { f.notes.append("The jobs of run \(r.id) did not load."); continue }
-            f.runs[i].failedJobs = Self.failed(list)
-            await MainActor.run { jobsCache[r.id] = (r.updatedAt, list) }
-        }
-        return f
     }
 
     // MARK: Helpers

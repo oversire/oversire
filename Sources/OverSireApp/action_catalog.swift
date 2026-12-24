@@ -16,7 +16,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
             + RepoActions().specs + IntakeActions().specs + GroomActions(link: link).specs + MachineActions(link: link).specs
             + EpicActions.specs + ProjectActions(link: link).specs
             + CIActions.specs + FindingActions().specs
-            + MemberActions().specs + AppStartupActions(link: link).specs + ReadActions(link: link).specs + AlertActions().specs
+            + MemberActions().specs + AppStartupActions(link: link).specs + ReadActions().specs + AlertActions().specs
             + LimitActions.specs + PriceActions.specs + AgentActions.specs + TimeActions.specs
             + AutopilotActions.specs + ConductActions(link: link).specs
             + VendorAccountActions().specs + CloudActions().specs + extra

@@ -6,22 +6,8 @@ final class WorkContextTests: XCTestCase {
     private let ref = ProjectRef(account: AccountID(provider: ProviderID(rawValue: "plane"), id: "ocral"), id: "p1", key: "SLING")
     private let t0 = Date(timeIntervalSince1970: 1_790_000_000)
     private let session = SessionRef(workspace: WorkspaceRef(account: AccountID(provider: "orca", id: "local"), id: "w1"), id: "t1")
-    private var readJobs: ((String, String) async -> [Job]?)!
-    private var jobCalls = 0
-
-    override func setUp() {
-        readJobs = WorkContext.readJobs
-        WorkContext.readJobs = { [weak self] _, id in
-            await MainActor.run { self?.jobCalls += 1 }
-            return [Job(id: "j1", name: "test", status: "completed", conclusion: "failure", url: "https://github.com/o/r/runs/\(id)/j1",
-                        startedAt: nil, completedAt: nil, runnerName: nil,
-                        steps: [Step(name: "swift test", status: "completed", conclusion: "failure", startedAt: nil, completedAt: nil)]),
-                    Job(id: "j2", name: "lint", status: "completed", conclusion: "success", url: nil, startedAt: nil, completedAt: nil, runnerName: nil, steps: nil)]
-        }
-    }
 
     override func tearDown() {
-        WorkContext.readJobs = readJobs
         MachinesController.shared.use(MachinesSnapshot())
     }
 
@@ -73,24 +59,16 @@ final class WorkContextTests: XCTestCase {
         return d
     }
 
-    private func call(_ d: TestAppData, _ id: String, _ args: [String: JSONValue] = [:]) async -> (String, [String: Any]) {
-        let r = await d.actions.run(id, ActionArgs(.object(args)))
-        guard case .ok(let summary, let data) = r else { XCTFail("\(id): \(r)"); return ("", [:]) }
-        let text = data?.text ?? "null"
-        XCTAssertLessThanOrEqual(text.utf8.count, JSONValue.readLimit, id)
-        guard let o = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { XCTFail("\(id): no JSON object: \(text)"); return (summary, [:]) }
-        XCTAssertFalse(summary.isEmpty, id)
-        return (summary, o)
-    }
-
     // MARK: WorkContext
 
     func testFactsHoldPRsRunsSessionsAndQuestions() async {
         let d = seeded()
-        var ctx = WorkContext(d)
         let snap = remote("sling-1/fix")
-        ctx.machines = { snap }
-        let f = await ctx.load(key: "sling-1")
+        let f = await MainActor.run {
+            var ctx = WorkContext(d)
+            ctx.machines = { snap }
+            return ctx.facts("sling-1")
+        }
 
         XCTAssertEqual(f.item?.key, "SLING-1")
         XCTAssertEqual(f.item?.status, "Todo")
@@ -102,10 +80,8 @@ final class WorkContextTests: XCTestCase {
 
         let failed = f.runs.first { $0.id == "29" }
         XCTAssertEqual(failed?.pr, 11)
-        XCTAssertEqual(failed?.failedJobs?.map(\.name), ["test"])
         XCTAssertEqual(f.runs.first { $0.id == "23" }?.onBase, true)
         XCTAssertEqual(f.ci, "failed")
-        XCTAssertEqual(jobCalls, 1)
 
         XCTAssertEqual(f.sessions.count, 2)
         XCTAssertEqual(f.sessions.first { $0.local }?.machine, "this Mac")
@@ -114,57 +90,20 @@ final class WorkContextTests: XCTestCase {
         XCTAssertEqual(other?.state, "needsInput")
 
         XCTAssertEqual(f.questions.map(\.text), ["Drop the old rows?"])
-        XCTAssertTrue(f.summary.hasPrefix("SLING-1 Todo · 2 PRs · CI failed · 2 sessions · 1 question"), f.summary)
-
-        // The jobs are in the cache now: a second load makes no call.
-        _ = await ctx.load(key: "SLING-1")
-        XCTAssertEqual(jobCalls, 1)
     }
 
     func testUnknownKeyGivesNoItem() async {
         let d = seeded()
         let f = await MainActor.run { WorkContext(d).facts("NOPE-1") }
         XCTAssertNil(f.item)
-        XCTAssertEqual(f.summary, "No loaded item NOPE-1.")
-        let r = await d.actions.run("work.context", ActionArgs(.object(["key": .string("NOPE-1")])))
-        guard case .notAllowed = r else { return XCTFail("\(r)") }
     }
 
     // MARK: Read tools
 
     func testReadToolsAreReadKind() {
         let kind = Dictionary(uniqueKeysWithValues: TestAppData().actions.all.map { ($0.id, $0.kind) })
-        for id in ["work.context", "session.list", "cloud.status"] {
+        for id in ["session.list", "cloud.status"] {
             XCTAssertEqual(kind[id], .read, id)
         }
-    }
-
-    func testReadToolsGiveTheDataOfTheirHelp() async {
-        let d = seeded()
-        await MainActor.run { MachinesController.shared.use(remote("sling-1/fix")) }
-
-        let (s, o) = await call(d, "work.context", ["key": .string("SLING-1")])
-        XCTAssertTrue(s.hasPrefix("SLING-1"), s)
-        XCTAssertEqual((o["prs"] as? [Any])?.count, 2)
-        XCTAssertEqual((o["sessions"] as? [Any])?.count, 2)
-        XCTAssertNotNil(o["notes"])
-    }
-
-    // MARK: Byte limit
-
-    func testClipKeepsSmallValuesAndCutsLargeOnes() throws {
-        let small = JSONValue.object(["a": .int(1)])
-        XCTAssertEqual(small.clipped(to: 100), small)
-
-        let list = JSONValue.array((0..<500).map { .string("entry \($0)") })
-        let cut = list.clipped(to: 1000)
-        XCTAssertLessThanOrEqual(cut.text.utf8.count, 1000)
-        XCTAssertNotNil(try JSONSerialization.jsonObject(with: Data(cut.text.utf8)))
-        XCTAssertTrue(cut.object?["cut"]?.string?.hasPrefix("items: showing ") == true, cut.text)
-
-        let text = JSONValue.object(["body": .string(String(repeating: "é", count: 2000)), "key": .string("SLING-1")]).clipped(to: 500)
-        XCTAssertLessThanOrEqual(text.text.utf8.count, 500)
-        XCTAssertEqual(text.object?["key"], .string("SLING-1"))
-        XCTAssertEqual(text.object?["cut"], .string("body: text cut"))
     }
 }

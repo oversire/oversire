@@ -266,15 +266,6 @@ final class RelationCache {
         schedule(1) { [weak self] in self?.flush() }
     }
 
-    /// Reads the relations of a key that has none yet, and waits for the read to end. Main thread.
-    @MainActor
-    func loaded(_ key: String) async {
-        let k = key.uppercased()
-        guard relations(k) == nil, supports(k) else { return }
-        load([k])
-        await reads[k]?.settled()
-    }
-
     /// Writes the patch, then loads the item and the other items again.
     func apply(_ patch: RelationPatch, to key: String, done: @escaping (String?) -> Void) {
         guard let r = ref(key), let t = writer(r) else { done("OverSire does not know \(key)."); return }

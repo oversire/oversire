@@ -329,7 +329,7 @@ final class ActionCatalogTests: XCTestCase {
         for id in MemberCalls.local where d.actions.spec(id)?.perform != nil {
             XCTAssertTrue(d.actions.available(id), id)
         }
-        XCTAssertTrue(d.actions.available("work.context"), "a read stays on")
+        XCTAssertTrue(d.actions.available("session.list"), "a read stays on")
         XCTAssertTrue(d.actions.available("machine.mode"), "a client can switch back to Full")
     }
 

@@ -3,7 +3,7 @@ import OverSireCore
 
 // ─── Work facts ──────────────────────────────────────────────────────────────
 // All that the app knows about one work item: the item, its code, its sessions and its place in the queue.
-// The app fills it (WorkContext). The item page and the read tools show the same facts.
+// The app fills it (WorkContext) for the item page.
 
 struct WorkFacts: Codable, Hashable, Sendable {
     struct ItemFacts: Codable, Hashable, Sendable {
@@ -288,89 +288,4 @@ struct WorkFacts: Codable, Hashable, Sendable {
     var notes: [String] = []
 
     init(key: String) { self.key = key }
-
-    /// One line for a chip.
-    var summary: String {
-        guard let item else { return "No loaded item \(key)." }
-        var parts = ["\(item.key) \(item.status ?? item.group)"]
-        if !prs.isEmpty { parts.append("\(prs.count) PR\(prs.count == 1 ? "" : "s")") }
-        if let ci { parts.append("CI \(ci)") }
-        if !sessions.isEmpty { parts.append("\(sessions.count) session\(sessions.count == 1 ? "" : "s")") }
-        if !questions.isEmpty { parts.append("\(questions.count) question\(questions.count == 1 ? "" : "s")") }
-        if let q = queue { parts.append("queue \(q.position) of \(q.length)") }
-        if !blockers.isEmpty { parts.append("blocked by \(blockers.joined(separator: ", "))") }
-        return parts.joined(separator: " · ")
-    }
-}
-
-// ─── Byte limit ──────────────────────────────────────────────────────────────
-
-extension JSONValue {
-    /// The default byte limit of the data of a read action.
-    static let readLimit = 24_000
-
-    /// The value as JSON of at most `maxBytes` bytes. A cut drops the tail of the largest lists and the end of long texts,
-    /// and adds a `cut` field, for example "items: showing 40 of 212". A top-level list becomes `{"items": [...], "cut": ...}`.
-    func clipped(to maxBytes: Int = JSONValue.readLimit) -> JSONValue {
-        guard text.utf8.count > maxBytes else { return self }
-        var o: [String: JSONValue]
-        switch self {
-        case .object(let x): o = x
-        case .array: o = ["items": self]
-        case .string(let s): return .string(Self.prefix(s, bytes: maxBytes - 8))
-        default: return self
-        }
-        var notes: [String: String] = [:]
-        var counts: [String: Int] = [:]
-        func note() -> JSONValue? { notes.isEmpty ? nil : .string(notes.keys.sorted().map { notes[$0]! }.joined(separator: "; ")) }
-        for _ in 0..<12 {
-            o["cut"] = note()
-            let size = JSONValue.object(o).text.utf8.count + 48
-            guard size > maxBytes else { return .object(o) }
-            let fields = o.filter { $0.key != "cut" }.map { (key: $0.key, value: $0.value, size: $0.value.text.utf8.count) }
-            guard let big = fields.filter({ $0.value.canShrink }).max(by: { $0.size < $1.size }) else { break }
-            let budget = max(0, big.size - (size - maxBytes))
-            switch big.value {
-            case .array(let a):
-                let total = counts[big.key] ?? a.count
-                counts[big.key] = total
-                var lo = 0, hi = a.count - 1
-                while lo < hi {
-                    let mid = (lo + hi + 1) / 2
-                    if JSONValue.array(Array(a.prefix(mid))).text.utf8.count <= budget { lo = mid } else { hi = mid - 1 }
-                }
-                o[big.key] = .array(Array(a.prefix(lo)))
-                notes[big.key] = "\(big.key): showing \(lo) of \(total)"
-            case .string(let s):
-                o[big.key] = .string(Self.prefix(s, bytes: max(0, budget - 8)) + "…")
-                notes[big.key] = "\(big.key): text cut"
-            case .object:
-                o[big.key] = big.value.clipped(to: max(2, budget))
-                notes[big.key] = "\(big.key): cut"
-            default: break
-            }
-        }
-        o["cut"] = note()
-        if JSONValue.object(o).text.utf8.count <= maxBytes { return .object(o) }
-        return .object(["cut": .string("The data is larger than \(maxBytes) bytes."), "keys": .array(o.keys.sorted().map(JSONValue.string))])
-    }
-
-    private var canShrink: Bool {
-        switch self {
-        case .array(let a): return !a.isEmpty
-        case .string(let s): return s.utf8.count > 64
-        case .object(let o): return !o.isEmpty
-        default: return false
-        }
-    }
-
-    /// The start of `s` in at most `bytes` UTF-8 bytes of JSON text. Whole characters only.
-    private static func prefix(_ s: String, bytes: Int) -> String {
-        var lo = 0, hi = s.count
-        while lo < hi {
-            let mid = (lo + hi + 1) / 2
-            if JSONValue.string(String(s.prefix(mid))).text.utf8.count <= bytes { lo = mid } else { hi = mid - 1 }
-        }
-        return String(s.prefix(lo))
-    }
 }
