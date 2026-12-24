@@ -6,7 +6,7 @@ import OverSireTestKit
 @testable import OverSireAI
 
 final class AIRouterTests: XCTestCase {
-    let task = AITask(id: "digest:2026-10-16", kind: .digest, input: CIPrompts.digestInput(facts: ["3 runs failed."]))
+    let task = AITask(id: "digest:2026-10-16", kind: .digest, input: AIInput(text: "3 runs failed."))
 
     func testFirstAvailableEngineRuns() async throws {
         let off = FakeAIEngine(id: "off", available: false)

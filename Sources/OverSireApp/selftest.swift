@@ -772,7 +772,7 @@ private func selfTestSessionStatus() {
 }
 
 private func selfTestCIAssist() {
-    // CI assist: flaky runs, explanation parse, digest facts.
+    // CI assist: flaky runs and old configs.
     do {
         func run(_ id: Int, _ sha: String, _ c: String, _ at: String, wf: String = "ci") -> Run {
             Run(id: String(id), name: wf, displayTitle: "t", status: "completed", conclusion: c, headBranch: "main", headSha: sha, event: "push",
@@ -786,11 +786,6 @@ private func selfTestCIAssist() {
         check(CIAssist.passedOnRetry(old: (1, true), new: retry), "flaky: attempt 2 passed after attempt 1 failed")
         check(!CIAssist.passedOnRetry(old: (2, true), new: retry), "flaky: same attempt is not a retry")
         check(!CIAssist.passedOnRetry(old: nil, new: retry), "flaky: no history, no mark")
-        let e = CIAssist.parseExplanation("```json\n{\"cause\":\"The test needs Postgres 16.\",\"fix\":\"Pin the image.\",\"confidence\":\"sure\"}\n```")
-        check(e?.cause == "The test needs Postgres 16." && e?.fix == "Pin the image." && e?.confidence == "low", "explain: parse \(String(describing: e))")
-        check(CIAssist.parseExplanation("{\"cause\":\"\"}") == nil, "explain: empty cause is nil")
-        let now = parseISO("2026-10-01T20:00:00Z")!
-        let facts = CIAssist.digestFacts(runs: [("o/r", hist), ("o/old", [run(9, "z", "failure", "2026-09-01T10:00:00Z")])], agents: [], queued: 2, intake: 0, now: now)
         let oldAI = try? JSONDecoder().decode(AIConfig.self, from: Data(#"{"enabled":true,"model":"m","tidy":false}"#.utf8))
         check(oldAI?.enabled == true && oldAI?.tidy == false && oldAI?.flaky == true && oldAI?.digest == false && oldAI?.digestHour == 8, "old AI config decodes with the new defaults")
         // An old config still has the key of the global auto start (OVERSIRE-1101). It decodes, and the key does not come back.
@@ -799,7 +794,6 @@ private func selfTestCIAssist() {
         check(oldAgents != nil && oldAgents?.writeBack.enabled == true && oldAgents?.aiMode == .ask && oldAgents?.slots == ["p": 2]
               && !agentsAgain.contains("autoStart"), "old agents config decodes, and autoStart is not written again")
         check((try? JSONDecoder().decode(GeneralConfig.self, from: Data("{}".utf8)))?.theme == .dark, "empty general config is dark")
-        check(facts == ["6 runs in the last 24 h: 3 passed, 3 failed.", "Failures: r 3.", "2 items wait in the queue."], "digest facts \(facts)")
     }
 
     // Enhance: the last JSON with a verdict, and the original note stays.

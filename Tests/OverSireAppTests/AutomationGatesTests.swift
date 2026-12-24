@@ -116,16 +116,6 @@ final class AutomationGatesTests: XCTestCase {
         XCTAssertEqual(asked, 1)
     }
 
-    func testCIDigestWaitsForTheOwner() {
-        AI_CFG.digest = true
-        AI_CFG.digestHour = 0
-        let cia = CIAssist(path: dir.path + "/ci-assist.json", ai: { nil })
-        cia.mayAct = { false }
-        XCTAssertFalse(cia.digestDue())
-        cia.mayAct = { true }
-        XCTAssertTrue(cia.digestDue())
-    }
-
     // OVERSIRE-524: a client turns off each gate, also with no owner.
     func testClientTurnsOffEachGate() {
         XCTAssertTrue(ClientMode.mayAct(.full, owner: nil), "Full with no group acts")
@@ -150,11 +140,6 @@ final class AutomationGatesTests: XCTestCase {
         let w = PlaneWriteBack(path: dir.path + "/writeback.json", store: projects, trackers: ENV)
         w.mayAct = { [unowned self] in self.asked += 1; return gate() }
         w.sync([])
-        AI_CFG.digest = true
-        AI_CFG.digestHour = 0
-        let cia = CIAssist(path: dir.path + "/ci-assist.json", ai: { nil })
-        cia.mayAct = gate
-        XCTAssertFalse(cia.digestDue())
         let e = EpicAutoClose(path: nil, store: projects)
         e.enabled = { _ in true }
         e.mayAct = { [unowned self] in self.asked += 1; return gate() }

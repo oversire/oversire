@@ -369,10 +369,11 @@ public final class DaemonClient: Sendable {
         try await post("/v1/verify/findings/\(Self.escape(id))/state?by=\(by == .agent ? "agent" : "human")", change)
     }
 
-    /// Writes the result of the weekly AI job. Gives the number of findings that changed.
-    public func putFindingsAI(_ a: VerifyFindingsAI) async throws -> Int {
-        let r: VerifyFindingsAIResult = try await post("/v1/verify/findings/ai", a)
-        return r.updated
+    /// The cause of a failed run. The daemon asks its AI engine on a miss, so the call can take a minute.
+    public func explainRun(_ id: String, _ r: CIExplainRequest) async throws -> CIExplanation {
+        var req = try json("POST", "/v1/ci/runs/\(Self.escape(id))/explain", r)
+        req.timeoutInterval = 65
+        return try Self.decode(try await send(req))
     }
 
     /// The newest What changed note. Nil: the home has none, or it is an old daemon.
