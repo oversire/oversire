@@ -321,8 +321,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     var logs: LogStore?
     private var orderLog: WorkOrderLog?
     lazy var planner = PlannerBook(writes: STORE_WRITES)
-    lazy var plannerSignals = PlannerSignals(commands: ProcessRunner(), writes: STORE_WRITES)
-    var signalTimer: Timer?
     lazy var statusJob = StatusJob(path: STATUS_PATH, agents: agentIndex, queue: queue)
     lazy var writeBack: PlaneWriteBack = {
         let w = PlaneWriteBack(path: WRITEBACK_PATH, store: projectStore, trackers: ENV)
@@ -676,9 +674,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             if MODE == .full {
                 MainActor.assumeIsolated { self?.ciJobs.prune(now: Date()) }
             }
-            self?.scanImportGraphs()
         }
-        signalTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in self?.sendChangedPaths() }
         NotificationCenter.default.addObserver(forName: AppEnvironment.changed, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             WorkstreamIndex.formats = ENV.keyFormats
@@ -1171,23 +1167,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     }
 
     // MARK: - Run actions
-
-    // The Planner signals sync only with a cloud account. Without one, the paths stay on this Mac.
-    func sendChangedPaths() {
-        guard relay.canRun else { return }
-        var items: [String: (ItemRef, String)] = [:]
-        for (k, a) in agentIndex.agents where [.starting, .working, .waiting].contains(a.phase) {
-            guard let path = workstreams.stream(k)?.checkouts.first?.path, let found = projectStore.item(key: k),
-                  let ref = found.item.ref(in: found.snap.summary.ref) else { continue }
-            items[k] = (ref, path)
-        }
-        plannerSignals.tick(items)
-    }
-
-    func scanImportGraphs(force: Bool = false) {
-        guard relay.canRun else { return }
-        plannerSignals.scan(PROJECTS_CFG.orca.roots.filter { !$0.value.isEmpty }, force: force)
-    }
 
     func rerun(repo: String, runs: [Run], failedOnly: Bool) {
         guard !runs.isEmpty else { return }
