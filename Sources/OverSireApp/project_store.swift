@@ -771,40 +771,6 @@ final class ProjectStore {
     /// The short IDs of all loaded epics. One short ID means one epic on this Mac.
     var epicShortIDs: EpicShortIDs { EpicShortIDs(allEpics.map(\.epic)) }
 
-    // Sets the item and its open sub-items at all levels to the status. It answers, then reloads once (OVERSIRE-372).
-    // A sub-item that is not loaded uses the parent URL: the tracker writes by id.
-    // row: false leaves the item.state_changed row to the caller.
-    func setStatusWithSubItems(itemId: String, optionId: String, by actor: EventActor = .user, row: Bool = true, done: @escaping (Bool) -> Void) {
-        guard let found = item(itemId), let client = trackers.tracker(found.snap.summary.ref.workspace),
-              let parent = found.item.ref(in: found.snap.summary.ref),
-              let state = found.snap.option(optionId) else { done(false); return }
-        let snap = found.snap
-        let ids = [found.item.id] + snap.openDescendants(of: found.item.id)
-        let refs = ids.map { id in
-            snap.items.first { $0.id == id }?.ref(in: snap.summary.ref) ?? ItemRef(project: snap.summary.ref, id: id, key: "", url: parent.url)
-        }
-        ids.forEach { suppressNotify.insert($0) }
-        CallPriority.task(.user) { [weak self] in
-            var failed = 0
-            var worked: [String] = []
-            for ref in refs {
-                do {
-                    try await client.update(ref, ItemPatch(status: optionId))
-                    worked.append(ref.id)
-                } catch { failed += 1 }
-            }
-            let changed = worked
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                if failed > 0 { self.lastError = "Could not set \(failed) of \(refs.count) items to \(state.name)" }
-                else if row { self.events.stateSet(found.item, in: snap, to: optionId, actor: actor) }
-                self.record(LocalWrite(project: found.key, at: self.now(), marks: [], items: Dictionary(uniqueKeysWithValues: changed.map { ($0, [.status(optionId)]) }), epics: []), by: actor)
-                done(failed == 0)
-                self.refresh([found.key])
-            }
-        }
-    }
-
     /// For `--uishots`: a changed copy of a snapshot. The next refresh replaces it.
     func seed(_ snap: ProjectSnapshot) {
         let key = snap.summary.ref.storeKey

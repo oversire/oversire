@@ -18,7 +18,6 @@ protocol AppData: AnyObject {
     /// The event rows of today of each project, for the Queue page.
     var queueLog: QueueLogBook { get }
     var memory: ProjectMemory { get }
-    var prLanding: PRLanding { get }
     var areas: ItemAreaBook { get }
     var bindings: WorktreeBindingBook { get }
     var binder: WorktreeBinder { get }

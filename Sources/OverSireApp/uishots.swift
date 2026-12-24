@@ -48,7 +48,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     }()
     lazy var actions = AppActionCatalog(data: self)
     lazy var memory = ProjectMemory(writes: writes)
-    lazy var prLanding = MainActor.assumeIsolated { PRLanding(store: projectStore, events: projectStore.events) }
     lazy var epicAutoClose = EpicAutoClose(path: nil, store: projectStore)
     lazy var updater = Updater()
     /// The catalog that the home mirror holds, for the shots.

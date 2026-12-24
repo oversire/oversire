@@ -40,7 +40,7 @@ public struct ReviewPR: Codable, Hashable, Sendable {
     }
 }
 
-/// The body of PUT /v1/reviews/{key}/prs. The owner app tells the daemon the state of the pull requests.
+/// The body of PUT /v1/reviews/{key}/prs. The daemon of home tells the state of the pull requests.
 public struct PRUpdate: Codable, Hashable, Sendable {
     public var prs: [ReviewPR]
     public var cleanup: Bool

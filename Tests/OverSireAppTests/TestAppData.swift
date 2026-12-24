@@ -69,7 +69,6 @@ final class TestAppData: AppData {
         return b
     }()
     lazy var memory = ProjectMemory(writes: writes)
-    lazy var prLanding = MainActor.assumeIsolated { PRLanding(store: projectStore, events: projectStore.events) }
     lazy var epicAutoClose = EpicAutoClose(path: nil, store: projectStore)
     lazy var updater = Updater()
     lazy var repoCatalog = RepoCatalog()

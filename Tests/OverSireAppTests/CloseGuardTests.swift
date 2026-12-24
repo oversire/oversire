@@ -70,17 +70,6 @@ final class CloseGuardTests: XCTestCase {
         XCTAssertEqual(s, "s-todo")
     }
 
-    func testSetStatusWithSubItemsShowsAtOnce() async throws {
-        let store = store!, parent = parent!, child = child!
-        let ok: Bool = await withCheckedContinuation { c in
-            DispatchQueue.main.async { store.setStatusWithSubItems(itemId: parent.id, optionId: "s-done") { c.resume(returning: $0) } }
-        }
-        XCTAssertTrue(ok)
-        let seen = await MainActor.run { (store.item(parent.id)?.item.statusOptionId, store.item(child.id)?.item.statusOptionId) }
-        XCTAssertEqual(seen.0, "s-done")
-        XCTAssertEqual(seen.1, "s-done")
-    }
-
     func testDialogText() {
         let one = CloseGuard.spec(key: "A-1", state: "Done", open: 1)
         XCTAssertEqual(one.title, "A-1 has 1 open sub-item")
