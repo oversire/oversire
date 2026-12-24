@@ -7,7 +7,7 @@ struct ReadActions {
     let link: ActionLink
 
     var specs: [ActionSpec] {
-        [workContext, sessionList, questionList]
+        [workContext, sessionList]
     }
 
     private var workContext: ActionSpec {
@@ -26,37 +26,6 @@ struct ReadActions {
     private var sessionList: ActionSpec {
         ActionSpec(id: "session.list", title: "Sessions", help: "Lists the agent sessions: the item sessions on this Mac and the sessions on the other machines of the group. "
                    + "Returns {sessions}, each with the item key when OverSire knows it.", kind: .read)
-    }
-
-    private var questionList: ActionSpec {
-        let link = link
-        return ActionSpec(id: "question.list", title: "Questions", help: "Lists the agent questions that wait for an answer, with their items and options. Answer with question.answer. "
-                   + "`all` true adds the answered ones. Returns {questions}.", kind: .read,
-                   input: ActionSpec.args(["all": ("boolean", "Also the answered and closed questions.")])) { a in
-            await link.run { d, done in
-                let list = a.bool("all") == true ? d.questions.entries : d.questions.open
-                let rows: [JSONValue] = list.map { e in
-                    let q = e.question
-                    let state: String
-                    switch e.state {
-                    case .open: state = "open"
-                    case .sending: state = "sending"
-                    case .answeredHere, .answeredElsewhere: state = "answered"
-                    case .raced: state = "raced"
-                    case .gone: state = "gone"
-                    }
-                    return .object([
-                        "id": .string(q.id.rawValue), "key": d.questions.key(q).map(JSONValue.string) ?? .null, "state": .string(state),
-                        "via": .string(q.via.rawValue), "answerable": .bool(q.answerable), "askedAt": JSONValue(encoding: q.askedAt) ?? .null,
-                        "items": .array(q.items.map { i in
-                            .object(["id": .string(i.id), "text": .string(i.text), "kind": .string(i.kind.rawValue),
-                                     "options": .array(i.options.map { .string($0.label) }), "allowsOther": .bool(i.allowsOther)])
-                        }),
-                    ])
-                }
-                done(Self.ok("\(rows.count) question\(rows.count == 1 ? "" : "s").", .object(["questions": .array(rows)])))
-            }
-        }
     }
 
     // MARK: Rows

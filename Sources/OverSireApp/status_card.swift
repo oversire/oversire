@@ -165,12 +165,13 @@ struct StatusCard {
         switch s.state {
         case .stuck:
             b = [ActionButton("Send nudge", style: .primary, action: "status.approve", ["id": .string(s.id)]), ActionButton("Free the slot") { job.release(s.id) },
-                 ActionButton("Hold") { job.hold(s.id) }]
+                 ActionButton("Hold", action: "status.hold", ["id": .string(s.id)])]
         case .unfinished:
-            b = [ActionButton("Mark as blocked on you", style: .primary) { job.markBlocked(s.id) }, ActionButton("Ask the agent", action: "status.ask", ["id": .string(s.id)])]
+            b = [ActionButton("Mark as blocked on you", style: .primary, action: "status.markBlocked", ["id": .string(s.id)]),
+                 ActionButton("Ask the agent", action: "status.ask", ["id": .string(s.id)])]
         case .done:
             b = [ActionButton(StatusJob.frees(s) ? "Free the slot" : "Approve", style: .primary, action: "status.approve", ["id": .string(s.id)]),
-                 ActionButton("Hold") { job.hold(s.id) }]
+                 ActionButton("Hold", action: "status.hold", ["id": .string(s.id)])]
         case .working:
             b = [NSTextField.text("Nothing for you. The session works.", size: 12, color: Palette.dim)]
         case .blocked:

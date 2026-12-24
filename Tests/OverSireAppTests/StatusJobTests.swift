@@ -139,37 +139,36 @@ final class StatusJobTests: XCTestCase {
 
         job.toggle(s!.id, step: 1)
         XCTAssertEqual(job.status("A-1")?.report, "Manual check: 1 of 2 pass.\n- [ ] Take a capture on 2 displays\n- [x] Send it to Orca")
-        job.snooze(s!.id)
+
+        // The daemon has no record of this result, so the call takes it along.
+        let call = job.withResult(MemberCallRequest(action: "status.snooze", args: .object(["id": .string(s!.id)])))
+        XCTAssertEqual(call.args["result"]?["key"]?.string, "A-1")
+        var snoozed = s!
+        snoozed.snoozedUntil = clock.addingTimeInterval(86400)
+        job.absorb(answer: JSONValue(encoding: snoozed))
         XCTAssertTrue(job.blocking.isEmpty, "a snoozed status leaves the list")
     }
 
-    func testMarkAsBlockedTakesTheNextSteps() throws {
-        seed(.done, message: "I stop here.")
-        let s = made(.unfinished, next: ["Add the tests", "Update the docs"])
-        XCTAssertEqual(job.pending.map(\.state), [.unfinished])
-        job.markBlocked(s.id)
-        XCTAssertEqual(job.status("A-1")?.state, .blocked)
-        XCTAssertEqual(job.status("A-1")?.reply.needsYou.map(\.text), ["Add the tests", "Update the docs"])
-        XCTAssertTrue(job.pending.isEmpty)
-    }
-
-    func testAFailedSendKeepsTheStatusOpen() throws {
+    func testTheAnswerOfTheDaemonChangesTheStatus() {
         seed(.done, message: "I stop here.")
         let s = made(.unfinished, next: ["Add the tests"])
-        let data = TestAppData()
-        data.actions.forward = { req in
-            XCTAssertEqual(req.action, "session.send")
-            XCTAssertEqual(req.args["key"]?.string, "A-1")
-            return AppCallResult(id: "c", status: .notAllowed, summary: "A-1 has no session.")
-        }
-        agents.actions = { data.actions }
-        var err: ProviderError?
-        let sent = expectation(description: "done")
-        job.ask(s.id) { err = $0; sent.fulfill() }
-        wait(for: [sent], timeout: 5)
-        XCTAssertEqual(err?.message, "A-1 has no session.")
-        XCTAssertEqual(job.status("A-1")?.handled, .open, "the user can try again")
-        XCTAssertEqual(job.pending.count, 1)
+        XCTAssertEqual(job.pending.map(\.state), [.unfinished])
+        let call = MemberCallRequest(action: "status.markBlocked", args: .object(["id": .string(s.id)]))
+        XCTAssertEqual(job.withResult(call), call, "the daemon has each result of the AI")
+
+        var blocked = s
+        blocked.reply.state = .blocked
+        blocked.reply.needsYou = [.init(text: "Add the tests")]
+        blocked.ticks = [false]
+        job.absorb(answer: JSONValue(encoding: blocked))
+        XCTAssertEqual(job.status("A-1")?.reply.needsYou.map(\.text), ["Add the tests"])
+        XCTAssertTrue(job.pending.isEmpty)
+
+        blocked.handled = .held
+        job.absorb(answer: JSONValue(encoding: blocked))
+        job.absorb(answer: JSONValue(encoding: s))
+        XCTAssertEqual(job.status("A-1")?.handled, .held, "an older record changes nothing back")
+        XCTAssertEqual(job.statuses.count, 1)
     }
 
     private func row(_ id: String, _ kind: Event.Kind, _ at: Date, item: String = "A-1", actor: ActorType = .human) -> Event {
