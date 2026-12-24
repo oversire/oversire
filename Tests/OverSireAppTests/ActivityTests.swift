@@ -139,6 +139,20 @@ final class ActivityTests: XCTestCase {
         XCTAssertTrue(FeedLine(e) {}.accessibilityLabel()?.hasPrefix("OVERSIRE-2 Tracker: ") == true)
     }
 
+    @MainActor
+    func testARemovedWorktreeTellsWhoRemovedIt() {
+        let d = TestAppData()
+        let row = { (id: String, age: Double, type: ActorType, actor: String) in
+            let at = Date().addingTimeInterval(-age)
+            return OverSireCore.Event(seq: 1, seenAt: at, draft: EventDraft(id: id, at: at, kind: .worktreeRemoved, item: "ENG-1",
+                                                                           actorType: type, actor: actor, via: "git", summary: "Removed worktree"))
+        }
+        d.cleaner.load([:], removed: [row("a", 1, .system, "cleanup"), row("b", 2, .human, "Ada")])
+        let entries = ActivityFeed.entries(d)
+        XCTAssertEqual(entries.map(\.body), ["Automatic cleanup · the tracker does not change", "Cleanup by Ada · the tracker does not change"])
+        XCTAssertEqual(entries.first?.route, .item("ENG-1", .overview))
+    }
+
     func testChurnRowsAreDropped() {
         let t0 = Date(timeIntervalSince1970: 1000)
         func row(_ item: String, _ c: ItemChange, _ s: Double) -> ActivityEntry {
