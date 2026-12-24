@@ -1,9 +1,8 @@
 import Cocoa
 import OverSireCore
 import OverSireAI
-import OverSireAssistant
 
-// The actions of the app. Buttons, row menus, the ⌘K palette and the assistant run them here.
+// The actions of the app. Buttons, row menus, the ⌘K palette and the commands run them here.
 // The specs call the same models as the pages. The models live on the main thread.
 final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
     let link: ActionLink
@@ -23,7 +22,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
             + RepoActions(link: link, ci: ops).specs + IntakeActions(link: link).specs + GroomActions(link: link).specs + MachineActions(link: link).specs
             + EpicActions(link: link).specs + ProjectActions(link: link).specs + ReviewPRActions(link: link).specs
             + CIActions(link: link, jobs: { await MainActor.run { link.data?.ciJobs } }, reader: REPO_CLIENT, ops: ops).specs + FindingActions(link: link).specs
-            + MemberActions(link: link).specs + AppStartupActions(link: link).specs + SettingsActions(link: link).specs + ReadActions(link: link).specs + AlertActions(link: link).specs + PageActions(link: link).specs + PeopleActions(link: link, people: people).specs
+            + MemberActions(link: link).specs + AppStartupActions(link: link).specs + SettingsActions(link: link).specs + ReadActions(link: link).specs + AlertActions(link: link).specs + PeopleActions(link: link, people: people).specs
             + LimitActions(link: link).specs + PriceActions(link: link).specs + AgentActions(link: link).specs + TimeActions(link: link).specs
             + AutopilotActions(link: link).specs + ConductActions(link: link).specs
             + VendorAccountActions(link: link, desk: { ACCOUNT_DESK }).specs + CloudActions(link: link, control: { CLOUD_CONTROL }).specs + extra
@@ -63,7 +62,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
     /// A live read of a client: `mirror.read` on the source app. It gives the `data` of the answer.
     func read(_ values: [String: JSONValue]) async throws -> JSONValue {
         switch await run("mirror.read", ActionArgs(.object(values))) {
-        case .ok(_, let data, _):
+        case .ok(_, let data):
             guard let data else { throw ProviderError.decoding("The source app sent no data.") }
             return data
         case .failed(let m), .notAllowed(let m): throw ProviderError.vendor(code: "read", message: m)
@@ -98,8 +97,8 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
         }
     }
 
-    /// The page does not filter: the assistant sees all actions that a provider supports.
-    func specs(for page: PageContext?) async -> [ActionSpec] {
+    /// All actions that a provider supports.
+    func specs() async -> [ActionSpec] {
         await link.main([]) { d, done in done(self.supported(d)) }
     }
 
@@ -134,7 +133,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
             let sent = self.forwards(id)
             self.run(id, values) { r in
                 switch r {
-                case .ok(let m, _, _): if sent { MainActor.assumeIsolated { ClickToast.show(m, bad: false) } }
+                case .ok(let m, _): if sent { MainActor.assumeIsolated { ClickToast.show(m, bad: false) } }
                 case .failed(let m), .notAllowed(let m):
                     if sent { MainActor.assumeIsolated { ClickToast.show(m, bad: true) } } else { AlertConfirm.tell("\(spec.title) did not work", info: m, in: window) }
                 }
@@ -242,9 +241,6 @@ extension Route {
 /// The way from an action to the app. It holds the app weakly.
 final class ActionLink: @unchecked Sendable {
     weak var data: AppData?
-    /// True when the chat moves the window: Follow along. The assistant sets it.
-    var follows: @Sendable (String) async -> Bool = { _ in true }
-
     init(_ data: AppData) { self.data = data }
 
     /// Runs `body` on the main thread and waits for its answer. A second answer is dropped.

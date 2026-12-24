@@ -1,5 +1,4 @@
 import Cocoa
-import OverSireAssistant
 import OverSireCore
 import OverSireSync
 
@@ -455,7 +454,7 @@ final class IntakeDetailPage: Page {
                                                  "url": .string(url.absoluteString), "name": .string(name), "mimeType": .string(mime),
                                                  "data": .string(bytes.base64EncodedString())]
                 self?.data.actions.run("item.attach", args) { r in
-                    if case .ok(_, let d, _) = r, let id = d?["id"]?.string { done(.success(id)) }
+                    if case .ok(_, let d) = r, let id = d?["id"]?.string { done(.success(id)) }
                     else { done(.failure(.vendor(code: "attach", message: r.summary))) }
                 }
             }

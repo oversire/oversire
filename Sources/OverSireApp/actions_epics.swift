@@ -1,7 +1,6 @@
 import Foundation
 import OverSireCore
 import OverSireAI
-import OverSireAssistant
 
 // The epic actions. They write through ProjectStore. Each needs a tracker with the epics capability.
 struct EpicActions {

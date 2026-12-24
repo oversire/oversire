@@ -165,7 +165,6 @@ final class ConfigReloadTests: XCTestCase {
         func updatePolling() { calls.append("polling") }
         func applyShowIn() { calls.append("showIn") }
         func applyWindowHotKey() -> Bool { calls.append("windowKey"); return true }
-        func applyAssistantHotKey() -> Bool { calls.append("assistantKey"); return true }
         func applyCaptureHotKey() -> Bool { calls.append("captureKey"); return true }
         func showRestartNotice(_ text: String) { calls.append("notice: \(text)") }
     }

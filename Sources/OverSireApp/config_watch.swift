@@ -187,7 +187,6 @@ protocol ConfigApplying: AnyObject {
     func updatePolling()
     func applyShowIn()
     @discardableResult func applyWindowHotKey() -> Bool
-    @discardableResult func applyAssistantHotKey() -> Bool
     @discardableResult func applyCaptureHotKey() -> Bool
     func showRestartNotice(_ text: String)
 }
@@ -218,7 +217,6 @@ enum ConfigReload {
                 NotificationCenter.default.post(name: ArtifactTargetPush.changed, object: nil)
             }
             if live.contains(.general) { app.applyShowIn(); app.applyWindowHotKey() }
-            if live.contains(.general) || live.contains(.ai) { app.applyAssistantHotKey() }
             if !restart.isEmpty {
                 let names = restart.map(\.name).sorted()
                 app.showRestartNotice(restart.contains(.mode) ? "Restart OverSire to use the mode in config.json."

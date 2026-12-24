@@ -1,7 +1,6 @@
 import Foundation
 import OverSireCore
 import OverSireAI
-import OverSireAssistant
 
 // The conductor run actions (OVERSIRE-1151). The runs live on the home daemon (OVERSIRE-1149): a read and a change
 // of a run go to home, and the launch of a conductor goes to the daemon of its machine. The CLI has the `oversire
@@ -179,7 +178,7 @@ struct ConductActions {
     static func makeStart(_ a: ActionArgs, _ d: AppData) -> Result<ConductStart, ActionError> {
         let scope: JSONValue
         switch EpicActions.runScope(d, epic: a.string("epic") ?? "", key: a.string("key") ?? "", project: a.string("project")) {
-        case .ok(_, let data?, _): scope = data
+        case .ok(_, let data?): scope = data
         case .notAllowed(let why), .failed(let why): return .failure(ActionError(why))
         case .ok: return .failure(ActionError("The app gave no scope."))
         }

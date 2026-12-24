@@ -1,6 +1,5 @@
 import Foundation
 import OverSireCore
-import OverSireAssistant
 
 // The agent time actions (OVERSIRE-931). The tie calls the home daemon through TimeBook.
 // The CLI has its own command: `oversire item time tie` and `untie`.

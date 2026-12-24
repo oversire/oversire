@@ -50,8 +50,6 @@ public struct AITaskKind: RawRepresentable, Hashable, Sendable, Codable, Express
     public static let testMap: AITaskKind = "testMap"
     public static let findingRank: AITaskKind = "findingRank"
     public static let ciNote: AITaskKind = "ciNote"
-    /// The system prompt of the assistant chat. Not a job: ChatEngine runs it.
-    public static let assistant: AITaskKind = "assistant"
 }
 
 public struct AIInput: Hashable, Sendable, Codable {
@@ -98,6 +96,28 @@ public struct AITask: Hashable, Sendable, Codable {
         self.subject = subject
         self.input = input
         self.deadline = deadline
+    }
+}
+
+/// Tokens of one call. Contract: ai-task.json AIUsage.
+public struct AIUsage: Hashable, Sendable, Codable {
+    public var input: Int
+    public var output: Int
+    public var cached: Int?
+    public var costUSD: Double?
+
+    public init(input: Int, output: Int, cached: Int? = nil, costUSD: Double? = nil) {
+        self.input = input
+        self.output = output
+        self.cached = cached
+        self.costUSD = costUSD
+    }
+
+    public static func + (a: AIUsage, b: AIUsage) -> AIUsage {
+        let cached = (a.cached ?? 0) + (b.cached ?? 0)
+        let cost = (a.costUSD ?? 0) + (b.costUSD ?? 0)
+        return AIUsage(input: a.input + b.input, output: a.output + b.output, cached: cached == 0 ? nil : cached,
+                       costUSD: a.costUSD == nil && b.costUSD == nil ? nil : cost)
     }
 }
 

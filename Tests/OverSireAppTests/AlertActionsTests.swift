@@ -1,4 +1,3 @@
-import OverSireAssistant
 import OverSireCore
 import XCTest
 @testable import OverSireApp
@@ -21,7 +20,7 @@ final class AlertActionsTests: XCTestCase {
     func testShowGivesTheState() async {
         let a = await actions(FakeAlertsAPI(.success(CloudAlertsTests.state())))
         let r = await spec(a, "alerts.show").perform(ActionArgs())
-        guard case .ok(let summary, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(let summary, let data?) = r else { return XCTFail("\(r)") }
         XCTAssertTrue(summary.hasPrefix("Cloud alerts on: "), summary)
         XCTAssertEqual(data["access"], .string("ok"))
         XCTAssertEqual(data["settings"]?["delayMin"], .int(10))

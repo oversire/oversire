@@ -194,16 +194,6 @@ class Footer: NSView {
             addSubview(dot)
         }
 
-        let ask = NSButton(title: "Ask", target: NSApp.delegate, action: #selector(GHActionsBar.askAssistant))
-        ask.bezelStyle = .inline; ask.font = .systemFont(ofSize: 11)
-        ask.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
-        ask.imagePosition = .imageLeading
-        ask.contentTintColor = AI_COLOR
-        ask.toolTip = "Ask the assistant (⌘J)"
-        ask.setAccessibilityLabel("Ask the assistant")
-        ask.frame = NSRect(x: w - 196, y: 8, width: 64, height: 24)
-        addSubview(ask)
-
         // Settings gear
         let gear = NSButton(frame: NSRect(x: w - 100, y: 8, width: 36, height: 24))
         if let img = NSImage(systemSymbolName: "gearshape", accessibilityDescription: "Settings") { gear.image = img }

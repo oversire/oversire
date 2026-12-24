@@ -1,6 +1,5 @@
 import Foundation
 import OverSireCore
-import OverSireAssistant
 
 // The agent limits actions (OVERSIRE-844). Each one calls the home daemon through LimitsBook.
 // The CLI has its own commands: `oversire agent account limits`, `limits ack`, `limits levels`.

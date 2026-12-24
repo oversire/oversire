@@ -1,5 +1,4 @@
 import OverSireAI
-import OverSireAssistant
 import OverSireCore
 import OverSireTestKit
 import XCTest
@@ -141,7 +140,7 @@ final class MemberCallsTests: XCTestCase {
     func testIntakeCreateGivesTheIntakeItem() async throws {
         let rig = try await EpicRig(items: 0, epics: [])
         let r = await rig.d.actions.run("intake.create", ActionArgs(.object(["project": .string("FAKE"), "title": .string("Ask"), "body": .string("Why?")])))
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         XCTAssertNotNil(data["key"]?.string)
         XCTAssertNotNil(data["id"]?.string)
         XCTAssertNotNil(data["url"]?.string)
@@ -221,7 +220,7 @@ final class MemberCallsTests: XCTestCase {
         let key = rig.items[0].key
         _ = await rig.d.actions.run("item.comment", ActionArgs(.object(["key": .string(key), "body": .string("Hello")])))
         let r = await rig.d.actions.run("mirror.read", ActionArgs(.object(["what": .string("comments"), "item": .string(key)])))
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         let rows = try MirrorCodec.value(MirrorRows<[Comment]>.self, from: data).rows
         XCTAssertEqual(rows.compactMap(\.body), ["Hello"])
     }
@@ -232,7 +231,7 @@ final class MemberCallsTests: XCTestCase {
         let key = rig.items[0].key
         _ = await rig.d.actions.run("item.edit", ActionArgs(.object(["key": .string(key), "body": .string("Fresh body")])))
         let r = await rig.d.actions.run("mirror.read", ActionArgs(.object(["what": .string("item"), "item": .string(key)])))
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         let rows = try MirrorCodec.value(MirrorRows<Item>.self, from: data).rows
         XCTAssertEqual(rows.body, "Fresh body")
         let gone = await rig.d.actions.run("mirror.read", ActionArgs(.object(["what": .string("item"), "item": .string("NOPE-1")])))
@@ -243,7 +242,7 @@ final class MemberCallsTests: XCTestCase {
         let rig = try await EpicRig()
         let project = rig.d.projectStore.snapshots.keys.first ?? ""
         let r = await rig.d.actions.run("mirror.read", ActionArgs(.object(["what": .string("options"), "project": .string(project)])))
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         _ = try MirrorCodec.value(MirrorRows<ItemOptions>.self, from: data)
         let bad = await rig.d.actions.run("mirror.read", ActionArgs(.object(["what": .string("nope")])))
         XCTAssertEqual(bad, .notAllowed("mirror.read has no read nope."))
@@ -298,7 +297,7 @@ final class MemberCallsTests: XCTestCase {
     func testMirrorReadGivesProjectSettings() async throws {
         let rig = try await EpicRig()
         let r = await read(rig.d, ["what": .string("projectSettings"), "project": .string("FAKE")])
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         let got = try MirrorCodec.value(MirrorRows<ProjectSettingsRead>.self, from: data).rows
         XCTAssertEqual(got.settings.name, "Fake project")
         XCTAssertTrue(got.editable.contains(.features))
@@ -312,11 +311,11 @@ final class MemberCallsTests: XCTestCase {
         _ = try await rig.fake.attach(AttachmentUpload(name: "a.png", mimeType: "image/png", data: Data([1])), to: item)
         let ref = try MirrorCodec.body(item)
         let r = await read(rig.d, ["what": .string("attachments"), "ref": ref])
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         let rows = try MirrorCodec.value(MirrorRows<[ItemAttachment]>.self, from: data).rows
         XCTAssertEqual(rows.map(\.name), ["a.png"])
         let l = await read(rig.d, ["what": .string("attachmentLink"), "ref": ref, "attachment": try MirrorCodec.body(rows[0])])
-        guard case .ok(_, let linkData?, _) = l else { return XCTFail("\(l)") }
+        guard case .ok(_, let linkData?) = l else { return XCTFail("\(l)") }
         let expected = try await rig.fake.attachmentURL(rows[0], of: item).absoluteString
         XCTAssertEqual(try MirrorCodec.value(MirrorRows<String>.self, from: linkData).rows, expected)
         let other = ItemRef(project: ProjectRef(workspace: "other", id: "x"), id: "i", key: "X-1", url: item.url)
@@ -327,14 +326,14 @@ final class MemberCallsTests: XCTestCase {
     func testMirrorReadGivesIntakeKeys() async throws {
         let (d, key) = try await assetRig()
         let r = await read(d, ["what": .string("intakeKeys"), "project": .string(key)])
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(try MirrorCodec.value(MirrorRows<[String: Int]>.self, from: data).rows, ["wi-1": 12])
     }
 
     func testMirrorReadResolvesImages() async throws {
         let (d, key) = try await assetRig()
         let r = await read(d, ["what": .string("images"), "project": .string(key), "markdown": .string("![a](asset-1)")])
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(try MirrorCodec.value(MirrorRows<String>.self, from: data).rows, "![a](https://files.example/asset-1?sig=1)")
     }
 
@@ -391,7 +390,7 @@ final class MemberCallsTests: XCTestCase {
     func testAddLabelWritesTheEvent() async throws {
         let rig = try await EpicRig()
         let r = await apply(rig, "project.addLabel", ["project": .string("FAKE"), "name": .string("groomed"), "color": .string("#3B82F6")])
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         let id = try XCTUnwrap(data["id"]?.string)
         let labels = try await rig.fake.settings(rig.fake.project).labels
         XCTAssertTrue(labels.contains { $0.id == id && $0.name == "groomed" })
@@ -407,7 +406,7 @@ final class MemberCallsTests: XCTestCase {
         let lines = [GroomResult.Proposal(kind: .done, keys: [rig.items[0].key], reason: "Shipped."),
                      GroomResult.Proposal(kind: .done, keys: [rig.items[1].key], reason: "Also shipped.")]
         let r = await apply(rig, "groom.apply", ["project": .string("FAKE"), "lines": try JSONValue.encoded(lines)])
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         let out = try MirrorCodec.value(GroomOutcome.self, from: try XCTUnwrap(data["outcome"]))
         XCTAssertEqual(out.written, lines.map(\.id))
         XCTAssertEqual(data["undoable"], .bool(true))
@@ -432,7 +431,7 @@ final class MemberCallsTests: XCTestCase {
         let line = GroomResult.Proposal(kind: .done, keys: [rig.items[0].key], reason: "Shipped.")
         _ = await apply(rig, "groom.apply", ["project": .string("FAKE"), "lines": try JSONValue.encoded([line])])
         let r = await apply(rig, "groom.undo", ["project": .string("FAKE")])
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         let out = try MirrorCodec.value(GroomJournal.UndoOutcome.self, from: data)
         XCTAssertEqual(out.undone.count, 1)
         let status = try await rig.fake.detail(rig.items[0]).item.statusOptionId
@@ -447,11 +446,11 @@ final class MemberCallsTests: XCTestCase {
         let made = try await rig.fake.createIntake(ItemDraft(title: "Idea", bodyMarkdown: "Text."), in: rig.fake.project)
         await rig.reload()
         let r = await read(rig.d, ["what": .string("intakeDetails"), "project": .string("FAKE"), "intakeItems": try JSONValue.encoded([made.intake])])
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         let rows = try MirrorCodec.value(MirrorRows<[String: IntakeDetail]>.self, from: data).rows
         XCTAssertEqual(rows[made.intake.workItemId]?.body, "Text.")
         let c = await read(rig.d, ["what": .string("groomChanged"), "project": .string("FAKE")])
-        guard case .ok(_, let changed?, _) = c else { return XCTFail("\(c)") }
+        guard case .ok(_, let changed?) = c else { return XCTFail("\(c)") }
         XCTAssertEqual(try MirrorCodec.value(MirrorRows<[String]>.self, from: changed).rows, [])
         let bad = await read(rig.d, ["what": .string("groomChanged"), "project": .string("NOPE")])
         XCTAssertEqual(bad, .notAllowed("OverSire has no loaded project NOPE."))

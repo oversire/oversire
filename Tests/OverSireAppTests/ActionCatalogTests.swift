@@ -1,7 +1,6 @@
 import XCTest
 import OverSireCore
 import OverSireAI
-import OverSireAssistant
 import OverSireTestKit
 @testable import OverSireApp
 
@@ -325,7 +324,7 @@ final class ActionCatalogTests: XCTestCase {
         // queue.list shows the rules of the lane.
         _ = await rig.d.actions.run("queue.add", ActionArgs(.object(["key": .string("fake-1")])))
         let list = await rig.d.actions.run("queue.list", ActionArgs(.object(["project": .string("FAKE")])))
-        guard case .ok(_, let data?, _) = list else { return XCTFail("\(list)") }
+        guard case .ok(_, let data?) = list else { return XCTFail("\(list)") }
         let lanes = try XCTUnwrap(data["lanes"]?.array)
         XCTAssertEqual(lanes.count, 1)
         XCTAssertEqual(lanes.first?["project"], .string("FAKE"))
@@ -525,7 +524,7 @@ final class ActionCatalogTests: XCTestCase {
     func testCreateItemWithEpic() async throws {
         let rig = try await EpicRig()
         let r = await rig.d.actions.run("item.create", args(["project": .string("FAKE"), "title": .string("New one"), "epic": .string("Review desk")]))
-        guard case .ok(let summary, let data, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(let summary, let data) = r else { return XCTFail("\(r)") }
         XCTAssertTrue(summary.hasSuffix(" in Review desk."), summary)
         let key = try XCTUnwrap(data?["key"]?.string)
         await until("the snapshot has the item") { await rig.snapshot()?.items.contains { $0.key == key } == true }
@@ -539,7 +538,7 @@ final class ActionCatalogTests: XCTestCase {
     func testEpicListCreateUpdateAndAddItems() async throws {
         let rig = try await EpicRig()
         let make = await rig.d.actions.run("epic.create", args(["project": .string("FAKE"), "title": .string("Billing"), "targetDate": .string("2030-01-31")]))
-        guard case .ok(_, let data, _) = make else { return XCTFail("\(make)") }
+        guard case .ok(_, let data) = make else { return XCTFail("\(make)") }
         let id = try XCTUnwrap(data?["id"]?.string)
         let bad = await rig.d.actions.run("epic.create", args(["project": .string("FAKE"), "title": .string("X"), "targetDate": .string("soon")]))
         XCTAssertEqual(bad, .notAllowed("targetDate must be a date as YYYY-MM-DD."))
@@ -554,7 +553,7 @@ final class ActionCatalogTests: XCTestCase {
         let add = await rig.d.actions.run("epic.addItems", args(["project": .string("FAKE"), "epic": .string(id), "keys": .array(keys)]))
         XCTAssertEqual(add, .ok(summary: "2 items are in Billing."))
         let list = await rig.d.actions.run("epic.list", args(["project": .string("FAKE")]))
-        guard case .ok(_, let rows?, _) = list else { return XCTFail("\(list)") }
+        guard case .ok(_, let rows?) = list else { return XCTFail("\(list)") }
         let billing = try XCTUnwrap(rows.array?.first { $0["title"]?.string == "Billing" })
         XCTAssertEqual(billing["progress"]?.string, "0 of 2 done")
         let missing = await rig.d.actions.run("epic.addItems", args(["project": .string("FAKE"), "epic": .string(id), "keys": .array([.string("FAKE-99")])]))
@@ -613,10 +612,10 @@ final class ActionCatalogTests: XCTestCase {
         XCTAssertEqual(after.last?.markdown, "Health: On track")
         XCTAssertEqual(after.count, 2)
         let list = await rig.d.actions.run("epic.list", args(["project": .string("FAKE")]))
-        guard case .ok(_, let rows?, _) = list else { return XCTFail("\(list)") }
+        guard case .ok(_, let rows?) = list else { return XCTFail("\(list)") }
         XCTAssertEqual(rows.array?.first?["health"]?.string, "on_track")
         let show = await rig.d.actions.run("epic.show", args(["project": .string("FAKE"), "epic": .string("Review desk")]))
-        guard case .ok(_, let data?, _) = show else { return XCTFail("\(show)") }
+        guard case .ok(_, let data?) = show else { return XCTFail("\(show)") }
         XCTAssertEqual(data["health"]?.string, "on_track")
     }
 
@@ -646,12 +645,12 @@ final class ActionCatalogTests: XCTestCase {
         let rig = try await EpicRig()
         await MainActor.run { rig.d.projectStore.hold = true }
         let make = await rig.d.actions.run("epic.create", args(["project": .string("FAKE"), "title": .string("Billing")]))
-        guard case .ok(_, let data, _) = make, let id = data?["id"]?.string else { return XCTFail("\(make)") }
+        guard case .ok(_, let data) = make, let id = data?["id"]?.string else { return XCTFail("\(make)") }
         let keys = rig.items.prefix(2).map { JSONValue.string($0.key) }
         let add = await rig.d.actions.run("epic.addItems", args(["project": .string("FAKE"), "epic": .string(id), "keys": .array(keys)]))
         XCTAssertEqual(add, .ok(summary: "2 items are in Billing."))
         let list = await rig.d.actions.run("epic.list", args(["project": .string("FAKE")]))
-        guard case .ok(_, let rows?, _) = list else { return XCTFail("\(list)") }
+        guard case .ok(_, let rows?) = list else { return XCTFail("\(list)") }
         let billing = try XCTUnwrap(rows.array?.first { $0["title"]?.string == "Billing" })
         XCTAssertEqual(billing["progress"]?.string, "0 of 2 done")
         let upd = await rig.d.actions.run("epic.update", args(["project": .string("FAKE"), "epic": .string("Billing"), "state": .string("active")]))
@@ -670,7 +669,7 @@ final class ActionCatalogTests: XCTestCase {
         let rig = try await EpicRig()
         try await inEpic(rig, 2)
         let r = await rig.d.actions.run("epic.show", args(["project": .string("FAKE"), "epic": .string("Review desk")]))
-        guard case .ok(let summary, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(let summary, let data?) = r else { return XCTFail("\(r)") }
         XCTAssertTrue(summary.hasPrefix("Review desk: 0 of 2 done."), summary)
         let steps = try XCTUnwrap(data["steps"]?.array)
         XCTAssertEqual(steps.compactMap { $0["key"]?.string }.sorted(), rig.items.prefix(2).map(\.key).sorted())
@@ -689,7 +688,7 @@ final class ActionCatalogTests: XCTestCase {
         try await inEpic(rig, 5)
         await MainActor.run { for i in rig.items.prefix(2) { rig.d.projectStore.relations.prime(i.key, [], at: Date()) } }
         let r = await rig.d.actions.run("epic.plan", args(["project": .string("FAKE")]))
-        guard case .ok(let summary, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(let summary, let data?) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(data["relations"]?["loaded"], .int(2))
         XCTAssertEqual(data["relations"]?["total"], .int(5))
         XCTAssertTrue(summary.contains("Relations 2 of 5 loaded"), summary)
@@ -890,7 +889,7 @@ final class ActionCatalogTests: XCTestCase {
     func testItemCreateGivesIdAndURL() async throws {
         let rig = try await EpicRig(items: 0, epics: [])
         let r = await rig.d.actions.run("item.create", ActionArgs(.object(["project": .string("FAKE"), "title": .string("Made")])))
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         let items = try await rig.fake.items(rig.fake.project, since: nil, limit: 10)
         XCTAssertEqual(data["key"]?.string, items.first?.key)
         XCTAssertEqual(data["id"]?.string, items.first?.id)
@@ -993,7 +992,7 @@ final class ActionCatalogTests: XCTestCase {
                         devices: [])
         c.use(s)
         let r = await TestAppData().actions.run("machine.list", ActionArgs(.object([:])))
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         let rows = data.array ?? []
         XCTAssertEqual(rows.compactMap { $0.object?["machine"]?.string }, ["mbp", "mini"])
         XCTAssertEqual(rows.compactMap { $0.object?["role"]?.string }, ["home", "worker"])
@@ -1023,7 +1022,7 @@ final class ActionCatalogTests: XCTestCase {
         var sw = ModeSwitch(state: { mode }, write: { calls.written.append($0) }, desk: { desk }, relaunch: { calls.relaunches += 1 }, settle: {})
         let client = ActionArgs(.object(["mode": .string("client")]))
 
-        let agent = await sw.run(ActionArgs(.object(["mode": .string("client")]), caller: .assistant(thread: "t")))
+        let agent = await sw.run(ActionArgs(.object(["mode": .string("client")]), caller: .cli(agent: "claude s1")))
         guard case .notAllowed = agent else { return XCTFail("\(agent)") }
         let same = await sw.run(ActionArgs(.object(["mode": .string("full")])))
         XCTAssertEqual(same.summary, "This Mac is in full mode already.")

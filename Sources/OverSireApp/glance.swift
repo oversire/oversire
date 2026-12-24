@@ -132,7 +132,6 @@ final class GlanceVC: NSViewController {
         strip.onSelect = { [weak self] i in self?.select(i < tabs.count ? tabs[i] : .now) }
         head.addArrangedSubview(strip)
         head.addArrangedSubview(Spacer())
-        head.addArrangedSubview(ActionButton("Ask", symbol: "sparkles") { (NSApp.delegate as? GHActionsBar)?.askAssistant() }.labeled("Ask the assistant"))
         head.addArrangedSubview(ActionButton("", symbol: "macwindow") { [weak self] in self?.open(.home) }.labeled("Open the window"))
     }
 

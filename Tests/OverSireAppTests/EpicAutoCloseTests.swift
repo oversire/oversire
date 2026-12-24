@@ -1,4 +1,3 @@
-import OverSireAssistant
 import OverSireCore
 import OverSireSync
 import OverSireTestKit
@@ -162,10 +161,10 @@ final class EpicAutoCloseTests: XCTestCase {
         let spec = EpicActions(link: ActionLink(rig.d)).specs.first { $0.id == "epic.autoClose" }!
         let caller = ActionCaller.cli(agent: "codex s1")
         let read = await spec.perform(ActionArgs(.object(["project": .string("FAKE")]), caller: caller))
-        guard case .ok(_, let data, _) = read else { return XCTFail("\(read)") }
+        guard case .ok(_, let data) = read else { return XCTFail("\(read)") }
         XCTAssertEqual(data?["on"]?.bool, true)
         let off = await spec.perform(ActionArgs(.object(["project": .string("FAKE"), "on": .bool(false)]), caller: caller))
-        guard case .ok(_, let offData, _) = off else { return XCTFail("\(off)") }
+        guard case .ok(_, let offData) = off else { return XCTFail("\(off)") }
         XCTAssertEqual(offData?["on"]?.bool, false)
         XCTAssertFalse(PROJECTS_CFG.local("FAKE").closeDoneEpics)
         let row = await rig.row(.projectSettingsChanged)
@@ -177,7 +176,7 @@ final class EpicAutoCloseTests: XCTestCase {
         let n = await rig.outlet.rows.filter { $0.kind == .projectSettingsChanged }.count
         XCTAssertEqual(n, 1, "no change, no row")
         let readOff = await spec.perform(ActionArgs(.object(["project": .string("FAKE")]), caller: caller))
-        guard case .ok(_, let readData, _) = readOff else { return XCTFail("\(readOff)") }
+        guard case .ok(_, let readData) = readOff else { return XCTFail("\(readOff)") }
         XCTAssertEqual(readData?["on"]?.bool, false)
         let miss = await spec.perform(ActionArgs(.object(["project": .string("NOPE")]), caller: caller))
         XCTAssertEqual(miss, .notAllowed("OverSire has no loaded project NOPE."))

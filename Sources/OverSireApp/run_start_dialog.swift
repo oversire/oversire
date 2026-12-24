@@ -419,7 +419,7 @@ final class RunStartDialog: NSObject {
         actions.run("conduct.preview", model.args) { [weak self] r in
             guard let self else { return }
             switch r {
-            case .ok(_, let data?, _):
+            case .ok(_, let data?):
                 do { self.show(try Self.value(data)) } catch { self.failure = "The daemon sent a plan that OverSire cannot read." }
             case .ok: self.failure = "The daemon sent no plan."
             case .failed(let t), .notAllowed(let t): self.failure = t
@@ -442,7 +442,7 @@ final class RunStartDialog: NSObject {
         actions.run("conduct.start", model.args) { [weak self] r in
             guard let self else { return }
             switch r {
-            case .ok(_, let data?, _):
+            case .ok(_, let data?):
                 let launched: ConductLaunched? = try? Self.value(data)
                 self.launchedOn = launched?.machine.rawValue ?? self.model.machine
             case .ok: self.launchedOn = self.model.machine

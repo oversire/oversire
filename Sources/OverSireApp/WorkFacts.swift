@@ -5,32 +5,32 @@ import OverSireCore
 // All that the app knows about one work item: the item, its code, its sessions and its place in the queue.
 // The app fills it (WorkContext). The item page and the read tools show the same facts.
 
-public struct WorkFacts: Codable, Hashable, Sendable {
-    public struct ItemFacts: Codable, Hashable, Sendable {
-        public var key: String
-        public var title: String
-        public var url: String
-        public var project: String
-        public var status: String?
+struct WorkFacts: Codable, Hashable, Sendable {
+    struct ItemFacts: Codable, Hashable, Sendable {
+        var key: String
+        var title: String
+        var url: String
+        var project: String
+        var status: String?
         /// todo, progress, review, blocked or done.
-        public var group: String
-        public var priority: String?
-        public var assignees: [String]
-        public var labels: [String]
-        public var parent: String?
-        public var updatedAt: Date
+        var group: String
+        var priority: String?
+        var assignees: [String]
+        var labels: [String]
+        var parent: String?
+        var updatedAt: Date
         /// Markdown. The facts keep the start of a long body.
-        public var body: String?
+        var body: String?
         /// "YYYY-MM-DD"
-        public var startDate: String?
-        public var dueDate: String?
+        var startDate: String?
+        var dueDate: String?
         /// The label of the tracker, for example M or 5.
-        public var estimate: String?
-        public var createdAt: Date?
+        var estimate: String?
+        var createdAt: Date?
 
-        public init(key: String, title: String, url: String, project: String, status: String?, group: String, priority: String?,
-                    assignees: [String], labels: [String], parent: String?, updatedAt: Date, body: String?,
-                    startDate: String? = nil, dueDate: String? = nil, estimate: String? = nil, createdAt: Date? = nil) {
+        init(key: String, title: String, url: String, project: String, status: String?, group: String, priority: String?,
+             assignees: [String], labels: [String], parent: String?, updatedAt: Date, body: String?,
+             startDate: String? = nil, dueDate: String? = nil, estimate: String? = nil, createdAt: Date? = nil) {
             self.key = key
             self.title = title
             self.url = url
@@ -50,13 +50,13 @@ public struct WorkFacts: Codable, Hashable, Sendable {
         }
     }
 
-    public struct SubItem: Codable, Hashable, Sendable {
-        public var key: String
-        public var title: String
-        public var status: String?
-        public var done: Bool
+    struct SubItem: Codable, Hashable, Sendable {
+        var key: String
+        var title: String
+        var status: String?
+        var done: Bool
 
-        public init(key: String, title: String, status: String?, done: Bool) {
+        init(key: String, title: String, status: String?, done: Bool) {
             self.key = key
             self.title = title
             self.status = status
@@ -64,24 +64,24 @@ public struct WorkFacts: Codable, Hashable, Sendable {
         }
     }
 
-    public struct Progress: Codable, Hashable, Sendable {
-        public var done: Int
-        public var total: Int
+    struct Progress: Codable, Hashable, Sendable {
+        var done: Int
+        var total: Int
 
-        public init(done: Int, total: Int) {
+        init(done: Int, total: Int) {
             self.done = done
             self.total = total
         }
     }
 
-    public struct Relation: Codable, Hashable, Sendable {
+    struct Relation: Codable, Hashable, Sendable {
         /// blockedBy, blocks, relatesTo, duplicate, ...
-        public var kind: String
-        public var key: String
-        public var title: String?
-        public var done: Bool?
+        var kind: String
+        var key: String
+        var title: String?
+        var done: Bool?
 
-        public init(kind: String, key: String, title: String?, done: Bool?) {
+        init(kind: String, key: String, title: String?, done: Bool?) {
             self.kind = kind
             self.key = key
             self.title = title
@@ -89,22 +89,22 @@ public struct WorkFacts: Codable, Hashable, Sendable {
         }
     }
 
-    public struct PR: Codable, Hashable, Sendable {
-        public var repo: String
-        public var number: Int
-        public var title: String
-        public var state: String
-        public var url: String
-        public var head: String
-        public var base: String
-        public var draft: Bool
-        public var review: String?
-        public var author: String
-        public var mine: Bool
-        public var updatedAt: String
+    struct PR: Codable, Hashable, Sendable {
+        var repo: String
+        var number: Int
+        var title: String
+        var state: String
+        var url: String
+        var head: String
+        var base: String
+        var draft: Bool
+        var review: String?
+        var author: String
+        var mine: Bool
+        var updatedAt: String
 
-        public init(repo: String, number: Int, title: String, state: String, url: String, head: String, base: String, draft: Bool,
-                    review: String?, author: String, mine: Bool, updatedAt: String) {
+        init(repo: String, number: Int, title: String, state: String, url: String, head: String, base: String, draft: Bool,
+             review: String?, author: String, mine: Bool, updatedAt: String) {
             self.repo = repo
             self.number = number
             self.title = title
@@ -120,13 +120,13 @@ public struct WorkFacts: Codable, Hashable, Sendable {
         }
     }
 
-    public struct Job: Codable, Hashable, Sendable {
-        public var id: String
-        public var name: String
-        public var conclusion: String?
-        public var url: String?
+    struct Job: Codable, Hashable, Sendable {
+        var id: String
+        var name: String
+        var conclusion: String?
+        var url: String?
 
-        public init(id: String, name: String, conclusion: String?, url: String?) {
+        init(id: String, name: String, conclusion: String?, url: String?) {
             self.id = id
             self.name = name
             self.conclusion = conclusion
@@ -134,25 +134,25 @@ public struct WorkFacts: Codable, Hashable, Sendable {
         }
     }
 
-    public struct Run: Codable, Hashable, Sendable {
-        public var repo: String
-        public var id: String
-        public var workflow: String
-        public var branch: String
-        public var sha: String
-        public var status: String
-        public var conclusion: String?
-        public var url: String
-        public var updatedAt: String
+    struct Run: Codable, Hashable, Sendable {
+        var repo: String
+        var id: String
+        var workflow: String
+        var branch: String
+        var sha: String
+        var status: String
+        var conclusion: String?
+        var url: String
+        var updatedAt: String
         /// The PR whose head the run tests.
-        public var pr: Int?
+        var pr: Int?
         /// The run is on the base branch, not on the item branch.
-        public var onBase: Bool
+        var onBase: Bool
         /// The failed jobs of a failed run. Nil: not read.
-        public var failedJobs: [Job]?
+        var failedJobs: [Job]?
 
-        public init(repo: String, id: String, workflow: String, branch: String, sha: String, status: String, conclusion: String?, url: String,
-                    updatedAt: String, pr: Int?, onBase: Bool, failedJobs: [Job]? = nil) {
+        init(repo: String, id: String, workflow: String, branch: String, sha: String, status: String, conclusion: String?, url: String,
+             updatedAt: String, pr: Int?, onBase: Bool, failedJobs: [Job]? = nil) {
             self.repo = repo
             self.id = id
             self.workflow = workflow
@@ -167,25 +167,25 @@ public struct WorkFacts: Codable, Hashable, Sendable {
             self.failedJobs = failedJobs
         }
 
-        public var failed: Bool { status == "completed" && conclusion == "failure" }
+        var failed: Bool { status == "completed" && conclusion == "failure" }
     }
 
-    public struct Session: Codable, Hashable, Sendable {
-        public var machine: String
+    struct Session: Codable, Hashable, Sendable {
+        var machine: String
         /// The session runs on this Mac.
-        public var local: Bool
-        public var agent: String
+        var local: Bool
+        var agent: String
         /// For example working, needsInput, done.
-        public var state: String
-        public var since: Date
-        public var repo: String?
-        public var branch: String?
-        public var workspace: String?
+        var state: String
+        var since: Date
+        var repo: String?
+        var branch: String?
+        var workspace: String?
         /// The last agent reply or the error, short.
-        public var message: String?
+        var message: String?
 
-        public init(machine: String, local: Bool, agent: String, state: String, since: Date, repo: String?, branch: String?,
-                    workspace: String?, message: String?) {
+        init(machine: String, local: Bool, agent: String, state: String, since: Date, repo: String?, branch: String?,
+             workspace: String?, message: String?) {
             self.machine = machine
             self.local = local
             self.agent = agent
@@ -198,14 +198,14 @@ public struct WorkFacts: Codable, Hashable, Sendable {
         }
     }
 
-    public struct Question: Codable, Hashable, Sendable {
-        public var id: String
-        public var text: String
-        public var items: Int
-        public var via: String
-        public var askedAt: Date
+    struct Question: Codable, Hashable, Sendable {
+        var id: String
+        var text: String
+        var items: Int
+        var via: String
+        var askedAt: Date
 
-        public init(id: String, text: String, items: Int, via: String, askedAt: Date) {
+        init(id: String, text: String, items: Int, via: String, askedAt: Date) {
             self.id = id
             self.text = text
             self.items = items
@@ -214,16 +214,16 @@ public struct WorkFacts: Codable, Hashable, Sendable {
         }
     }
 
-    public struct Queue: Codable, Hashable, Sendable {
-        public var project: String
+    struct Queue: Codable, Hashable, Sendable {
+        var project: String
         /// 1 is the first entry of the lane.
-        public var position: Int
-        public var length: Int
-        public var condition: String
+        var position: Int
+        var length: Int
+        var condition: String
         /// Why the entry does not start now. Nil: it starts next.
-        public var waits: String?
+        var waits: String?
 
-        public init(project: String, position: Int, length: Int, condition: String, waits: String?) {
+        init(project: String, position: Int, length: Int, condition: String, waits: String?) {
             self.project = project
             self.position = position
             self.length = length
@@ -232,14 +232,14 @@ public struct WorkFacts: Codable, Hashable, Sendable {
         }
     }
 
-    public struct Order: Codable, Hashable, Sendable {
-        public var id: String
-        public var state: String
-        public var runner: String
-        public var createdAt: Date
-        public var hold: String?
+    struct Order: Codable, Hashable, Sendable {
+        var id: String
+        var state: String
+        var runner: String
+        var createdAt: Date
+        var hold: String?
 
-        public init(id: String, state: String, runner: String, createdAt: Date, hold: String?) {
+        init(id: String, state: String, runner: String, createdAt: Date, hold: String?) {
             self.id = id
             self.state = state
             self.runner = runner
@@ -248,49 +248,49 @@ public struct WorkFacts: Codable, Hashable, Sendable {
         }
     }
 
-    public struct Activity: Codable, Hashable, Sendable {
-        public var at: Date
-        public var text: String
-        public var actor: String?
+    struct Activity: Codable, Hashable, Sendable {
+        var at: Date
+        var text: String
+        var actor: String?
 
-        public init(at: Date, text: String, actor: String?) {
+        init(at: Date, text: String, actor: String?) {
             self.at = at
             self.text = text
             self.actor = actor
         }
     }
 
-    public var key: String
+    var key: String
     /// Nil: the app has no loaded item with this key.
-    public var item: ItemFacts?
-    public var subItems: [SubItem] = []
-    public var progress: Progress?
+    var item: ItemFacts?
+    var subItems: [SubItem] = []
+    var progress: Progress?
     /// Nil: the tracker has no relations, or they did not load yet.
-    public var relations: [Relation]?
+    var relations: [Relation]?
     /// The keys of the open blockers.
-    public var blockers: [String] = []
-    public var areas: [String] = []
-    public var branch: String?
+    var blockers: [String] = []
+    var areas: [String] = []
+    var branch: String?
     /// checkout, pr or template.
-    public var branchFrom: String?
-    public var prs: [PR] = []
-    public var runs: [Run] = []
+    var branchFrom: String?
+    var prs: [PR] = []
+    var runs: [Run] = []
     /// ok, running or failed: the latest run of each workflow on the item branches.
-    public var ci: String?
-    public var sessions: [Session] = []
+    var ci: String?
+    var sessions: [Session] = []
     /// The open questions.
-    public var questions: [Question] = []
-    public var queue: Queue?
-    public var orders: [Order] = []
+    var questions: [Question] = []
+    var queue: Queue?
+    var orders: [Order] = []
     /// The newest first.
-    public var activity: [Activity] = []
+    var activity: [Activity] = []
     /// The facts that the app could not get, and why.
-    public var notes: [String] = []
+    var notes: [String] = []
 
-    public init(key: String) { self.key = key }
+    init(key: String) { self.key = key }
 
     /// One line for a chip.
-    public var summary: String {
+    var summary: String {
         guard let item else { return "No loaded item \(key)." }
         var parts = ["\(item.key) \(item.status ?? item.group)"]
         if !prs.isEmpty { parts.append("\(prs.count) PR\(prs.count == 1 ? "" : "s")") }
@@ -307,11 +307,11 @@ public struct WorkFacts: Codable, Hashable, Sendable {
 
 extension JSONValue {
     /// The default byte limit of the data of a read action.
-    public static let readLimit = 24_000
+    static let readLimit = 24_000
 
     /// The value as JSON of at most `maxBytes` bytes. A cut drops the tail of the largest lists and the end of long texts,
     /// and adds a `cut` field, for example "items: showing 40 of 212". A top-level list becomes `{"items": [...], "cut": ...}`.
-    public func clipped(to maxBytes: Int = JSONValue.readLimit) -> JSONValue {
+    func clipped(to maxBytes: Int = JSONValue.readLimit) -> JSONValue {
         guard text.utf8.count > maxBytes else { return self }
         var o: [String: JSONValue]
         switch self {

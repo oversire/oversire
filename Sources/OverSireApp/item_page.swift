@@ -1,7 +1,6 @@
 import Cocoa
 import OverSireCore
 import OverSireSync
-import OverSireAssistant
 
 // A chip that opens a menu of choices, for status, priority and the like.
 final class MenuChip: Chiplet {
@@ -1121,7 +1120,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
                 guard let self else { return }
                 let args: [String: JSONValue] = ["key": .string(self.key), "name": .string(name), "mimeType": .string(mime), "data": .string(bytes.base64EncodedString())]
                 self.data.actions.run("item.attach", args) { r in
-                    if case .ok(_, let d, _) = r, let id = d?["id"]?.string { done(.success(id)) }
+                    if case .ok(_, let d) = r, let id = d?["id"]?.string { done(.success(id)) }
                     else { done(.failure(.vendor(code: "attach", message: r.summary))) }
                 }
             }
@@ -1718,7 +1717,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
             out.append(Event(source: .github, text: "\(r.run.workflowName ?? r.run.name) #\(r.run.number) \(t.word.lowercased()) on \(r.run.headBranch)",
                              at: r.run.lastActivity, route: .run(repo: r.repo, id: r.run.id)))
         }
-        // PRs and sessions come from the work facts, as in the assistant. Sessions on other machines show too.
+        // PRs and sessions come from the work facts. Sessions on other machines show too.
         let facts = WorkContext(data).facts(item.key)
         for p in facts.prs {
             out.append(Event(source: .github, text: "PR #\(p.number) \(p.title)", at: parseISO(p.updatedAt) ?? .distantPast))

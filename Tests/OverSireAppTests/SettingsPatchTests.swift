@@ -1,4 +1,3 @@
-import OverSireAssistant
 import OverSireCore
 import XCTest
 @testable import OverSireApp
@@ -97,7 +96,7 @@ final class SettingsPatchTests: XCTestCase {
     func testSameValueWritesNothing() async {
         let old = homeSettings(from: currentConfig())
         let r = await spec().perform(patch("agents", value: old.value(.agents), base: old.hashes["agents"] ?? ""))
-        guard case .ok(let m, _, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(let m, _) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(m, "Agents settings did not change.")
         try? await Task.sleep(nanoseconds: 50_000_000)
         let rows = await outlet.rows

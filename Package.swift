@@ -19,8 +19,6 @@ let package = Package(
         .target(name: "OverSireCore"),
         .target(name: "OverSireSync", dependencies: ["OverSireCore"]),
         .target(name: "OverSireAI", dependencies: ["OverSireCore"]),
-        // The assistant chat: the loop, the tools, the permissions and the chat store. No AppKit.
-        .target(name: "OverSireAssistant", dependencies: ["OverSireCore", "OverSireAI"]),
         // The local CLI engine. It keeps OverSireAI free of AgentBinder.
         .target(name: "AIEngineAgentBinder", dependencies: ["OverSireCore", "OverSireAI", .product(name: "AgentBinder", package: "agent-binder")]),
         .target(name: "GitHubKit", dependencies: ["OverSireCore"]),
@@ -35,7 +33,7 @@ let package = Package(
         .target(name: "CITemplate", dependencies: ["OverSireCore"], path: "Sources/Providers/CITemplate"),
         .executableTarget(
             name: "OverSireApp",
-            dependencies: ["OverSireCore", "OverSireSync", "OverSireAI", "OverSireAssistant", "AIEngineAgentBinder", "GitHubKit",
+            dependencies: ["OverSireCore", "OverSireSync", "OverSireAI", "AIEngineAgentBinder", "GitHubKit",
                            "TrackerPlane", "TrackerBigTimer", "CodeHostGitHub", "CIGitHubActions", "RuntimeDaemon",
                            .product(name: "AgentBinder", package: "agent-binder"),
                            .product(name: "SwiftTerm", package: "SwiftTerm")],
@@ -43,13 +41,12 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v5)],
             linkerSettings: ["Cocoa", "UserNotifications", "Network", "Carbon", "WebKit", "ScreenCaptureKit", "Speech", "CoreImage", "ServiceManagement"].map { .linkedFramework($0) }
         ),
-        .target(name: "OverSireTestKit", dependencies: ["OverSireCore", "OverSireSync", "OverSireAI", "OverSireAssistant"]),
+        .target(name: "OverSireTestKit", dependencies: ["OverSireCore", "OverSireSync", "OverSireAI"]),
 
         .testTarget(name: "OverSireAppTests", dependencies: ["OverSireApp", "OverSireSync", "OverSireTestKit", "RuntimeDaemon", "TrackerBigTimer"], exclude: ["Fixtures"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .testTarget(name: "OverSireCoreTests", dependencies: ["OverSireCore", "OverSireTestKit"]),
         .testTarget(name: "OverSireSyncTests", dependencies: ["OverSireSync", "OverSireTestKit"]),
         .testTarget(name: "OverSireAITests", dependencies: ["OverSireAI", "OverSireTestKit"], exclude: ["Fixtures"]),
-        .testTarget(name: "OverSireAssistantTests", dependencies: ["OverSireAssistant", "OverSireTestKit"]),
         .testTarget(name: "AIEngineAgentBinderTests", dependencies: ["AIEngineAgentBinder", "OverSireTestKit", .product(name: "AgentBinder", package: "agent-binder")]),
         .testTarget(name: "OverSireTestKitTests", dependencies: ["OverSireTestKit"]),
         .testTarget(name: "TrackerPlaneTests", dependencies: ["TrackerPlane", "OverSireTestKit"], exclude: ["Fixtures"]),
@@ -59,7 +56,7 @@ let package = Package(
         .testTarget(name: "RuntimeDaemonTests", dependencies: ["RuntimeDaemon", "OverSireTestKit"]),
         .testTarget(name: "TemplateTests", dependencies: ["TrackerTemplate", "CodeHostTemplate", "CITemplate", "OverSireTestKit"]),
         .testTarget(name: "ContractTests", dependencies: ["OverSireCore", "OverSireAI", "OverSireTestKit"]),
-        .testTarget(name: "LiveTests", dependencies: ["OverSireAI", "OverSireAssistant", "AIEngineAgentBinder", .product(name: "AgentBinder", package: "agent-binder"), "TrackerPlane", "CodeHostGitHub", "CIGitHubActions", "RuntimeDaemon", "OverSireTestKit"]),
+        .testTarget(name: "LiveTests", dependencies: ["OverSireAI", "AIEngineAgentBinder", .product(name: "AgentBinder", package: "agent-binder"), "TrackerPlane", "CodeHostGitHub", "CIGitHubActions", "RuntimeDaemon", "OverSireTestKit"]),
     ],
     swiftLanguageModes: [.v6]
 )

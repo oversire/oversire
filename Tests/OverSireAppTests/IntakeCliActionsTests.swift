@@ -1,4 +1,3 @@
-import OverSireAssistant
 import OverSireCore
 import OverSireSync
 import OverSireTestKit
@@ -23,7 +22,7 @@ final class IntakeCliActionsTests: XCTestCase {
     }
 
     func rows(_ r: ActionResult) -> [JSONValue] {
-        guard case .ok(_, let data, _) = r, case .array(let items)? = data?["items"] else { return [] }
+        guard case .ok(_, let data) = r, case .array(let items)? = data?["items"] else { return [] }
         return items
     }
 
@@ -65,7 +64,7 @@ final class IntakeCliActionsTests: XCTestCase {
         try await rig.fake.triage(made[0], in: rig.fake.project, .snooze(until: Date().addingTimeInterval(86400)))
         let r = await run(rig, "intake.list", ["status": .string("all")])
         XCTAssertEqual(rows(r).compactMap { $0["status"]?.string }.sorted(), ["pending", "snoozed"])
-        guard case .ok(_, let data, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(data?["total"], .int(2))
         let limited = await run(rig, "intake.list", ["status": .string("all"), "limit": .int(1)])
         XCTAssertEqual(rows(limited).count, 1)

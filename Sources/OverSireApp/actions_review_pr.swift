@@ -1,6 +1,5 @@
 import Foundation
 import OverSireCore
-import OverSireAssistant
 
 // The pull request actions of review in pull request mode (OVERSIRE-615). The CLI pushes the branch.
 // The source app opens, updates and merges the pull request through the code host.

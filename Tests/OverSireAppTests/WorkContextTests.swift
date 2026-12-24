@@ -1,6 +1,5 @@
 import XCTest
 import OverSireCore
-import OverSireAssistant
 @testable import OverSireApp
 
 final class WorkContextTests: XCTestCase {
@@ -81,7 +80,7 @@ final class WorkContextTests: XCTestCase {
 
     private func call(_ d: TestAppData, _ id: String, _ args: [String: JSONValue] = [:]) async -> (String, [String: Any]) {
         let r = await d.actions.run(id, ActionArgs(.object(args)))
-        guard case .ok(let summary, let data, _) = r else { XCTFail("\(id): \(r)"); return ("", [:]) }
+        guard case .ok(let summary, let data) = r else { XCTFail("\(id): \(r)"); return ("", [:]) }
         let text = data?.text ?? "null"
         XCTAssertLessThanOrEqual(text.utf8.count, JSONValue.readLimit, id)
         guard let o = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] else { XCTFail("\(id): no JSON object: \(text)"); return (summary, [:]) }
@@ -158,7 +157,7 @@ final class WorkContextTests: XCTestCase {
 
     private func markdown(_ d: TestAppData, _ caller: ActionCaller = .user) async -> (data: [String: JSONValue], summary: String) {
         let r = await d.actions.run("item.markdown", ActionArgs(.object(["key": .string("SLING-1")]), caller: caller))
-        guard case .ok(let summary, let data, _) = r, let o = data?.object else { XCTFail("\(r)"); return ([:], "") }
+        guard case .ok(let summary, let data) = r, let o = data?.object else { XCTFail("\(r)"); return ([:], "") }
         return (o, summary)
     }
 
@@ -208,7 +207,6 @@ final class WorkContextTests: XCTestCase {
         XCTAssertLessThanOrEqual(cut.utf8.count, JSONValue.readLimit + 64)
         XCTAssertFalse(cut.contains("Line 1099 of"))
         XCTAssertEqual(ReadActions.markdownLimit(.cli(agent: "codex")), 256_000)
-        XCTAssertEqual(ReadActions.markdownLimit(.assistant(thread: "t")), JSONValue.readLimit)
     }
 
     func testReadToolsAreReadKind() {

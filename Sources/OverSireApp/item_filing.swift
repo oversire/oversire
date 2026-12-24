@@ -1,5 +1,4 @@
 import Foundation
-import OverSireAssistant
 import OverSireCore
 
 // ─── Item filing ─────────────────────────────────────────────────────────────
@@ -18,7 +17,7 @@ struct ItemFiling {
     static func catalog(_ actions: AppActionCatalog, store: ProjectStore) -> ItemFiling {
         func run(_ id: String, _ values: [String: JSONValue]) async throws -> JSONValue? {
             switch await actions.run(id, ActionArgs(.object(values))) {
-            case .ok(_, let data, _): return data
+            case .ok(_, let data): return data
             case .failed(let m), .notAllowed(let m): throw ProviderError.vendor(code: "action", message: m)
             }
         }

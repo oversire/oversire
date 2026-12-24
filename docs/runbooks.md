@@ -112,14 +112,10 @@ The step table has one row for each step: the number, the step, the agent, the m
 - The agent popup shows "name ▲" when that agent does not exist. The column MODEL · EFFORT shows "→ claude · default": the step runs `claude`, the default agent, with the default model.
 - The check line under the table lists the problems. "!" and **Problem** mark an error, for example a prompt with no `{done}` or a fix step before its review. "▲" and **Warning** mark a warning, for example an agent that does not exist. A runbook with an error saves, but it does not start. A runbook with a warning starts.
 - Each fix of a warning is a button. "Use claude-sonnet" corrects a typo of an agent name. "Make claude-max (opus · max)" makes the strong agent, and "Use claude" sets the default agent. The buttons run the same action as `oversire runbook fix ID --step STEP [--pick N]`. `--all` applies the first fix of each problem. `oversire runbook check ID` lists the problems and their fixes.
-- Undo reverts the last change of the editor or of the assistant.
+- Undo reverts the last change.
 
 ### Plan with and Ship with
 
 Each project has two runbooks. **Plan with** plans an item of the project. **Ship with** ships it. With no setting, a project uses Plan and Ship. The row of the project in Settings › Projects shows the two names, for example "Plan · Ship". Its button "Settings ›" opens the card **Work** of the project settings (OVERSIRE-1082). There, **Plan with** and **Ship with** are popups with the steps of each runbook, next to **One session agent** and **An item with no spec**. Each pick runs `project.setRunbooks`, so Undo on the Runbooks page reverts it. `oversire project runbooks P` shows the values. `oversire project runbooks P --plan ID --ship ID` sets them.
 
 The old link `oversire://settings/agents/runbooks` opens the page.
-
-## The assistant
-
-The assistant can read, make, change, check and start runbooks. The actions are `runbook.list`, `get`, `validate`, `create`, `update`, `delete`, `setDefault`, `undo`, `start`, `status`, `approve`, `pause`, `resume`, `stop`, `retry`, `skip` and `markDone`. The assistant sees the open runbook and the open step of the editor.

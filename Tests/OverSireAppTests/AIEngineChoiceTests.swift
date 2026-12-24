@@ -47,4 +47,23 @@ final class AIEngineChoiceTests: XCTestCase {
         let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         XCTAssertNil(obj["itemSummary"])
     }
+
+    /// OVERSIRE-1095: the map gives the order. An old config.json still has the key.
+    func testOldQueueOrderKeyIsIgnored() throws {
+        let old = try JSONDecoder().decode(AIConfig.self, from: Data(#"{"enabled":true,"queueOrder":false,"agentChecks":false}"#.utf8))
+        XCTAssertTrue(old.enabled)
+        XCTAssertFalse(old.agentChecks, "the keys around it still decode")
+        XCTAssertEqual(old, try JSONDecoder().decode(AIConfig.self, from: Data(#"{"enabled":true,"agentChecks":false}"#.utf8)), "the old key changes nothing")
+        let back = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(old)) as? [String: Any])
+        XCTAssertNil(back["queueOrder"], "the app does not write the old key again")
+    }
+
+    func testTheSettingsOfTheRemovedAssistantStayAfterASave() throws {
+        let file = #"{"assistant":{"follow":false,"hotkey":{"keyCode":38,"modifiers":2304},"permissions":{"read":"askOnce"},"retention":"always"}}"#
+        let saved = try JSONEncoder().encode(JSONDecoder().decode(AIConfig.self, from: Data(file.utf8)))
+        func assistant(_ data: Data) throws -> NSDictionary? {
+            (try JSONSerialization.jsonObject(with: data) as? [String: Any])?["assistant"] as? NSDictionary
+        }
+        XCTAssertEqual(try assistant(saved), try XCTUnwrap(assistant(Data(file.utf8))))
+    }
 }

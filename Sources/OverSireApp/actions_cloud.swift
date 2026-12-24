@@ -1,5 +1,4 @@
 import Foundation
-import OverSireAssistant
 import OverSireCore
 
 // The cloud connection actions (OVERSIRE-889). They call CloudControl, as Settings › Accounts and sync does.
@@ -10,7 +9,7 @@ struct CloudActions {
 
     var specs: [ActionSpec] { [login, logout, setEnabled] }
 
-    /// Only a person on this Mac changes the cloud connection. An agent, a member Mac and the assistant do not.
+    /// Only a person on this Mac changes the cloud connection. An agent and a member Mac do not.
     private static func person(_ a: ActionArgs) -> Bool {
         switch a.caller {
         case .user, .cli(agent: nil): return true

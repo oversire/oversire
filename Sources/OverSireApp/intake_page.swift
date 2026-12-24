@@ -1,6 +1,5 @@
 import Cocoa
 import OverSireCore
-import OverSireAssistant
 
 // Intake: the items that wait for triage, with a tab for each project. The AI suggestion shows under its row.
 final class IntakeListPage: Page {

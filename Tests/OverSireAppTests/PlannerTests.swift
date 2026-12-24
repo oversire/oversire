@@ -2,7 +2,6 @@ import OverSireCore
 import OverSireSync
 import XCTest
 import OverSireAI
-import OverSireAssistant
 @testable import OverSireApp
 
 final class PlannerTests: XCTestCase {
@@ -66,12 +65,12 @@ final class PlannerTests: XCTestCase {
     func testPlanListGivesIdsAndLineIndexes() async throws {
         let d = TestAppData()
         let empty = await d.actions.run("plan.list", ActionArgs(.object([:])))
-        guard case .ok(let s0, let none, _) = empty else { return XCTFail("\(empty)") }
+        guard case .ok(let s0, let none) = empty else { return XCTFail("\(empty)") }
         XCTAssertEqual(s0, "0 open plan changes.")
         XCTAssertEqual(none?["plans"]?.array?.count, 0)
         d.suggestions.seed(suggestion(draft))
         let r = await d.actions.run("plan.list", ActionArgs(.object([:])))
-        guard case .ok(let summary, let data, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(let summary, let data) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(summary, "1 open plan change.")
         let plan = try XCTUnwrap(data?["plans"]?.array?.first)
         XCTAssertEqual(plan["id"]?.string, "s1")

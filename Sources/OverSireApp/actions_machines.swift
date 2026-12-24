@@ -2,7 +2,6 @@ import Cocoa
 import OverSireCore
 import OverSireSync
 import OverSireAI
-import OverSireAssistant
 
 /// What the mode switch does outside the config: the event, the restart and the wait between them.
 struct ModeSwitch {
@@ -131,7 +130,7 @@ struct MachineActions {
             let name = a.string("machine") ?? ""
             let reach = await MainActor.run { MachinesController.shared.reach(name) }
             switch reach {
-            case .offline(let why): return .ok(summary: why, data: .object(["offline": .bool(true)]), parts: [.notice(code: "machine.offline", text: why)])
+            case .offline(let why): return .ok(summary: why, data: .object(["offline": .bool(true)]))
             case .daemon(let c, let link):
                 do { return try await op(a, c, link) } catch { return .failed("\(title) on \(name): \(DaemonClient.reason(error))") }
             }

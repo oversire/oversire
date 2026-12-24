@@ -1,6 +1,5 @@
 import XCTest
 import OverSireCore
-import OverSireAssistant
 @testable import OverSireApp
 
 final class PriorityActionTests: XCTestCase {

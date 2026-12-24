@@ -1,7 +1,6 @@
 import Cocoa
 import OverSireCore
 import OverSireAI
-import OverSireAssistant
 
 // ─── Enhance ─────────────────────────────────────────────────────────────────
 // A read-only session on the sessions machine reads the code for an intake item or a ticket, asks the user what the code cannot
@@ -505,7 +504,7 @@ final class EnhanceAgent {
                 Task {
                     let made = await self.actions.run("project.addLabel", ActionArgs(.object(args)))
                     await MainActor.run {
-                        guard case .ok(_, let data, _) = made, let id = data?["id"]?.string else {
+                        guard case .ok(_, let data) = made, let id = data?["id"]?.string else {
                             done("Could not find or make the label \"\(startLabel)\" in the project.")
                             return
                         }

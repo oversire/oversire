@@ -1,6 +1,5 @@
 import XCTest
 import OverSireCore
-import OverSireAssistant
 import OverSireSync
 import OverSireTestKit
 @testable import OverSireApp
@@ -51,7 +50,7 @@ final class WorktreeBinderTests: XCTestCase {
         let rig = try await EpicRig()
         rig.d.bindRoot = nil
         let r = await rig.d.actions.run("item.create", ActionArgs(.object(["project": .string("FAKE"), "title": .string("No root")]), caller: .cli(agent: "codex s1")))
-        guard case .ok(let summary, let data, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(let summary, let data) = r else { return XCTFail("\(r)") }
         XCTAssertTrue(summary.hasPrefix("FAKE-4 is made. No worktree binding: the project"), summary)
         XCTAssertNil(data?["worktree"])
     }
@@ -61,7 +60,7 @@ final class WorktreeBinderTests: XCTestCase {
         let r = await rig.d.actions.run("item.create", ActionArgs(.object(["project": .string("FAKE"), "title": .string("Child"),
                                                                            "parent": .string(rig.items[0].key), "worktree": .string("/tmp/{key}")]),
                                                                 caller: .cli(agent: "codex s1")))
-        guard case .ok(let summary, let data, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(let summary, let data) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(summary, "FAKE-4 is made under \(rig.items[0].key).")
         XCTAssertEqual(data?["worktree"]?["dir"]?.string, "/tmp/fake-4")
         XCTAssertEqual(data?["worktree"]?["parent"]?.string, rig.items[0].key)

@@ -1,5 +1,4 @@
 import Foundation
-import OverSireAssistant
 import OverSireCore
 
 /// The read model of the app calls project.sessions and project.setSessions: where the sessions of a project open (OVERSIRE-1073),

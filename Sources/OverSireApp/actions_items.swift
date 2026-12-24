@@ -1,7 +1,6 @@
 import Foundation
 import OverSireCore
 import OverSireAI
-import OverSireAssistant
 
 // The tracker actions. They write through ProjectStore.
 struct ItemActions {

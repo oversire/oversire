@@ -1,5 +1,4 @@
 import AppKit
-import OverSireAssistant
 import OverSireCore
 import OverSireTestKit
 import XCTest
@@ -24,7 +23,7 @@ final class EpicShortIDActionTests: XCTestCase {
         d.caps = [.epics]
         seed(d, "ENG", [(desk, "Review desk"), (docs, "Vendor CLIs")])
         let r = await d.actions.run("epic.show", args(["epic": .string("bec97f")]))
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(data["shortId"], .string("bec97f"))
         XCTAssertEqual(data["id"], .string(desk))
     }
@@ -39,7 +38,7 @@ final class EpicShortIDActionTests: XCTestCase {
         XCTAssertTrue(why.contains("matches 2 epics"), why)
         XCTAssertTrue(why.contains("ENG bec97f Review desk") && why.contains("OPS 212937 Review desk"), why)
         let scoped = await d.actions.run("epic.show", args(["project": .string("OPS"), "epic": .string("review desk")]))
-        guard case .ok(_, let data?, _) = scoped else { return XCTFail("\(scoped)") }
+        guard case .ok(_, let data?) = scoped else { return XCTFail("\(scoped)") }
         XCTAssertEqual(data["project"], .string("OPS"))
     }
 
@@ -58,7 +57,7 @@ final class EpicShortIDActionTests: XCTestCase {
     func testEpicListHasShortId() async throws {
         let rig = try await EpicRig()
         let r = await rig.d.actions.run("epic.list", args([:]))
-        guard case .ok(_, let data?, _) = r, let rows = data.array else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r, let rows = data.array else { return XCTFail("\(r)") }
         XCTAssertFalse(rows.isEmpty)
         for row in rows { XCTAssertNotNil(row["shortId"]?.string) }
     }
@@ -68,14 +67,14 @@ final class EpicShortIDActionTests: XCTestCase {
         let r = await rig.d.actions.run("epic.plan", args([:]))
         XCTAssertEqual(r, .notAllowed("Give the project or an epic."))
         let byEpic = await rig.d.actions.run("epic.plan", args(["epic": .string(rig.epic.id.rawValue)]))
-        guard case .ok(_, let data?, _) = byEpic else { return XCTFail("\(byEpic)") }
+        guard case .ok(_, let data?) = byEpic else { return XCTFail("\(byEpic)") }
         XCTAssertNotNil(data["epics"]?.array?.first?["shortId"]?.string)
     }
 
     func testEpicCreateGivesShortId() async throws {
         let rig = try await EpicRig()
         let r = await rig.d.actions.run("epic.create", args(["project": .string("FAKE"), "title": .string("New epic")]))
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         XCTAssertNotNil(data["id"]?.string)
         XCTAssertNotNil(data["shortId"]?.string)
     }

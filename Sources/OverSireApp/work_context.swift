@@ -1,6 +1,5 @@
 import Foundation
 import OverSireCore
-import OverSireAssistant
 
 // ─── Work context ────────────────────────────────────────────────────────────
 // The facts of one work item from the data that the app holds. The item page and the read actions use it,

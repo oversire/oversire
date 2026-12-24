@@ -1,6 +1,5 @@
 import Cocoa
 import OverSireCore
-import OverSireAssistant
 
 // "org / repo" with the org color. The org text is dim.
 final class RepoLabel: NSStackView {

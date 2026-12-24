@@ -1,7 +1,6 @@
 import AppKit
 import OverSireCore
 import OverSireAI
-import OverSireAssistant
 import XCTest
 @testable import OverSireApp
 
@@ -124,7 +123,6 @@ final class PageFocusTests: XCTestCase {
         XCTAssertTrue(p.reveal("o/a#18"))
         let scroll = p.scroll.row("o/a#18")?.enclosingScrollView
         XCTAssertGreaterThan(scroll?.documentVisibleRect.minY ?? 0, 0)
-        XCTAssertFalse(p.context.rows.contains { $0.id == "o/a#1" }, "the first rows are out of view")
     }
 
     func testFocusWaitsForTheRow() {
@@ -135,26 +133,5 @@ final class PageFocusTests: XCTestCase {
         data.grouped = [("o/a", [Run.sample(3)])]
         p.reload(reason: "test")
         XCTAssertTrue(p.reveal("o/a#3"))
-    }
-
-    func testContextListsTheRowsInView() {
-        let data = TestAppData()
-        data.grouped = [("o/a", [Run.sample(1), Run.sample(2)])]
-        let p = shown(RunsPage(.runs(.all), data: data, router: Router()))
-        let c = p.context
-        XCTAssertEqual(c.route, "runs")
-        XCTAssertFalse(c.rows.isEmpty)
-        XCTAssertTrue(c.rows.allSatisfy { !$0.text.isEmpty })
-    }
-
-    func testNavigateNeedsFollowAlong() async {
-        let data = TestAppData()
-        data.actions.link.follows = { _ in false }
-        let r = await data.actions.run("page.navigate", ActionArgs(.object(["route": .string("prs")]), caller: .assistant(thread: "t")))
-        guard case .notAllowed = r else { return XCTFail("\(r)") }
-        // Tests have no window.
-        data.actions.link.follows = { _ in true }
-        let r2 = await data.actions.run("page.navigate", ActionArgs(.object(["route": .string("prs")]), caller: .assistant(thread: "t")))
-        XCTAssertEqual(r2, .notAllowed("The window is not open."))
     }
 }

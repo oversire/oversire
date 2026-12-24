@@ -1,7 +1,6 @@
 import Foundation
 import OverSireCore
 import OverSireAI
-import OverSireAssistant
 
 // The intake actions. They triage through ProjectStore.
 struct IntakeActions {

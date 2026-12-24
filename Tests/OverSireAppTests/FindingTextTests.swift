@@ -22,17 +22,6 @@ final class FindingTextTests: XCTestCase {
         XCTAssertTrue(body.contains("1. "), "the steps are a list")
         XCTAssertEqual(FindingText.itemTitle(f), "Fix CI waste: \(f.title) (\(f.repo))")
     }
-
-    func testMarkdownHasNoLogText() throws {
-        var f = try ranked()
-        f.evidence.note = "median 6.5 min"
-        let md = FindingText.markdown(f)
-        XCTAssertTrue(md.hasPrefix("# Finding: \(f.title)"))
-        XCTAssertTrue(md.contains("median 6.5 min"))
-        XCTAssertFalse(md.contains("##[error]"))
-        XCTAssertFalse(md.contains("oversire verify findings show"), "the assistant reads the finding itself")
-        XCTAssertLessThan(md.count, 4000, "summaries only")
-    }
 }
 
 final class FindingPromptTests: XCTestCase {

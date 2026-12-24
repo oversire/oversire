@@ -1,4 +1,3 @@
-import OverSireAssistant
 import OverSireCore
 import XCTest
 @testable import OverSireApp
@@ -27,11 +26,11 @@ final class CloudActionsTests: XCTestCase {
         XCTAssertEqual(specs.map(\.kind), [.settings, .settings, .settings])
     }
 
-    func testRefusesAgentMemberRemoteCLIAndAssistant() async {
+    func testRefusesAgentMemberAndRemoteCLI() async {
         rig.state.token = true
         rig.state.url = "https://c.example.com"
         let callers: [ActionCaller] = [.member(machine: "m2", name: "Ada"), .remoteCLI(machine: "m2", agent: nil), .remoteCLI(machine: "m2", agent: "claude s1"),
-                                       .assistant(thread: "t"), .cli(agent: "claude s1")]
+                                       .cli(agent: "claude s1")]
         for c in callers {
             for (id, args) in [("cloud.login", login), ("cloud.logout", [:]), ("cloud.setEnabled", ["on": JSONValue.bool(false)])] {
                 let r = await run(id, args, as: c)
@@ -48,7 +47,7 @@ final class CloudActionsTests: XCTestCase {
             rig.state.token = false
             rig.state.url = ""
             let r = await run("cloud.login", login, as: caller)
-            guard case .ok(let summary, let data, _) = r else { XCTFail("\(r)"); continue }
+            guard case .ok(let summary, let data) = r else { XCTFail("\(r)"); continue }
             XCTAssertEqual(summary, "Connected to the cloud at https://c.example.com as device d1 (client).")
             XCTAssertEqual(data?["device"], .string("d1"))
             XCTAssertFalse("\(r)".contains("ABCD-EFGH"))

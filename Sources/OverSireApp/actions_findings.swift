@@ -1,8 +1,7 @@
 import Foundation
 import OverSireCore
-import OverSireAssistant
 
-// The CI waste findings for the assistant. The reads go to the home daemon. The writes go through FindingFixer.
+// The CI waste finding actions. The reads go to the home daemon. The writes go through FindingFixer.
 struct FindingActions {
     let link: ActionLink
     let client: @Sendable () async -> DaemonClient?

@@ -1,6 +1,5 @@
 import AppKit
 import OverSireCore
-import OverSireAssistant
 import OverSireSync
 
 // The agents: runner sessions of the cloud, then the sessions that need you and all worktrees. Views › Activity shows the Orca events.

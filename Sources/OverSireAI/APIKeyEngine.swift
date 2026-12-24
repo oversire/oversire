@@ -40,21 +40,14 @@ public struct APIKeyEngine: AIEngine {
     public let config: APIKeyConfig
     let key: String
     let http: any HTTPTransport
-    /// For the chat. Nil: no chat.
-    let streaming: (any HTTPStreaming)?
-    public var timeouts: ChatTimeouts
 
-    /// `streaming` nil takes `http` when it can stream.
-    public init(config: APIKeyConfig, key: String, http: any HTTPTransport, streaming: (any HTTPStreaming)? = nil,
-                timeouts: ChatTimeouts = ChatTimeouts()) {
+    public init(config: APIKeyConfig, key: String, http: any HTTPTransport) {
         self.config = config
         self.key = key
         self.http = http
-        self.streaming = streaming ?? http as? any HTTPStreaming
-        self.timeouts = timeouts
     }
 
-    public var dialect: any AIDialect & ChatDialect { config.format == .openai ? OpenAIDialect() : AnthropicDialect() }
+    var dialect: any AIDialect { config.format == .openai ? OpenAIDialect() : AnthropicDialect() }
 
     public func available() async -> Bool { !key.isEmpty && !config.baseURL.isEmpty && !config.model.isEmpty }
 
@@ -108,17 +101,12 @@ public struct OpenAIDialect: AIDialect {
         return b.hasSuffix("/chat/completions") ? b : b + "/chat/completions"
     }
 
-    func baseRequest(cfg: APIKeyConfig, key: String, timeout: TimeInterval) throws -> URLRequest {
+    public func urlRequest(_ p: AIPrompt, cfg: APIKeyConfig, key: String) throws -> URLRequest {
         guard let url = URL(string: Self.endpoint(cfg.baseURL)), url.scheme != nil else { throw AIError.notConfigured }
-        var req = URLRequest(url: url, timeoutInterval: timeout)
+        var req = URLRequest(url: url, timeoutInterval: 30)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if !key.isEmpty { req.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization") }
-        return req
-    }
-
-    public func urlRequest(_ p: AIPrompt, cfg: APIKeyConfig, key: String) throws -> URLRequest {
-        var req = try baseRequest(cfg: cfg, key: key, timeout: 30)
         var body: [String: Any] = [
             "model": cfg.model,
             "messages": [["role": "system", "content": p.system], ["role": "user", "content": p.user]],
@@ -152,18 +140,13 @@ public struct AnthropicDialect: AIDialect {
         return b + "/v1/messages"
     }
 
-    func baseRequest(cfg: APIKeyConfig, key: String, timeout: TimeInterval) throws -> URLRequest {
+    public func urlRequest(_ p: AIPrompt, cfg: APIKeyConfig, key: String) throws -> URLRequest {
         guard let url = URL(string: Self.endpoint(cfg.baseURL)), url.scheme != nil else { throw AIError.notConfigured }
-        var req = URLRequest(url: url, timeoutInterval: timeout)
+        var req = URLRequest(url: url, timeoutInterval: 30)
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(key, forHTTPHeaderField: "x-api-key")
         req.setValue("2023-06-01", forHTTPHeaderField: "anthropic-version")
-        return req
-    }
-
-    public func urlRequest(_ p: AIPrompt, cfg: APIKeyConfig, key: String) throws -> URLRequest {
-        var req = try baseRequest(cfg: cfg, key: key, timeout: 30)
         let body: [String: Any] = [
             "model": cfg.model,
             "max_tokens": p.maxTokens ?? cfg.maxTokens,

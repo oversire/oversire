@@ -1,4 +1,3 @@
-import OverSireAssistant
 import OverSireCore
 import OverSireTestKit
 import XCTest
@@ -298,7 +297,7 @@ final class LimitActionsTests: XCTestCase {
     func testShowGivesThePage() async throws {
         let f = try LimitsFixture()
         let r = await spec(f, "limits.show").perform(ActionArgs())
-        guard case .ok(let summary, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(let summary, let data?) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(data["accounts"]?.array?.count, 4)
         XCTAssertEqual(data["worstOpen"], .string("reached"))
         XCTAssertEqual(summary, "4 accounts. 3 are at Warn or higher, 2 are not acknowledged.")

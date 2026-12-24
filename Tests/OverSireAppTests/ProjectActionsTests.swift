@@ -1,4 +1,3 @@
-import OverSireAssistant
 import OverSireCore
 import OverSireSync
 import OverSireTestKit
@@ -92,7 +91,7 @@ final class ProjectActionsTests: XCTestCase {
         PROJECTS_CFG.setLocal("FAKE", l)
         let rig = try await EpicRig()
         let r = await call(rig, "project.review", ["project": .string("FAKE")])
-        guard case .ok(let summary, let data, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(let summary, let data) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(summary, "- Review: in OverSire. Ship merges locally. No push.")
         XCTAssertEqual(data?["effective"]?.string, "local")
         XCTAssertEqual(data?["project"]?.string, "FAKE")
@@ -135,7 +134,7 @@ final class ProjectActionsTests: XCTestCase {
         defer { PROJECTS_CFG = saved }
         let rig = try await EpicRig()
         let r = await call(rig, "project.setReview", ["project": .string("FAKE"), "landMerges": .bool(false)])
-        guard case .ok(_, let data, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data) = r else { return XCTFail("\(r)") }
         XCTAssertFalse(PROJECTS_CFG.local("FAKE").review.shipMerges)
         XCTAssertEqual(data?["shipMerges"]?.bool, false)
         let row = await rig.row(.projectSettingsChanged)
@@ -172,7 +171,7 @@ final class ProjectActionsTests: XCTestCase {
         defer { PROJECTS_CFG = saved }
         let rig = try await EpicRig()
         let r = await setLinks(rig, ["add": .array([.string(" fake/app/ "), .string("Org")])])
-        guard case .ok(_, let data, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(strings(data?["github"]), ["fake/app", "Org"])
         XCTAssertEqual(PROJECTS_CFG.local("FAKE").github, ["fake/app", "Org"])
         let row = await rig.row(.projectSettingsChanged)
@@ -238,7 +237,7 @@ final class ProjectActionsTests: XCTestCase {
         defer { PROJECTS_CFG = saved }
         let rig = try await EpicRig()
         let r = await setLinks(rig, ["root": .string("/w/fake/"), "branchTemplate": .string("{KEY}-{slug}")])
-        guard case .ok(_, let data, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(data?["root"]?.string, "/w/fake")
         XCTAssertEqual(data?["branchTemplate"]?.string, "{KEY}-{slug}")
         let p = try await rig.summary
@@ -248,7 +247,7 @@ final class ProjectActionsTests: XCTestCase {
         XCTAssertEqual(strings(row?.payload?["fields"])?.sorted(), ["branchTemplate", "orcaRoot"])
 
         let clear = await setLinks(rig, ["root": .string(""), "branchTemplate": .string("")])
-        guard case .ok(_, let cleared, _) = clear else { return XCTFail("\(clear)") }
+        guard case .ok(_, let cleared) = clear else { return XCTFail("\(clear)") }
         XCTAssertNil(cleared?["root"]?.string)
         XCTAssertNil(PROJECTS_CFG.orcaRoot(p))
         XCTAssertNil(PROJECTS_CFG.local("FAKE").branchTemplate)
@@ -276,7 +275,7 @@ final class ProjectActionsTests: XCTestCase {
         XCTAssertEqual(PROJECTS_CFG.links(of: p, files: files).missing, ["x/other"])
 
         let r = await call(rig, "project.links", ["project": .string("FAKE")])
-        guard case .ok(let summary, let data, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(let summary, let data) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(strings(data?["github"]), ["fake/app", "fake"])
         XCTAssertEqual(summary, "FAKE links: fake/app, fake. Workspace: /w.")
         let miss = await call(rig, "project.links", ["project": .string("NOPE")])
@@ -301,7 +300,7 @@ final class ProjectActionsTests: XCTestCase {
         XCTAssertEqual(before, .ok(summary: line, data: defaults))
 
         let set = await runbooks(rig, "project.setRunbooks", ["project": .string("fake"), "plan": .string("mine"), "noSpec": .string("hold")])
-        guard case .ok(let summary, let data, _) = set else { return XCTFail("\(set)") }
+        guard case .ok(let summary, let data) = set else { return XCTFail("\(set)") }
         XCTAssertEqual(summary, "FAKE plans with Mine and ships with Ship. An item with no spec: hold it.")
         XCTAssertEqual(data, .object(["project": .string("FAKE"), "plan": .string("mine"), "ship": .string("ship"), "noSpec": .string("hold")]))
         XCTAssertEqual(PROJECTS_CFG.local("FAKE").planRunbook, "mine", "only the given values change")
@@ -324,7 +323,7 @@ final class ProjectActionsTests: XCTestCase {
 
         // "" is the default: a value that is the default already makes no field. The agent makes one.
         let cleared = await runbooks(rig, "project.setRunbooks", ["project": .string("FAKE"), "ship": .string(""), "agent": .string("codex")])
-        guard case .ok(_, let data2, _) = cleared else { return XCTFail("\(cleared)") }
+        guard case .ok(_, let data2) = cleared else { return XCTFail("\(cleared)") }
         XCTAssertEqual(data2, .object(["project": .string("FAKE"), "plan": .string("mine"), "ship": .string("ship"), "noSpec": .string("hold"), "agent": .string("codex")]))
         XCTAssertEqual(PROJECTS_CFG.local("FAKE").agent, "codex")
         let same = await runbooks(rig, "project.setRunbooks", ["project": .string("FAKE"), "agent": .string("codex"), "ship": .string("")])
@@ -386,7 +385,7 @@ final class ProjectActionsTests: XCTestCase {
         XCTAssertEqual(r, .ok(summary: "FAKE sessions open as tabs in ~/Projects/fake: one tab for each epic. Code goes to .wt/{key}.", data: tab))
         // An item key finds the project. A project with no workspace says so.
         let byKey = await sessions(rig, "project.sessions", ["key": .string("fake-1")])
-        guard case .ok(_, let data, _) = byKey else { return XCTFail("\(byKey)") }
+        guard case .ok(_, let data) = byKey else { return XCTFail("\(byKey)") }
         XCTAssertEqual(data?["project"], .string("FAKE"))
         let p = try await rig.summary
         XCTAssertEqual(PROJECTS_CFG.sessions(of: p).line, "FAKE sessions open as tabs in ~/Projects/fake: one tab for each epic. Code goes to .wt/{key}.")

@@ -13,7 +13,7 @@ final class FindingButtonsTests: XCTestCase {
 
     func testNewFindingShowsFixButtons() throws {
         let row = FindingButtons.row(try sampleFinding("f1"), run: nil) { _ in }
-        XCTAssertEqual(titles(row), ["Fix in a session", "Ask the assistant", "Make item only", "Copy prompt", "Ignore…"])
+        XCTAssertEqual(titles(row), ["Fix in a session", "Make item only", "Copy prompt", "Ignore…"])
         let fix = try XCTUnwrap(buttons(row).first)
         XCTAssertEqual(fix.keyEquivalent, "\r")
         XCTAssertEqual(fix.keyEquivalentModifierMask, [.command])
@@ -34,7 +34,7 @@ final class FindingButtonsTests: XCTestCase {
         f.item = "TREBI-88"
         f.pr = "https://github.com/trebi-ai/trebi/pull/9"
         let t = titles(FindingButtons.row(f, run: nil) { _ in })
-        XCTAssertEqual(t, ["Open item", "Ask the assistant"])
+        XCTAssertEqual(t, ["Open item"])
         XCTAssertFalse(t.contains("Fix in a session"))
         XCTAssertEqual(FindingButtons.progress(f, run: nil), "TREBI-88")
     }

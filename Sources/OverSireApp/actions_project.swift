@@ -1,6 +1,5 @@
 import Foundation
 import OverSireCore
-import OverSireAssistant
 
 // The project actions. The north star is the vision entry of the project memory.
 struct ProjectActions {
