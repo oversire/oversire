@@ -27,7 +27,6 @@ final class GroomAgentTests: XCTestCase {
         let hub: QuestionHub
         let snap: ProjectSnapshot
         let data: TestAppData
-        let journal: GroomJournal
     }
 
     private var saved: (Bool, String?)!
@@ -73,15 +72,14 @@ final class GroomAgentTests: XCTestCase {
             let queue = WorkQueue(writes: writes, store: store, agents: agents)
             let enhance = EnhanceAgent(store: store, questions: hub, agents: agents, actions: data.actions)
             enhance.host = { host }
-            let journal = GroomJournal(store: writes.store)
             let agent = GroomAgent(store: store, memory: memory, questions: hub, agents: agents, queue: queue, enhance: enhance,
-                                   journal: journal, actions: data.actions)
+                                   actions: data.actions)
             agent.host = { host }
             agent.outputs = AIOutputBook(writes: writes)
             data.enhanceAgent = enhance
             data.groomAgent = agent
             return Rig(agent: agent, enhance: enhance, daemon: daemon, host: host, agents: agents, queue: queue, fake: fake, pk: pk, hub: hub, snap: snap,
-                       data: data, journal: journal)
+                       data: data)
         }
     }
 
@@ -160,7 +158,7 @@ final class GroomAgentTests: XCTestCase {
         let project = FakeTracker().project
         let reads = GroomReads(intakeDetails: { _, _ in [:] },
                                commentCount: { i, p in try? await t.comments(i.ref(in: p)!).count },
-                               changed: { _ in [] })
+                               last: { _ in [] })
         let counts = await GroomAgent.commentCounts([c, b, a], reads: reads, project: project, cap: 1)
         XCTAssertEqual(counts, ["a": 5])
         XCTAssertEqual(t.read, ["a"], "one call, for the newest due item")
@@ -231,33 +229,35 @@ final class GroomAgentTests: XCTestCase {
         end(r, block)
         try await absorb(r)
         await wait(r) { if case .ready = $0 { return true } else { return false } }
-        // The catalog actions run here. Only the Enhance start goes to the daemon.
+        guard case .ready(let review, _) = r.agent.states[r.pk] else { return XCTFail() }
         let calls = Calls()
+        let outcome = try MirrorCodec.body(GroomOutcome(written: [review.changes[0].id], vague: ["FAKE-7"]))
         r.data.actions.full = true
         r.data.actions.forward = { req in
             calls.list.append(req)
-            return AppCallResult(id: "m-1", status: .ok, summary: "ok")
+            let data: JSONValue? = req.action == "groom.apply" ? .object(["outcome": outcome, "undoable": .bool(true)]) : nil
+            return AppCallResult(id: "m-1", status: .ok, summary: "ok", data: data)
         }
         await MainActor.run { r.agent.apply(r.pk, enhance: true) }
         await wait(r) { $0?.isApplied == true }
         guard case .applied(_, let out) = r.agent.states[r.pk] else { return XCTFail() }
         XCTAssertEqual(out.written.count, 1)
         XCTAssertEqual(out.vague, ["FAKE-7"])
-        XCTAssertTrue(r.agent.undoable.contains(r.pk))
+        XCTAssertTrue(r.agent.canUndo(r.pk))
         XCTAssertEqual(r.agent.pill(r.pk)?.text, "Written 1 of 1")
-        let two = try await r.fake.items(r.fake.project, since: nil, limit: 50).first { $0.key == "FAKE-2" }
-        XCTAssertEqual(two?.statusOptionId, "s-cancel")
-        XCTAssertEqual(r.fake.triages.map(\.action).last, .duplicate(of: "i1"))
         // The stop is async.
         _ = await Wait.until(timeout: .seconds(2)) { !r.daemon.sessions.contains(where: { $0.key == "groom:FAKE" }) }
         XCTAssertFalse(r.daemon.sessions.contains { $0.key == "groom:FAKE" }, "Apply stops the Groom session")
-        _ = await Wait.until(timeout: .seconds(2)) { !calls.list.isEmpty }
-        XCTAssertEqual(calls.list.map(\.action), ["enhance.start"])
-        XCTAssertEqual(calls.list.first?.args["item"], .string("FAKE-7"))
+        _ = await Wait.until(timeout: .seconds(2)) { calls.writes.count == 2 }
+        XCTAssertEqual(calls.writes.map(\.action), ["groom.apply", "enhance.start"])
+        XCTAssertEqual(calls.writes.last?.args["item"], .string("FAKE-7"))
         XCTAssertNil(r.agent.outputs?.all(.groomReview, as: GroomAgent.Review.self).first, "the review goes after Apply")
     }
 
-    private final class Calls: @unchecked Sendable { var list: [MemberCallRequest] = [] }
+    private final class Calls: @unchecked Sendable {
+        var list: [MemberCallRequest] = []
+        var writes: [MemberCallRequest] { list.filter { $0.action != "groom.last" } }
+    }
 
     /// Turns the app of the rig into a client. The reads and the writes go to a fake home.
     private func asClient(_ r: Rig, _ calls: Calls, answer: AppCallResult? = nil) async throws {
@@ -304,11 +304,12 @@ final class GroomAgentTests: XCTestCase {
         await wait(r) { $0?.isApplied == true }
         guard case .applied(_, let out) = r.agent.states[r.pk] else { return XCTFail("\(String(describing: r.agent.states[r.pk]))") }
         XCTAssertEqual(out.written, [line])
-        XCTAssertTrue(r.agent.undoable.contains(r.pk))
-        XCTAssertEqual(calls.list.map(\.action), ["groom.apply"])
-        XCTAssertEqual(calls.list.first?.args["project"], .string(r.pk))
-        XCTAssertEqual(calls.list.first?.args["lines"]?.array?.count, 1)
-        XCTAssertEqual(calls.list.first?.args["begin"], .bool(true))
+        XCTAssertTrue(r.agent.canUndo(r.pk))
+        XCTAssertEqual(calls.writes.map(\.action), ["groom.apply"])
+        XCTAssertEqual(calls.writes.first?.args["project"], .string(r.pk))
+        XCTAssertEqual(calls.writes.first?.args["lines"]?.array?.count, 1)
+        XCTAssertEqual(calls.writes.first?.args["begin"], .bool(true))
+        XCTAssertNotNil(calls.writes.first?.args["review"]?.string)
         XCTAssertTrue(r.fake.triages.isEmpty, "the client writes nothing to the tracker")
         let two = try await r.fake.items(r.fake.project, since: nil, limit: 50).first { $0.key == "FAKE-2" }
         XCTAssertNotEqual(two?.statusOptionId, "s-cancel")

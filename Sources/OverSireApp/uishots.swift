@@ -84,7 +84,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     lazy var planner = PlannerBook(writes: writes)
     lazy var enhanceAgent = EnhanceAgent(store: projectStore, questions: questions, agents: agentIndex, actions: actions)
     lazy var groomAgent = GroomAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, queue: queue,
-                                     enhance: enhanceAgent, journal: GroomJournal(store: writes.store), actions: actions)
+                                     enhance: enhanceAgent, actions: actions)
     lazy var attachments = MainActor.assumeIsolated { AttachmentBook(store: projectStore) }
     let descriptionDrafts = DescriptionDrafts()
     lazy var sessions = SessionNotes(path: UIShots.tmp + "/sessions.json", agents: agentIndex, store: projectStore,
@@ -724,7 +724,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         groomAgent.sample = { [projectStore, groomAgent] pk in
             guard projectStore.snapshots[pk]?.summary.identifier.uppercased() == "TREBI" else { return nil }
             if case .ready(let r, _)? = state, groomAgent.selected[pk] == nil { groomAgent.preselect(pk, r) }
-            if case .applied? = state { groomAgent.undoable.insert(pk) }
+            if case .applied? = state, let id = projectStore.snapshots[pk]?.summary.identifier { groomAgent.undoable.insert(id) }
             return state
         }
     }

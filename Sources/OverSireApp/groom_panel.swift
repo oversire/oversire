@@ -245,7 +245,7 @@ final class GroomPanel: Card {
         let waiting = agent.handoff[pk]?.count ?? 0
         if waiting > 0 { info += " \(waiting) Enhance session\(waiting == 1 ? "" : "s") wait for a slot." }
         var acts: [NSView] = []
-        if agent.undoable.contains(pk) { acts.append(ActionButton("Undo last Groom") { undo() }) }
+        if agent.canUndo(pk) { acts.append(ActionButton("Undo last Groom") { undo() }) }
         acts.append(ActionButton("Dismiss", style: .ghost) { [agent, pk] in agent.dismiss(pk) })
         add(Banner(out.failed.isEmpty ? .ok : .warning, title: "Groom wrote \(out.written.count) of \(all) change\(all == 1 ? "" : "s").", body: info, actions: acts))
 

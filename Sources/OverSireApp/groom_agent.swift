@@ -5,7 +5,7 @@ import OverSireAI
 // ─── Groom ───────────────────────────────────────────────────────────────────
 // One read-only session for each project (start key `groom:<PROJECT>`) reads the open items from a file on the daemon,
 // checks the code, asks the user what the code cannot tell, and ends with an `oversire-result` block of proposals.
-// Nothing goes to the tracker before Apply. Apply writes one item at a time (GroomApplier). Undo uses the GroomJournal.
+// Nothing goes to the tracker before Apply. The daemon writes the lines (`groom.apply`) and undoes them (`groom.undo`).
 
 /// The calls of a runtime that runs a Groom session.
 typealias GroomHost = EnhanceHost & HostFileWriting
@@ -14,10 +14,13 @@ typealias GroomHost = EnhanceHost & HostFileWriting
 struct GroomReads {
     var intakeDetails: ([IntakeItem], ProjectRef) async -> [String: IntakeDetail]
     var commentCount: (Item, ProjectRef) async -> Int?
-    /// The items that changed after the last Groom of the project (store key).
-    var changed: (String) async -> [String]
+    /// The Grooms that Undo can put back (`groom.last`): all of them, or that of one project with its changed items.
+    /// Nil: the daemon did not answer.
+    var last: (String?) async -> [Last]?
 
-    static func store(_ s: ProjectStore, journal: GroomJournal) -> GroomReads {
+    struct Last: Decodable { var project: String; var changed: [String] }
+
+    static func store(_ s: ProjectStore, actions: AppActionCatalog) -> GroomReads {
         GroomReads(
             intakeDetails: { intake, project in
                 guard let items = try? JSONValue.encoded(intake) else { return [:] }
@@ -29,14 +32,12 @@ struct GroomReads {
                     DispatchQueue.main.async { s.comments(key: item.key) { c.resume(returning: (try? $0.get())?.count) } }
                 }
             },
-            changed: { pk in
-                // The journal of the home is in this app until OVERSIRE-1286.
-                if await MainActor.run(body: { s.client }) {
-                    let r: Result<[String], ProviderError> = await s.remoteRows("groomChanged", ["project": .string(pk)])
-                    return (try? r.get()) ?? []
+            last: { project in
+                switch await actions.daemon("groom.last", project.map { ["project": .string($0)] } ?? [:]) {
+                case .ok(_, let data?): return (try? MirrorCodec.value([Last].self, from: data)) ?? []
+                case .notAllowed(let m) where m != AppActionCatalog.noDaemon: return []
+                default: return nil
                 }
-                guard let t = await MainActor.run(body: { s.snapshots[pk].flatMap { s.tracker(of: $0.summary.ref) } }) else { return [] }
-                return await journal.changed(pk, tracker: t)
             })
     }
 }
@@ -142,9 +143,9 @@ final class GroomAgent {
 
     private(set) var states: [String: State] = [:]          // project key → state
     private(set) var selected: [String: Set<String>] = [:]  // project key → the checked proposal ids
-    /// Projects with a Groom that Undo can put back.
-    /// The projects with a journal. `--uishots` sets it.
+    /// The identifiers of the projects with a Groom that Undo can put back. `--uishots` sets it.
     var undoable: Set<String> = []
+    private var undoRead = false, readingUndo = false
     /// The vague items that wait for an Enhance slot.
     private(set) var handoff: [String: [EnhanceTarget]] = [:]
     private var held: [String: Run] = [:]
@@ -160,7 +161,6 @@ final class GroomAgent {
     private let queue: WorkQueue
     private let enhance: EnhanceAgent
     private let actions: AppActionCatalog
-    let journal: GroomJournal
     let reads: GroomReads
     var host: () -> (any GroomHost)? = { ENV.runtime as? any GroomHost }
     var now: () -> Date = { Date() }
@@ -171,24 +171,20 @@ final class GroomAgent {
     private var outputsObserver: NSObjectProtocol?
 
     init(store: ProjectStore, memory: ProjectMemory, questions: QuestionHub, agents: AgentIndex, queue: WorkQueue, enhance: EnhanceAgent,
-         journal: GroomJournal, actions: AppActionCatalog, reads: GroomReads? = nil) {
+         actions: AppActionCatalog, reads: GroomReads? = nil) {
         self.store = store
         self.memory = memory
         self.questions = questions
         self.agents = agents
         self.queue = queue
         self.enhance = enhance
-        self.journal = journal
         self.actions = actions
-        self.reads = reads ?? .store(store, journal: journal)
+        self.reads = reads ?? .store(store, actions: actions)
         let nc = NotificationCenter.default
         observers = [nc.addObserver(forName: AgentIndex.changed, object: agents, queue: nil) { [weak self] _ in self?.sync() },
                      nc.addObserver(forName: QuestionHub.changed, object: questions, queue: nil) { [weak self] _ in self?.sync() },
                      nc.addObserver(forName: EnhanceAgent.changed, object: enhance, queue: nil) { [weak self] _ in self?.pump() }]
-        Task {
-            let keys = await journal.projects()
-            await MainActor.run { self.undoable = Set(keys) }
-        }
+        readUndoable()
     }
 
     deinit {
@@ -214,7 +210,11 @@ final class GroomAgent {
             }
         }
         for (pk, s) in states {
-            if case .ready = s, saved[pk] == nil { drop(pk) }
+            // Another app applied or discarded the review.
+            if case .ready = s, saved[pk] == nil {
+                drop(pk)
+                undoRead = false
+            }
         }
     }
 
@@ -381,6 +381,7 @@ final class GroomAgent {
     }
 
     func sync() {
+        readUndoable()
         let live = live
         for (pk, s) in states where s.isLive { if let run = s.run { follow(pk, run, in: live) } }
         recover(live)
@@ -540,19 +541,9 @@ final class GroomAgent {
         }
     }
 
-    /// The items of the project as apply targets. An intake item gets its intake page as the link.
-    static func targets(_ snap: ProjectSnapshot, intake: [String: IntakeItem], url: String) -> [String: GroomApplier.Target] {
-        var out: [String: GroomApplier.Target] = [:]
-        for item in snap.items { if let r = item.ref(in: snap.summary.ref) { out[item.key.uppercased()] = .init(ref: r) } }
-        for (key, i) in intake {
-            out[key] = .init(ref: ItemRef(project: snap.summary.ref, id: i.workItemId, key: key, url: URL(string: url) ?? URL(fileURLWithPath: "/")), intake: i)
-        }
-        return out
-    }
-
     /// Writes the checked lines. With `enhance`, the vague items then wait for an Enhance slot.
     /// `only` writes again the failed lines of the last Apply ("Try again").
-    /// The write is the catalog action `groom.apply`: on a client it runs on the home, with the journal.
+    /// The daemon of the home writes them (`groom.apply`).
     func apply(_ pk: String, enhance withEnhance: Bool = false, only: Set<String>? = nil) {
         let review: Review
         var before = GroomOutcome()
@@ -574,9 +565,10 @@ final class GroomAgent {
         }
         let run = only == nil ? (held[pk] ?? states[pk]?.run) : nil
         set(pk, .applying(review, done: 0, of: lines.count))
-        let args: [String: JSONValue] = ["project": .string(pk), "lines": sent, "intake": intake, "begin": .bool(only == nil)]
-        Task { [before] in
-            let r = await self.actions.run("groom.apply", ActionArgs(.object(args)))
+        var args: [String: JSONValue] = ["project": .string(pk), "lines": sent, "intake": intake, "begin": .bool(only == nil)]
+        args["review"] = (try? MirrorCodec.body(review))?["at"]
+        Task { [before, args] in
+            let r = await self.actions.daemon("groom.apply", args)
             await MainActor.run {
                 guard case .ok(_, let data?) = r, let raw = data["outcome"], let out = try? MirrorCodec.value(GroomOutcome.self, from: raw) else {
                     // The review stays in the book: a later change of the book shows it again.
@@ -592,7 +584,7 @@ final class GroomAgent {
                 for id in out.written { total.failed[id] = nil }
                 total.failed.merge(out.failed) { _, b in b }
                 total.vague += out.vague.filter { !total.vague.contains($0) }
-                if data["undoable"]?.bool == true { self.undoable.insert(pk) }
+                if data["undoable"]?.bool == true { self.undoable.insert(snap.summary.identifier) }
                 self.set(pk, .applied(review, total))
                 if withEnhance { self.queueEnhance(pk, keys: out.vague, merged: Set(lines.flatMap(\.merged).map { $0.uppercased() })) }
             }
@@ -626,17 +618,36 @@ final class GroomAgent {
         }
     }
 
+    func canUndo(_ pk: String) -> Bool { store.snapshots[pk].map { undoable.contains($0.summary.identifier) } ?? false }
+
+    /// One read that the daemon answers is enough: Apply and Undo of this app keep `undoable` current.
+    private func readUndoable() {
+        guard !undoRead, !readingUndo else { return }
+        readingUndo = true
+        Task {
+            let list = await reads.last(nil)
+            await MainActor.run {
+                self.readingUndo = false
+                guard let list else { return }
+                self.undoRead = true
+                self.undoable = Set(list.map(\.project))
+                NotificationCenter.default.post(name: GroomAgent.changed, object: self)
+            }
+        }
+    }
+
     /// The items that changed after the last Groom. Undo leaves them as they are.
     func undoCheck(_ pk: String, done: @escaping ([String]) -> Void) {
+        guard let project = store.snapshots[pk]?.summary.identifier else { done([]); return }
         Task {
-            let changed = await reads.changed(pk)
+            let changed = await reads.last(project)?.first?.changed ?? []
             await MainActor.run { done(changed) }
         }
     }
 
     func undo(_ pk: String, done: @escaping (GroomJournal.UndoOutcome) -> Void) {
         Task {
-            let r = await actions.run("groom.undo", ActionArgs(.object(["project": .string(pk)])))
+            let r = await actions.daemon("groom.undo", ["project": .string(pk)])
             await MainActor.run {
                 var out = GroomJournal.UndoOutcome()
                 switch r {
@@ -645,7 +656,7 @@ final class GroomAgent {
                 default: break
                 }
                 if out.failed[pk] == nil {
-                    self.undoable.remove(pk)
+                    if let id = self.store.snapshots[pk]?.summary.identifier { self.undoable.remove(id) }
                     if self.states[pk]?.isApplied == true { self.drop(pk) }
                 }
                 done(out)

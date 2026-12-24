@@ -183,49 +183,4 @@ final class MemberCallsTests: XCTestCase {
         try check("relations", [String: [ItemRelation]].self)
         XCTAssertEqual(words, Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)))
     }
-
-    // OVERSIRE-537
-    private func apply(_ rig: EpicRig, _ id: String, _ args: [String: JSONValue], as caller: ActionCaller = .member(machine: "mba", name: "Fritz")) async -> ActionResult {
-        await rig.d.actions.run(id, ActionArgs(.object(args), caller: caller))
-    }
-
-    func testGroomApplyWritesGroomAppliedRows() async throws {
-        let rig = try await EpicRig()
-        let lines = [GroomResult.Proposal(kind: .done, keys: [rig.items[0].key], reason: "Shipped."),
-                     GroomResult.Proposal(kind: .done, keys: [rig.items[1].key], reason: "Also shipped.")]
-        let r = await apply(rig, "groom.apply", ["project": .string("FAKE"), "lines": try JSONValue.encoded(lines)])
-        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
-        let out = try MirrorCodec.value(GroomOutcome.self, from: try XCTUnwrap(data["outcome"]))
-        XCTAssertEqual(out.written, lines.map(\.id))
-        XCTAssertEqual(data["undoable"], .bool(true))
-        let status = try await rig.fake.detail(rig.items[0]).item.statusOptionId
-        XCTAssertEqual(status, "s-done")
-        _ = await rig.rows(count: 3)
-        let rows = await rig.outlet.rows.filter { $0.kind == .groomApplied }
-        XCTAssertEqual(rows.count, 2)
-        XCTAssertEqual(rows.map(\.item), rig.items.prefix(2).map(\.key))
-        XCTAssertEqual(Set(rows.map(\.via)), ["app@mba"])
-        XCTAssertEqual(Set(rows.map(\.actorType)), [.agent])
-        let journal = await rig.d.groomAgent.journal.last(rig.fake.project.storeKey)
-        XCTAssertNotNil(journal)
-        let none = await apply(rig, "groom.apply", ["project": .string("NOPE"), "lines": .array([])])
-        XCTAssertEqual(none, .notAllowed("OverSire has no loaded project NOPE."))
-    }
-
-    func testGroomUndoWritesGroomUndone() async throws {
-        let rig = try await EpicRig()
-        let none = await apply(rig, "groom.undo", ["project": .string("FAKE")])
-        XCTAssertEqual(none, .notAllowed("No Groom to undo in FAKE."))
-        let line = GroomResult.Proposal(kind: .done, keys: [rig.items[0].key], reason: "Shipped.")
-        _ = await apply(rig, "groom.apply", ["project": .string("FAKE"), "lines": try JSONValue.encoded([line])])
-        let r = await apply(rig, "groom.undo", ["project": .string("FAKE")])
-        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
-        let out = try MirrorCodec.value(GroomJournal.UndoOutcome.self, from: data)
-        XCTAssertEqual(out.undone.count, 1)
-        let status = try await rig.fake.detail(rig.items[0]).item.statusOptionId
-        XCTAssertNotEqual(status, "s-done")
-        let row = await rig.row(.groomUndone)
-        XCTAssertEqual(row?.via, "app@mba")
-        XCTAssertEqual(row?.payload?["undone"], .int(1))
-    }
 }

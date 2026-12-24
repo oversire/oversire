@@ -121,7 +121,7 @@ extension GroomAgentTests {
         XCTAssertTrue(texts(p).contains("Groom wrote 1 of 2 changes."))
         XCTAssertTrue(texts(p).contains { $0.contains("Plane said 403") })
         XCTAssertNil(button(p, "Undo last Groom"), "no journal")
-        r.agent.undoable.insert(r.pk)
+        r.agent.undoable.insert("FAKE")
         XCTAssertNotNil(button(panel(r, .applied(rev, GroomOutcome(written: [ids[0]]))), "Undo last Groom"))
     }
 

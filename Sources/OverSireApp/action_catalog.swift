@@ -13,7 +13,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
         let link = ActionLink(data)
         self.link = link
         all = ItemActions(link: link).specs + SessionActions(link: link).specs + QueueActions.specs + RunbookActions(link: link).specs
-            + RepoActions().specs + IntakeActions().specs + GroomActions(link: link).specs + MachineActions(link: link).specs
+            + RepoActions().specs + IntakeActions().specs + MachineActions(link: link).specs
             + EpicActions.specs + ProjectActions(link: link).specs
             + CIActions.specs + FindingActions(link: link).specs
             + MemberActions().specs + AppStartupActions(link: link).specs + ReadActions(link: link).specs + AlertActions().specs
@@ -78,11 +78,17 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
         return old ? "Update OverSire on \(sourceName()) to use this." : refusal
     }
 
-    /// Runs a daemon action that has no entry here, as the catalog is frozen. A toast shows the answer. `done` runs on the main thread.
+    /// Runs a daemon action that has no entry here, as the catalog is frozen.
+    func daemon(_ id: String, _ values: [String: JSONValue]) async -> ActionResult {
+        guard let forward else { return .notAllowed(Self.noDaemon) }
+        return await send(id, ActionArgs(.object(values)), via: forward)
+    }
+
+    /// `daemon` with a toast that shows the answer. `done` runs on the main thread.
     func daemonCall(_ id: String, _ values: [String: JSONValue], done: @escaping (ActionResult) -> Void = { _ in }) {
-        guard let forward else { return }
+        guard forward != nil else { return }
         Task {
-            let r = await send(id, ActionArgs(.object(values)), via: forward)
+            let r = await daemon(id, values)
             await MainActor.run {
                 switch r {
                 case .ok(let m, _): ClickToast.show(m, bad: false)

@@ -324,7 +324,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     lazy var enhanceAgent = EnhanceAgent(store: projectStore, questions: questions, agents: agentIndex, actions: actions)
     lazy var groomAgent: GroomAgent = {
         let g = GroomAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, queue: queue, enhance: enhanceAgent,
-                           journal: GroomJournal(store: STORE_WRITES.files ?? STORE_WRITES.store), actions: actions)
+                           actions: actions)
         g.areas = { [unowned self] in self.areas.areas(key: $0) }
         return g
     }()
