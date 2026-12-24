@@ -1377,8 +1377,6 @@ struct TabVisibility: Codable {
 
 let CONFIG_DIR  = NSString(string: "~/.config/oversire").expandingTildeInPath
 let CONFIG_PATH = (CONFIG_DIR as NSString).appendingPathComponent("config.json")
-let REPO_CACHE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("repo-cache.json")
-let PROJECT_CACHE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("plane-cache.json")
 let PROJECT_STATE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("plane-state.json")
 /// The last answer of the home daemon for the agents and the accounts (OVERSIRE-937).
 let HOME_DEFS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("home-defs.json")
@@ -1394,6 +1392,8 @@ let LOGS_DIR = (CONFIG_DIR as NSString).appendingPathComponent("logs")
 let PROBLEMS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("problems.json")
 let PROJECT_ACTIVITY_PATH = (CONFIG_DIR as NSString).appendingPathComponent("plane-activity.jsonl")
 let MIRROR_DIR = (CONFIG_DIR as NSString).appendingPathComponent("mirror")
+/// The mirror of the home app.
+let HOME_MIRROR_DIR = (CONFIG_DIR as NSString).appendingPathComponent("mirror-home")
 
 // REPOS is what the app tracks: PICKED_REPOS plus every repo of PICKED_ORGS.
 var REPOS: [String] = []

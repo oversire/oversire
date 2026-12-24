@@ -71,9 +71,9 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     var configWatcher: ConfigWatcher?
     var appearanceObs: NSKeyValueObservation?
     let cloudSetup = CloudSetup()
-    let catalog = RepoCatalog(path: REPO_CACHE_PATH)
+    let catalog = RepoCatalog()
     var repoCatalog: RepoCatalog { catalog }
-    lazy var projectCatalog = ProjectCatalog(trackers: ENV, path: PROJECT_CACHE_PATH)
+    lazy var projectCatalog = ProjectCatalog()
     lazy var projectNotifier: ProjectNotifier = {
         ProjectNotifier(post: { [weak self] in self?.notify($0) }, withdraw: { [weak self] in self?.notices.withdraw([$0]) })
     }()
@@ -169,10 +169,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     private func makePublisher() -> MirrorPublisher {
         MainActor.assumeIsolated {
             let docs = AppMirrorDocs(store: projectStore, runs: { [weak self] in self?.grouped ?? [] }, prs: { [weak self] in self?.prGrouped ?? [] },
-                                     projects: { [weak self] in self?.projectCatalog.resolve(PROJECTS_CFG) ?? [] },
-                                     layers: { ENV.capabilities($0) }, trackers: { ENV.trackerIds },
-                                     workspaces: { [weak self] in self?.projectCatalog.mirrorWorkspaces() ?? [] },
-                                     repos: { [weak self] in self?.catalog.mirrorRepos() },
                                      ciJobs: { [weak self] in self?.ciJobs.docs($0) ?? [] }, ciChecks: { [weak self] in self?.ciChecks.docs($0) ?? [] },
                                      ciState: { [weak self] in
                                          self?.ciState.doc() ?? MirrorDoc(kind: .ciState, id: MirrorCodec.ciStateID, v: MirrorCodec.version, at: Date(), body: .object([:]))
@@ -189,7 +185,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             }, docs: docs, appVersion: version, source: AppEnvironment.appDevice, sourceName: name,
                withCI: { [weak self] in self?.homeFeatures.contains(DaemonInfo.mirrorCI) ?? false },
                withCIHistory: { [weak self] in self?.homeFeatures.contains(DaemonInfo.ciHistory) ?? false },
-               kinds: { [weak self] in self?.readsCopy == true ? [.catalog] : nil })
+               kinds: { [weak self] in self?.readsCopy == true ? [] : nil })
         }
     }
     /// Reads the mirror of the home daemon. Nil in Full mode.
@@ -277,20 +273,23 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             await o.refresh()
         }
         guard vendorReader.reader == .daemon else { return }
-        // An empty folder: the first pull is the whole feed, and nothing depends on an old cursor.
-        let dir = (CONFIG_DIR as NSString).appendingPathComponent("mirror-home")
-        homeMirror?.stop()
-        try? FileManager.default.removeItem(atPath: dir)
-        let m = makeMirror(dir: dir, withCI: true) { [weak self] d in MainActor.assumeIsolated { self?.applyHome(d) } }
-        m.applyEmpty = true
-        homeMirror = m
-        m.start()
+        startHomeMirror()
         madePublisher?.kindsChanged()
     }
 
-    @MainActor private func readByApp() async {
+    /// The home reads the mirror of its daemon: the catalog always, and the other parts while the daemon reads.
+    @MainActor private func startHomeMirror() {
+        // An empty folder: the first pull is the whole feed, and nothing depends on an old cursor.
         homeMirror?.stop()
-        homeMirror = nil
+        try? FileManager.default.removeItem(atPath: HOME_MIRROR_DIR)
+        let m = makeMirror(dir: HOME_MIRROR_DIR, withCI: true) { [weak self] d in MainActor.assumeIsolated { self?.applyHome(d) } }
+        m.applyEmpty = true
+        homeMirror = m
+        m.start()
+    }
+
+    @MainActor private func readByApp() async {
+        startHomeMirror()
         projectStore.daemonRead = nil
         accountErrors = [:]
         if let o = automations {
@@ -306,8 +305,12 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         projectStore.refresh(projectStore.tracked.map(\.ref.storeKey), force: true) { _ in }
     }
 
-    /// A delta of the shared copy on the home. The daemon owns the settings. The catalog is that of this app.
+    /// A delta of the shared copy on the home. The daemon owns the settings and the catalog.
     @MainActor private func applyHome(_ d: MirrorDelta) {
+        if let c = d.catalog {
+            projectCatalog.mirrored = c
+            catalog.mirrored = c.repos
+        }
         guard readsCopy else { return }
         if let s = d.settings {
             let before = homeSettings(from: currentConfig())
@@ -759,7 +762,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                 vendorReader.onChange = { [weak self] in self?.changeReader($0) }
                 vendorReader.onState = { [weak self] in self?.daemonState($0) }
                 vendorHandover.onAccepted = { [weak self] in self?.vendorReader.accountsAccepted() }
-                if readsCopy { changeReader(.daemon) }
+                if readsCopy { changeReader(.daemon) } else { startHomeMirror() }
                 vendorReader.start()
             }
         }
@@ -782,13 +785,9 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         NotificationCenter.default.addObserver(forName: RepoCatalog.changed, object: catalog, queue: .main) { [weak self] _ in
             guard let self = self, !self.catalog.refreshing else { return }
             self.applyRepoSelection()
-            if MODE == .full { self.touchMirror(.catalog, nil) }
         }
-        if MODE == .full { catalog.refreshIfStale() }
         catalogTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             if MODE == .full {
-                self?.catalog.refreshIfStale()
-                self?.projectCatalog.refreshIfStale()
                 MainActor.assumeIsolated {
                     self?.ciJobs.prune(now: Date())
                     self?.ciChecks.prune(now: Date())
@@ -812,9 +811,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             self.applyRepoSelection()
             self.relay.update()
             self.startQuestions()
-            for w in ENV.trackerIds where self.projectCatalog.projects(of: w).isEmpty { self.projectCatalog.refresh(w, force: true) }
             self.applyProjectSelection()
-            self.touchMirror(.catalog, nil)
             self.bus.post(DataChange(.all, origin: .user))
             MainActor.assumeIsolated { self.vendorHandover.changed() }
         }
@@ -824,13 +821,11 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         PROJECTS_CFG.migrateRoots(resolved)
         if PROJECTS_CFG.settings != before { saveConfig() }
         projectStore.track(resolved, live: liveProjectKeys())
-        touchMirror(.catalog, nil)
         syncPlaneWorkspaces()
         startConfigWatcher()
         MainActor.assumeIsolated { clientMirror?.start() }
         connectDaemon()
         if MODE == .client { connectClient() }
-        if MODE == .full { projectCatalog.refreshIfStale() }
         applyCaptureHotKey()
         applyWindowHotKey()
         snap.applyHotKeys()
@@ -911,7 +906,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         NotificationCenter.default.addObserver(forName: ProjectCatalog.changed, object: projectCatalog, queue: .main) { [weak self] _ in
             guard let self = self, MODE == .full, !self.projectCatalog.refreshing else { return }
             self.projectStore.track(self.projectCatalog.resolve(PROJECTS_CFG), live: self.liveProjectKeys())
-            self.touchMirror(.catalog, nil)
             self.syncPlaneWorkspaces()
         }
     }
@@ -1478,7 +1472,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     func applyProjectSelection() {
         agentIndex.poll()
         projectStore.track(projectCatalog.resolve(PROJECTS_CFG), live: liveProjectKeys())
-        touchMirror(.catalog, nil)
         projectStore.restartTimer()
         syncPlaneWorkspaces()
         updateIcon()
@@ -1686,15 +1679,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         settings.call = actions.forward
         settings.sourceName = actions.sourceName
         settings.sent = { [weak self] in Task { @MainActor in (self?.clientMirror ?? self?.homeMirror)?.pull() } }
-        DaemonBanner.oldHome = { [weak self] in
-            guard let feed = self?.homeDefsFeed, feed.features?.contains(DaemonInfo.actions) == false else { return nil }
-            return feed.machine
-        }
-    }
-
-    /// A client sends each live read to the source app, through the home daemon.
-    private func connectClient() {
-        ClientWords.source = { [weak self] in self?.clientName }
         projectCatalog.forwardRefresh = { [weak self] workspace, done in
             guard let self else { return }
             Task {
@@ -1719,6 +1703,15 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                 }
             }
         }
+        DaemonBanner.oldHome = { [weak self] in
+            guard let feed = self?.homeDefsFeed, feed.features?.contains(DaemonInfo.actions) == false else { return nil }
+            return feed.machine
+        }
+    }
+
+    /// A client sends each live read to the source app, through the home daemon.
+    private func connectClient() {
+        ClientWords.source = { [weak self] in self?.clientName }
         RepoClient.home = { [weak self] what, args in
             guard let self else { throw ProviderError.notFound }
             var values = args

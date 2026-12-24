@@ -41,7 +41,6 @@ final class RepoListView: NSStackView, NSSearchFieldDelegate {
         refresh.onClick = { [weak self] in self?.catalog.refreshAll() }
         observer = NotificationCenter.default.addObserver(forName: RepoCatalog.changed, object: catalog, queue: .main) { [weak self] _ in self?.update() }
         update()
-        if NSApp.delegate is GHActionsBar { catalog.refreshIfStale() }
     }
     required init(coder: NSCoder) { fatalError() }
     deinit { observer.map(NotificationCenter.default.removeObserver) }
@@ -96,7 +95,8 @@ final class RepoListView: NSStackView, NSSearchFieldDelegate {
             let text: String
             if !model.text.isEmpty || filter != .all { text = filter == .problems ? "No problems." : "No repo matches." }
             else if catalog.refreshing { text = "Loading repos…" }
-            else { text = catalog.authChecked && catalog.user == nil ? "Login to see your repos" : "No repos found" }
+            else if !catalog.authChecked { text = "Waiting for \(ClientWords.source?() ?? "the daemon")." }
+            else { text = catalog.user == nil ? "Login to see your repos" : "No repos found" }
             card.add(Padded(EmptyNote(text, symbol: filter == .problems ? "checkmark.circle" : "tray")))
         }
     }

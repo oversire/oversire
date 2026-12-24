@@ -17,7 +17,6 @@ protocol MirrorDocSource {
     func prDocs(_ repos: [String]?) -> [MirrorDoc]
     /// The entries that are not older than `since`.
     func activityDocs(since: Date?) -> [MirrorDoc]
-    func catalogDoc() -> MirrorDoc
     /// The `ciJobs` docs of the repos. nil: all repos.
     func ciJobDocs(_ repos: [String]?) -> [MirrorDoc]
     func ciCheckDocs(_ repos: [String]?) -> [MirrorDoc]
@@ -58,14 +57,13 @@ final class MirrorPublisher {
         var runs = Set<String>(), allRuns = false
         var prs = Set<String>(), allPRs = false
         var activity = false
-        var catalog = false
         var ciJobs = Set<String>(), allCIJobs = false
         var ciChecks = Set<String>(), allCIChecks = false
         var ciState = false
         var ciHistory = Set<String>(), allCIHistory = false
 
         var isEmpty: Bool {
-            !allProjects && projects.isEmpty && !allRuns && runs.isEmpty && !allPRs && prs.isEmpty && !activity && !catalog
+            !allProjects && projects.isEmpty && !allRuns && runs.isEmpty && !allPRs && prs.isEmpty && !activity
                 && !allCIJobs && ciJobs.isEmpty && !allCIChecks && ciChecks.isEmpty && !ciState && !allCIHistory && ciHistory.isEmpty
         }
 
@@ -74,7 +72,6 @@ final class MirrorPublisher {
             runs.formUnion(o.runs); allRuns = allRuns || o.allRuns
             prs.formUnion(o.prs); allPRs = allPRs || o.allPRs
             activity = activity || o.activity
-            catalog = catalog || o.catalog
             ciJobs.formUnion(o.ciJobs); allCIJobs = allCIJobs || o.allCIJobs
             ciChecks.formUnion(o.ciChecks); allCIChecks = allCIChecks || o.allCIChecks
             ciState = ciState || o.ciState
@@ -173,8 +170,7 @@ final class MirrorPublisher {
         case .prs:
             if let ids { pending.prs.formUnion(ids) } else { pending.allPRs = true }
         case .activity: pending.activity = true
-        case .catalog: pending.catalog = true
-        case .settings: return   // the daemon writes it
+        case .catalog, .settings: return   // the daemon writes them
         case .ciJobs:
             if let ids { pending.ciJobs.formUnion(ids) } else { pending.allCIJobs = true }
         case .ciChecks:
@@ -271,7 +267,6 @@ final class MirrorPublisher {
         wanted += docs.runDocs(nil)
         wanted += docs.prDocs(nil)
         wanted += docs.activityDocs(since: cutoff())
-        wanted.append(docs.catalogDoc())
         if ci {
             wanted += docs.ciJobDocs(nil)
             wanted += docs.ciCheckDocs(nil)
@@ -314,10 +309,6 @@ final class MirrorPublisher {
             if p.activity {
                 wanted += docs.activityDocs(since: cutoff())
                 scopes.append { $0.kind == .activity }
-            }
-            if p.catalog {
-                wanted.append(docs.catalogDoc())
-                scopes.append { $0.kind == .catalog }
             }
             if withCI() {
                 if p.allCIJobs || !p.ciJobs.isEmpty {

@@ -53,8 +53,18 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     lazy var epicAutoClose = EpicAutoClose(path: nil, store: projectStore)
     lazy var updater = Updater()
     lazy var cloudSetup = UIShots.sampleSetup()
-    lazy var repoCatalog = RepoCatalog(path: UIShots.tmp + "/repo-cache.json")
-    lazy var projectCatalog = ProjectCatalog(trackers: ENV, path: UIShots.tmp + "/plane-cache.json")
+    /// The catalog that the home mirror holds, for the shots.
+    private let homeCatalog = MirrorCache(dir: HOME_MIRROR_DIR).catalog()
+    lazy var repoCatalog: RepoCatalog = {
+        let c = RepoCatalog()
+        c.mirrored = homeCatalog?.repos
+        return c
+    }()
+    lazy var projectCatalog: ProjectCatalog = {
+        let c = ProjectCatalog()
+        c.mirrored = homeCatalog
+        return c
+    }()
     lazy var agentCatalog: AgentCatalog = {
         let c = AgentCatalog(home: { .failure(.homeOffline("mini")) })
         c.record = { _, _, _, _ in }
@@ -123,8 +133,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         try? FileManager.default.createDirectory(atPath: tmp, withIntermediateDirectories: true)
         // Copies of the real files. A run never writes to ~/.config/oversire.
         for (src, name) in [(PROJECT_STATE_PATH, "state.json"), (PROJECT_ACTIVITY_PATH, "activity.jsonl"),
-                            (QUEUE_PATH, "queue.json"), (STATUS_PATH, "session-status.json"),
-                            (REPO_CACHE_PATH, "repo-cache.json"), (PROJECT_CACHE_PATH, "plane-cache.json")] {
+                            (QUEUE_PATH, "queue.json"), (STATUS_PATH, "session-status.json")] {
             try? FileManager.default.removeItem(atPath: tmp + "/" + name)
             try? FileManager.default.copyItem(atPath: src, toPath: tmp + "/" + name)
         }
@@ -2296,7 +2305,7 @@ extension UIShots {
             // The home answers at once, but not in the refreshing frame.
             projectCatalog.forwardRefresh = { _, done in if frame == "projects" { done(nil) } }
             MODE = .client
-            projectCatalog.refresh("big-time-data", force: true)
+            projectCatalog.refresh("big-time-data")
             Disclosure.expand("track-project")
             w.router.go(.settings(.general))   // a fresh page
             w.router.go(.settings(.projects))
@@ -2373,7 +2382,7 @@ extension UIShots {
         ClientWords.source = nil
         actions.forward = nil
         projectStore.remote = nil
-        projectCatalog.mirrored = nil
+        projectCatalog.mirrored = homeCatalog
         projectCatalog.forwardRefresh = nil
         MODE = .full
         clientLink = UIShots.clientSeed

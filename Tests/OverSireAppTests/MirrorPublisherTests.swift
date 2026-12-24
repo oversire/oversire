@@ -67,7 +67,6 @@ private final class FakeDocs: MirrorDocSource {
     var ciHistory: [MirrorDoc] = []
     var ciChecks: [MirrorDoc] = []
     var ciState = MirrorDoc.make(.ciState, id: "home", Body(n: 0))!
-    var catalog = MirrorDoc.make(.catalog, id: "home", Body(n: 0))!
 
     func projectDocs(_ keys: [String]?) -> [MirrorDoc] {
         projects.filter { d in
@@ -82,7 +81,6 @@ private final class FakeDocs: MirrorDocSource {
     func ciCheckDocs(_ repos: [String]?) -> [MirrorDoc] { ciChecks.filter { d in repos?.contains { d.id.hasPrefix($0 + "/") } ?? true } }
     func ciStateDoc() -> MirrorDoc { ciState }
     func ciHistoryDocs(_ repos: [String]?) -> [MirrorDoc] { ciHistory.filter { d in repos?.contains { d.id.hasPrefix($0 + "/") } ?? true } }
-    func catalogDoc() -> MirrorDoc { catalog }
 }
 
 @MainActor
@@ -121,24 +119,24 @@ final class MirrorPublisherTests: XCTestCase {
         let h = FakeMirrorHome()
         _ = try await started(docs, h)
         XCTAssertEqual(h.puts.count, 1)
-        XCTAssertEqual(h.puts[0].docs.count, 5, "4 docs and the catalog")
+        XCTAssertEqual(h.puts[0].docs.count, 4)
         XCTAssertEqual(h.puts[0].ready, true)
         XCTAssertEqual(h.puts[0].epoch, "E1")
         XCTAssertEqual(h.puts[0].source, "app-1")
         XCTAssertTrue(h.puts[0].docs.allSatisfy { $0.hash.isEmpty && $0.seq == 0 && $0.v == 1 })
     }
 
-    func testTheTwoKindsOfTheDaemonCaseSendNoTombstoneForTheOthers() async throws {
+    func testTheDaemonCaseSendsNoDocAndNoTombstone() async throws {
         let docs = FakeDocs()
         docs.projects = [doc(.project, "ocral/p1")]
         let h = FakeMirrorHome()
         h.index = [MirrorIndex.Entry(kind: .item, id: "ocral/p1/i1", hash: "x"), MirrorIndex.Entry(kind: .runs, id: "o/r", hash: "y")]
         let c = client(h)
-        var only: Set<MirrorKind>? = [.catalog]
+        var only: Set<MirrorKind>? = []
         let p = publisher(docs, home: { c }, kinds: { only })
         p.start()
         try await p.flush()
-        XCTAssertEqual(Set(h.puts.flatMap(\.docs).map(\.kind)), [.catalog])
+        XCTAssertTrue(h.puts.flatMap(\.docs).isEmpty)
         only = nil
         try await p.flush()
         let all = h.puts.last?.docs ?? []
@@ -262,7 +260,7 @@ final class MirrorPublisherTests: XCTestCase {
         let a = doc(.runs, "o/a", 1), b = doc(.runs, "o/b", 1), c = doc(.runs, "o/c", 1)
         docs.runs = [a, b, c]
         let h = FakeMirrorHome()
-        h.index = [a, b, docs.catalog].map { MirrorIndex.Entry(kind: $0.kind, id: $0.id, hash: $0.hash) }
+        h.index = [a, b].map { MirrorIndex.Entry(kind: $0.kind, id: $0.id, hash: $0.hash) }
         h.index.append(MirrorIndex.Entry(kind: .runs, id: "o/c", hash: "old"))
         _ = try await started(docs, h)
         XCTAssertEqual(h.puts.count, 1)
@@ -281,7 +279,6 @@ final class MirrorPublisherTests: XCTestCase {
     func testFullSyncWithNothingToSendStillSetsReady() async throws {
         let docs = FakeDocs()
         let h = FakeMirrorHome()
-        h.index = [MirrorIndex.Entry(kind: .catalog, id: "home", hash: docs.catalog.hash)]
         _ = try await started(docs, h)
         XCTAssertEqual(h.puts.count, 1)
         XCTAssertTrue(h.puts[0].docs.isEmpty)
@@ -290,16 +287,17 @@ final class MirrorPublisherTests: XCTestCase {
 
     func testBatchesAt500Docs() async throws {
         let docs = FakeDocs()
-        docs.projects = (0..<1199).map { doc(.item, "ocral/p1/i\($0)", $0) }
+        docs.projects = (0..<1200).map { doc(.item, "ocral/p1/i\($0)", $0) }
         let h = FakeMirrorHome()
         _ = try await started(docs, h)
-        XCTAssertEqual(h.puts.map(\.docs.count), [500, 500, 200], "1,199 items and the catalog")
+        XCTAssertEqual(h.puts.map(\.docs.count), [500, 500, 200], "1,200 items")
         XCTAssertEqual(h.puts.map(\.ready), [nil, nil, true])
     }
 
     func testEpochConflictResends() async throws {
         let docs = FakeDocs()
         docs.runs = [doc(.runs, "o/a")]
+        docs.prs = [doc(.prs, "o/b")]
         let h = FakeMirrorHome()
         let p = try await started(docs, h)
         XCTAssertEqual(h.indexReads, 1)
@@ -311,7 +309,7 @@ final class MirrorPublisherTests: XCTestCase {
         XCTAssertEqual(h.indexReads, 2, "the 409 makes a new index read")
         let last = try XCTUnwrap(h.puts.last)
         XCTAssertEqual(last.epoch, "E2")
-        XCTAssertEqual(Set(last.docs.map(\.id)), ["o/a", "home"], "a full diff, not only the touched doc")
+        XCTAssertEqual(Set(last.docs.map(\.id)), ["o/a", "o/b"], "a full diff, not only the touched doc")
         XCTAssertEqual(last.ready, true)
     }
 
@@ -331,7 +329,7 @@ final class MirrorPublisherTests: XCTestCase {
         XCTAssertEqual(box.indexReads, 1, "the new home gets its own full diff")
         XCTAssertEqual(box.puts.count, 1)
         XCTAssertEqual(box.puts[0].ready, true)
-        XCTAssertEqual(Set(box.puts[0].docs.map(\.id)), ["o/a", "home"])
+        XCTAssertEqual(box.puts[0].docs.map(\.id), ["o/a"])
     }
 
     func testStopsWhenLeaseLost() async throws {
@@ -412,7 +410,7 @@ final class MirrorPublisherTests: XCTestCase {
         docs.runs = [MirrorDoc.make(.runs, id: "o/big", Body(n: 1, name: String(repeating: "x", count: MirrorPublisher.maxDocBytes + 1)))!, doc(.runs, "o/a")]
         let h = FakeMirrorHome()
         _ = try await started(docs, h)
-        XCTAssertEqual(Set(h.puts[0].docs.map(\.id)), ["o/a", "home"])
+        XCTAssertEqual(h.puts[0].docs.map(\.id), ["o/a"])
     }
 
     // MARK: The docs of the app
@@ -430,23 +428,20 @@ final class MirrorPublisherTests: XCTestCase {
              commentCount: 0, lastComment: nil, mentionsMe: false)
     }
 
-    private func appDocs(caps: Set<Capability> = [.links, .priority], catalog: ProjectCatalog? = nil, repos: RepoCatalog? = nil) throws -> (AppMirrorDocs, ProjectStore, ProjectSummary) {
-        let r = try appRig(caps: caps, catalog: catalog, repos: repos)
+    private func appDocs() throws -> (AppMirrorDocs, ProjectStore, ProjectSummary) {
+        let r = try appRig()
         return (r.docs, r.store, r.summary)
     }
 
-    private func appRig(caps: Set<Capability> = [.links, .priority], catalog: ProjectCatalog? = nil,
-                        repos: RepoCatalog? = nil) throws -> (docs: AppMirrorDocs, store: ProjectStore, summary: ProjectSummary, tracker: FakeTracker) {
-        let t = FakeTracker(account: "ws", capabilities: caps)
+    private func appRig() throws -> (docs: AppMirrorDocs, store: ProjectStore, summary: ProjectSummary, tracker: FakeTracker) {
+        let t = FakeTracker(account: "ws", capabilities: [.links, .priority])
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mirror-docs-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let store = ProjectStore(trackers: Trackers(t), notifier: ProjectNotifier(),
                                  statePath: dir.path + "/state.json", activityPath: dir.path + "/activity.jsonl")
         let summary = ProjectSummary(ref: t.project, identifier: "FAKE", title: "Fake", url: "https://x/FAKE", closed: false)
         store.track([summary], live: [])
-        let docs = AppMirrorDocs(store: store, runs: { [("o/r", [])] }, prs: { [] }, projects: { [summary] },
-                                 layers: { $0 == .tracker ? caps : $0 == .ci ? [.rerun] : [] }, trackers: { ["ws"] },
-                                 workspaces: { catalog?.mirrorWorkspaces() ?? [] }, repos: { repos?.mirrorRepos() })
+        let docs = AppMirrorDocs(store: store, runs: { [("o/r", [])] }, prs: { [] })
         return (docs, store, summary, t)
     }
 
@@ -557,91 +552,6 @@ final class MirrorPublisherTests: XCTestCase {
             XCTAssertTrue(e.unread)
         }
         XCTAssertTrue(docs.activityDocs(since: Date() + 60).isEmpty, "an entry older than since stays out")
-    }
-
-    /// A fake tracker with an intake page, like Plane.
-    private final class PagedTracker: IntakePage {
-        let t: FakeTracker
-        init(_ t: FakeTracker) { self.t = t }
-        var id: ProviderID { t.id }
-        var account: AccountID { t.account }
-        var capabilities: Set<Capability> { t.capabilities }
-        var pollPolicy: PollPolicy { t.pollPolicy }
-        var keyFormat: KeyFormat { t.keyFormat }
-        func probe() async throws -> Identity { try await t.probe() }
-        func poll(since: Cursor?) async throws -> EventPage { try await t.poll(since: since) }
-        func projects() async throws -> [ProjectSummary] { try await t.projects() }
-        func statuses(_ p: ProjectRef) async throws -> [StatusOption] { try await t.statuses(p) }
-        func items(_ p: ProjectRef, since: Date?, limit: Int) async throws -> [Item] { try await t.items(p, since: since, limit: limit) }
-        func detail(_ i: ItemRef) async throws -> ItemDetail { try await t.detail(i) }
-        func comments(_ i: ItemRef) async throws -> [Comment] { try await t.comments(i) }
-        func create(_ d: ItemDraft, in p: ProjectRef) async throws -> ItemRef { try await t.create(d, in: p) }
-        func update(_ i: ItemRef, _ patch: ItemPatch) async throws { try await t.update(i, patch) }
-        func comment(_ i: ItemRef, markdown: String) async throws { try await t.comment(i, markdown: markdown) }
-        func intakeURL(_ p: ProjectRef) -> String { "https://plane.test/\(p.id)/intake" }
-    }
-
-    func testCatalogDocHasIntakeURL() throws {
-        let t = PagedTracker(FakeTracker(account: "ws"))
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mirror-docs-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let store = ProjectStore(trackers: Trackers(t), notifier: ProjectNotifier(),
-                                 statePath: dir.path + "/state.json", activityPath: dir.path + "/activity.jsonl")
-        let summary = ProjectSummary(ref: t.t.project, identifier: "FAKE", title: "Fake", url: "https://x/FAKE", closed: false)
-        store.track([summary], live: [])
-        let docs = AppMirrorDocs(store: store, runs: { [] }, prs: { [] }, projects: { [summary] },
-                                 layers: { _ in [] }, trackers: { ["ws"] }, workspaces: { [] })
-        let c: ClientCatalog = try MirrorCodec.value(from: try XCTUnwrap(docs.catalogDoc().body))
-        XCTAssertEqual(c.projects.first?.intakeURL, "https://plane.test/\(summary.ref.id)/intake")
-        let (plain, _, _) = try appDocs()
-        let p: ClientCatalog = try MirrorCodec.value(from: try XCTUnwrap(plain.catalogDoc().body))
-        XCTAssertNil(p.projects.first?.intakeURL, "a tracker with no intake page has none")
-    }
-
-    func testCatalogDocHasCapabilities() throws {
-        let (docs, _, summary) = try appDocs(caps: [.links, .priority])
-        let d = docs.catalogDoc()
-        XCTAssertEqual(d.kind, .catalog)
-        XCTAssertEqual(d.id, "home")
-        let c: ClientCatalog = try MirrorCodec.value(from: try XCTUnwrap(d.body))
-        XCTAssertEqual(c.projects.map(\.summary.ref.storeKey), [summary.ref.storeKey])
-        XCTAssertEqual(c.projects.first?.capabilities, [.links, .priority], "the capabilities of its tracker, sorted")
-        XCTAssertEqual(c.capabilities["tracker"], [.links, .priority])
-        XCTAssertEqual(c.capabilities["ci"], [.rerun])
-        XCTAssertEqual(c.capabilities["codeHost"], [])
-        XCTAssertEqual(c.trackers, ["ws"])
-    }
-
-    // OVERSIRE-534
-    func testCatalogDocHasWorkspaceProjects() throws {
-        let ref = ProjectRef(account: AccountID(provider: "plane", id: "w1"), id: "p1", key: "ONE")
-        let open = ProjectSummary(ref: ref, identifier: "ONE", title: "One", url: "", closed: false)
-        let closed = ProjectSummary(ref: ProjectRef(account: ref.account, id: "p2", key: "TWO"), identifier: "TWO", title: "Two", url: "", closed: true)
-        let path = FileManager.default.temporaryDirectory.appendingPathComponent("plane-cache-\(UUID().uuidString).json").path
-        let fetched = Date(timeIntervalSince1970: 1_000_000)
-        ProjectCatalogCache(workspaces: [.init(slug: "w1", projects: [open, closed], fetchedAt: fetched)]).write(atPath: path)
-        let catalog = ProjectCatalog(trackers: Trackers(FakeTracker(account: "w1")), path: path)
-        let (docs, _, _) = try appDocs(catalog: catalog)
-        let c: ClientCatalog = try MirrorCodec.value(from: try XCTUnwrap(docs.catalogDoc().body))
-        XCTAssertEqual(c.workspaces?.map(\.id), ["w1"])
-        XCTAssertEqual(c.workspaces?.first?.projects.map(\.identifier), ["ONE"], "only the open projects")
-        XCTAssertEqual(c.workspaces?.first?.fetchedAt?.timeIntervalSince1970 ?? 0, 1_000_000, accuracy: 1)
-        XCTAssertNil(c.workspaces?.first?.error)
-    }
-
-    // OVERSIRE-538
-    func testCatalogDocHasRepos() throws {
-        let path = FileManager.default.temporaryDirectory.appendingPathComponent("repo-cache-\(UUID().uuidString).json").path
-        RepoCatalogCache(user: "me", owners: [RepoOwner(login: "me", repos: ["me/a"], fetchedAt: Date(timeIntervalSince1970: 1_000_000))],
-                         fetchedAt: Date()).write(atPath: path)
-        let (docs, _, _) = try appDocs(repos: RepoCatalog(path: path))
-        let c: ClientCatalog = try MirrorCodec.value(from: try XCTUnwrap(docs.catalogDoc().body))
-        XCTAssertEqual(c.repos?.user, "me")
-        XCTAssertEqual(c.repos?.owners.map(\.login), ["me"])
-        XCTAssertEqual(c.repos?.owners.first?.repos, ["me/a"])
-        let (plain, _, _) = try appDocs()
-        let p: ClientCatalog = try MirrorCodec.value(from: try XCTUnwrap(plain.catalogDoc().body))
-        XCTAssertNil(p.repos, "an old home or a source with no repo list sends none")
     }
 
     func testBodyEncodingIsStable() throws {

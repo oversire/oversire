@@ -8,11 +8,6 @@ final class AppMirrorDocs: MirrorDocSource {
     private let store: ProjectStore
     private let runs: () -> [(String, [Run])]
     private let prs: () -> [(String, [ChangeRequest])]
-    private let projects: () -> [ProjectSummary]
-    private let layers: (Layer) -> Set<Capability>
-    private let trackers: () -> [String]
-    private let workspaces: () -> [CatalogWorkspace]
-    private let repos: () -> CatalogRepos?
     private let ciJobs: ([String]?) -> [MirrorDoc]
     private let ciChecks: ([String]?) -> [MirrorDoc]
     private let ciState: () -> MirrorDoc
@@ -22,19 +17,12 @@ final class AppMirrorDocs: MirrorDocSource {
     private var activity: [String: MirrorDoc] = [:]
 
     init(store: ProjectStore, runs: @escaping () -> [(String, [Run])], prs: @escaping () -> [(String, [ChangeRequest])],
-         projects: @escaping () -> [ProjectSummary], layers: @escaping (Layer) -> Set<Capability>, trackers: @escaping () -> [String],
-         workspaces: @escaping () -> [CatalogWorkspace] = { [] }, repos: @escaping () -> CatalogRepos? = { nil },
          ciJobs: @escaping ([String]?) -> [MirrorDoc] = { _ in [] }, ciChecks: @escaping ([String]?) -> [MirrorDoc] = { _ in [] },
          ciState: @escaping () -> MirrorDoc = { MirrorDoc(kind: .ciState, id: MirrorCodec.ciStateID, v: MirrorCodec.version, at: Date(), body: .object([:])) },
          ciHistory: @escaping ([String]?) -> [MirrorDoc] = { _ in [] }) {
         self.store = store
         self.runs = runs
         self.prs = prs
-        self.projects = projects
-        self.layers = layers
-        self.trackers = trackers
-        self.workspaces = workspaces
-        self.repos = repos
         self.ciJobs = ciJobs
         self.ciChecks = ciChecks
         self.ciState = ciState
@@ -95,22 +83,8 @@ final class AppMirrorDocs: MirrorDocSource {
         return made.values.sorted { $0.id < $1.id }
     }
 
-    func catalogDoc() -> MirrorDoc {
-        let list = projects().map { p in
-            let tracker = store.tracker(of: p.ref)
-            return CatalogProject(summary: p, capabilities: Self.sorted(tracker?.capabilities ?? []),
-                                  intakeURL: (tracker as? any IntakePage)?.intakeURL(p.ref))
-        }
-        let caps = Dictionary(uniqueKeysWithValues: [Layer.tracker, .codeHost, .ci].map { ($0.rawValue, Self.sorted(layers($0))) })
-        let catalog = ClientCatalog(projects: list, capabilities: caps, trackers: trackers(), workspaces: workspaces(), repos: repos())
-        return MirrorDoc.make(.catalog, id: MirrorCodec.catalogID, catalog)
-            ?? MirrorDoc(kind: .catalog, id: MirrorCodec.catalogID, v: MirrorCodec.version, at: Date(), body: .object([:]))
-    }
-
     func ciJobDocs(_ repos: [String]?) -> [MirrorDoc] { ciJobs(repos) }
     func ciCheckDocs(_ repos: [String]?) -> [MirrorDoc] { ciChecks(repos) }
     func ciStateDoc() -> MirrorDoc { ciState() }
     func ciHistoryDocs(_ repos: [String]?) -> [MirrorDoc] { ciHistory(repos) }
-
-    private static func sorted(_ s: Set<Capability>) -> [Capability] { s.sorted { $0.rawValue < $1.rawValue } }
 }

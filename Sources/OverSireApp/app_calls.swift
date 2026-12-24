@@ -43,6 +43,8 @@ final class AppCalls: @unchecked Sendable {
         "agent.list", "agent.get", "agent.save", "agent.test", "account.list", "account.get", "account.save", "account.check", "account.importScan",
         // F-ACC vendor and cloud accounts (OVERSIRE-889)
         "vendorAccount.list", "vendorAccount.check",
+        // The catalog of the daemon (OVERSIRE-1253)
+        "project.catalogRefresh", "repo.catalogRefresh",
     ]
 
     /// Run from the CLI only when no agent runs the call (`call.agent == nil`).
@@ -85,8 +87,6 @@ final class AppCalls: @unchecked Sendable {
         "app.refresh": "member only: a client app asks the home app for a mirror",
         "mirror.read": "member only: a client app reads the mirror of the home app",
         "machine.mode": "UI only: it restarts the app and refuses all callers but the user",
-        "project.catalogRefresh": "UI only: it fills the project pickers of a client",
-        "repo.catalogRefresh": "UI only: it fills the repo pickers of a client",
         "groom.apply": "UI only: its input is the lines of the Groom review page. Agents use `item` commands and `ticket applied groom`",
         "run.explain": "copy of `ci explain`",
         "run.list": "copy of `ci ls`",
