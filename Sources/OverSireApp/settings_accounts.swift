@@ -9,7 +9,7 @@ final class LiveForm {
     weak var retention: NSTextField?
     weak var unit: NSPopUpButton?
     var checked = false
-    /// The card on the screen. While it shows, `timer` reads `cloud.status` each 30 s.
+    /// The card on the screen. While it shows, `timer` reads from the home each 30 s.
     weak var card: NSView?
     var timer: Timer?
 }
@@ -93,8 +93,8 @@ extension SettingsPage {
         let card = ListCard()
         rows.forEach { card.add($0) }
         v.addFull(card)
-        watchCloud(card)
-        let direct = ENV.accounts.contains { ENV.hasLiveFeed($0.account) } ? " Big Timer sends its changes to this Mac directly, with no cloud." : ""
+        watchHome(card)
+        let direct = liveAccounts.isEmpty ? "" : " Big Timer sends its changes to this Mac directly, with no cloud."
         v.addFull(NSTextField.text("OverSire cloud sends GitHub and Plane webhooks to this Mac, so pages update in seconds." + direct,
                                    size: 11.5, color: Palette.dim, lines: 0))
         v.identifier = SettingsAnchor.live.id
@@ -116,9 +116,13 @@ extension SettingsPage {
         return "\(n) device\(n == 1 ? "" : "s") · \(last) · \(h.rowsWrittenToday.formatted()) of \(FREE_ROWS_PER_DAY / 1000)k writes today"
     }
 
+    private var liveAccounts: [AccountID] {
+        SettingsPage.providersForm.rows.filter { $0.layer == Layer.tracker.rawValue }.map(\.account).filter(ENV.hasLiveFeed)
+    }
+
     /// One row for each tracker account with a live feed. It needs no cloud.
     private func streamRows() -> [NSView] {
-        ENV.accounts(.tracker).map(\.account).filter(ENV.hasLiveFeed).map { a in
+        liveAccounts.map { a in
             let vendor = ENV.trackerName(a)
             let m = Self.streamRow(data.relay.feedState(a), pollMinutes: PROJECTS_CFG.pollMinutes, vendor: vendor)
             let pill = Pill(Self.tone(m.tone), text: m.pill)
@@ -247,9 +251,11 @@ extension SettingsPage {
         data.relay.refreshHooks(data.actions)
     }
 
-    private func watchCloud(_ card: NSView) {
+    /// While the card shows, reads the cloud status and the accounts of the home each 30 s.
+    private func watchHome(_ card: NSView) {
         lf.card = card
         guard lf.timer == nil, app != nil else { return }
+        readAccounts()
         lf.timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
                 guard let self, self.lf.card?.window != nil else {
@@ -258,6 +264,7 @@ extension SettingsPage {
                     return
                 }
                 self.data.relay.refreshCloud(self.data.actions)
+                self.readAccounts()
             }
         }
     }

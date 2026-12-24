@@ -21,11 +21,6 @@ public final class DaemonClient: Sendable {
 
     public func whoami() async throws -> DaemonInfo { try await get("/v1/whoami") }
 
-    /// Loopback only. 409: this daemon is not home.
-    public func sync(_ s: VendorAccountsSync) async throws -> VendorAccountsSyncResult {
-        try await call("PUT", "/v1/vendor-accounts", s)
-    }
-
     /// Loopback only. The sign-in of the app to the cloud. 409: this daemon is not home.
     public func handOver(_ s: CloudHandover) async throws -> CloudHandoverAnswer {
         try await call("PUT", "/v1/cloud/account", s)

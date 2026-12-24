@@ -239,3 +239,19 @@ extension ChangeRequest {
         return c
     }
 }
+
+/// Resumes once: with the first value of the job or of the timer.
+final class FirstOf<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var cont: CheckedContinuation<T, Never>?
+
+    init(_ c: CheckedContinuation<T, Never>) { cont = c }
+
+    func resume(_ v: T) {
+        let c: CheckedContinuation<T, Never>? = lock.withLock {
+            defer { cont = nil }
+            return cont
+        }
+        c?.resume(returning: v)
+    }
+}

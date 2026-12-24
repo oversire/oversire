@@ -15,8 +15,6 @@ struct MemberCalls {
         "session.list", "session.history", "session.tail", "session.reveal",
         "pr.get", "pr.list",
         "app.loginItem", "app.setLoginItem",
-        // They hold a token or change the Keychain of this Mac.
-        "vendorAccount.add", "vendorAccount.remove",
     ]
 
     /// The refusal of a local action. Older homes send the same text.

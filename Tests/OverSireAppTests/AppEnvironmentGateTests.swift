@@ -45,24 +45,6 @@ final class AppEnvironmentGateTests: XCTestCase {
         XCTAssertFalse(env.hasLiveFeed(plane.account))
     }
 
-    func testTokenEditDropsTheCachedAdapter() {
-        let accounts = ACCOUNTS
-        let secrets = KeychainSecrets(memory: MemorySecrets())
-        defer { ACCOUNTS = accounts }
-        let env = AppEnvironment(secrets: secrets)
-        env.save(timer, secrets: ["token": "btk_one"])
-        env.load(ACCOUNTS)
-        let first = env.provider(timer.account) as? BigTimerTracker
-        XCTAssertNotNil(first)
-        XCTAssertTrue(first === (env.provider(timer.account) as? BigTimerTracker), "the adapter is cached")
-        env.save(timer, secrets: ["token": "btk_two"])
-        let second = env.provider(timer.account) as? BigTimerTracker
-        XCTAssertNotNil(second)
-        XCTAssertFalse(first === second, "a new token makes a new adapter")
-        env.save(timer, secrets: [:])
-        XCTAssertTrue(second === (env.provider(timer.account) as? BigTimerTracker), "an edit with no new token keeps the adapter")
-    }
-
     func testTrackerNames() {
         let env = AppEnvironment()
         XCTAssertEqual(env.trackerNames(), "your tracker")
@@ -73,31 +55,6 @@ final class AppEnvironmentGateTests: XCTestCase {
         XCTAssertEqual(env.trackerName(timer.account), "Big Timer")
         env.load([plane, timer, AccountConfig(account: AccountID(provider: .plane, id: "other"))])
         XCTAssertEqual(env.trackerNames(), "Plane or Big Timer", "each name shows once")
-    }
-
-    func testRemoveDropsTrackerPicks() {
-        let (accounts, projects) = (ACCOUNTS, PROJECTS_CFG)
-        defer { ACCOUNTS = accounts; PROJECTS_CFG = projects }
-        let env = AppEnvironment()
-        ACCOUNTS = [plane, timer]
-        PROJECTS_CFG.allOf = ["ocral", "bt.example.com"]
-        PROJECTS_CFG.picked = ["ocral/\(UUID().uuidString)", "bt.example.com/\(UUID().uuidString)"]
-        env.remove(timer.account)
-        XCTAssertEqual(PROJECTS_CFG.allOf, ["ocral"])
-        XCTAssertEqual(PROJECTS_CFG.picked.count, 1)
-        XCTAssertTrue(PROJECTS_CFG.picked[0].hasPrefix("ocral/"))
-        XCTAssertEqual(ACCOUNTS.map(\.account), [plane.account])
-    }
-
-    func testDropStaleKeepsTrackerPicks() throws {
-        let id = UUID().uuidString
-        var cfg = try JSONDecoder().decode(ProjectsConfig.self, from: Data("""
-        {"picked":["bt.example.com/\(id)","gone/\(id)","owner/3"],"allOf":["bt.example.com","gone"]}
-        """.utf8))
-        XCTAssertEqual(cfg.picked, ["bt.example.com/\(id)", "gone/\(id)"], "a GitHub pick drops at decode")
-        cfg.dropStale(trackers: ["bt.example.com"])
-        XCTAssertEqual(cfg.picked, ["bt.example.com/\(id)"])
-        XCTAssertEqual(cfg.allOf, ["bt.example.com"])
     }
 
     func testFeedFilterMapsPlaneSource() throws {

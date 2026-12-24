@@ -136,7 +136,7 @@ final class AppCalls: @unchecked Sendable {
 
     /// Actions that change the setup or the Keychain of this Mac. A paired CLI on another Mac cannot run them.
     static let thisMacOnly: Set<String> = [
-        "vendorAccount.add", "vendorAccount.remove", "app.setLoginItem",
+        "app.setLoginItem",
     ]
 
     /// The actions about the app or the setup of the Mac where the command runs. A daemon with no app does not send them to the home (OVERSIRE-1027). `run(_:)` does not use it.
@@ -145,27 +145,22 @@ final class AppCalls: @unchecked Sendable {
     private let catalog: any ActionCatalog
     private let humanOnlyIds: Set<String>
     private let machine: @Sendable () -> String
-    private let flush: @Sendable () async -> Void
     private let post: @Sendable (AppCallResult) async throws -> Void
 
-    /// `flush` gives the accounts to the daemon. It runs before the post of an account add or remove.
     /// `post` sends the result to the daemon that sent the call.
     /// `humanOnly` is a test hook. The app uses `AppCalls.humanOnly`. `machine` is the name of this Mac in the group.
     init(catalog: any ActionCatalog, humanOnly: Set<String> = AppCalls.humanOnly,
-         machine: @escaping @Sendable () -> String = { EVENTS.machine() }, flush: @escaping @Sendable () async -> Void = {},
+         machine: @escaping @Sendable () -> String = { EVENTS.machine() },
          post: @escaping @Sendable (AppCallResult) async throws -> Void) {
         self.catalog = catalog
         humanOnlyIds = humanOnly
         self.machine = machine
-        self.flush = flush
         self.post = post
     }
 
     /// A failed post is only logged: the daemon times out the call.
     func handle(_ call: AppCall) async {
         let r = await run(call)
-        // The daemon does not use its copy until the new list comes.
-        if ["vendorAccount.add", "vendorAccount.remove"].contains(call.action) { await flush() }
         do { try await post(r) } catch { log.error("app call \(call.id, privacy: .public) \(call.action, privacy: .public): the result did not post: \(error.localizedDescription, privacy: .public)") }
     }
 

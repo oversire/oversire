@@ -429,7 +429,7 @@ struct MachinesModel: Equatable {
     var missingHooks: [String] { hooks.filter { ($0.state == .missing || $0.state == .outdated) && $0.problem != .removed }.map(\.name) }
 
     init(_ s: MachinesSnapshot, config: MachinesConfig, now: Date = Date(), mode current: AppMode = MODE,
-         keptAccounts: Int = KEPT_ACCOUNTS.count, clientReader: Bool = ClientMode.supported, link: ClientLink? = nil,
+         keptAccounts: Int = KEPT_ACCOUNTS?.count ?? 0, clientReader: Bool = ClientMode.supported, link: ClientLink? = nil,
          counts: (items: Int, repos: Int) = (0, 0)) {
         daemon = s.info
         installed = s.installed

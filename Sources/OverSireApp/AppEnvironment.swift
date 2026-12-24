@@ -136,14 +136,6 @@ final class AppEnvironment: @unchecked Sendable {
 
     func error(_ id: AccountID) -> String? { lock.withLock { failed[id] } }
 
-    /// The next `provider(_:)` call makes a new adapter. A new token then also clears the 401 latch.
-    func dropAdapter(_ a: AccountID) {
-        lock.withLock {
-            made[a] = nil
-            failed[a] = nil
-        }
-    }
-
     // MARK: Layers
 
     func trackers() -> [any Tracker] { accounts(.tracker).compactMap { provider($0) as? any Tracker } }
@@ -298,50 +290,6 @@ extension AppEnvironment {
         p.workspaces = accounts.filter { $0.account.provider == .plane }.map { a in
             PlaneWorkspace(slug: a.values["workspace"] ?? a.account.id,
                            host: a.values["host"].flatMap { $0.isEmpty ? nil : $0 } ?? PlaneWorkspace.cloudHost)
-        }
-    }
-
-    /// Adds or changes an account. `secrets` holds the values of the secret fields.
-    /// A repo account changes the repo picker. Call `saveConfig()` after.
-    func save(_ c: AccountConfig, secrets values: [String: String], replacing old: AccountID? = nil) {
-        var c = c
-        let d = registry.descriptor(c.account.provider)
-        c.secretKeys = []
-        var wrote = false
-        for f in d?.fields ?? [] where f.kind == .secret {
-            let key = Self.secretKey(c.account, field: f.key)
-            c.secretKeys.append(key)
-            if let v = values[f.key] {
-                if v.isEmpty { secrets.delete(key) } else { secrets.set(key, v) }
-                wrote = true
-            }
-        }
-        if wrote { dropAdapter(c.account) }
-        if let old, old != c.account { remove(old) }
-        if Self.repoProviders.contains(c.account.provider) {
-            let owner = c.account.id
-            let repos = (c.values["repos"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter(isValidRepo)
-            PICKED_REPOS.removeAll { repoOwner($0).caseInsensitiveCompare(owner) == .orderedSame }
-            PICKED_ORGS.removeAll { $0.caseInsensitiveCompare(owner) == .orderedSame }
-            if repos.isEmpty { PICKED_ORGS.append(owner) } else { PICKED_REPOS += repos }
-        } else {
-            ACCOUNTS.removeAll { $0.account == c.account }
-            ACCOUNTS.append(c)
-        }
-    }
-
-    /// Removes the account, its secrets and, for a repo account, the repos of the owner.
-    func remove(_ id: AccountID) {
-        if Self.repoProviders.contains(id.provider) {
-            PICKED_REPOS.removeAll { repoOwner($0).caseInsensitiveCompare(id.id) == .orderedSame }
-            PICKED_ORGS.removeAll { $0.caseInsensitiveCompare(id.id) == .orderedSame }
-            return
-        }
-        for k in ACCOUNTS.first(where: { $0.account == id })?.secretKeys ?? [] { secrets.delete(k) }
-        ACCOUNTS.removeAll { $0.account == id }
-        if descriptor(id)?.layer == .tracker {
-            PROJECTS_CFG.allOf.removeAll { $0 == id.id }
-            PROJECTS_CFG.picked.removeAll { $0.hasPrefix(id.id + "/") }
         }
     }
 }

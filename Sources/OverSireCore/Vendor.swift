@@ -123,14 +123,17 @@ public struct VendorAccountRow: Codable, Hashable, Sendable {
 public struct VendorAccountAddArgs: Codable, Hashable, Sendable {
     public var provider: String
     public var values: [String: String]
-    public var token: String
+    public var token: String?
     public var replace: Bool?
+    /// The account that the edit form changes, as <provider>:<id>.
+    public var replacing: String?
 
-    public init(provider: String, values: [String: String], token: String, replace: Bool? = nil) {
+    public init(provider: String, values: [String: String], token: String? = nil, replace: Bool? = nil, replacing: String? = nil) {
         self.provider = provider
         self.values = values
         self.token = token
         self.replace = replace
+        self.replacing = replacing
     }
 }
 

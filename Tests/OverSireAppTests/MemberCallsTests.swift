@@ -274,10 +274,4 @@ final class MemberCallsTests: XCTestCase {
         XCTAssertEqual(row?.via, "app@mba")
         XCTAssertEqual(row?.payload?["undone"], .int(1))
     }
-
-    // OVERSIRE-889
-    func testAccountActionsAreLocal() {
-        for id in ["vendorAccount.add", "vendorAccount.remove"] { XCTAssertTrue(MemberCalls.local.contains(id), id) }
-        for id in ["vendorAccount.list", "vendorAccount.check"] { XCTAssertFalse(MemberCalls.local.contains(id), id) }
-    }
 }
