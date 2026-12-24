@@ -113,7 +113,7 @@ final class MemberCallsTests: XCTestCase {
         let review = ProjectReview(project: "SLING", mode: .pr, effective: .pr, detected: "d", root: "/w",
                                    repos: [.init(folder: "w", repo: "o/w", base: "dev", githubDefault: "main")], line: "- Review: pull request.")
         let spec = ActionSpec(id: "project.review", title: "Review setting", help: "", kind: .read) { _ in
-            .ok(summary: review.line, data: ProjectActions.reviewData(review))
+            .ok(summary: review.line, data: try? JSONValue.encoded(review))
         }
         let r = await MemberCalls().handle(call("project.review"), actions: ActionList([spec])) {}
         XCTAssertEqual(r.status, .ok)

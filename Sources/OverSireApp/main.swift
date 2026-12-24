@@ -396,11 +396,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         guard let hub = self?.machineHub else { return [] }
         return hub.active.map { $0.local ? hub.local : $0.client(http: hub.http) }
     }, triggers: [WorktreeBindingBook.changed, MachineHub.changed])
-    /// The project artifact targets go to each daemon the same way (OVERSIRE-700).
-    lazy var artifactTargetPush = ArtifactTargetPush(clients: { [weak self] in
-        guard let hub = self?.machineHub else { return [] }
-        return hub.active.map { $0.local ? hub.local : $0.client(http: hub.http) }
-    }, triggers: [ArtifactTargetPush.changed, MachineHub.changed])
     lazy var worktreeScan = WorktreeScanBook(sources: WorktreeScanBook.groupSources, bindings: bindings, binder: binder,
                                              known: { [weak self] in self?.projectStore.item(key: $0) != nil })
     lazy var suggestions = SuggestionBook(writes: STORE_WRITES)
@@ -884,7 +879,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             self?.binder.adopt(REVIEWS.rows)
         }
         bindingPush.schedule()
-        artifactTargetPush.schedule()
         projectStore.onAccepted = { [weak self] key, title, project, actor in
             guard let self, let snap = projectStore.snapshot(project) else { return }
             binder.ensure(key: key, title: title, parent: nil, project: snap.summary, source: .intake, actor: actor)
@@ -2134,8 +2128,6 @@ extension GHActionsBar: ConfigApplying {
         case .projects:
             applyProjectSelection()
             applyCaptureHotKey()
-            // The daemons get the artifact targets of the projects again (OVERSIRE-700).
-            NotificationCenter.default.post(name: ArtifactTargetPush.changed, object: nil)
         case .ci: refresh(force: true, completion: nil)
         case .linking, .agents, .aiJobs, .sessions: break
         }

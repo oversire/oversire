@@ -11,8 +11,6 @@ final class ArtifactFakeHTTP: HTTPTransport, @unchecked Sendable {
     private var _calls: [Call] = []
     /// host → the rows of GET /v1/artifacts.
     var rows: [String: [ArtifactRow]] = [:]
-    /// host → the answer of a PUT /v1/artifact-targets. 0: 200 with the body.
-    var putStatus: [String: Int] = [:]
     /// host → the answer of a POST /v1/artifacts/move. 0: 200 with `moveResult[host]`.
     var moveStatus: [String: Int] = [:]
     var moveResult: [String: ArtifactMoveResult] = [:]
@@ -48,11 +46,6 @@ final class ArtifactFakeHTTP: HTTPTransport, @unchecked Sendable {
     }()
 
     var calls: [Call] { lock.withLock { _calls } }
-
-    func puts() -> [ArtifactTargets] {
-        calls.filter { $0.method == "PUT" && $0.url.contains("/v1/artifact-targets") }
-            .compactMap { try? dec.decode(ArtifactTargets.self, from: $0.body) }
-    }
 
     func moves() -> [ArtifactMove] {
         calls.filter { $0.method == "POST" && $0.url.contains("/v1/artifacts/move") }
@@ -104,9 +97,6 @@ final class ArtifactFakeHTTP: HTTPTransport, @unchecked Sendable {
             }
         case ("POST", _) where path.hasSuffix("/shared"):
             if let r = shared[host] { status = 200; out = try enc.encode(r) } else { status = 404 }
-        case ("PUT", "/v1/artifact-targets"):
-            status = putStatus[host] ?? 200
-            if status == 200 { out = body }
         case ("POST", "/v1/artifacts/move"):
             status = moveStatus[host] ?? 200
             if status == 200 { out = try enc.encode(moveResult[host] ?? ArtifactMoveResult(moved: [], kept: [])) }

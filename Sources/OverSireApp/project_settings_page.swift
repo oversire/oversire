@@ -166,9 +166,8 @@ final class ProjectSettingsPage: Page {
     private var visionDraft: String?
     private var editingFact: String?    // a fact id, or "" for a new entry
     private var iconObserver: Any?
-    private var defaultsFor: String?
-    // The review setting that the home gave. A client page shows it in place of its own disk.
-    private var homeReview: (project: String, state: HomeReview)?
+    // The review setting that the home daemon gave. `version` is the hash of the project settings at the read.
+    private var homeReview: (project: String, version: String?, state: HomeReview)?
     var testsView: TestMapsView?
     private var testsObserver: Any?
     private var sessionsObservers: [Any] = []
@@ -746,19 +745,13 @@ final class ProjectSettingsPage: Page {
 
     private func review(_ body: NSStackView) {
         guard let p = project else { return }
-        guard data.actions.forwards("project.review") else {
-            loadGithubDefaults(p)
-            let r = PROJECTS_CFG.review(of: p, githubDefaults: ReviewDefaults.cached)
-            body.addFull(codeReview(p, r, home: nil))
-            body.addFull(agentsGet(r, machine: data.projectStore.events.machine()))
-            return
-        }
-        let home = data.actions.sourceName()
-        if homeReview?.project != p.identifier { loadHomeReview(p) }
+        let home = data.actions.full ? nil : data.actions.sourceName()
+        let version = ClientSettings.shared.home?.hashes[SettingsSection.projects.rawValue]
+        if homeReview?.project != p.identifier || homeReview?.version != version { loadHomeReview(p, version: version) }
         switch homeReview?.state ?? .loading {
         case .loading:
             let c = card("Code review", local: true)
-            c.add(LoadingNote("Loading the review setting from \(home)"))
+            c.add(LoadingNote(home.map { "Loading the review setting from \($0)" } ?? "Loading the review setting"))
             body.addFull(c)
         case .failed(let text):
             let c = card("Code review", local: true)
@@ -770,17 +763,18 @@ final class ProjectSettingsPage: Page {
             body.addFull(c)
         case .loaded(let r):
             body.addFull(codeReview(p, r, home: home))
-            body.addFull(agentsGet(r, machine: home))
+            body.addFull(agentsGet(r, machine: home ?? data.projectStore.events.machine()))
         }
     }
 
-    /// Asks the home for the review setting. The answer comes with the default branches.
-    private func loadHomeReview(_ p: ProjectSummary) {
+    /// Asks the daemon for the review setting. The answer comes with the default branches.
+    /// The last answer of the same project stays in view during a new read.
+    private func loadHomeReview(_ p: ProjectSummary, version: String?) {
         let id = p.identifier, home = data.actions.sourceName()
-        homeReview = (id, .loading)
+        homeReview = (id, version, homeReview.flatMap { $0.project == id ? $0.state : nil } ?? .loading)
         data.actions.run("project.review", ["project": .string(id)]) { [weak self] r in
             guard let self, self.project?.identifier == id else { return }
-            self.homeReview = (id, HomeReview.from(r, home: home))
+            self.homeReview = (id, version, HomeReview.from(r, home: home))
             self.reload()
         }
     }
@@ -799,10 +793,9 @@ final class ProjectSettingsPage: Page {
 
     private func saveReview(_ p: ProjectSummary, _ change: ReviewChange) {
         let home = data.actions.sourceName()
-        let sent = data.actions.forwards("project.setReview")
         data.actions.click("project.setReview", change.args(project: p.identifier), in: view.window, done: { [weak self] r in
             guard let self else { return }
-            if sent, case .ok = r { self.homeReview = (p.identifier, HomeReview.from(r, home: home)) }
+            if case .ok = r { self.homeReview = (p.identifier, self.homeReview?.version, HomeReview.from(r, home: home)) }
             Task { await REVIEWS.refresh() }
             self.reload()
         })
@@ -892,19 +885,6 @@ final class ProjectSettingsPage: Page {
             c.add(NSStackView(h: [n, NSStackView(v: [t, d], spacing: 2)], spacing: 8, align: .top))
         }
         return c
-    }
-
-    /// Reads the default branch of each repo once. The page then shows it as the placeholder.
-    private func loadGithubDefaults(_ p: ProjectSummary) {
-        guard defaultsFor != p.identifier else { return }
-        defaultsFor = p.identifier
-        let r = PROJECTS_CFG.review(of: p)
-        guard r.effective == .pr else { return }
-        let before = ReviewDefaults.cached
-        Task { [weak self] in
-            let got = await ReviewDefaults.read(r)
-            await MainActor.run { if got != before { self?.reload() } }
-        }
     }
 
     private func notifications(_ body: NSStackView) {

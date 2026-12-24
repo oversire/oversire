@@ -7,14 +7,6 @@ struct ProjectActions {
     /// The undo stack of the runbooks. project.setRunbooks goes through it, so Undo reverts the four values.
     var undo = RUNBOOK_UNDO
 
-    /// The raw artifact target of the `to` arg of project.setArtifacts: a target, nil for none, or nil when the value is none of these.
-    /// Invalid: bare `claude`, an empty name, or an uppercase name.
-    static func artifactTargetArg(_ to: String) -> (valid: Bool, target: String?) {
-        if to == "none" { return (true, nil) }
-        if to == "mac" { return (true, to) }
-        return (to.hasPrefix("claude:") && ArtifactTargetKind(to) != nil, to)
-    }
-
     var specs: [ActionSpec] {
         let link = link, undo = undo
         return [
@@ -141,24 +133,7 @@ struct ProjectActions {
                            + "Returns {project, mode, effective, detected, root, repos, merge, shipMerges, cleanup, line}.",
                        kind: .read,
                        input: ActionSpec.args(["project": ("string", "The project identifier. Optional."), "key": ("string", "An item key, for example OVERSIRE-12."),
-                                               "dirs": ("array", "Folders of the caller. The workspace folder that holds one of them picks the project.")])) { a in
-                await link.run { d, done in
-                    guard let p = ProjectMatch.forReview(project: a.string("project"), key: a.string("key"), dirs: a.list("dirs"), config: PROJECTS_CFG,
-                                                         projects: d.projectStore.tracked) else {
-                        let at = a.string("project") ?? a.list("dirs").first ?? a.string("key") ?? "here"
-                        done(.failed("No project matches \(at). Pass --project.")); return
-                    }
-                    let first = PROJECTS_CFG.review(of: p)
-                    CallPriority.task(.user) {
-                        let defaults = await ReviewDefaults.read(first)
-                        DispatchQueue.main.async {
-                            let r = PROJECTS_CFG.review(of: p, githubDefaults: defaults)
-                            guard let data = ProjectActions.reviewData(r) else { done(.failed("The review setting did not encode.")); return }
-                            done(.ok(summary: r.line, data: data))
-                        }
-                    }
-                }
-            },
+                                               "dirs": ("array", "Folders of the caller. The workspace folder that holds one of them picks the project.")])),
             ActionSpec(id: "project.setReview", title: "Set the review setting",
                        help: "Changes where the code of a project is reviewed. A missing arg stays as it is. Returns the new review setting, as project.review does.",
                        kind: .change,
@@ -166,121 +141,29 @@ struct ProjectActions {
                                                "bases": ("object", "The base branch of each repo: folder name to branch. An empty branch clears the base."),
                                                "merge": ("string", "squash, merge or rebase."), "shipMerges": ("boolean", "True: an agent merges the pull request when CI passes."),
                                                "landMerges": ("boolean", "The old name of shipMerges. Read for one release."),
-                                               "cleanup": ("boolean", "True: remove the worktree group after the merge.")], required: ["project"])) { a in
-                await link.run { d, done in
-                    guard let p = d.projectStore.snapshot(a.string("project") ?? "")?.summary else {
-                        done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
-                    }
-                    var change = ReviewChange()
-                    if let m = a.string("mode") {
-                        guard let v = ReviewModeChoice(rawValue: m) else { done(.failed("mode is auto, local or pr.")); return }
-                        change.mode = v
-                    }
-                    if let m = a.string("merge") {
-                        guard let v = MergeMethod(rawValue: m) else { done(.failed("merge is squash, merge or rebase.")); return }
-                        change.merge = v
-                    }
-                    if let v = a["bases"] {
-                        guard let o = v.object, o.values.allSatisfy({ $0.string != nil }) else { done(.failed("bases maps a folder name to a branch.")); return }
-                        change.bases = o.mapValues { $0.string ?? "" }
-                    }
-                    change.shipMerges = a.bool("shipMerges") ?? a.bool("landMerges")
-                    change.cleanup = a.bool("cleanup")
-                    guard !change.isEmpty else { done(.notAllowed("Give a change.")); return }
-                    change.save(project: p, events: d.projectStore.events, actor: a.caller.actor)
-                    let r = PROJECTS_CFG.review(of: p)
-                    guard let data = ProjectActions.reviewData(r) else { done(.failed("The review setting did not encode.")); return }
-                    done(.ok(summary: r.line, data: data))
-                }
-            },
+                                               "cleanup": ("boolean", "True: remove the worktree group after the merge.")], required: ["project"])),
             ActionSpec(id: "project.artifacts", title: "Artifact target",
                        help: "Gives where the new artifacts of a project go. Returns {project, target, label}: the raw target (mac or claude:<name>; null is This Mac) and its title.",
                        kind: .read,
-                       input: ActionSpec.args(["project": EpicActions.project], required: ["project"])) { a in
-                await link.run { d, done in
-                    guard let p = d.projectStore.snapshot(a.string("project") ?? "")?.summary else {
-                        done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
-                    }
-                    let target = PROJECTS_CFG.artifactTarget(p.identifier)?.raw
-                    let label = ArtifactTargetText.title(target, accounts: d.agentCatalog.accounts.accounts)
-                    done(.ok(summary: "New artifacts of \(p.identifier) go to \(label).",
-                             data: .object(["project": .string(p.identifier), "target": target.map(JSONValue.string) ?? .null, "label": .string(label)])))
-                }
-            },
+                       input: ActionSpec.args(["project": EpicActions.project], required: ["project"])),
             ActionSpec(id: "project.setArtifacts", title: "Set the artifact target",
                        help: "Changes where the new artifacts of a project go: mac, claude:<name> (a defined account of Claude of home); none goes back to This Mac. "
                            + "The old artifacts stay: run oversire artifact move to move them. Returns {project, target, label}, as project.artifacts does.",
                        kind: .change,
-                       input: ActionSpec.args(["project": EpicActions.project, "to": ("string", "mac, claude:<name> or none.")], required: ["project", "to"])) { a in
-                await link.run { d, done in
-                    guard let p = d.projectStore.snapshot(a.string("project") ?? "")?.summary else {
-                        done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
-                    }
-                    guard let to = a.string("to") else { done(.failed("to is mac, claude:<name> or none.")); return }
-                    let arg = ProjectActions.artifactTargetArg(to)
-                    guard arg.valid else { done(.failed("to is mac, claude:<name> or none.")); return }
-                    let target = arg.target
-                    let accounts = d.agentCatalog.accounts.accounts
-                    let label = ArtifactMoveConfirm.set(project: p.identifier, to: target, accounts: accounts, events: d.projectStore.events, actor: a.caller.actor)
-                    let data: JSONValue = .object(["project": .string(p.identifier), "target": target.map(JSONValue.string) ?? .null, "label": .string(label)])
-                    guard let raw = target else {
-                        done(.ok(summary: "New artifacts of \(p.identifier) go to This Mac.", data: data)); return
-                    }
-                    done(.ok(summary: "New artifacts of \(p.identifier) go to \(label). Run oversire artifact move --project \(p.identifier) --to \(raw) to move the old ones.", data: data))
-                }
-            },
+                       input: ActionSpec.args(["project": EpicActions.project, "to": ("string", "mac, claude:<name> or none.")], required: ["project", "to"])),
             ActionSpec(id: "project.links", title: "Project links",
                        help: "Gives the Links card of a project: the GitHub links, the workspace folder and the branch template. Give `project`, or `key` and `dirs` (folders) to find the project. "
                            + "Returns {project, github, root, branchTemplate, missing}. missing lists the repos of the workspace folder that no link covers.",
                        kind: .read,
                        input: ActionSpec.args(["project": ("string", "The project identifier. Optional."), "key": ("string", "An item key, for example OVERSIRE-12."),
-                                               "dirs": ("array", "Folders of the caller. The workspace folder that holds one of them picks the project.")])) { a in
-                await link.run { d, done in
-                    guard let p = ProjectMatch.forReview(project: a.string("project"), key: a.string("key"), dirs: a.list("dirs"), config: PROJECTS_CFG,
-                                                         projects: d.projectStore.tracked) else {
-                        let at = a.string("project") ?? a.list("dirs").first ?? a.string("key") ?? "here"
-                        done(.failed("No project matches \(at). Pass --project.")); return
-                    }
-                    let r = PROJECTS_CFG.links(of: p)
-                    guard let data = try? JSONValue.encoded(r) else { done(.failed("The links did not encode.")); return }
-                    done(.ok(summary: r.line, data: data))
-                }
-            },
+                                               "dirs": ("array", "Folders of the caller. The workspace folder that holds one of them picks the project.")])),
             ActionSpec(id: "project.setLinks", title: "Set the project links",
                        help: "Changes the Links card of a project. A missing arg stays as it is. Returns the new links, as project.links does.",
                        kind: .change,
                        input: ActionSpec.args(["project": EpicActions.project, "add": ("array", "GitHub links to add: an org or owner/repo."),
                                                "remove": ("array", "GitHub links to remove."), "set": ("array", "Replaces all GitHub links. Not with add or remove."),
                                                "root": ("string", "The workspace folder, an absolute path. An empty string clears it."),
-                                               "branchTemplate": ("string", "The branch name template. An empty string clears it.")], required: ["project"])) { a in
-                await link.run { d, done in
-                    guard let p = d.projectStore.snapshot(a.string("project") ?? "")?.summary else {
-                        done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
-                    }
-                    var change = LinksChange()
-                    change.add = a.list("add")
-                    change.remove = a.list("remove")
-                    if a["set"] != nil { change.set = a.list("set") }
-                    if let r = a.string("root") { change.root = .some(r.isEmpty ? nil : r) }
-                    if let t = a.string("branchTemplate") { change.branchTemplate = .some(t.isEmpty ? nil : t) }
-                    guard !change.isEmpty else { done(.notAllowed("Give a change.")); return }
-                    do {
-                        try change.save(project: p, events: d.projectStore.events, actor: a.caller.actor)
-                    } catch let e as LinksChangeError {
-                        switch e {
-                        case .invalid(let x): done(.failed("\(x) is not an org or owner/repo."))
-                        case .notALink(let x, let have):
-                            done(.notAllowed("\(p.identifier) has no GitHub link \(x). Links: \(have.isEmpty ? "none" : have.joined(separator: ", "))."))
-                        case .setWithAddOrRemove: done(.notAllowed("Give set, or add and remove. Not both."))
-                        case .rootNotAbsolute(let r): done(.failed("The workspace folder \(r) is not an absolute path."))
-                        }
-                        return
-                    } catch { done(.failed(error.localizedDescription)); return }
-                    let r = PROJECTS_CFG.links(of: p)
-                    guard let data = try? JSONValue.encoded(r) else { done(.failed("The links did not encode.")); return }
-                    done(.ok(summary: r.line, data: data))
-                }
-            },
+                                               "branchTemplate": ("string", "The branch name template. An empty string clears it.")], required: ["project"])),
             // OVERSIRE-1073, OVERSIRE-1077
             ActionSpec(id: "project.sessions", title: "Sessions open in",
                         help: "Gives where the sessions of a project open, and with which agent and model. `openIn` tab: each session is a pane of the tab of its epic, "
@@ -289,16 +172,7 @@ struct ProjectActions {
                             + "Give `project`, or `key` and `dirs` (folders) to find the project. Returns {project, openIn, root, group, agent, model}.",
                         kind: .read,
                         input: ActionSpec.args(["project": ("string", "The project identifier. Optional."), "key": ("string", "An item key, for example OVERSIRE-12."),
-                                                "dirs": ("array", "Folders of the caller. The workspace folder that holds one of them picks the project.")])) { a in
-                await link.run { d, done in
-                    guard let p = ProjectMatch.forReview(project: a.string("project"), key: a.string("key"), dirs: a.list("dirs"), config: PROJECTS_CFG,
-                                                         projects: d.projectStore.tracked) else {
-                        let at = a.string("project") ?? a.list("dirs").first ?? a.string("key") ?? "here"
-                        done(.failed("No project matches \(at). Pass --project.")); return
-                    }
-                    ProjectActions.sessionsAnswer(p, done)
-                }
-            },
+                                                "dirs": ("array", "Folders of the caller. The workspace folder that holds one of them picks the project.")])),
             ActionSpec(id: "project.setSessions", title: "Set where sessions open",
                         help: "Changes the sessions of a project: `openIn` tab (a pane of a tab of the main workspace) or workspace (an own Orca workspace for each item); "
                             + "`agent` (an agent name, or `orca:<id>` for an agent kind of Orca; empty: the default agent of the app); "
@@ -306,33 +180,7 @@ struct ProjectActions {
                         kind: .change,
                         input: ActionSpec.args(["project": EpicActions.project, "openIn": ("string", "tab or workspace."),
                                                 "agent": ("string", "The agent of the sessions: an agent name, or orca:<id> for an agent kind of Orca. Empty: the default agent of the app."),
-                                                "model": ("string", "The model of that agent. Empty: the default of the agent.")], required: ["project"])) { a in
-                await link.run { d, done in
-                    guard let p = d.projectStore.snapshot(a.string("project") ?? "")?.summary else {
-                        done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
-                    }
-                    guard ["openIn", "agent", "model"].contains(where: { a[$0] != nil }) else { done(.notAllowed("Give a change.")); return }
-                    var change = SessionsChange()
-                    if let raw = a.string("openIn") {
-                        guard let place = SessionPlace(rawValue: raw.lowercased()) else { done(.failed("openIn is tab or workspace.")); return }
-                        change.openIn = place
-                    }
-                    if let raw = a.string("agent") {
-                        let name = raw.trimmingCharacters(in: .whitespaces)
-                        if !name.isEmpty {
-                            let agents = ProjectActions.agentNames()
-                            guard agents.contains(name) else { done(.notAllowed("There is no agent \(name). The agents: \(agents.joined(separator: ", ")).")); return }
-                        }
-                        change.agent = .some(name.isEmpty ? nil : name)
-                    }
-                    if let raw = a.string("model") {
-                        let m = raw.trimmingCharacters(in: .whitespaces)
-                        change.model = .some(m.isEmpty ? nil : m)
-                    }
-                    try? change.save(project: p, events: d.projectStore.events, actor: a.caller.actor)
-                    ProjectActions.sessionsAnswer(p, done)
-                }
-            },
+                                                "model": ("string", "The model of that agent. Empty: the default of the agent.")], required: ["project"])),
             // OVERSIRE-1079
             ActionSpec(id: "project.runbooks", title: "Project runbooks",
                         help: "Gives the runbooks of a project: `plan` and `ship` (the runbooks that plan and ship an item), `noSpec` (plan: an item with no spec is planned "
@@ -438,23 +286,15 @@ struct ProjectActions {
         ]
     }
 
-    /// The agents that `project.setRunbooks` and `project.setSessions` take for `agent`: the Start menu, then the Orca agents (OVERSIRE-1077).
+    /// The agents that `project.setRunbooks` takes for `agent`: the Start menu, then the Orca agents (OVERSIRE-1077).
     static func agentNames() -> [String] {
         let menu = PROJECTS_CFG.runtime.startAgents
         return menu + PROJECTS_CFG.runtime.runbookAgents.subtracting(menu).sorted()
     }
 
-    /// Reads the answer of project.review or project.setReview. It ignores landMerges.
+    /// Reads the answer of project.review or project.setReview.
     static func review(from data: JSONValue) -> ProjectReview? {
         try? MirrorCodec.value(ProjectReview.self, from: data)
-    }
-
-    /// The answer of project.review and project.setReview. It also carries the old key landMerges for one release
-    /// (OVERSIRE-789), so that an older CLI reads the setting.
-    static func reviewData(_ r: ProjectReview) -> JSONValue? {
-        guard case .object(var o)? = try? JSONValue.encoded(r) else { return nil }
-        o["landMerges"] = .bool(r.shipMerges)
-        return .object(o)
     }
 
     /// The answer of project.runbooks and project.setRunbooks: the runbooks of the project as JSON, with their text.

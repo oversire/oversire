@@ -1462,14 +1462,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.planState("project-plan-queue", in: w)
             self.autopilotConfirmScene(in: w)
         } else if p.hasPrefix("projectreview:") {
-            // projectreview:pr or local: Project settings › Review, with the setting seeded in memory.
-            // projectreview:client and client-offline: a client of mbp. The home answers, or does not.
-            if p.hasPrefix("projectreview:client") { self.projectReviewClient(offline: p.hasSuffix("offline"), in: w); return }
-            var l = PROJECTS_CFG.local("OVERSIRE")
-            l.review.mode = p.hasSuffix("local") ? .local : .pr
-            l.review.bases = ["oversire": "main", "cli": "dev"]
-            PROJECTS_CFG.setLocal("OVERSIRE", l)
-            w.router.go(.projectSettings("OVERSIRE", .review))
+            self.projectReviewScene(p, in: w)
         } else if p.hasPrefix("clicks:") {
             self.clicksScene(String(p.dropFirst(7)), in: w)
         } else if p.hasPrefix("link:") {
@@ -1537,6 +1530,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         if p.hasPrefix("insights/findings/\(UIShots.progressID)") { RUNBOOKS.set([]) }
         if p == "press:Ignore…", let page = w.page { page.presentedViewControllers?.forEach { page.dismiss($0) } }
         if p.hasPrefix("artifact-viewer") { self.glance?.close(); self.glance = nil }
+        if p == "projectreview:pr" || p == "projectreview:local" { actions.forward = nil; actions.full = false }
         if p.hasPrefix("machines-") {
             MODE = .full
             ClientMode.supported = false
@@ -2356,17 +2350,23 @@ extension UIShots {
         return g
     }
 
-    /// projectreview:client and projectreview:client-offline: Project settings › Review on a client. The data stays in memory.
-    func projectReviewClient(offline: Bool, in w: AppWindow) {
-        ClientWords.source = { "mbp" }
-        actions.sourceName = { "mbp" }
-        clientLink = .live(updated: UIShots.clientTime, items: 2140, repos: 38)
-        var r = ProjectReview(project: "OVERSIRE", mode: .pr, effective: .pr, detected: "The folder has a GitHub remote.",
-                              root: "~/Projects/oversire-workspace/oversire",
-                              repos: [.init(folder: "oversire", repo: "oversire/oversire", base: "main", githubDefault: "main")],
+    /// projectreview:pr and local: Project settings › Review on the home Mac. client and client-offline: on a client of mbp,
+    /// where mbp answers or does not. A fake daemon gives the setting. The data stays in memory.
+    func projectReviewScene(_ p: String, in w: AppWindow) {
+        let client = p.hasPrefix("projectreview:client"), offline = p.hasSuffix("offline"), local = p.hasSuffix("local")
+        if client {
+            ClientWords.source = { "mbp" }
+            actions.sourceName = { "mbp" }
+            clientLink = .live(updated: UIShots.clientTime, items: 2140, repos: 38)
+        }
+        var r = ProjectReview(project: "OVERSIRE", mode: local ? .local : .pr, effective: local ? .local : .pr, detected: "The folder has a GitHub remote.",
+                              root: "~/Projects/oversire-workspace",
+                              repos: [.init(folder: "cli", repo: "oversire/cli", base: "dev", githubDefault: "main"),
+                                      .init(folder: "oversire", repo: "oversire/oversire", base: "main", githubDefault: "main")],
                               line: "")
         r.line = ReviewLine.render(r)
-        let answer = AppCallResult(id: "r1", status: .ok, summary: r.line, data: ProjectActions.reviewData(r))
+        let answer = AppCallResult(id: "r1", status: .ok, summary: r.line, data: try? JSONValue.encoded(r))
+        actions.full = !client
         actions.forward = { _ in
             if offline { throw ProviderError.transport("offline") }
             return answer

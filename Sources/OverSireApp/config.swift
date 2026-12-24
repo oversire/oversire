@@ -594,15 +594,6 @@ extension ProjectsConfig {
         return name
     }
 
-    /// The project targets that the app pushes to each daemon (OVERSIRE-700). Each project with a target names its raw target.
-    var artifactTargets: ArtifactTargets {
-        var projects: [String: String] = [:]
-        for (key, s) in settings {
-            if let t = s.artifacts, let kind = ArtifactTargetKind(t) { projects[key] = kind.raw }
-        }
-        return ArtifactTargets(projects: projects)
-    }
-
     /// The review mode that applies to a project. An explicit choice wins. Nil: Auto cannot tell.
     func effectiveReview(_ p: ProjectSummary, exists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }) -> ReviewMode? {
         switch local(p.identifier).review.mode {

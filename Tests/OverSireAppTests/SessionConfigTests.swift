@@ -77,12 +77,6 @@ final class SessionConfigTests: XCTestCase {
         cfg.setLocal("OTHER", m)
         let plain = cfg.launch(for: item("OTHER-1")).agent
         XCTAssertEqual([plain.profile, plain.model, plain.runtimeAgent].map { "\($0 ?? "nil")" }, ["claude", "claude-opus-5-5", "nil"])
-        XCTAssertEqual(cfg.sessions(of: summary("OTHER")).line,
-                       "OTHER sessions open as tabs: one tab for each epic. Code goes to .wt/{key}. Sessions use the default agent with model claude-opus-5-5.")
-    }
-
-    private func summary(_ id: String) -> ProjectSummary {
-        ProjectSummary(ref: ProjectRef(account: AccountID(provider: ProviderID(rawValue: "plane"), id: "ocral"), id: "p1", key: id), identifier: id, title: id, url: "", closed: false)
     }
 
     // OVERSIRE-1073

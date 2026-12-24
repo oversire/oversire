@@ -237,7 +237,7 @@ struct ArtifactsPopupModel: Equatable {
     func title(for target: String) -> String { ArtifactTargetText.title(target, accounts: accounts) }
 }
 
-/// Saves the artifact target of a project, pushes it to the daemons and writes the settings row. A change from the
+/// Saves the artifact target of a project and writes the settings row. A change from the
 /// popup then asks to move the artifacts that have another target.
 enum ArtifactMoveConfirm {
     /// The question of the move. Tests replace it: the answer says yes or no.
@@ -249,7 +249,7 @@ enum ArtifactMoveConfirm {
     /// The event desk of the settings row.
     static var desk: () -> EventDesk = { EVENTS }
 
-    /// Saves the target of `project`, pushes it to the daemons and writes `project.settings_changed` with the field artifacts.
+    /// Saves the target of `project` and writes `project.settings_changed` with the field artifacts.
     /// Gives the title of the target.
     @discardableResult
     static func set(project: String, to: String?, accounts: [AgentAccountDef], events: EventDesk? = nil, actor: EventActor = .user) -> String {
@@ -258,7 +258,6 @@ enum ArtifactMoveConfirm {
         PROJECTS_CFG.setLocal(project, l)
         saveConfig()
         ChangeBus.shared.post(.config())
-        NotificationCenter.default.post(name: ArtifactTargetPush.changed, object: nil)
         (events ?? desk()).action(.projectSettingsChanged, item: nil, project: project, verb: "settings",
                                   "Settings of \(project) changed: artifacts",
                                   payload: ["project": .string(project), "fields": .array([.string("artifacts")])],

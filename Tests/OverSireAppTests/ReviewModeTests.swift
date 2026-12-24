@@ -5,10 +5,10 @@ import XCTest
 // OVERSIRE-617
 final class ReviewModeDetectTests: XCTestCase {
     // OVERSIRE-826
-    func testHomeReviewFromAnswer() {
+    func testHomeReviewFromAnswer() throws {
         let r = ProjectReview(project: "SLING", mode: .pr, effective: .pr, detected: "d", root: "/w", line: "l")
         let update = "Update OverSire on mbp to use this."
-        XCTAssertEqual(HomeReview.from(.ok(summary: "l", data: ProjectActions.reviewData(r)), home: "mbp"), .loaded(r))
+        XCTAssertEqual(HomeReview.from(.ok(summary: "l", data: try JSONValue.encoded(r)), home: "mbp"), .loaded(r))
         XCTAssertEqual(HomeReview.from(.ok(summary: "l"), home: "mbp"), .failed(update))
         XCTAssertEqual(HomeReview.from(.ok(summary: "l", data: .object(["x": .int(1)])), home: "mbp"), .failed(update))
         XCTAssertEqual(HomeReview.from(.failed("mbp is offline. Try again when it is back."), home: "mbp"), .failed("mbp is offline. Try again when it is back."))
@@ -75,7 +75,7 @@ struct ReviewRig {
                            children: { children[$0] ?? [] }, repo: { gits[$0] ?? "" })
     }
 
-    func review(defaults: [String: String] = [:]) -> ProjectReview { config.review(of: project, githubDefaults: defaults, files: files) }
+    func review() -> ProjectReview { config.review(of: project, files: files) }
 }
 
 final class ReviewLineTests: XCTestCase {
@@ -106,7 +106,9 @@ final class ReviewLineTests: XCTestCase {
 
         var one = ReviewRig(root: "/w/app", mode: .pr)
         one.gits = ["/w/app": "o/app"]
-        XCTAssertTrue(one.review(defaults: ["o/app": "trunk"]).line.contains("Base: trunk."))
+        var trunk = one.review()
+        trunk.repos[0].githubDefault = "trunk"
+        XCTAssertTrue(ReviewLine.render(trunk).contains("Base: trunk."))
         XCTAssertTrue(one.review().line.contains("Base: GitHub default."))
     }
 
