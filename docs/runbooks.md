@@ -110,9 +110,10 @@ The step table has one row for each step: the number, the step, the agent, the m
 - Change a step in place: the name, the agent, the gate, the review and the prompt. Each change saves at once.
 - Move, add and remove steps. Duplicate, rename and delete a runbook.
 - The agent popup shows "name ▲" when that agent does not exist. The column MODEL · EFFORT shows "→ claude · default": the step runs `claude`, the default agent, with the default model.
-- The check line under the table lists the problems. "!" and **Problem** mark an error, for example a prompt with no `{done}` or a fix step before its review. "▲" and **Warning** mark a warning, for example an agent that does not exist. A runbook with an error saves, but it does not start. A runbook with a warning starts.
+- The check line under the table lists the problems. "!" and **Problem** mark an error, for example a prompt with no `{done}` or a fix step before its review. "▲" and **Warning** mark a warning, for example an agent that does not exist. A runbook with an error does not start. A runbook with a warning starts.
 - Each fix of a warning is a button. "Use claude-sonnet" corrects a typo of an agent name. "Make claude-max (opus · max)" makes the strong agent, and "Use claude" sets the default agent. The buttons run the same action as `oversire runbook fix ID --step STEP [--pick N]`. `--all` applies the first fix of each problem. `oversire runbook check ID` lists the problems and their fixes.
-- Undo reverts the last change.
+- Each change is a runbook action of the daemon. The daemon refuses a change with an error, and the page tells why.
+- Undo reverts the last runbook change, from the page or from a command. The daemon keeps 20 changes, and a restart drops them.
 
 ### Plan with and Ship with
 

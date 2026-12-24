@@ -49,22 +49,7 @@ final class SessionTabTests: XCTestCase {
         XCTAssertEqual(SessionTab.of(orphan, in: snap([item("CAR-1", 1)])), LaunchTab(key: "item:CAR-1", title: "CAR-1 · Add the adapter"), "no epic known, the parent counts")
     }
 
-    func testKeysWithOneEpic() {
-        let items = [item("CAR-146", 146, epic: epic.id), item("car-147", 147, epic: epic.id), item("CAR-150", 150)]
-        let s = snap(items, epics: [epic])
-        XCTAssertEqual(SessionTab.of(keys: ["CAR-146", "CAR-147"], in: s), LaunchTab(key: "epic:e1", title: "DIS · Discovery v0"))
-        XCTAssertNil(SessionTab.of(keys: ["CAR-146", "CAR-150"], in: s), "a key with no epic gives no shared tab")
-        XCTAssertNil(SessionTab.of(keys: ["CAR-146", "CAR-999"], in: s), "a key that is not loaded gives no tab")
-        XCTAssertNil(SessionTab.of(keys: [], in: s))
-    }
-
-    func testKeysWithTwoEpicsGiveNil() {
-        let other = Epic(id: "e2", key: "PLAN", title: "Plan v0", state: .active, url: "", project: ref)
-        let items = [item("CAR-146", 146, epic: epic.id), item("CAR-147", 147, epic: other.id)]
-        XCTAssertNil(SessionTab.of(keys: ["CAR-146", "CAR-147"], in: snap(items, epics: [epic, other])))
-    }
-
-    /// The `in` arg of session.start and runbook.start.
+    /// The `in` arg of runbook.start.
     func testPlaceArg() {
         XCTAssertEqual(SessionTab.place(nil), .success(nil))
         XCTAssertEqual(SessionTab.place(""), .success(nil), "empty takes the project setting")

@@ -19,9 +19,9 @@ extension UIShots {
             PlanSelection.keys["OVERSIRE"] = keys[0]
             page.show(plan: .map, focus: nil)
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                let epic = self.projectStore.snapshot("OVERSIRE").flatMap { SessionTab.of(keys: keys, in: $0) }?.title
-                let line = PlanTogetherRequest.toast(paneTitle: PlanTogetherRequest.paneTitle(keys), epic: epic, count: keys.count)
-                PageToast.show(line, action: ("Open", {}), in: w.window)
+                let line = "One Plan session for OVERSIRE-431, OVERSIRE-432 and OVERSIRE-433 starts in oversire-workspace."
+                PlanTogether.show(.ok(summary: line, data: .object(["session": .object(["workspace": .object(["id": .string("w1")])])])),
+                                  in: w.window, agents: nil)
             }
         }
     }

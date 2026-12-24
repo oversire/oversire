@@ -197,9 +197,10 @@ final class AgentsPage: Page {
     }
 
     private func link(_ u: WorktreeScanBook.Unlinked, key: String) {
-        let r = data.binder.link(key: key, dir: u.dir, machine: u.machine, branch: u.info.branch, source: .link, actor: .user)
-        if case .failure(let e)? = r { AlertConfirm.tell("OverSire could not link the worktree.", info: e.message.prefix(1).uppercased() + e.message.dropFirst(), in: view.window) }
-        reload()
+        data.actions.run("item.bindWorktree", u.bindArgs(key)) { [weak self] r in
+            if case .ok = r {} else { AlertConfirm.tell("OverSire could not link the worktree.", info: r.summary.prefix(1).uppercased() + r.summary.dropFirst(), in: self?.view.window) }
+            self?.reload()
+        }
     }
 
     private func runnerTitle(_ s: RunnerSession) -> String {

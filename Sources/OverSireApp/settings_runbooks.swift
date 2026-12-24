@@ -1,13 +1,14 @@
 import Cocoa
 import OverSireCore
 
-/// The model of Settings › Runbooks. Each edit saves at once through RunbookUndo, as runbook.update does.
-/// An edit that makes the runbook invalid saves too. The check line shows the problem.
+/// The model of Settings › Runbooks. Each edit is a runbook action of the daemon, so each change has one Undo.
+/// The daemon refuses an edit with an error. The page builds again when the app gets the new settings.
 /// Use it on the main thread.
 final class RunbookEditor {
     static let newPrompt = "Work on {key} ({url}) in worktree group {group}. Then run {done} --verdict done --note \"<one line>\"."
 
-    private let undo: RunbookUndo
+    /// Sends a runbook action to the daemon.
+    var run: (String, [String: JSONValue]) -> Void = { _, _ in }
     private(set) var selected: String?
     /// The step that shows its editor under its row.
     var open: String?
@@ -16,8 +17,6 @@ final class RunbookEditor {
     private var seen: Runbook?
     private var known: Set<String> = []
 
-    init(undo: RunbookUndo = RUNBOOK_UNDO) { self.undo = undo }
-
     /// The agents that Orca lists on the sessions machine (OVERSIRE-1074). Nil: no Orca warning.
     var orcaAgents: () -> Set<String>? = { nil }
 
@@ -25,8 +24,6 @@ final class RunbookEditor {
     var runbook: Runbook? { runbooks.first { $0.id == selected } ?? runbooks.first }
     var agents: [String] { PROJECTS_CFG.runtime.startAgents }
     var problems: [RunbookProblem] { runbook.map { RunbookCheck(runtime: PROJECTS_CFG.runtime, orcaAgents: orcaAgents()).problems($0) } ?? [] }
-    var undoLabel: String? { undo.last }
-
     /// The line under the table when the runbook has no problems.
     var valid: String {
         let n = runbook?.steps.count ?? 0
@@ -102,11 +99,8 @@ final class RunbookEditor {
         guard let b = runbook else { return }
         var n = b
         body(&n)
-        guard n != b else { return }
-        undo.change("Change \(b.name)", event: RunbookEvent(runbook: b.id, action: "saved", fields: n.changedFields(from: b), actor: .user)) { c in
-            guard let i = c.runtime.runbooks.firstIndex(where: { $0.id == b.id }) else { return }
-            c.runtime.runbooks[i] = n
-        }
+        guard n != b, let v = JSONValue(encoding: n) else { return }
+        run("runbook.update", ["id": .string(b.id), "runbook": v])
     }
 
     func rename(_ name: String) {
@@ -172,42 +166,30 @@ final class RunbookEditor {
 
     // MARK: Runbooks
 
-    @discardableResult
-    func addRunbook() -> String {
+    private func create(_ b: Runbook) {
+        guard let v = JSONValue(encoding: b) else { return }
+        run("runbook.create", ["runbook": v])
+    }
+
+    func addRunbook() {
         let id = Self.free("runbook", in: Set(runbooks.map(\.id)))
         let step = RunbookStep(id: "implement", name: "Implement", agent: PROJECTS_CFG.runtime.agent, prompt: Runbook.Prompt.implement)
-        let b = Runbook(id: id, name: "New runbook", steps: [step])
-        undo.change("New \(b.name)", event: RunbookEvent(runbook: b.id, action: "created", actor: .user)) { $0.runtime.runbooks.append(b) }
-        known.insert(id)
-        select(id)
-        return id
+        create(Runbook(id: id, name: "New runbook", steps: [step]))
     }
 
-    @discardableResult
-    func duplicate() -> String? {
-        guard var n = runbook else { return nil }
+    func duplicate() {
+        guard var n = runbook else { return }
         n.id = Self.free(n.id + "-copy", in: Set(runbooks.map(\.id)))
         n.name += " copy"
-        undo.change("New \(n.name)", event: RunbookEvent(runbook: n.id, action: "created", actor: .user)) { $0.runtime.runbooks.append(n) }
-        known.insert(n.id)
-        select(n.id)
-        return n.id
+        create(n)
     }
 
-    func delete(_ id: String) {
-        guard let b = runbooks.first(where: { $0.id == id }) else { return }
-        undo.change("Delete \(b.name)", event: RunbookEvent(runbook: b.id, action: "deleted", actor: .user)) { $0.removeRunbook(id) }
-        if selected == id { selected = nil; open = nil; seen = nil }
-    }
+    func delete(_ id: String) { run("runbook.delete", ["id": .string(id)]) }
 
-    /// Full, Small and Plan only, for an empty list.
-    func restoreDefaults() {
-        let restored = PROJECTS_CFG.runtime.defaultRunbooks.map(\.id).joined(separator: ", ")
-        undo.change("Default runbooks", event: RunbookEvent(runbook: restored, action: "restored", actor: .user)) { $0.runtime.runbooks = $0.runtime.defaultRunbooks }
-    }
+    /// Puts back the default runbooks, for an empty list.
+    func restoreDefaults() { run("runbook.restore", [:]) }
 
-    /// The label of the change that it reverted.
-    func undoLast() -> String? { undo.undo() }
+    func undoLast() { run("runbook.undo", [:]) }
 
     /// `base`, else `base-2`, `base-3`, …
     static func free(_ base: String, in ids: Set<String>) -> String {
@@ -228,18 +210,6 @@ struct RunbookUse: Equatable {
 extension Array where Element == RunbookUse {
     /// "carromator (to plan) · oversire (to ship)".
     var text: String { map(\.text).joined(separator: " · ") }
-}
-
-extension ProjectsConfig {
-    /// Sets the runbook of a project for a role ("Ship with", or "Plan with"). Nil goes back to the default of the role.
-    mutating func setRunbook(_ id: String?, for key: String, use: RunbookRole = .ship) {
-        var l = local(key)
-        switch use {
-        case .ship: l.runbook = id
-        case .plan: l.planRunbook = id
-        }
-        setLocal(key, l)
-    }
 }
 
 /// A step row. ⌥↑ and ⌥↓ move it. A drag drops it at another place.
@@ -617,13 +587,9 @@ final class RunbookEditorView: NSStackView {
     }
 
     private func undoRow() -> NSView {
-        let last = editor.undoLabel
-        let undo = ActionButton("Undo", symbol: "arrow.uturn.backward") { [weak self] in _ = self?.editor.undoLast() }
-        undo.isEnabled = last != nil
-        undo.toolTip = last.map { "Undo: \($0)" } ?? "There is no change to undo."
-        undo.setAccessibilityLabel(last.map { "Undo \($0)" } ?? "Undo")
-        let note = NSTextField.text(last.map { "Last change: \($0)" } ?? "", size: 11.5, color: Palette.dim)
-        let row = NSStackView(h: [undo, note, Spacer()], spacing: 8)
+        let undo = ActionButton("Undo", symbol: "arrow.uturn.backward") { [weak self] in self?.editor.undoLast() }
+        undo.toolTip = "Undo the last runbook change."
+        let row = NSStackView(h: [undo, Spacer()], spacing: 8)
         row.distribution = .fill
         return row
     }
@@ -664,18 +630,24 @@ extension SettingsPage {
 
     func runbooks(_ b: NSStackView) {
         let book = RUNBOOKS, queue = data.queue
+        Self.runbookEditor.run = { [weak self] id, args in self?.runbookAction(id, args) }
         b.addFull(RunbookEditorView(editor: Self.runbookEditor, projects: data.projectStore.tracked.map(\.identifier),
                                     refusal: { RunbookActions.deleteRefusal($0, book: book, queue: queue) },
                                     fix: { [weak self] p, pick in self?.fix(p, pick: pick) }))
     }
 
-    /// Runs fix `pick` of the problem on the selected runbook, as `oversire runbook fix` does. The page builds again after the change.
+    /// Runs fix `pick` of the problem on the selected runbook, as `oversire runbook fix` does.
     private func fix(_ p: RunbookProblem, pick: Int) {
         guard let id = Self.runbookEditor.runbook?.id, let step = p.step else { return }
-        data.actions.run("runbook.fix", ["id": .string(id), "step": .string(step), "pick": .int(pick)]) { [weak self] r in
+        runbookAction("runbook.fix", ["id": .string(id), "step": .string(step), "pick": .int(pick)])
+    }
+
+    /// The page builds again after the change. A refusal shows its reason.
+    private func runbookAction(_ id: String, _ args: [String: JSONValue]) {
+        data.actions.run(id, args) { [weak self] r in
             switch r {
             case .ok: break
-            case .failed(let m), .notAllowed(let m): AlertConfirm.tell("The fix did not work.", info: m, in: self?.view.window)
+            case .failed(let m), .notAllowed(let m): AlertConfirm.tell("The runbook did not change.", info: m, in: self?.view.window)
             }
         }
     }

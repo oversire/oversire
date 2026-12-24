@@ -101,9 +101,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         a.onAlert = { [weak self] key, agent in self?.agentAlert(key, agent) }
         a.open = { [weak self] k in self.map { $0.projectStore.item(key: k) != nil && !$0.projectStore.isDone(key: k) } ?? false }
         a.tracked = { [weak self] k in self?.projectStore.item(key: k) != nil }
-        a.groupOf = { [weak self] i in self?.binder.ensure(i, source: .session, actor: .user)?.group }
-        a.bindingOf = { [weak self] i in self?.binder.ensure(i, source: .session, actor: .user) }
-        a.snapOf = { [weak self] i in self?.projectStore.item(key: i.key)?.snap }
         return a
     }()
     lazy var machineHub: MachineHub = {
@@ -302,14 +299,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     lazy var memory = ProjectMemory(writes: STORE_WRITES)
     lazy var areas = ItemAreaBook(writes: STORE_WRITES)
     lazy var bindings = WorktreeBindingBook(writes: STORE_WRITES)
-    lazy var binder: WorktreeBinder = {
-        let b = WorktreeBinder(book: bindings, store: projectStore, events: projectStore.events,
-                               machine: { [weak self] in self?.machineHub.sessionsMachine }, root: { PROJECTS_CFG.orcaRoot($0) })
-        b.onBound = { [weak self] in self?.writeBack.writeBinding($0) }
-        return b
-    }()
-    lazy var worktreeScan = WorktreeScanBook(sources: WorktreeScanBook.groupSources, bindings: bindings, binder: binder,
-                                             known: { [weak self] in self?.projectStore.item(key: $0) != nil })
+    lazy var worktreeScan = WorktreeScanBook(sources: WorktreeScanBook.groupSources, bindings: bindings)
     lazy var suggestions = SuggestionBook(writes: STORE_WRITES)
     var logs: LogStore?
     private var orderLog: WorkOrderLog?
@@ -720,19 +710,13 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                 self?.bus.post(DataChange(d, origin: .event))
             }
         }
-        NotificationCenter.default.addObserver(forName: ProjectStore.changed, object: projectStore, queue: .main) { [weak self] _ in
-            self?.binder.reconcileParents()
-        }
-        NotificationCenter.default.addObserver(forName: ReviewBook.changed, object: nil, queue: .main) { [weak self] _ in
-            self?.binder.adopt(REVIEWS.rows)
-        }
         queue.areaBook = { [unowned self] in UIShots.cloud ?? self.relay.canRun ? self.areas : nil }
         queue.planner = { [unowned self] in UIShots.cloud ?? self.relay.canRun ? self.planner : nil }
         // OVERSIRE-1091: the lanes follow the map order.
         queue.plan = { [unowned self] in WorkQueue.plan(of: $0, store: self.projectStore) }
         QueueMany.installMenuHandlers(actions: { [unowned self] in self.actions }, runbook: { PROJECTS_CFG.runbook(for: $0.identifier, use: .ship) })
         wirePilot()
-        PlanTogetherStarter.installMenuHandler { [weak self] in self.map { PlanTogetherStarter($0.agentIndex, store: $0.projectStore) } }
+        PlanTogether.installMenuHandler(actions: { [weak self] in self?.actions }, agents: { [weak self] in self?.agentIndex })
         // A loaded blocker can free or hold a queue entry.
         NotificationCenter.default.addObserver(forName: RelationCache.changed, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
@@ -763,6 +747,11 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             saveConfig()
             // The hub gate reads the slots from the Planner settings, as queue.setSlots does.
             if self.planner.settings(p.ref.storeKey).slots != n { self.planner.update(p.ref.storeKey) { $0.slots = n } }
+        }
+        queue.startSession = { [unowned self] key, root, done in
+            self.actions.run("session.start", ["key": .string(key), "root": .string(root)]) { r in
+                if case .ok = r { done(nil) } else { done(r.summary) }
+            }
         }
         // Only the lanes of projects with autopilot on write their held rows.
         queue.autopilotOn = { [unowned self] in self.pilot.phase($0) == .on }
@@ -1192,7 +1181,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         pilot.mayAct = may
         cleaner.mayAct = may
         writeBack.mayAct = may
-        binder.mayAct = may
         parentGuard.mayAct = may
         epicAutoClose.mayAct = may
         sessions.mayAct = may

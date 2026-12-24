@@ -169,19 +169,16 @@ final class RunbookConfigTests: XCTestCase {
         p.setRunbook(nil, for: "OVERSIRE", use: .plan)
         XCTAssertNil(p.local("OVERSIRE").planRunbook)
     }
+}
 
-    func testRunbooksOfAProjectResolvesTheIds() {
-        var p = ProjectsConfig()
-        let car = ProjectSummary(ref: ProjectRef(account: AccountID(provider: ProviderID(rawValue: "plane"), id: "ocral"), id: "p1", key: "CAR"),
-                                 identifier: "CAR", title: "Carromator", url: "", closed: false)
-        XCTAssertEqual(p.runbooks(of: car), ProjectRunbooks(project: "CAR", plan: "plan", ship: "ship", noSpec: "plan"))
-        var l = ProjectLocalSettings()
-        l.planRunbook = "full"
-        l.runbook = "small"
-        l.noSpec = .hold
-        l.agent = "codex"
-        p.setLocal("car", l)
-        XCTAssertEqual(p.runbooks(of: car), ProjectRunbooks(project: "CAR", plan: "ship", ship: "ship", noSpec: "hold", agent: "codex"),
-                       "an old id finds its new runbook; the key can be lower case")
+extension ProjectsConfig {
+    /// Sets the runbook of a project for a role, as project.setRunbooks of the daemon does. Nil is the default of the role.
+    mutating func setRunbook(_ id: String?, for key: String, use: RunbookRole = .ship) {
+        var l = local(key)
+        switch use {
+        case .ship: l.runbook = id
+        case .plan: l.planRunbook = id
+        }
+        setLocal(key, l)
     }
 }

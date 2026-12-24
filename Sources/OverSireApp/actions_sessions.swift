@@ -18,63 +18,13 @@ struct SessionActions {
                                                                "root": ("string", "The Orca workspace path."),
                                                                "in": ("string", "tab or workspace. Empty: the project setting."),
                                                                "machine": ("string", "Another machine of the group. Use order.start for it.")],
-                                                              required: ["key"]), capability: .sessionInput) { a in
-                await link.item(a) { d, f, done in
-                    if let m = a.string("machine"), !m.isEmpty, m != Host.current().localizedName {
-                        done(.notAllowed("session.start runs on this Mac. Use order.start for \(m).")); return
-                    }
-                    let place: SessionPlace?
-                    switch SessionTab.place(a.string("in")) {
-                    case .success(let v): place = v
-                    case .failure(let e): done(.failed(e.message)); return
-                    }
-                    let pk = f.snap.summary.ref.storeKey
-                    guard let root = a.string("root").flatMap({ $0.isEmpty ? nil : $0 }) ?? PROJECTS_CFG.orca.roots[pk].flatMap({ $0.isEmpty ? nil : $0 }) else {
-                        done(.notAllowed("\(f.snap.summary.identifier) has no saved Orca workspace. Give `root`.")); return
-                    }
-                    if a.string("root") != nil, PROJECTS_CFG.orca.roots[pk]?.isEmpty ?? true {
-                        PROJECTS_CFG.orca.roots[pk] = root
-                        saveConfig()
-                    }
-                    let model = a.string("model").flatMap { $0.isEmpty ? nil : $0 }
-                    d.agentIndex.start(f.item, root: root, agent: a.string("agent").flatMap { $0.isEmpty ? nil : $0 }, model: model, place: place) { r in
-                        switch r {
-                        case .success(let l) where l.reused:
-                            done(.notAllowed("\(f.item.key) has a live session on \(d.agentIndex.place) already, so no new session started. OverSire shows that session. Stop it to start a new one."))
-                        case .success(let l):
-                            // A note of the daemon says why the agent opened in its own tab (OVERSIRE-1077).
-                            done(.ok(summary: "A session for \(f.item.key) starts in \((root as NSString).lastPathComponent)." + (l.note.map { " " + $0 } ?? "")))
-                        case .failure(let e): done(.failed(e.message))
-                        }
-                    }
-                }
-            },
+                                                              required: ["key"]), capability: .sessionInput),
             ActionSpec(id: "session.plan", title: "Plan items together",
                        help: "Starts one Plan session for many items of one project, in the given order (at most 20). "
                              + "The agent of step 1 of the Plan runbook of the project plans each item, and each plan comes to Work › Review.",
                        kind: .outward, input: ActionSpec.args(["keys": ("array", "The item keys, 1 to 20, in the order of the plan. They belong to one project."),
                                                                "why": ("string", "One sentence in the prompt, for example why the items are one chain.")],
-                                                              required: ["keys"]), capability: .sessionInput) { a in
-                await link.run { d, done in
-                    let keys = a.list("keys")
-                    guard let first = keys.first, let f = d.projectStore.item(key: first) else {
-                        done(.notAllowed(keys.isEmpty ? PlanTogetherError.empty.message : "OverSire has no loaded item \(keys[0]).")); return
-                    }
-                    let starter = PlanTogetherStarter(d.agentIndex, store: d.projectStore)
-                    let r: PlanTogetherRequest
-                    do { r = try starter.request(keys: keys, in: f.snap, why: a.string("why")) } catch {
-                        done(.notAllowed((error as? PlanTogetherError)?.message ?? error.localizedDescription)); return
-                    }
-                    starter.start(r, by: a.caller.actor) { res in
-                        switch res {
-                        // A note of the daemon says why an agent of Orca opened in its own tab (OVERSIRE-1077).
-                        case .success(let l):
-                            done(.ok(summary: "One Plan session for \(r.keyList) starts in \((r.root as NSString).lastPathComponent)." + (l.note.map { " " + $0 } ?? "")))
-                        case .failure(let e): done(.notAllowed(e.message))
-                        }
-                    }
-                }
-            },
+                                                              required: ["keys"]), capability: .sessionInput),
             ActionSpec(id: "session.send", title: "Send to session", help: "Types the text into the agent terminal of the item and presses Return.", kind: .outward,
                        input: ActionSpec.args(["key": key, "text": ("string", "The text.")], required: ["key", "text"]), capability: .sessionInput) { a in
                 await link.item(a) { d, f, done in
