@@ -352,8 +352,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     lazy var sessions = SessionNotes(path: SESSIONS_PATH, agents: agentIndex, store: projectStore, writeBack: writeBack)
     let busy = BusyTracker()
     lazy var ciAssist = CIAssist(path: CI_ASSIST_PATH)
-    /// The weekly rank and note of the findings. Set when the automations start.
-    private(set) var findingsAI: FindingsAIJob?
     lazy var questions: QuestionHub = {
         let h = QuestionHub(agents: agentIndex, writes: STORE_WRITES)
         h.notify = { [weak self] q, key in
@@ -1255,12 +1253,10 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         MainActor.assumeIsolated { prLanding.mayAct = may }
         sessions.mayAct = may
         ciAssist.mayAct = may
-        MainActor.assumeIsolated {
-            let job = FindingsAIJob(mayAct: may)
-            findingsAI = job
-            VERIFY.rank = job
-        }
-        statusJob.mayAct = may
+        VERIFY.rank = (may, { [weak self] in
+            _ = try? await self?.actions.forward?(MemberCallRequest(action: "finding.rank"))
+        })
+        statusJob.daemon = { [weak self] req in try await self?.actions.forward?(req) }
         _ = agentCatalog
         watchAgentDefs()
         MainActor.assumeIsolated {
@@ -1398,13 +1394,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         pilot.tick(workstreams: workstreams)
         statusJob.tick(workstreams: workstreams, store: projectStore)
         sessions.tick()
-        if !firstLoad, ciAssist.digestDue() {
-            let intake = projectStore.snapshots.values.reduce(0) { $0 + ($1.intake?.count ?? 0) }
-            ciAssist.makeDigest(facts: CIAssist.digestFacts(runs: grouped, agents: Array(agentIndex.agents.values), queued: queue.count, intake: intake))
-        }
-        if !firstLoad, let job = findingsAI {
-            MainActor.assumeIsolated { if job.due(now: Date()) { Task { await job.run() } } }
-        }
         writeBack.sync(Array(workstreams.streams.values))
         parentGuard.check(Array(projectStore.snapshots.values))
         epicAutoClose.check(Array(projectStore.snapshots.values))

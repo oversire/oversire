@@ -111,7 +111,6 @@ final class TestAppData: AppData {
     var logs: LogStore? { nil }
     var caps: Set<Capability> = []
     lazy var actions = AppActionCatalog(data: self)
-    let ciReader = FakeCIReader()
     lazy var ciJobs: CIJobsKeeper = MainActor.assumeIsolated {
         CIJobsKeeper(store: URL(fileURLWithPath: tmp + "/ci-jobs.json"), saveDelay: 0)
     }

@@ -38,7 +38,7 @@ final class ExplainPopover: NSViewController, NSPopoverDelegate {
         render()
     }
 
-    // Finds the failed job, loads its log and asks the engine. A cached cause shows at once.
+    // Finds the failed job and asks the home daemon for its cause. A cached cause shows at once.
     static func show(at anchor: NSView, repo: String, run known: Run?, runId: String, jobId: String?, cia: CIAssist, openRun: @escaping () -> Void) {
         let p = present(at: anchor, caption: "Run #\(known.map { "\($0.number)" } ?? runId)", phase: .loading("Loading the run"), openRun: openRun)
         let source = RunPage.source
@@ -91,15 +91,11 @@ final class ExplainPopover: NSViewController, NSPopoverDelegate {
                 return
             }
             await MainActor.run {
-                self?.caption = "\(r.workflowName ?? r.name) #\(r.number) · \(job.name)"
-                self?.set(.loading("Loading the log of \(job.name)"))
-                JobLogs.shared.lines(repo: repo, jobId: job.id) { [weak self] log in
-                    guard let self else { return }
-                    guard let log, !log.isEmpty else { self.set(.failed("The log of \(job.name) is not available.")); return }
-                    self.set(.loading("The AI reads the log"))
-                    cia.explain(repo: repo, run: r, job: job, log: log, force: force)
-                    self.follow(cia, r)
-                }
+                guard let self else { return }
+                self.caption = "\(r.workflowName ?? r.name) #\(r.number) · \(job.name)"
+                self.set(.loading("The AI reads the log"))
+                cia.explain(repo: repo, run: r, job: job, force: force)
+                self.follow(cia, r)
             }
         }
     }

@@ -48,13 +48,6 @@ protocol RepoAddressing: Provider { func repoRef(_ path: String) -> RepoRef }
 protocol KnownJobFailures: CIProvider { func failures(_ r: RunRef, jobs: [Job]) async throws -> [Failure] }
 protocol RawLogReading: CIProvider { func rawLog(_ j: JobRef) async throws -> String }
 
-/// The CI reads of ci.explain. RepoClient conforms.
-protocol CIDetailReading: Sendable {
-    func run(_ repo: String, id: String) async -> Run?
-    func jobs(_ repo: String, runId: String) async -> [Job]?
-    func rawLog(_ repo: String, jobId: String) async -> String?
-}
-
 /// CI and pull request calls for repos named "owner/name". A failed list call sets lastFetchError.
 struct RepoClient {
     /// Set on a client: the details of a run come from the home through `mirror.read`, never from a local login.
@@ -206,8 +199,6 @@ struct RepoClient {
         }
     }
 }
-
-extension RepoClient: CIDetailReading {}
 
 /// A variable so a test can give it fake accounts.
 var REPO_CLIENT = RepoClient(accounts: ENV)

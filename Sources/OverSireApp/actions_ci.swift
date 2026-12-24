@@ -1,111 +1,47 @@
-import Foundation
-import OverSireAI
 import OverSireCore
 
-// The CI actions. The daemon runs them. Only the body of ci.explain is here.
-struct CIActions {
-    let link: ActionLink
-    let jobs: @Sendable () async -> CIJobsKeeper?
-    let reader: any CIDetailReading
-    let tracked: @Sendable () -> [String]
-
-    init(link: ActionLink, jobs: @escaping @Sendable () async -> CIJobsKeeper?, reader: any CIDetailReading,
-         tracked: @escaping @Sendable () -> [String] = { REPOS }) {
-        self.link = link
-        self.jobs = jobs
-        self.reader = reader
-        self.tracked = tracked
-    }
-
+// The CI actions. They have no body: the home daemon runs them.
+enum CIActions {
     static let repo = ("string", "The repo, for example oversire/oversire.")
     private static let run = ("string", "The run id.")
 
-    private func untracked(_ repo: String) -> ActionResult? {
-        tracked().contains(repo) ? nil : .notAllowed("OverSire does not track \(repo). Add the repo in Settings › Code hosts.")
-    }
-
-    private func data<T: Encodable>(_ summary: String, _ value: T) -> ActionResult {
-        guard let body = try? MirrorCodec.body(value) else { return .failed("The answer cannot be encoded.") }
-        return .ok(summary: summary, data: body)
-    }
-
-    var specs: [ActionSpec] {
+    static var specs: [ActionSpec] {
         [
             ActionSpec(id: "ci.log", title: "CI job log", help: "Reads the last lines of the log of a CI job.", kind: .read,
-                       input: ActionSpec.args(["repo": Self.repo, "jobId": ("string", "The job id."), "lines": ("integer", "How many last lines. 1 to 2000, default 200.")],
+                       input: ActionSpec.args(["repo": repo, "jobId": ("string", "The job id."), "lines": ("integer", "How many last lines. 1 to 2000, default 200.")],
                                               required: ["repo", "jobId"]), capability: .logs),
             ActionSpec(id: "ci.jobs", title: "CI run jobs", help: "Gives the jobs, the failures and the log tails of a CI run. `fresh` fetches them again.", kind: .read,
-                       input: ActionSpec.args(["repo": Self.repo, "runId": Self.run, "attempt": ("integer", "The attempt. Default the newest."),
+                       input: ActionSpec.args(["repo": repo, "runId": run, "attempt": ("integer", "The attempt. Default the newest."),
                                                "fresh": ("boolean", "Fetch again from the vendor.")], required: ["repo", "runId"])),
             ActionSpec(id: "ci.workflows", title: "CI workflows", help: "Lists the workflows of a repo.", kind: .read,
-                       input: ActionSpec.args(["repo": Self.repo], required: ["repo"])),
+                       input: ActionSpec.args(["repo": repo], required: ["repo"])),
             ActionSpec(id: "ci.refresh", title: "Refresh CI", help: "Fetches the runs of a repo once.", kind: .read,
-                       input: ActionSpec.args(["repo": Self.repo], required: ["repo"])),
-            explainSpec(id: "ci.explain") { a in await explain(a) },
+                       input: ActionSpec.args(["repo": repo], required: ["repo"])),
+            explainSpec(id: "ci.explain"),
             explainSpec(id: "run.explain"),
             ActionSpec(id: "ci.rerun", title: "Rerun CI run", help: "Runs a CI run again. `failedOnly` runs only the failed jobs. A run that runs now gives noop.", kind: .change,
-                       input: ActionSpec.args(["repo": Self.repo, "run": Self.run, "failedOnly": ("boolean", "Only the failed jobs.")], required: ["repo", "run"]),
+                       input: ActionSpec.args(["repo": repo, "run": run, "failedOnly": ("boolean", "Only the failed jobs.")], required: ["repo", "run"]),
                        capability: .rerun),
             ActionSpec(id: "ci.rerunJob", title: "Rerun CI job", help: "Runs one job of a CI run again.", kind: .change,
-                       input: ActionSpec.args(["repo": Self.repo, "run": Self.run, "job": ("string", "The job id.")], required: ["repo", "run", "job"]),
+                       input: ActionSpec.args(["repo": repo, "run": run, "job": ("string", "The job id.")], required: ["repo", "run", "job"]),
                        capability: .rerunJob),
             ActionSpec(id: "ci.cancel", title: "Cancel CI run", help: "Cancels a CI run that runs now.", kind: .change,
-                       input: ActionSpec.args(["repo": Self.repo, "run": Self.run], required: ["repo", "run"]), capability: .cancel),
+                       input: ActionSpec.args(["repo": repo, "run": run], required: ["repo", "run"]), capability: .cancel),
             ActionSpec(id: "ci.dispatch", title: "Start workflow", help: "Starts a workflow by hand on a ref. `workflow` is its id, name or file name.", kind: .outward,
-                       input: ActionSpec.args(["repo": Self.repo, "workflow": ("string", "The workflow id, name or file name."),
+                       input: ActionSpec.args(["repo": repo, "workflow": ("string", "The workflow id, name or file name."),
                                                "ref": ("string", "The branch or tag."), "inputs": ("object", "The inputs of the workflow, as strings.")],
                                               required: ["repo", "workflow", "ref"]), capability: .dispatch),
             ActionSpec(id: "ci.approve", title: "Approve deployment", help: "Approves the deployments that wait for a review on a run. `environments` limits it.", kind: .outward,
-                       input: ActionSpec.args(["repo": Self.repo, "run": Self.run, "environments": ("array", "The environment names. Default all that wait."),
+                       input: ActionSpec.args(["repo": repo, "run": run, "environments": ("array", "The environment names. Default all that wait."),
                                                "comment": ("string", "The review comment.")], required: ["repo", "run"]), capability: .gates),
         ]
     }
 
-    private func explainSpec(id: String, perform: (@Sendable (ActionArgs) async -> ActionResult)? = nil) -> ActionSpec {
+    private static func explainSpec(id: String) -> ActionSpec {
         ActionSpec(id: id, title: "Explain failure",
                    help: "Explains a failed run: cause, fix and confidence. It uses the AI engine of the user.", kind: .read,
-                   input: ActionSpec.args(["repo": Self.repo, "runId": Self.run, "attempt": ("integer", "The attempt. Default the newest."),
+                   input: ActionSpec.args(["repo": repo, "runId": run, "attempt": ("integer", "The attempt. Default the newest."),
                                            "job": ("string", "A job id. Default the first failed job."), "force": ("boolean", "Ask the AI engine again.")],
-                                          required: ["repo", "runId"]), perform: perform)
-    }
-
-    private func explain(_ a: ActionArgs) async -> ActionResult {
-        guard let repo = a.string("repo"), let id = a.string("runId") else { return .notAllowed("Give the repo and the run id.") }
-        if let r = untracked(repo) { return r }
-        guard let keeper = await jobs(), let assist = await link.main(CIAssist?.none, { d, done in done(d.ciAssist) }) else { return .failed("The app has no CI data.") }
-        var found = await link.main(Run?.none) { d, done in done(d.grouped.first { $0.0 == repo }?.1.first { $0.id == id }) }
-        if found == nil { found = await reader.run(repo, id: id) }
-        guard var run = found else { return .notAllowed("OverSire has no run \(id) in \(repo).") }
-        let attempt = a.int("attempt") ?? run.attempt ?? 1
-        let doc = await MainActor.run { keeper.doc(repo: repo, run: id, attempt: attempt) }
-        if attempt != (run.attempt ?? 1) {
-            guard let held = doc else { return .notAllowed("OverSire has no attempt \(attempt) of run \(id).") }
-            run = Run(id: run.id, name: run.name, displayTitle: run.displayTitle, status: held.status, conclusion: held.conclusion, headBranch: run.headBranch,
-                      headSha: run.headSha, event: run.event, url: run.url, updatedAt: run.updatedAt, createdAt: run.createdAt, startedAt: run.startedAt,
-                      number: run.number, workflowName: run.workflowName, actorLogin: run.actorLogin, attempt: attempt)
-        }
-        guard run.isFailure else { return .notAllowed("Run \(id) did not fail.") }
-        let force = a.bool("force") == true
-        let cached = await MainActor.run { !force && assist.explanation(run) != nil }
-        if !cached, !(await MainActor.run { assist.hasEngine }) { return .notAllowed("Set an AI engine in Settings › AI.") }
-        var jobs = doc?.jobs
-        if jobs == nil { jobs = await reader.jobs(repo, runId: id) }
-        let wanted = a.string("job")
-        let failure = doc?.failures.first { wanted == nil || $0.jobId == wanted }
-        let job = jobs?.first { $0.id == (wanted ?? failure?.jobId) } ?? jobs?.first { $0.conclusion == "failure" }
-            ?? Job(id: wanted ?? "", name: run.workflowName ?? run.name, status: nil, conclusion: nil, url: nil, startedAt: nil, completedAt: nil,
-                   runnerName: nil, steps: nil)
-        var lines = failure?.logTail
-        if lines == nil, !job.id.isEmpty, let text = await reader.rawLog(repo, jobId: job.id) {
-            lines = await MainActor.run { CIJobsKeeper.tail(text, lines: CIJobsKeeper.maxLogLines) }
-        }
-        let result = await assist.explainNow(repo: repo, run: run, job: job, log: lines ?? failure?.messages ?? [], force: force)
-        switch result {
-        case .failure(let e): return .failed(e.message)
-        case .success(let e):
-            let view = CIExplanation(repo: repo, run: id, attempt: attempt, job: job.id.isEmpty ? nil : job.id, cause: e.cause, fix: e.fix,
-                                     confidence: e.confidence, at: e.at, source: cached ? .cache : .ai)
-            return data("Cause: \(e.cause)\nFix: \(e.fix)\nConfidence: \(e.confidence)", view)
-        }
+                                          required: ["repo", "runId"]))
     }
 }

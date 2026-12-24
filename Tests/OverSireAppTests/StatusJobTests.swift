@@ -9,12 +9,9 @@ import OverSireTestKit
 final class StatusJobTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_000_000)
     private var dir: URL!
-    private var engine: FakeAIEngine!
     private var agents: AgentIndex!
     private var job: StatusJob!
     private var clock: Date!
-
-    private let reply = #"{"state":"done","headline":"The page is merged.","done":["a","b","c","d","e"],"next":[],"needsYou":[],"blockedBy":["A-1","B-2"]}"#
 
     override func setUp() async throws {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("status-job-\(UUID().uuidString)")
@@ -22,8 +19,6 @@ final class StatusJobTests: XCTestCase {
         AGENTS.aiMode = .ask
         AI_CFG.agentChecks = true
         clock = t0
-        engine = FakeAIEngine()
-        engine.on(.status, .success(reply))
         let writes = StoreWrites(store: LocalStore(dir: dir))
         let projects = ProjectStore(trackers: ENV, notifier: ProjectNotifier(),
                                     statePath: dir.path + "/state.json", activityPath: dir.path + "/activity.jsonl")
@@ -33,7 +28,7 @@ final class StatusJobTests: XCTestCase {
         job = StatusJob(path: dir.path + "/status.json", agents: agents,
                         queue: WorkQueue(writes: writes, store: projects, agents: agents))
         job.now = { [unowned self] in self.clock }
-        job.ai = { [unowned self] in AIClient(cfg: AIConfig(), forward: self.engine.forward) }
+        job.ai = { nil }
         world = (WorkstreamIndex(), projects)
     }
 
@@ -51,43 +46,56 @@ final class StatusJobTests: XCTestCase {
 
     private func tick() { job.tick(workstreams: world.0, store: world.1) }
 
-    private func settle() {
-        let done = expectation(forNotification: StatusJob.changed, object: job) { [unowned self] _ in self.job.reading.isEmpty }
-        wait(for: [done], timeout: 5)
-    }
-
-    func testATurnEndReadsOnceForEachMessage() {
-        seed(.done, message: "The page is merged.")
-        tick()
-        settle()
-        XCTAssertEqual(engine.tasks.count, 1)
-        let s = job.status("A-1")
-        XCTAssertEqual(s?.state, .done)
-        XCTAssertEqual(s?.trigger, .turnEnd)
-        XCTAssertEqual(s?.reply.done.count, 4, "the parse caps done at 4")
-        XCTAssertEqual(s?.reply.blockedBy, ["B-2"], "the own key is dropped")
-        XCTAssertEqual(s?.read, "Read the screen", "no runtime: the screen only")
-
-        tick()
-        clock = clock.addingTimeInterval(3600)
-        tick()
-        XCTAssertEqual(engine.tasks.count, 1, "the same screen and message get no second call")
-        XCTAssertEqual(job.pending.map(\.key), ["A-1"])
+    private func made(_ state: StatusReply.State, next: [String] = [], needsYou: [StatusReply.Step] = []) -> SessionStatus {
+        let s = SessionStatus(id: "s-\(state)", key: "A-1", reply: StatusReply(state: state, headline: "h", next: next, needsYou: needsYou),
+                              ticks: needsYou.map { _ in false }, at: clock, trigger: .turnEnd, byAI: true,
+                              message: agents.agent("A-1")?.messageHash, read: "Read 1 turn")
+        job.seed(s)
+        return s
     }
 
     // Session done does not mean the item is done. A Completed or Cancelled item gets no status.
     func testAClosedItemGetsNoStatus() throws {
         world = (WorkstreamIndex(), try projects(group: "cancelled"))
-        seed(.done, message: "The page is merged.")
-        job.tick(workstreams: world.0, store: world.1)
-        XCTAssertTrue(engine.tasks.isEmpty)
+        seed(.done, message: "I need you to set the API key.")
+        tick()
+        XCTAssertNil(job.status("A-1"))
         XCTAssertEqual(job.refreshable, [])
 
         world = (WorkstreamIndex(), try projects(group: "started"))
-        job.tick(workstreams: world.0, store: world.1)
-        settle()
-        XCTAssertEqual(engine.tasks.count, 1)
+        tick()
+        XCTAssertEqual(job.status("A-1")?.state, .blocked)
         XCTAssertEqual(job.refreshable, ["A-1"])
+    }
+
+    // With AI, the home daemon reads each session. Refresh asks it and shows the record of the contract fixture.
+    func testRefreshAsksTheDaemon() throws {
+        job.ai = { AIClient(cfg: AIConfig(), forward: FakeAIEngine().forward) }
+        seed(.done, message: "I need you to set the API key.")
+        tick()
+        XCTAssertNil(job.status("OVERSIRE-153"))
+        XCTAssertTrue(job.statuses.isEmpty, "the app makes no status with AI")
+
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../Contract/fixtures/session-status/blocked.json").standardized
+        let record = JSONValue(any: try JSONSerialization.jsonObject(with: Data(contentsOf: file)))
+        var sent: MemberCallRequest?
+        job.daemon = { req in
+            sent = req
+            return AppCallResult(id: "c1", status: .ok, summary: "Read the status of 1 sessions.", data: .array([record]))
+        }
+        let done = expectation(forNotification: StatusJob.changed, object: job) { [unowned self] _ in
+            self.job.status("OVERSIRE-153") != nil && self.job.reading.isEmpty
+        }
+        job.refresh(keys: ["oversire-153"])
+        wait(for: [done], timeout: 5)
+        XCTAssertEqual(sent, MemberCallRequest(action: "status.refresh", args: .object(["keys": .array([.string("OVERSIRE-153")])])))
+        let s = try XCTUnwrap(job.status("OVERSIRE-153"))
+        XCTAssertEqual(s.state, .blocked)
+        XCTAssertEqual(s.reply.needsYou.map(\.kind), ["manual-check", "secret"])
+        XCTAssertEqual(s.ticks, [true, false])
+        XCTAssertNotNil(s.snoozedUntil)
+        XCTAssertNil(job.errors["OVERSIRE-153"])
     }
 
     private func projects(group: String) throws -> ProjectStore {
@@ -108,36 +116,7 @@ final class StatusJobTests: XCTestCase {
         return store
     }
 
-    func testNoReadWhenAnotherAppOwnsTheAutomations() {
-        seed(.done, message: "The page is merged.")
-        job.mayAct = { false }
-        tick()
-        XCTAssertTrue(job.reading.isEmpty)
-        XCTAssertEqual(engine.tasks.count, 0)
-        job.mayAct = { true }
-        tick()
-        settle()
-        XCTAssertEqual(engine.tasks.count, 1)
-    }
-
-    func testIdleWaitsForTheQuietMinutes() {
-        seed(.working, message: nil, same: 4 * 60)
-        tick()
-        XCTAssertTrue(engine.tasks.isEmpty, "4 min is not idle")
-        seed(.working, message: nil, same: AGENTS.quietMinutes * 60 + 1)
-        tick()
-        settle()
-        XCTAssertEqual(engine.tasks.count, 1)
-        XCTAssertEqual(job.status("A-1")?.trigger, .idle)
-
-        seed(.working, message: nil, fingerprint: "f2", same: 60)
-        XCTAssertNotNil(job.outOfDate(job.status("A-1")!), "a screen change puts the status out of date")
-        tick()
-        XCTAssertEqual(engine.tasks.count, 1, "each screen change starts the wait again")
-    }
-
     func testWithoutAIOnlyTheBlockedHeuristicsRun() {
-        job.ai = { nil }
         seed(.done, message: "Released.\n\nI need you for the manual check:\n- Take a capture on 2 displays\n- Send it to Orca")
         tick()
         let s = job.status("A-1")
@@ -146,6 +125,9 @@ final class StatusJobTests: XCTestCase {
         XCTAssertEqual(s?.reply.needsYou.map(\.text), ["Take a capture on 2 displays", "Send it to Orca"])
         XCTAssertEqual(agents.state("A-1"), .blocked, "the status feeds the session state")
         XCTAssertEqual(job.blocking.map(\.key), ["A-1"])
+        seed(.done, message: "Released.", fingerprint: "f2")
+        XCTAssertNotNil(job.outOfDate(s!), "a screen change puts the status out of date")
+        seed(.done, message: "Released.\n\nI need you for the manual check:\n- Take a capture on 2 displays\n- Send it to Orca")
 
         agents.tracked = { _ in true }
         agents.open = { _ in false }
@@ -161,30 +143,9 @@ final class StatusJobTests: XCTestCase {
         XCTAssertTrue(job.blocking.isEmpty, "a snoozed status leaves the list")
     }
 
-    func testTheHistoryGoesIntoThePrompt() {
-        let rt = FakeRuntime()
-        rt.setHistory(SessionDigest(harness: .claude, sessionId: "s1", source: .file, turns: 5,
-                                    earlier: [.init(prompt: "work on A-1", closing: "I read the code.")],
-                                    last: [.init(prompt: "go on", text: "The page is merged.", tools: 3)]), paneKey: "p1")
-        agents.runtime = { rt }
-        agents.seed(cards: [Workspace(id: "c1", repo: "app", path: "/fake/app", name: "a-1", comment: nil, liveTerminals: 1,
-                                      lastActivity: t0, agents: [])])
-        seed(.done, message: "The page is merged.")
-        tick()
-        settle()
-        let ctx = engine.tasks.first?.input.context ?? [:]
-        XCTAssertEqual(ctx["turns"], "5")
-        XCTAssertEqual(ctx["earlier"], "[turn 4] work on A-1 → I read the code.")
-        XCTAssertEqual(ctx["screen"], "", "an ended session sends no screen")
-        XCTAssertEqual(job.status("A-1")?.read, "Read 1 turn and 1 closing message")
-    }
-
     func testMarkAsBlockedTakesTheNextSteps() throws {
-        engine.on(.status, .success(#"{"state":"unfinished","headline":"Half done.","next":["Add the tests","Update the docs"]}"#))
         seed(.done, message: "I stop here.")
-        tick()
-        settle()
-        let s = try XCTUnwrap(job.status("A-1"))
+        let s = made(.unfinished, next: ["Add the tests", "Update the docs"])
         XCTAssertEqual(job.pending.map(\.state), [.unfinished])
         job.markBlocked(s.id)
         XCTAssertEqual(job.status("A-1")?.state, .blocked)
@@ -193,11 +154,8 @@ final class StatusJobTests: XCTestCase {
     }
 
     func testAFailedSendKeepsTheStatusOpen() throws {
-        engine.on(.status, .success(#"{"state":"unfinished","headline":"Half done.","next":["Add the tests"]}"#))
         seed(.done, message: "I stop here.")
-        tick()
-        settle()
-        let s = try XCTUnwrap(job.status("A-1"))
+        let s = made(.unfinished, next: ["Add the tests"])
         agents.runtime = { nil }
         var err: ProviderError?
         let sent = expectation(description: "done")
@@ -227,16 +185,12 @@ final class StatusJobTests: XCTestCase {
         XCTAssertEqual(StatusJob.decisions(rows, key: "A-1").map(\.id), ["u1"])
     }
 
-    // OVERSIRE-410: a plan approval after a Blocked on you status puts it out of date and reads the session again.
-    func testADecisionAfterTheStatusReadsTheSessionAgain() {
+    // OVERSIRE-410: a plan approval after a Blocked on you status puts it out of date.
+    func testADecisionPutsTheStatusOutOfDate() {
         var rows: [Event] = []
         job.rows = { _ in rows }
-        engine.on(.status, .success(#"{"state":"blocked","headline":"The plan waits.","needsYou":[{"text":"Approve the plan","kind":"approval"}]}"#))
         seed(.done, message: "The plan is ready. Approve it.")
-        tick()
-        settle()
-        XCTAssertEqual(engine.tasks.count, 1)
-        let s = job.status("A-1")!
+        let s = made(.blocked, needsYou: [.init(text: "Approve the plan", kind: "approval")])
         XCTAssertEqual(job.blocking.map(\.key), ["A-1"])
         XCTAssertNil(job.outOfDate(s))
 
@@ -245,27 +199,14 @@ final class StatusJobTests: XCTestCase {
         XCTAssertEqual(job.outOfDate(s)?.hasPrefix("Out of date: you decided at"), true)
         XCTAssertTrue(job.blocking.isEmpty, "the user acted, so the session does not wait for them")
         XCTAssertNotEqual(agents.state("A-1"), .blocked)
-
-        engine.on(.status, .success(#"{"state":"unfinished","headline":"The plan is approved.","next":["Build it"]}"#))
-        tick()
-        settle()
-        XCTAssertEqual(engine.tasks.count, 2)
-        XCTAssertEqual(engine.tasks.last?.input.context["decisions"]?.hasSuffix(": You approved the plan"), true)
-        XCTAssertEqual(job.status("A-1")?.trigger, .decision)
-        XCTAssertEqual(job.status("A-1")?.state, .unfinished)
-
-        tick()
-        XCTAssertEqual(engine.tasks.count, 2, "the same decision gets no second call")
     }
 
     func testTheStatusesStayOnDisk() {
-        job.ai = { nil }
         seed(.done, message: "I need you to set the API key.")
         tick()
         let again = StatusJob(path: dir.path + "/status.json", agents: AgentIndex(writes: nil),
                               queue: WorkQueue(writes: StoreWrites(store: LocalStore(dir: dir)), store: world.1, agents: agents))
         XCTAssertEqual(again.status("A-1")?.state, .blocked)
-        XCTAssertEqual(SessionStatus.readText(nil, description: true, screen: true), "Read the screen and the description")
     }
 }
 

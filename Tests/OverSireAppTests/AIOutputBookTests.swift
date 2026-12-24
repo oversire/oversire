@@ -44,7 +44,7 @@ final class AIOutputBookTests: XCTestCase {
         let a = CIAssist(path: root.path + "/mbp/ci.json", ai: { nil }), b = CIAssist(path: root.path + "/mba/ci.json", ai: { nil })
         a.outputs = owner.book
         b.outputs = other.book
-        a.makeDigest(facts: ["2 runs failed."])
+        owner.book.put(.ciDigest, "today", hash: "2026-12-01", Digest(day: "2026-12-01", facts: ["2 runs failed."]), at: now, keep: 1)
         _ = await Wait.until(timeout: .seconds(1)) { (try? await owner.store.local.all(AIOutput.self).contains(where: { $0.kind == "ci-digest" })) ?? false }
         await owner.store.sync()
         await other.store.sync()

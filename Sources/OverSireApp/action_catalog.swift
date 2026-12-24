@@ -19,7 +19,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
         all = ItemActions(link: link).specs + SessionActions(link: link).specs + QueueActions(link: link).specs + RunbookActions(link: link).specs
             + RepoActions(link: link).specs + IntakeActions(link: link).specs + GroomActions(link: link).specs + MachineActions(link: link).specs
             + EpicActions(link: link).specs + ProjectActions(link: link).specs + ReviewPRActions(link: link).specs
-            + CIActions(link: link, jobs: { await MainActor.run { link.data?.ciJobs } }, reader: REPO_CLIENT).specs + FindingActions(link: link).specs
+            + CIActions.specs + FindingActions(link: link).specs
             + MemberActions(link: link).specs + AppStartupActions(link: link).specs + ReadActions(link: link).specs + AlertActions().specs + PeopleActions(link: link, people: people).specs
             + LimitActions.specs + PriceActions.specs + AgentActions.specs + TimeActions.specs
             + AutopilotActions(link: link).specs + ConductActions(link: link).specs

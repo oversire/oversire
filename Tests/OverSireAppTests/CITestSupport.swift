@@ -3,37 +3,6 @@ import OverSireCore
 import OverSireTestKit
 @testable import OverSireApp
 
-/// A CI reader with canned answers. It counts the calls.
-final class FakeCIReader: CIDetailReading, @unchecked Sendable {
-    private let lock = NSLock()
-    private var _jobs: [String: [Job]] = [:]
-    private var _logs: [String: String] = [:]
-    private var _runs: [String: Run] = [:]
-    private var _counts: [String: Int] = [:]
-
-    func setRun(_ repo: String, _ run: Run) { lock.withLock { _runs["\(repo)/\(run.id)"] = run } }
-    func setJobs(_ repo: String, run: String, _ jobs: [Job]) { lock.withLock { _jobs["\(repo)/\(run)"] = jobs } }
-    func setLog(_ job: String, _ text: String) { lock.withLock { _logs[job] = text } }
-    func count(_ name: String) -> Int { lock.withLock { _counts[name] ?? 0 } }
-
-    private func hit(_ name: String) { lock.withLock { _counts[name, default: 0] += 1 } }
-
-    func run(_ repo: String, id: String) async -> Run? {
-        hit("run")
-        return lock.withLock { _runs["\(repo)/\(id)"] }
-    }
-
-    func jobs(_ repo: String, runId: String) async -> [Job]? {
-        hit("jobs")
-        return lock.withLock { _jobs["\(repo)/\(runId)"] }
-    }
-
-    func rawLog(_ repo: String, jobId: String) async -> String? {
-        hit("log")
-        return lock.withLock { _logs[jobId] }
-    }
-}
-
 extension Job {
     static func sample(_ id: String, name: String = "build", status: String = "completed", conclusion: String? = "success") -> Job {
         Job(id: id, name: name, status: status, conclusion: conclusion, url: "https://github.com/o/r/actions/runs/1/job/\(id)",
