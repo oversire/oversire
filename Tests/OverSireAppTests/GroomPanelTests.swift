@@ -35,7 +35,7 @@ extension GroomAgentTests {
     func testPanelBuildsEachState() async throws {
         let r = try await make()
         let rev = review(r)
-        let run = GroomAgent.Run(key: StartKey.groom("FAKE"), project: r.fake.project, keys: rev.keys, open: 7, scope: .all, skipped: [], since: Date())
+        let run = GroomAgent.Run(open: 7, since: Date())
         let states: [GroomAgent.State] = [.starting("Reading 7 items…"), .grooming(run), .asking(run, n: 1), .ready(rev, run),
                                           .applying(rev, done: 1, of: 3), .applied(rev, GroomOutcome(written: [rev.changes[0].id])),
                                           .failed("No result.", kept: "text")]

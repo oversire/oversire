@@ -80,7 +80,7 @@ final class GroomPanel: Card {
         case .starting(let step):
             add(NSStackView(h: [Spinner(), NSTextField.text(step, size: 12.5, color: Palette.mut)], spacing: 8))
         case .grooming(let run):
-            add(NSTextField.text("The agent reads \(run.keys.count) items and the code of the project. It asks here when the code cannot tell. "
+            add(NSTextField.text("The agent reads \(run.open) items and the code of the project. It asks here when the code cannot tell. "
                                  + "Nothing goes to Plane before you click Apply.", size: 12.5, color: Palette.mut, lines: 2))
             add(foot(open + [ActionButton("Stop", style: .ghost) { agent.discard(pk) }],
                      note: "The work continues while you answer. The time counts only the work."))

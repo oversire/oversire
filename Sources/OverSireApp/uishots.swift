@@ -83,7 +83,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     lazy var suggestions = SuggestionBook(writes: writes)
     lazy var planner = PlannerBook(writes: writes)
     lazy var enhanceAgent = EnhanceAgent(store: projectStore, questions: questions, agents: agentIndex, actions: actions)
-    lazy var groomAgent = GroomAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, queue: queue,
+    lazy var groomAgent = GroomAgent(store: projectStore, questions: questions, agents: agentIndex, queue: queue,
                                      enhance: enhanceAgent, actions: actions)
     lazy var attachments = MainActor.assumeIsolated { AttachmentBook(store: projectStore) }
     let descriptionDrafts = DescriptionDrafts()
@@ -698,9 +698,9 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             P(kind: .vague, keys: ["TREBI-356"], reason: "No steps and no result. Only the title.", confidence: .sure),
         ], skipped: [], findings: [])
         let keys = names.keys.sorted()
-        var run = GroomAgent.Run(key: StartKey.groom("TREBI"), session: session, pane: "tab-g1", project: project, keys: keys, intake: intake, open: 42,
-                                 scope: .all, skipped: ["TREBI-466", "TREBI-471"], since: ago(6), seen: true)
-        let review = GroomAgent.Review(result: result, keys: keys, intake: intake, open: 42, scope: .all, skipped: run.skipped, rounds: 2, worked: 14 * 60, at: ago(1))
+        var run = GroomAgent.Run(session: session, open: 42, since: ago(6))
+        let review = GroomAgent.Review(result: result, keys: keys, intake: intake, open: 42, scope: .all, skipped: ["TREBI-466", "TREBI-471"],
+                                       rounds: 2, worked: 14 * 60, at: ago(1))
         let state: GroomAgent.State?
         switch frame {
         case "starting": state = .starting("Reading 42 items…")
@@ -710,9 +710,9 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             let ask = QuestionItem(id: "q1", header: "Merge", text: "Merge the 3 \"Intake row moves\" items into TREBI-329?",
                                    why: "TREBI-402 has the clearest steps. TREBI-329 is the oldest.", kind: .single,
                                    options: [.init(label: "Keep TREBI-329"), .init(label: "Keep TREBI-402"), .init(label: "Do not merge")], allowsOther: true)
-            questions.seed(questions.entries + [QuestionBoard.Entry(question: SessionQuestion(id: "daemon:mba:g1", session: session, origin: .intake(ItemRef(project: project, id: run.key, key: "TREBI", url: UIShots.intakeRef.url)),
+            questions.seed(questions.entries + [QuestionBoard.Entry(question: SessionQuestion(id: "daemon:mba:g1", session: session, origin: .intake(ItemRef(project: project, id: StartKey.groom("TREBI"), key: "TREBI", url: UIShots.intakeRef.url)),
                                                                                                     items: [ask], via: .form, askedAt: ago(1)), state: .open, firstSeen: ago(1))],
-                           keys: [:], intake: [session: ItemRef(project: project, id: run.key, key: "TREBI", url: UIShots.intakeRef.url)])
+                           keys: [:], intake: [session: ItemRef(project: project, id: StartKey.groom("TREBI"), key: "TREBI", url: UIShots.intakeRef.url)])
             state = .asking(run, n: 1)
         case "ready": state = .ready(review, run)
         case "applied":

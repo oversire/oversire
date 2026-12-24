@@ -322,12 +322,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         return c
     }()
     lazy var enhanceAgent = EnhanceAgent(store: projectStore, questions: questions, agents: agentIndex, actions: actions)
-    lazy var groomAgent: GroomAgent = {
-        let g = GroomAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, queue: queue, enhance: enhanceAgent,
-                           actions: actions)
-        g.areas = { [unowned self] in self.areas.areas(key: $0) }
-        return g
-    }()
+    lazy var groomAgent = GroomAgent(store: projectStore, questions: questions, agents: agentIndex, queue: queue, enhance: enhanceAgent,
+                                     actions: actions)
     lazy var attachments = MainActor.assumeIsolated { AttachmentBook(store: projectStore) }
     let descriptionDrafts = DescriptionDrafts()
     lazy var sessions = SessionNotes(path: SESSIONS_PATH, agents: agentIndex, store: projectStore, writeBack: writeBack)

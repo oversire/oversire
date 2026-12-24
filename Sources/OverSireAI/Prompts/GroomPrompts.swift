@@ -171,17 +171,6 @@ public struct GroomResult: Codable, Equatable, Sendable {
         if !findings.isEmpty { try c.encode(findings, forKey: .findings) }
     }
 
-    /// The `oversire-result` block of the message, else the last JSON object with proposals. nil: a clipped message, or no result.
-    public static func parse(lastMessage text: String) -> GroomResult? {
-        if let block = ResultBlock.last(in: text) { return decode(block) }
-        return ResultBlock.lastObject(in: text, decode)
-    }
-
-    private static func decode(_ raw: String) -> GroomResult? {
-        guard raw.contains("\"proposals\"") else { return nil }
-        return try? JSONDecoder().decode(GroomResult.self, from: Data(raw.utf8))
-    }
-
     /// The open items after the selected lines: "142 → 110".
     public func openAfter(_ open: Int, selected: Set<String>) -> Int {
         max(0, open - proposals.filter { selected.contains($0.id) }.reduce(0) { $0 + $1.closes })
@@ -192,54 +181,9 @@ public struct GroomResult: Codable, Equatable, Sendable {
 public enum GroomScope: String, Codable, Sendable, CaseIterable {
     case intake
     case all     // the intake and the backlog
-
-    /// The words in the prompt and the start sheet.
-    public var words: String { self == .intake ? "the intake" : "the intake and the backlog" }
 }
 
-/// One line of the Groom input file.
-public struct GroomItem: Codable, Equatable, Sendable {
-    public static let bodyLimit = 600
-
-    public var key: String
-    public var title: String
-    public var body: String
-    public var state: String
-    public var labels: [String]
-    public var areas: [String]
-    public var created: Date?
-    public var updated: Date
-    public var comments: Int
-    public var intake: Bool
-
-    /// `markers` are the start and end lines of the OverSire block. The block and the text after the limit drop.
-    public init(key: String, title: String, body: String, state: String, labels: [String] = [], areas: [String] = [], created: Date? = nil,
-                updated: Date, comments: Int = 0, intake: Bool = false, markers: [(String, String)] = []) {
-        self.key = key
-        self.title = title
-        self.body = Self.clip(body, markers: markers)
-        self.state = state
-        self.labels = labels
-        self.areas = areas
-        self.created = created
-        self.updated = updated
-        self.comments = comments
-        self.intake = intake
-    }
-
-    static func clip(_ body: String, markers: [(String, String)]) -> String {
-        var text = body
-        for (start, end) in markers {
-            guard let s = text.range(of: start) else { continue }
-            let e = text.range(of: end, range: s.upperBound..<text.endIndex)?.upperBound ?? text.endIndex
-            text.removeSubrange(s.lowerBound..<e)
-        }
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return t.count > bodyLimit ? String(t.prefix(bodyLimit)) + "…" : t
-    }
-}
-
-/// The file that a Groom session reads: one JSON object on each line.
+/// The most items of one Groom run. The daemon reads the items.
 public enum GroomInput {
     public static let limit = 200
 
@@ -250,35 +194,9 @@ public enum GroomInput {
             "One Groom run holds at most \(GroomInput.limit) items. The scope has \(count). Select Intake only or a label to stay under \(GroomInput.limit) items."
         }
     }
-
-    public static func jsonLines(_ items: [GroomItem]) throws -> Data {
-        guard items.count <= limit else { throw TooMany(count: items.count) }
-        let enc = JSONEncoder()
-        enc.dateEncodingStrategy = .iso8601
-        enc.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        var out = Data()
-        for i in items {
-            out += try enc.encode(i)
-            out += Data("\n".utf8)
-        }
-        return out
-    }
 }
 
-/// The prompt of a Groom session. Contract/prompts/groom.md holds the default template.
+/// The prompt of a Groom session. Contract/prompts/groom.md holds the default template. The daemon fills it.
 public enum GroomPrompt {
     public static var template: String { PromptTemplate.all[.groom]?.userTemplate ?? "" }
-
-    /// `note` fills `{{text}}`: the item count and the items that Groom skips.
-    public static func input(project: String, file: String, scope: GroomScope, staleDays: Int, vision: String? = nil, note: String = "") -> AIInput {
-        var context = ["project": project, "file": file, "scope": scope.words, "staleDays": String(staleDays)]
-        if let vision, !vision.isEmpty { context["vision"] = vision }
-        return AIInput(text: note, context: context)
-    }
-
-    /// The template filled with the input. An empty template uses groom.md.
-    public static func render(_ template: String, _ input: AIInput) -> String {
-        let t = template.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Self.template : template
-        return PromptTemplate.fill(t[...]) { $0 == "text" ? input.text : input[$0] }.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
 }

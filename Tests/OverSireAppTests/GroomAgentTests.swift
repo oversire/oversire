@@ -6,7 +6,7 @@ import RuntimeDaemon
 import XCTest
 @testable import OverSireApp
 
-/// One keyed Groom session for each project: the plan, the input file, the review, Apply and the Enhance hand-off (OVERSIRE-339).
+/// Groom of a project: the plan, the record of the daemon, the session, Apply and the Enhance hand-off (OVERSIRE-339).
 final class GroomAgentTests: XCTestCase {
     private final class Trackers: TrackerDirectory {
         let fake: FakeTracker
@@ -29,13 +29,10 @@ final class GroomAgentTests: XCTestCase {
         let data: TestAppData
     }
 
-    private var saved: (Bool, String?)!
+    private var intakeAgent: Bool?
 
     override func tearDown() async throws {
-        if let saved {
-            AI_CFG.intakeAgent = saved.0
-            PROJECTS_CFG.orca.roots[FakeTracker().project.storeKey] = saved.1
-        }
+        if let intakeAgent { AI_CFG.intakeAgent = intakeAgent }
     }
 
     /// FAKE-1 to FAKE-3 are Todo, FAKE-4 is in progress, FAKE-5 is done, FAKE-6 and FAKE-7 wait in the intake.
@@ -56,9 +53,8 @@ final class GroomAgentTests: XCTestCase {
         let host = LocalMachineRuntime(machine: "mba", client: DaemonClient(base: DaemonClient.loopback, token: nil, http: daemon), pause: { _ in })
         _ = try await host.refresh()
         let pk = fake.project.storeKey
-        saved = (AI_CFG.intakeAgent, PROJECTS_CFG.orca.roots[pk])
+        intakeAgent = AI_CFG.intakeAgent
         AI_CFG.intakeAgent = true
-        PROJECTS_CFG.orca.roots[pk] = "/Users/ada/Projects/fake"
         return await MainActor.run {
             let data = TestAppData(trackers: Trackers(fake))
             let store = data.projectStore
@@ -68,12 +64,10 @@ final class GroomAgentTests: XCTestCase {
             agents.hold = true
             let hub = QuestionHub(agents: agents, writes: writes)
             hub.tellAfter = { nil }
-            let memory = ProjectMemory(writes: writes)
             let queue = WorkQueue(writes: writes, store: store, agents: agents)
             let enhance = EnhanceAgent(store: store, questions: hub, agents: agents, actions: data.actions)
             enhance.host = { host }
-            let agent = GroomAgent(store: store, memory: memory, questions: hub, agents: agents, queue: queue, enhance: enhance,
-                                   actions: data.actions)
+            let agent = GroomAgent(store: store, questions: hub, agents: agents, queue: queue, enhance: enhance, actions: data.actions)
             agent.host = { host }
             agent.outputs = AIOutputBook(writes: writes)
             data.enhanceAgent = enhance
@@ -88,39 +82,57 @@ final class GroomAgentTests: XCTestCase {
         await MainActor.run { r.agents.absorb(cards) }
     }
 
-    private func wait(_ r: Rig, until ok: @escaping (GroomAgent.State?) -> Bool) async {
-        let pk = r.pk
-        guard !ok(r.agent.states[pk]) else { return }
-        let e = expectation(forNotification: GroomAgent.changed, object: r.agent) { _ in ok(r.agent.states[pk]) }
-        await fulfillment(of: [e], timeout: 5)
+    private func wait(_ r: Rig, until ok: @escaping (GroomAgent.State?) -> Bool, line: UInt = #line) async {
+        let done = await Wait.until(timeout: .seconds(5)) { ok(r.agent.states[r.pk]) }
+        XCTAssertTrue(done, String(describing: r.agent.states[r.pk]), line: line)
     }
 
-    private func end(_ r: Rig, _ text: String) {
-        var all = r.daemon.sessions
-        let i = all.firstIndex { $0.key?.hasPrefix("groom:") == true }!
-        all[i].state = .done
-        all[i].stateSince = (all[i].startedAt ?? Date()).addingTimeInterval(600)
-        all[i].lastMessage = "clipped"
-        r.daemon.sessions = all
-        r.daemon.runtime.history(all[i].terminal ?? "", text)
+    private final class Calls: @unchecked Sendable {
+        var list: [MemberCallRequest] = []
+        var writes: [MemberCallRequest] { list.filter { $0.action != "groom.last" } }
     }
 
-    private let block = """
-        I read 6 items.
+    /// The actions of the daemon. Each call answers with `answer`.
+    private func actions(_ r: Rig, answer: AppCallResult = AppCallResult(id: "m-1", status: .ok, summary: "ok")) -> Calls {
+        let calls = Calls()
+        r.data.actions.full = true
+        r.data.actions.forward = { req in
+            calls.list.append(req)
+            return answer
+        }
+        return calls
+    }
 
-        ```oversire-result
-        {"proposals":[
-          {"kind":"merge","keys":["FAKE-1","FAKE-2","FAKE-6"],"keep":"FAKE-1","title":"Same","reason":"Same cause.","confidence":"sure","description":"## New\\nOne."},
-          {"kind":"done","keys":["FAKE-3"],"reason":"Shipped.","evidence":["a41f9c2"],"confidence":"maybe"},
-          {"kind":"obsolete","keys":["FAKE-4"],"reason":"Not in the input.","confidence":"sure"},
-          {"kind":"vague","keys":["FAKE-7"],"reason":"Only a title.","confidence":"sure"}
-        ]}
-        ```
-        """
+    /// The mirror gives the record that the daemon wrote.
+    private func put(_ r: Rig, _ json: String) async throws {
+        let body = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
+        await MainActor.run {
+            r.agent.outputs?.put(.groomReview, r.pk, hash: "", body, at: Date(), keep: 50)
+            NotificationCenter.default.post(name: AIOutputBook.changed, object: r.agent.outputs)
+        }
+    }
 
-    private func start(_ r: Rig, _ o: GroomAgent.Options = .init()) async {
-        await MainActor.run { r.agent.start(projectKey: r.pk, options: o) }
-        await wait(r) { if case .grooming = $0 { return true } else { return false } }
+    private let head = #""keys":["FAKE-1","FAKE-2","FAKE-3","FAKE-6","FAKE-7"],"intake":{},"open":5,"scope":"all","skipped":["FAKE-4"],"rounds":1,"worked":0"#
+
+    private func running(_ at: Date = Date()) -> String { "{\(head),\"at\":\"\(at.formatted(.iso8601))\",\"state\":\"running\"}" }
+
+    private var reviewed: String {
+        "{\(head),\"at\":\"2026-12-24T10:00:00Z\",\"result\":" + #"""
+            {"proposals":[
+              {"kind":"merge","keys":["FAKE-1","FAKE-2","FAKE-6"],"keep":"FAKE-1","title":"Same","reason":"Same cause.","confidence":"sure","description":"## New\nOne."},
+              {"kind":"done","keys":["FAKE-3"],"reason":"Shipped.","evidence":["a41f9c2"],"confidence":"maybe"},
+              {"kind":"obsolete","keys":["FAKE-4"],"reason":"Not in the input.","confidence":"sure"},
+              {"kind":"vague","keys":["FAKE-7"],"reason":"Only a title.","confidence":"sure"}
+            ]}}
+            """#
+    }
+
+    /// The daemon starts a session with the key of the project. Waits until the app finds it.
+    private func session(_ r: Rig) async throws -> SessionRef {
+        _ = try await r.host.launch(LaunchRequest(repo: "/Users/ada/Projects/fake", agent: .claude, prompt: "x", inPlace: true, key: "groom:FAKE"))
+        try await absorb(r)
+        await wait(r) { $0?.run?.session != nil }
+        return try XCTUnwrap(r.agent.states[r.pk]?.run?.session)
     }
 
     func testPlanCountsAndSkips() async throws {
@@ -142,80 +154,98 @@ final class GroomAgentTests: XCTestCase {
         XCTAssertEqual(label.backlog.map(\.key), ["FAKE-1"])
     }
 
-    func testCommentCountsReadOnlyDueItems() async throws {
-        let t = ProjectCommentTests.CommentTracker()
-        let at = Date(timeIntervalSince1970: 1_790_000_000)
-        func item(_ id: String, activity: Date, read: Date, count: Int) -> Item {
-            var i = Item(id: id, key: "FAKE-\(id)", title: id, url: "https://x/\(id)", statusOptionId: "s-todo", fields: [:], assignees: [], labels: [],
-                         author: nil, updatedBy: nil, updatedAt: activity, activityAt: activity, commentCount: count, lastComment: nil, mentionsMe: false)
-            i.commentsAt = read
-            return i
-        }
-        let a = item("a", activity: at + 100, read: at, count: 1)
-        let b = item("b", activity: at, read: at, count: 2)
-        let c = item("c", activity: at + 50, read: at, count: 3)
-        t.setComments("a", (1...5).map { Comment(id: "c\($0)", author: nil, createdAt: at, url: "") })
-        let project = FakeTracker().project
-        let reads = GroomReads(intakeDetails: { _, _ in [:] },
-                               commentCount: { i, p in try? await t.comments(i.ref(in: p)!).count },
-                               last: { _ in [] })
-        let counts = await GroomAgent.commentCounts([c, b, a], reads: reads, project: project, cap: 1)
-        XCTAssertEqual(counts, ["a": 5])
-        XCTAssertEqual(t.read, ["a"], "one call, for the newest due item")
-
-        let fake = FakeTracker()
-        let snap = ProjectSnapshot(summary: try await fake.projects()[0], statusOptions: try await fake.statuses(fake.project),
-                                   items: [a, b, c], fetchedAt: at)
-        let plan = GroomAgent.Plan(intake: [], backlog: [a, b, c], skipped: [], stale: 0)
-        let out = GroomAgent.items(plan, snap: snap, intakeKeys: [:], details: [:], comments: counts, areas: { _ in [] })
-        XCTAssertEqual(out.items.map(\.comments), [5, 2, 3], "a is read, b and c are cached")
-    }
-
-    func testStartWritesTheFileAndOneKeyedSessionInPlace() async throws {
+    func testStartRunsTheDaemonAction() async throws {
         let r = try await make()
-        await start(r)
-        let files = r.daemon.runtime.files
-        XCTAssertEqual(files.count, 1)
-        XCTAssertEqual(files[0].map(\.name), ["groom-fake.jsonl"])
-        let lines = String(decoding: files[0][0].data, as: UTF8.self).split(separator: "\n")
-        XCTAssertEqual(lines.count, 5)
-        XCTAssertTrue(lines[0].contains(#""intake":true"#), String(lines[0]))
-        guard case .start(let req) = try XCTUnwrap(r.daemon.runtime.orders.last).order else { return XCTFail("no start") }
-        XCTAssertEqual(req.key, "groom:FAKE")
-        XCTAssertEqual(req.inPlace, true)
-        XCTAssertEqual(req.repo, "/Users/ada/Projects/fake")
-        XCTAssertEqual(req.title, "Groom FAKE")
-        XCTAssertTrue(req.prompt.contains("/Users/ada/.oversire/files/"), req.prompt)
-        XCTAssertTrue(req.prompt.contains("FAKE-4"), "the prompt names the skipped items")
-        XCTAssertEqual(r.agent.states[r.pk]?.run?.keys.sorted(), ["FAKE-1", "FAKE-2", "FAKE-3", "FAKE-6", "FAKE-7"])
+        let calls = actions(r)
+        await MainActor.run { r.agent.start(projectKey: r.pk, options: .init(stale: false, label: "bug")) }
+        XCTAssertEqual(r.agent.states[r.pk], .starting("Reading 3 items…"))
+        _ = await Wait.until(timeout: .seconds(2)) { !calls.writes.isEmpty }
+        XCTAssertEqual(calls.writes.map(\.action), ["groom.start"])
+        XCTAssertEqual(calls.writes.first?.args, .object(["project": .string("FAKE"), "intakeOnly": .bool(false), "label": .string("bug"),
+                                                          "staleDays": .int(0)]))
+        try await put(r, running())
+        XCTAssertEqual(r.agent.states[r.pk]?.run?.open, 5)
         XCTAssertEqual(r.agent.pill(r.pk)?.text, "Grooming · 1m")
+
+        _ = actions(r, answer: AppCallResult(id: "m-2", status: .failed, summary: "Groom runs for FAKE already."))
+        await MainActor.run { r.agent.start(projectKey: r.pk, options: .init()) }
+        await wait(r) { $0 == .failed("Groom runs for FAKE already.", kept: nil) }
     }
 
     func testOldDaemonAsksForAnUpdate() async throws {
         let d = FakeDaemon()
         d.runtime.runtimes = d.runtime.runtimes.map { var rt = $0; rt.capabilities.removeAll { $0 == "sessionKey" }; return rt }
         let r = try await make(d)
+        let calls = actions(r)
         XCTAssertTrue(r.agent.available)
         XCTAssertFalse(r.agent.ready)
-        r.agent.start(projectKey: r.pk, options: .init())
+        await MainActor.run { r.agent.start(projectKey: r.pk, options: .init()) }
         XCTAssertEqual(r.agent.states[r.pk], .failed("Update the daemon on mba to use Groom.", kept: nil))
-        XCTAssertTrue(d.runtime.orders.isEmpty)
+        XCTAssertTrue(calls.writes.isEmpty)
+    }
+
+    // OVERSIRE-1286: the app did not start this session.
+    func testADaemonSessionThatAsksShowsTheCard() async throws {
+        let r = try await make()
+        let calls = actions(r)
+        try await put(r, running())
+        let s = try await session(r)
+        let q = SessionQuestion(id: QuestionID(rawValue: "fake:g1"), session: s, origin: .session,
+                                items: [QuestionItem(id: "q1", text: "Merge the two?", kind: .single, options: [.init(label: "Yes")])],
+                                via: .form, askedAt: Date())
+        await MainActor.run {
+            r.hub.seed([QuestionBoard.Entry(question: q, state: .open, firstSeen: Date())], keys: [:])
+            r.agent.sync()
+        }
+        XCTAssertEqual(r.hub.key(q), "FAKE", "the question is about the Groom of the project")
+        guard case .asking(_, let n) = r.agent.states[r.pk] else { return XCTFail("\(String(describing: r.agent.states[r.pk]))") }
+        XCTAssertEqual(n, 1)
+        XCTAssertEqual(r.agent.pill(r.pk)?.text, "1 question")
+
+        await MainActor.run { r.hub.seed([], keys: [:]) }
+        try await put(r, reviewed)
+        XCTAssertNil(r.hub.key(q), "the session is no longer tracked")
+        XCTAssertEqual(r.agent.states[r.pk]?.run?.session, s, "Ask again needs the session")
+
+        await MainActor.run { r.agent.askAgain(r.pk) }
+        XCTAssertEqual(r.agent.states[r.pk]?.isLive, true)
+        try await put(r, reviewed)
+        XCTAssertEqual(r.agent.states[r.pk]?.isLive, true, "the old review does not come back")
+        _ = await Wait.until(timeout: .seconds(2)) { !calls.writes.isEmpty }
+        XCTAssertEqual(calls.writes.map(\.action), ["groom.askAgain"])
+        try await put(r, running(Date().addingTimeInterval(1)))
+        XCTAssertNotNil(r.agent.states[r.pk]?.run)
+    }
+
+    func testTheAppReadsTheRecordsOfTheDaemon() async throws {
+        let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Contract/fixtures/groom-review")
+        for name in ["ready", "running", "failed"] {
+            let r = try await make()
+            try await put(r, String(decoding: Data(contentsOf: dir.appendingPathComponent(name + ".json")), as: UTF8.self))
+            let state = r.agent.states[r.pk]
+            switch name {
+            case "ready":
+                XCTAssertFalse(try XCTUnwrap(state?.review, "\(String(describing: state))").result.proposals.isEmpty)
+            case "running":
+                guard case .grooming(let run) = state else { XCTFail("\(String(describing: state))"); continue }
+                XCTAssertEqual(run.earlier, 420)
+            default:
+                XCTAssertEqual(state, .failed("The agent gave no result.", kept: "I cannot read the file."))
+                await MainActor.run { r.agent.dismiss(r.pk) }
+                XCTAssertNil(r.agent.states[r.pk])
+                XCTAssertEqual(r.agent.outputs?.contains(.groomReview, r.pk), false, "Dismiss removes the failed record")
+            }
+        }
     }
 
     func testReviewSelectsTheSureLinesOfTheInput() async throws {
         let r = try await make()
-        await start(r)
-        try await absorb(r)
-        end(r, block)
-        try await absorb(r)
-        await wait(r) { if case .ready = $0 { return true } else { return false } }
-        guard case .ready(let review, let run) = r.agent.states[r.pk] else { return XCTFail() }
-        XCTAssertNotNil(run)
+        try await put(r, reviewed)
+        guard case .ready(let review, _) = r.agent.states[r.pk] else { return XCTFail("\(String(describing: r.agent.states[r.pk]))") }
         XCTAssertEqual(review.changes.map(\.kind), [.merge, .done], "FAKE-4 is not in the input")
         XCTAssertEqual(review.vague.map(\.keys), [["FAKE-7"]])
         XCTAssertEqual(r.agent.selected[r.pk], [review.changes[0].id], "a maybe line starts cleared")
         XCTAssertEqual(r.agent.pill(r.pk)?.text, "Groomed · 2 changes")
-        XCTAssertEqual(review.intake.keys.sorted(), ["FAKE-6", "FAKE-7"])
         r.agent.toggle(r.pk, review.changes[1])
         XCTAssertEqual(r.agent.selected[r.pk]?.count, 2)
         r.agent.toggle(r.pk, review.result.proposals[2])
@@ -224,20 +254,12 @@ final class GroomAgentTests: XCTestCase {
 
     func testApplyWritesThenEnhanceTakesTheVagueItems() async throws {
         let r = try await make()
-        await start(r)
-        try await absorb(r)
-        end(r, block)
-        try await absorb(r)
-        await wait(r) { if case .ready = $0 { return true } else { return false } }
+        try await put(r, reviewed)
+        _ = try await session(r)
         guard case .ready(let review, _) = r.agent.states[r.pk] else { return XCTFail() }
-        let calls = Calls()
         let outcome = try MirrorCodec.body(GroomOutcome(written: [review.changes[0].id], vague: ["FAKE-7"]))
-        r.data.actions.full = true
-        r.data.actions.forward = { req in
-            calls.list.append(req)
-            let data: JSONValue? = req.action == "groom.apply" ? .object(["outcome": outcome, "undoable": .bool(true)]) : nil
-            return AppCallResult(id: "m-1", status: .ok, summary: "ok", data: data)
-        }
+        let calls = actions(r, answer: AppCallResult(id: "m-1", status: .ok, summary: "ok",
+                                                     data: .object(["outcome": outcome, "undoable": .bool(true)])))
         await MainActor.run { r.agent.apply(r.pk, enhance: true) }
         await wait(r) { $0?.isApplied == true }
         guard case .applied(_, let out) = r.agent.states[r.pk] else { return XCTFail() }
@@ -250,87 +272,12 @@ final class GroomAgentTests: XCTestCase {
         XCTAssertFalse(r.daemon.sessions.contains { $0.key == "groom:FAKE" }, "Apply stops the Groom session")
         _ = await Wait.until(timeout: .seconds(2)) { calls.writes.count == 2 }
         XCTAssertEqual(calls.writes.map(\.action), ["groom.apply", "enhance.start"])
-        XCTAssertEqual(calls.writes.last?.args["item"], .string("FAKE-7"))
-        XCTAssertNil(r.agent.outputs?.all(.groomReview, as: GroomAgent.Review.self).first, "the review goes after Apply")
-    }
-
-    private final class Calls: @unchecked Sendable {
-        var list: [MemberCallRequest] = []
-        var writes: [MemberCallRequest] { list.filter { $0.action != "groom.last" } }
-    }
-
-    /// Turns the app of the rig into a client. The reads and the writes go to a fake home.
-    private func asClient(_ r: Rig, _ calls: Calls, answer: AppCallResult? = nil) async throws {
-        let details = try MirrorCodec.body(MirrorRows(rows: Dictionary(uniqueKeysWithValues: r.snap.intake!.enumerated().map { ($1.workItemId, IntakeDetail(sequence: 6 + $0, body: "Remote note", labels: [])) })))
-        let none = try MirrorCodec.body(MirrorRows(rows: [Comment]()))
-        let summary = r.snap.summary
-        await MainActor.run {
-            let store = r.data.projectStore
-            store.client = true
-            store.catalog = ClientCatalog(projects: [CatalogProject(summary: summary, capabilities: [.intake, .priority, .labels])], capabilities: [:], trackers: [])
-            store.remote = { what, _ in what == "intakeDetails" ? details : none }
-        }
-        r.data.actions.forward = { req in
-            calls.list.append(req)
-            return answer ?? AppCallResult(id: "m-1", status: .ok, summary: "ok")
-        }
-    }
-
-    // OVERSIRE-537
-    func testStartOnClientReadsThroughGroomReads() async throws {
-        let r = try await make()
-        try await asClient(r, Calls())
-        await start(r)
-        let file = try XCTUnwrap(r.daemon.runtime.files.first?.first)
-        let text = String(decoding: file.data, as: UTF8.self)
-        XCTAssertTrue(text.contains("Remote note"), text)
-        XCTAssertFalse(text.contains("A note"), "the client does not read the tracker")
-    }
-
-    // OVERSIRE-537
-    func testApplyOnClientForwardsGroomApply() async throws {
-        let r = try await make()
-        await start(r)
-        try await absorb(r)
-        end(r, block)
-        try await absorb(r)
-        await wait(r) { if case .ready = $0 { return true } else { return false } }
-        guard case .ready(let review, _) = r.agent.states[r.pk] else { return XCTFail() }
-        let line = review.changes[0].id
-        let calls = Calls()
-        let outcome = try MirrorCodec.body(GroomOutcome(written: [line]))
-        try await asClient(r, calls, answer: AppCallResult(id: "m-1", status: .ok, summary: "ok", data: .object(["outcome": outcome, "undoable": .bool(true)])))
-        await MainActor.run { r.agent.apply(r.pk) }
-        await wait(r) { $0?.isApplied == true }
-        guard case .applied(_, let out) = r.agent.states[r.pk] else { return XCTFail("\(String(describing: r.agent.states[r.pk]))") }
-        XCTAssertEqual(out.written, [line])
-        XCTAssertTrue(r.agent.canUndo(r.pk))
-        XCTAssertEqual(calls.writes.map(\.action), ["groom.apply"])
         XCTAssertEqual(calls.writes.first?.args["project"], .string(r.pk))
-        XCTAssertEqual(calls.writes.first?.args["lines"]?.array?.count, 1)
+        XCTAssertEqual(calls.writes.first?.args["lines"]?.array?.count, 2, "the checked line and the vague line")
         XCTAssertEqual(calls.writes.first?.args["begin"], .bool(true))
         XCTAssertNotNil(calls.writes.first?.args["review"]?.string)
-        XCTAssertTrue(r.fake.triages.isEmpty, "the client writes nothing to the tracker")
-        let two = try await r.fake.items(r.fake.project, since: nil, limit: 50).first { $0.key == "FAKE-2" }
-        XCTAssertNotEqual(two?.statusOptionId, "s-cancel")
-    }
-
-    func testAskAgainSendsATurnAndWaitsForANewResult() async throws {
-        let r = try await make()
-        await start(r)
-        try await absorb(r)
-        end(r, block)
-        try await absorb(r)
-        await wait(r) { if case .ready = $0 { return true } else { return false } }
-        let resent = Date().addingTimeInterval(3600)
-        r.agent.now = { resent }
-        r.agent.askAgain(r.pk)
-        guard case .grooming(let run) = r.agent.states[r.pk] else { return XCTFail("\(String(describing: r.agent.states[r.pk]))") }
-        XCTAssertEqual(run.rounds, 2)
-        _ = await Wait.until(timeout: .seconds(2)) { r.daemon.runtime.orders.contains(where: { if case .send = $0.order { return true } else { return false } }) }
-        XCTAssertTrue(r.daemon.runtime.orders.contains { if case .send = $0.order { return true } else { return false } })
-        try await absorb(r)
-        XCTAssertEqual(r.agent.states[r.pk]?.isLive, true, "the old done phase is the old result")
+        XCTAssertEqual(calls.writes.last?.args["item"], .string("FAKE-7"))
+        XCTAssertEqual(r.agent.outputs?.contains(.groomReview, r.pk), false, "the review goes after Apply")
     }
 
     func testTooManyItemsDoNotStart() async throws {
