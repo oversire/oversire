@@ -66,10 +66,13 @@ final class Cleaner {
     /// The last answer of `worktree.lines`, by item key.
     private(set) var found: [String: [CleanupLine]] = [:]
     private(set) var running: Set<String> = []       // item keys
+    /// The last 50 removed worktrees, newest first: the rows `worktree.removed` of the daemon, for Activity.
+    private(set) var removed: [Event] = []
+    var events: () async -> (any QueueEventReader)? = QueueLogBook.homeReader
     private var reads = 0
 
-    /// Sets the lines. For tests and --uishots.
-    func load(_ lines: [String: [CleanupLine]]) { found = lines }
+    /// Sets the lines and the rows. For tests and --uishots.
+    func load(_ lines: [String: [CleanupLine]], removed: [Event] = []) { found = lines; self.removed = removed }
 
     /// The leftovers of an item. Empty when the item is not finished.
     func lines(_ key: String) -> [CleanupLine] { found[key.uppercased()] ?? [] }
@@ -79,7 +82,7 @@ final class Cleaner {
         lines(key).first { [.worktree, .card, .session].contains($0.kind) && $0.workspace == c.id }
     }
 
-    /// Reads the lines of each finished item. A failed read keeps the last answer.
+    /// Reads the lines of each finished item, and the rows of the removed worktrees. A failed read keeps the last answer.
     func refresh(_ actions: AppActionCatalog, done: (() -> Void)? = nil) {
         guard let forward = actions.forward else { done?(); return }
         reads += 1
@@ -90,10 +93,13 @@ final class Cleaner {
             if let r = try? await forward(MemberCallRequest(action: "worktree.lines", args: .object([:]))), r.status == .ok, let data = r.data {
                 items = (try? MirrorCodec.value(Answer.self, from: data))?.items
             }
+            let month = Date().addingTimeInterval(-30 * 86400)
+            let page = try? await events()?.eventRows(kinds: [Event.Kind.worktreeRemoved.rawValue], project: nil, since: month, after: 0, limit: 1000)
             await MainActor.run { [items] in
                 // A newer read wins.
-                if n == self.reads, let items {
-                    self.found = items
+                if n == self.reads, items != nil || page != nil {
+                    self.found = items ?? self.found
+                    self.removed = page.map { $0.events.suffix(50).reversed() } ?? self.removed
                     NotificationCenter.default.post(name: Self.changed, object: self)
                 }
                 done?()

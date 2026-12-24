@@ -214,6 +214,83 @@ public struct QueueAutopilotGlobal: StoreRecord {
     }
 }
 
+/// The state of the switch of a project now.
+public enum QueueAutopilotPhase: Equatable, Sendable {
+    case on
+    /// `all`: the global pause holds, not the pause of the project.
+    case paused(until: Date, all: Bool)
+    case off
+}
+
+extension QueueAutopilot {
+    /// The phase at `now`. The mode stays on during a global pause, so autopilot comes back by itself at the time.
+    /// When the project pause ends later than the global pause, the project pause holds (`all` is false).
+    public func phase(at now: Date, global: QueueAutopilotGlobal? = nil) -> QueueAutopilotPhase {
+        guard mode == .on else { return .off }
+        let all = global?.pausedUntil(at: now)
+        let mine = pausedUntil.flatMap { $0 > now ? $0 : nil }
+        switch (all, mine) {
+        case (nil, nil): return .on
+        case (let a?, let m?): return m > a ? .paused(until: m, all: false) : .paused(until: a, all: true)
+        case (let a?, nil): return .paused(until: a, all: true)
+        case (nil, let m?): return .paused(until: m, all: false)
+        }
+    }
+}
+
+/// The pause specs of the header menu, the "Pause all" menu and the CLI.
+public enum QueueAutopilotPause {
+    public struct BadSpec: LocalizedError, Equatable {
+        public init() {}
+        public var errorDescription: String? { "Give 1h to 72h, 1d to 7d, until HH:MM, until tomorrow, or until mon to sun." }
+    }
+
+    /// The same specs as the check of the CLI: 1h to 72h, 1d to 7d, until H:MM, until tomorrow, until mon to sun.
+    public static let menu: [(spec: String, title: String)] = [
+        ("1h", "1 hour"), ("4h", "4 hours"), ("until tomorrow", "Until tomorrow 09:00"), ("1d", "1 day"), ("until mon", "Until Monday 09:00"),
+    ]
+
+    /// The end of a pause spec, from `now`. The forms are the same as the check of the CLI.
+    public static func until(_ spec: String, now: Date, calendar: Calendar) throws -> Date {
+        let s = spec.trimmingCharacters(in: .whitespaces).lowercased()
+        if let m = s.wholeMatch(of: /([1-9]|[1-6][0-9]|7[0-2])h/) { return now.addingTimeInterval(TimeInterval(Int(m.1) ?? 0) * 3600) }
+        if let m = s.wholeMatch(of: /([1-7])d/) { return now.addingTimeInterval(TimeInterval(Int(m.1) ?? 0) * 86400) }
+        let day = calendar.startOfDay(for: now)
+        func at(_ d: Date, _ hour: Int, _ minute: Int) -> Date? { calendar.date(byAdding: .minute, value: hour * 60 + minute, to: d) }
+        if let m = s.wholeMatch(of: /until ([01]?[0-9]|2[0-3]):([0-5][0-9])/) {
+            guard let h = Int(m.1), let min = Int(m.2), let today = at(day, h, min) else { throw BadSpec() }
+            return today > now ? today : calendar.date(byAdding: .day, value: 1, to: today) ?? today
+        }
+        if s == "until tomorrow" { return at(calendar.date(byAdding: .day, value: 1, to: day) ?? day, 9, 0) ?? now }
+        if let m = s.wholeMatch(of: /until (mon|tue|wed|thu|fri|sat|sun)/) {
+            let want = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].firstIndex(of: String(m.1)).map { $0 + 1 }
+            for d in 0...7 {
+                guard let date = calendar.date(byAdding: .day, value: d, to: day), calendar.component(.weekday, from: date) == want,
+                      let nine = at(date, 9, 0), nine > now else { continue }
+                return nine
+            }
+        }
+        throw BadSpec()
+    }
+}
+
+/// Why a new start waits for an agent. The account is at its limit (layer 4), or the pace holds it (OVERSIRE-1145).
+public enum QueueAutopilotHoldWhy: String, Codable, Sendable {
+    case limit, ahead, reserve, failed
+
+    /// The sentence of a hold, as the queue page shows it. `until` is the end of the hold, or nil.
+    public func text(_ agents: String, until: String?) -> String {
+        let t = until.map { " until \($0)" } ?? ""
+        let reset = until.map { " until the reset at \($0)" } ?? ""
+        switch self {
+        case .limit: return "\(agents) is at its account limit\(t). A new start that uses it waits for the reset."
+        case .ahead: return "\(agents) is ahead of the pace\(t). A new start that uses it waits."
+        case .reserve: return "\(agents) is at your reserve\(reset). A new start that uses it waits."
+        case .failed: return "OverSire cannot read the pace of \(agents). A new start that uses it waits."
+        }
+    }
+}
+
 /// The steps that autopilot runs for an item: plan then ship (an item with no spec), or ship only.
 public enum QueueAutopilotRun: String, Codable, Hashable, Sendable { case planShip = "plan-ship", ship }
 
@@ -302,6 +379,19 @@ public struct QueueAutopilotStatus: Codable, Hashable, Sendable {
         }
     }
 
+    /// One step that waits for the end of a hold on one of its agents.
+    public struct Hold: Codable, Hashable, Sendable {
+        public var step: QueueAutopilotStep
+        public var agents: [String]
+        public var until: Date?
+
+        public init(step: QueueAutopilotStep, agents: [String], until: Date? = nil) {
+            self.step = step
+            self.agents = agents
+            self.until = until
+        }
+    }
+
     /// One item that autopilot merged today.
     public struct Merged: Codable, Hashable, Sendable {
         /// code: the item had a spec. plan+code: autopilot made the plan too.
@@ -363,6 +453,7 @@ public struct QueueAutopilotStatus: Codable, Hashable, Sendable {
     public var running: [Running]?
     public var needsYou: [NeedsYou]?
     public var limited: [Limited]?
+    public var holds: [Hold]?
     public var mergedToday: [Merged]?
     public var next: [Next]?
     public var ready: Int?
@@ -375,7 +466,7 @@ public struct QueueAutopilotStatus: Codable, Hashable, Sendable {
     public init(project: String, name: String? = nil, state: State, pausedBy: PausedBy? = nil, until: Date? = nil, allPausedUntil: Date? = nil,
                 since: Date? = nil, slots: Int, busy: Int? = nil, plans: QueueAutopilot.Plans? = nil, scope: QueueAutopilot.Scope? = nil,
                 agentsMay: Bool? = nil, runsOn: String? = nil, note: String? = nil, ask: Ask? = nil, running: [Running]? = nil,
-                needsYou: [NeedsYou]? = nil, limited: [Limited]? = nil, mergedToday: [Merged]? = nil, next: [Next]? = nil,
+                needsYou: [NeedsYou]? = nil, limited: [Limited]? = nil, holds: [Hold]? = nil, mergedToday: [Merged]? = nil, next: [Next]? = nil,
                 ready: Int? = nil, waiting: Int? = nil, forecastEnd: String? = nil, refusal: String? = nil) {
         self.project = project
         self.name = name
@@ -395,6 +486,7 @@ public struct QueueAutopilotStatus: Codable, Hashable, Sendable {
         self.running = running
         self.needsYou = needsYou
         self.limited = limited
+        self.holds = holds
         self.mergedToday = mergedToday
         self.next = next
         self.ready = ready

@@ -1,63 +1,8 @@
 import XCTest
-import OverSireCore
-import OverSireAI
-import OverSireSync
-import OverSireTestKit
 @testable import OverSireApp
 
-/// Each automatic action asks mayAct after its own checks. False: no start, no write, no AI call (OVERSIRE-325).
 @MainActor
 final class AutomationGatesTests: XCTestCase {
-    private var dir: URL!
-    private var writes: StoreWrites!
-    private var projects: ProjectStore!
-    private var agents: AgentIndex!
-    private var asked = 0
-    private var savedAgents = AGENTS
-    private var savedAI = AI_CFG
-
-    override func setUp() async throws {
-        dir = FileManager.default.temporaryDirectory.appendingPathComponent("gates-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        savedAgents = AGENTS
-        savedAI = AI_CFG
-        writes = StoreWrites(store: LocalStore(dir: dir))
-        projects = ProjectStore(trackers: ENV, notifier: ProjectNotifier(),
-                                statePath: dir.path + "/state.json", activityPath: dir.path + "/activity.jsonl")
-        agents = AgentIndex(writes: nil)
-        let rt = FakeRuntime()
-        agents.runtime = { rt }
-        asked = 0
-    }
-
-    override func tearDown() async throws {
-        AGENTS = savedAgents
-        AI_CFG = savedAI
-        try? FileManager.default.removeItem(at: dir)
-    }
-
-    private func no() -> Bool {
-        asked += 1
-        return false
-    }
-
-    /// A desk that keeps its rows, so no row goes to a daemon.
-    private actor NoRows: EventOutlet {
-        func append(_ drafts: [EventDraft]) async {}
-        func link(_ links: [ItemLink]) async {}
-    }
-
-    /// OVERSIRE-1099: the start gate moved from the queue to the pilot.
-    func testPilotAsksBeforeItStarts() async throws {
-        try await writes.store.put(QueueAutopilot(project: "plane:ocral:p1", identifier: "OVERSIRE", mode: .on, updatedAt: Date()))
-        let q = WorkQueue(writes: writes, store: projects, agents: agents)
-        let p = QueuePilot(writes: writes, store: projects, queue: q, reviews: ReviewBook(sources: { [] }, bus: ChangeBus(schedule: { _, _ in })),
-                           agents: agents, events: EventDesk(outlet: NoRows()))
-        p.mayAct = { [unowned self] in self.no() }
-        p.tick(workstreams: WorkstreamIndex())
-        XCTAssertEqual(asked, 1)
-    }
-
     // OVERSIRE-524: a client turns off each gate, also with no owner.
     func testClientTurnsOffEachGate() {
         XCTAssertTrue(ClientMode.mayAct(.full, owner: nil), "Full with no group acts")
@@ -65,13 +10,5 @@ final class AutomationGatesTests: XCTestCase {
         XCTAssertFalse(ClientMode.mayAct(.full, owner: false))
         XCTAssertFalse(ClientMode.mayAct(.client, owner: nil))
         XCTAssertFalse(ClientMode.mayAct(.client, owner: true))
-
-        let gate = { ClientMode.mayAct(.client, owner: nil) }
-        let q = WorkQueue(writes: writes, store: projects, agents: agents)
-        let p = QueuePilot(writes: writes, store: projects, queue: q, reviews: ReviewBook(sources: { [] }, bus: ChangeBus(schedule: { _, _ in })),
-                           agents: agents, events: EventDesk(outlet: NoRows()))
-        p.mayAct = { [unowned self] in self.asked += 1; return gate() }
-        p.tick(workstreams: WorkstreamIndex())
-        XCTAssertEqual(asked, 1)
     }
 }

@@ -145,19 +145,19 @@ Pause, resume, Pause all, Resume all and off need no confirm.
 
 ## Merge
 
-The app merges an item of autopilot when its code review passes. It uses the review settings of the project (Project settings › Review): the base branch, the local merge method (fast-forward or rebase) and **Remove the worktree after the merge**. Squash is for pull requests only. A project in pull request mode refuses to turn on.
+The home daemon merges an item of autopilot when its code review passes. It uses the review settings of the project (Project settings › Review): the base branch, the local merge method (fast-forward or rebase) and **Remove the worktree after the merge**. Squash is for pull requests only. A project in pull request mode refuses to turn on.
 
 - The merge is local, on the Mac that runs the sessions. Nothing is pushed. The base branch shows under "Merged, not pushed" in Work › Review. Push it yourself.
-- After the merge, OverSire sets the item and its sub-items to Done. It writes `autopilot.item_merged`.
+- After the merge, the daemon sets the item and its sub-items to Done. It writes `autopilot.item_merged`.
 - A merge conflict stops the item. See "Stops".
 
-## Two Macs
+## Which machine runs it
 
-Only the app on the home Mac runs autopilot, as each automatic action (see [automations.md](automations.md)). The switch of each project and the global pause are synced records: a change on one Mac reaches the app on the home.
+The daemon of the home runs autopilot (see [automations.md](automations.md)). It starts, approves, merges and sets Done, also with the app closed. The switch of each project and the global pause are synced records: a change on one Mac reaches the home.
 
-- The Queue page of a project with autopilot on tells where autopilot runs: **Autopilot runs on mbp, the home.** When the app on the home is closed, it tells **Autopilot waits for OverSire on mbp.** When the home daemon is offline, it tells **Autopilot waits for devbox.** with **Retry**.
-- On another Mac, `oversire autopilot` prints "The home mbp runs autopilot. This Mac shows the state."
-- When the app on the home quits, the running steps go on and no new item starts.
+- The Queue page of a project with autopilot on tells where autopilot runs: **Autopilot runs on mbp, the home.** When the home daemon is offline, it tells **Autopilot waits for mbp.** with **Retry**. Until the home daemon has the state of the app, it tells **Autopilot waits.**
+- When the app quits, the running steps go on, and new items start too.
+- A step can run on another machine of the group ("Run sessions on"). When that machine does not answer, the item waits. It keeps its slot, and it does not stop.
 
 ## The log
 

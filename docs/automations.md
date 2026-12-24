@@ -6,7 +6,7 @@ The daemon of the home runs the automatic actions. The apps show the results. Th
 
 - **Autopilot** of each project (the header switch), and **Pause all** (the Work page). See [autopilot.md](autopilot.md).
 - **Enhance vague items**: the auto start of Enhance on a new intake item. The home daemon does it.
-- **Cleanup**: the automatic removal of done worktrees.
+- **Cleanup**: the automatic removal of what a finished item left behind. See [Cleanup](#cleanup).
 - **Plane write-back** (Settings › Projects and repos › Linking and write-back): the links to pull requests and runs, the `session:*` label, the OverSire block in the item text, the move to review and the session summary comment. The home daemon does it, also when the app is closed. At the first write for an item, it reads the links, the labels and the block that are there.
 - **Worktree binds**: the home daemon binds a new worktree to its item when the guess is sure.
 - **Parent guard**: a Done parent with open sub-items goes back to its last open state, with one comment (Settings › General). The home daemon does this one time for each close. If you close the parent again, it stays Done. Only a close of the last 7 days counts.
@@ -15,6 +15,25 @@ The daemon of the home runs the automatic actions. The apps show the results. Th
 - **AI jobs**: the CI failure reason, the CI digest and the session status. The daemon of the home runs them, also when the app is closed.
 
 An action that you start with a click runs on the Mac where you click. A click is never an automatic action.
+
+## Cleanup
+
+With **Clean up automatically** on (off by default), the home daemon looks each minute. It removes the safe lines of each item that is finished for the wait time. It reads each folder again directly before it removes it. It removes only on its own machine.
+
+| State of the folder | Result |
+| --- | --- |
+| Clean, merged, no agent | Goes away |
+| A changed or a new file | Stays |
+| A commit that is not in the base branch | Stays |
+| An agent is open in the folder | Stays |
+| A second item uses the same folder and is not finished | Stays |
+| OverSire cannot read the state | Stays |
+
+Git does not refuse to remove a folder with ignored files. An ignored file, for example `.env` or a local database, goes away with its worktree.
+
+A worktree group also stays when it has a file that OverSire does not know. By hand, `oversire worktree rm KEY` leaves out the groups. Name the line of a group with `--line` to remove it.
+
+Each removed worktree gives one `worktree.removed` row. The actor of an automatic removal is `cleanup`. The Activity page shows the rows.
 
 ## The lease
 

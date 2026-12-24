@@ -32,7 +32,6 @@ extension UIShots {
             LIMITS.held = { [:] }
             if pace {
                 // Autopilot is on in two projects, as on the canvas: the footer of the popover shows "Pause all ▾". Two starts wait for the pace while it is on.
-                pilot.mayAct = { false }
                 let s = Self.shotSwitches(false, at: Date())
                 pilot.seed(records: s.records, items: s.items, global: nil)
                 if scene != "limits-pace-off" { LIMITS.held = { [UIShots.glmAccount: 1, UIShots.maxAccount: 1] } }

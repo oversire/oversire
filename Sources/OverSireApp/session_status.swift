@@ -301,7 +301,7 @@ final class StatusJob {
     // A newer shared status of a key goes first. A known one takes what the daemon did with it.
     private func absorb(_ records: [SessionStatus]) {
         var changed = false
-        for var s in records {
+        for s in records {
             if let i = statuses.firstIndex(where: { $0.id == s.id }) {
                 var old = statuses[i]
                 if s.handled != .open { old.handled = s.handled }
@@ -311,11 +311,6 @@ final class StatusJob {
                 continue
             }
             guard (status(s.key)?.at ?? .distantPast) < s.at else { continue }
-            // The release of a slot stays in the app until OVERSIRE-1296.
-            if AGENTS.aiMode == .auto && s.handled == .open && s.phase == .quiet && StatusJob.frees(s) {
-                s.handled = .approved
-                queue.release(s.key)
-            }
             statuses.insert(s, at: 0)
             changed = true
         }

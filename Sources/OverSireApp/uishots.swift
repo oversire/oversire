@@ -40,7 +40,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     let workstreams = WorkstreamIndex()
     let cleaner = Cleaner()
     lazy var queue = WorkQueue(writes: writes, store: projectStore, agents: agentIndex)
-    lazy var pilot = QueuePilot(writes: writes, store: projectStore, queue: queue, reviews: REVIEWS, agents: agentIndex, events: projectStore.events)
+    lazy var pilot = QueuePilot(writes: writes, store: projectStore, agents: agentIndex)
     lazy var queueLog: QueueLogBook = {
         let b = QueueLogBook()
         b.reads = false
@@ -619,7 +619,14 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         }
         print("UISHOTS cleanup \(finished.map(\.key))")
         agentIndex.seed(cards: agentIndex.cards + cards)
-        cleaner.load(lines)
+        let removed = [(ActorType.system, "cleanup", 2.0), (.human, "Ada", 30)].enumerated().map { n, row in
+            let key = finished[finished.startIndex + n].key
+            let at = Date().addingTimeInterval(-row.2 * 60)
+            return OverSireCore.Event(seq: Int64(n + 1), seenAt: at, draft: EventDraft(
+                id: "uishots-removed-\(n)", at: at, kind: .worktreeRemoved, item: key, project: "OVERSIRE",
+                actorType: row.0, actor: row.1, via: "git", summary: "Removed worktree oversire on \(key.lowercased())"))
+        }
+        cleaner.load(lines, removed: removed)
     }
 
     /// One ask of OVERSIRE-143 (found by its terminal), one Orca form of OVERSIRE-140, one answer in Orca for OVERSIRE-142.

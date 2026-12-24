@@ -56,13 +56,6 @@ final class EventDesk: @unchecked Sendable {
                          actor: actor, onBehalf: email(), via: via, summary: summary, payload: payload)])
     }
 
-    /// A row of the autopilot engine (OVERSIRE-1099) with a fixed id: a second owner after a home move writes no second row.
-    /// `project` is nil for the `*_all` kinds.
-    func pilot(_ kind: Event.Kind, id: String, item: String?, project: String?, _ summary: String, payload: [String: JSONValue]) {
-        send([EventDraft(id: id, at: now(), kind: kind, item: item, project: project?.lowercased(), machine: machine(), actorType: .system,
-                         actor: "autopilot", onBehalf: email(), via: via, summary: summary, payload: payload)])
-    }
-
     /// You opened an item page or acted on an item. At most one row each 10 min for each item.
     func viewed(_ key: String, page: String) {
         let k = key.uppercased(), at = now()
