@@ -75,9 +75,6 @@ final class AppEnvironment: @unchecked Sendable {
         }
     }
 
-    /// Runs after the Providers page removes an account, for example to delete its webhook.
-    var onRemove: ((AccountID) -> Void)?
-
     // MARK: Accounts
 
     /// Keeps the adapters of accounts that did not change.
@@ -343,7 +340,6 @@ extension AppEnvironment {
 
     /// Removes the account, its secrets and, for a repo account, the repos of the owner.
     func remove(_ id: AccountID) {
-        onRemove?(id)
         if Self.repoProviders.contains(id.provider) {
             PICKED_REPOS.removeAll { repoOwner($0).caseInsensitiveCompare(id.id) == .orderedSame }
             PICKED_ORGS.removeAll { $0.caseInsensitiveCompare(id.id) == .orderedSame }

@@ -61,10 +61,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     var projectStatusFilter: [String: String] = [:]
     var projectShowAll: Set<String> = []
     var projectQuery = ""
-    var lastSyncedWorkspaces: [String] = []
     var configWatcher: ConfigWatcher?
     var appearanceObs: NSKeyValueObservation?
-    let cloudSetup = CloudSetup()
     let catalog = RepoCatalog()
     var repoCatalog: RepoCatalog { catalog }
     lazy var projectCatalog = ProjectCatalog()
@@ -458,13 +456,18 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     }
     let updater = Updater()
     lazy var relay: LiveSync = {
-        let c = LiveSync(secrets: cloudSetup.secrets)
+        let c = LiveSync(secrets: SecretStore())
         LiveSync.migrateCursor(into: c.cursors)
         c.sink = self
         c.machines = machineHub
         c.group?.onActingHome = { [weak self] in
             guard let self else { return }
             self.relay.refreshCloud(self.actions)
+            self.relay.refreshHooks(self.actions)
+        }
+        c.onHooks = { [weak self] in
+            guard let self else { return }
+            self.projectStore.track(self.projectCatalog.resolve(PROJECTS_CFG), live: self.liveProjectKeys())
         }
         c.onMirror = { [weak self] in Task { @MainActor in (self?.clientMirror ?? self?.homeMirror)?.pull() } }
         c.onTestMap = { [weak self] f in self?.testMaps.received(f) }
@@ -681,10 +684,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             self?.scanImportGraphs()
         }
         signalTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in self?.sendChangedPaths() }
-        cloudSetup.planeClient = { ENV.tracker($0) as? any WebhookManaging }
-        ENV.onRemove = { [weak self] id in
-            if id.provider == .plane { self?.cloudSetup.removePlaneHook(id.id) }
-        }
         NotificationCenter.default.addObserver(forName: AppEnvironment.changed, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             WorkstreamIndex.formats = ENV.keyFormats
@@ -695,13 +694,11 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             self.bus.post(DataChange(.all, origin: .user))
             MainActor.assumeIsolated { self.vendorHandover.changed() }
         }
-        cloudSetup.trackedWorkspaces = { [weak self] in self?.trackedPlaneWorkspaces() ?? [] }
         let resolved = projectCatalog.resolve(PROJECTS_CFG)
         let before = PROJECTS_CFG.settings
         PROJECTS_CFG.migrateRoots(resolved)
         if PROJECTS_CFG.settings != before { saveConfig() }
         projectStore.track(resolved, live: liveProjectKeys())
-        syncPlaneWorkspaces()
         // A saved config can change the project links of the vendor accounts.
         onConfigSaved = { [weak self] in Task { @MainActor in self?.vendorHandover.linksChanged() } }
         startConfigWatcher()
@@ -787,7 +784,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         NotificationCenter.default.addObserver(forName: ProjectCatalog.changed, object: projectCatalog, queue: .main) { [weak self] _ in
             guard let self = self, MODE == .full, !self.projectCatalog.refreshing else { return }
             self.projectStore.track(self.projectCatalog.resolve(PROJECTS_CFG), live: self.liveProjectKeys())
-            self.syncPlaneWorkspaces()
         }
     }
 
@@ -1110,64 +1106,20 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         assignRepoColors(REPOS)
         guard REPOS != previous else { return }
         log.info("Repo catalog changed the tracked repos: \(previous.count) -> \(REPOS.count)")
-        syncRelayRepos(previous: previous)
         relay.update()
     }
 
-    func syncRelayRepos(previous: [String]) {
-        if !RELAY.deviceID.isEmpty && !RELAY.workerURL.isEmpty {
-            cloudSetup.registerRepos()
-            let added = REPOS.filter { !previous.contains($0) }
-            let removed = previous.filter { !REPOS.contains($0) }
-            if !added.isEmpty {
-                let d = cloudSetup
-                d.perform("Install webhooks for new repos", { d.installHooks(repos: added) })
-            }
-            cloudSetup.pruneHooks(removed: removed)
-            syncPlaneWorkspaces()
-        }
-    }
-
-    // Workspaces of the tracked projects that have a token.
-    func trackedPlaneWorkspaces() -> [String] {
-        var seen = Set<String>()
-        return projectCatalog.resolve(PROJECTS_CFG).filter { $0.ref.account.provider == .plane }.map(\.ref.workspace).filter {
-            ENV.tracker($0) != nil && seen.insert($0).inserted
-        }
-    }
-
+    // Projects of a Plane workspace with a webhook in place.
     func liveProjectKeys() -> Set<String> {
         guard MODE == .full else { return [] }
-        return Set(projectCatalog.resolve(PROJECTS_CFG).filter { p in
-            switch cloudSetup.hooks.statuses[HookManager.planeKey(p.ref.workspace)] {
-            case .live, .waiting: return true
-            default: return false
-            }
-        }.map(\.ref.storeKey))
+        let hooked = Set((relay.daemonHooks ?? []).filter { $0.vendor == "plane" && $0.isLive }.map(\.target))
+        return Set(projectCatalog.resolve(PROJECTS_CFG).filter { $0.ref.account.provider == .plane && hooked.contains($0.ref.workspace) }.map(\.ref.storeKey))
     }
 
     func applyProjectSelection() {
         agentIndex.poll()
         projectStore.track(projectCatalog.resolve(PROJECTS_CFG), live: liveProjectKeys())
-        syncPlaneWorkspaces()
         updateIcon()
-    }
-
-    // Registers the workspaces with the relay and adds a Plane webhook to new ones.
-    func syncPlaneWorkspaces() {
-        guard !RELAY.deviceID.isEmpty, !RELAY.workerURL.isEmpty else { return }
-        let slugs = trackedPlaneWorkspaces()
-        let removed = lastSyncedWorkspaces.filter { !slugs.contains($0) }
-        let added = slugs.filter { !lastSyncedWorkspaces.contains($0) }
-        lastSyncedWorkspaces = slugs
-        cloudSetup.registerRepos()
-        cloudSetup.prunePlaneHooks(removed: removed)
-        guard !added.isEmpty else { return }
-        let d = cloudSetup
-        d.perform("Install Plane webhooks", { await d.installPlaneHooks(added) }) { [weak self] _ in
-            d.checkPlaneHooks(added)
-            self?.projectStore.track(self?.projectCatalog.resolve(PROJECTS_CFG) ?? [], live: self?.liveProjectKeys() ?? [])
-        }
     }
 
     func startQuestions() {
@@ -1351,7 +1303,10 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             Task { @MainActor in
                 guard let self else { return }
                 (self.clientMirror ?? self.homeMirror)?.pull()
-                if id.hasPrefix("cloud.") { self.relay.refreshCloud(self.actions) }
+                if id.hasPrefix("cloud.") {
+                    self.relay.refreshCloud(self.actions)
+                    self.relay.refreshHooks(self.actions)
+                }
             }
         }
         // Each Mac sends a change of a shared setting to the home daemon.

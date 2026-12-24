@@ -2,39 +2,28 @@ import Cocoa
 import OverSireCore
 
 // ─── Cloud alerts ────────────────────────────────────────────────────────────
-// Settings › Notifications › Cloud alerts (OVERSIRE-839). The cloud keeps the settings, the channels and the
-// history. The app only shows what the cloud answers, and it keeps no webhook URL.
+// Settings › Notifications › Cloud alerts (OVERSIRE-839). The home machine calls the cloud (OVERSIRE-1280): the page
+// runs the alerts.* actions, and it keeps no webhook URL.
 
 @MainActor
 final class CloudAlerts {
     static let changed = Notification.Name("CloudAlertsChanged")
-    static let shared = CloudAlerts(
-        api: {
-            if let s = UIShots.alerts { return s == "nocloud" ? nil : UIShotsAlertsAPI() }
-            guard RELAY.enabled, !RELAY.workerURL.isEmpty, !RELAY.deviceID.isEmpty else { return nil }
-            return RelayAPI(base: RELAY.workerURL, token: SecretStore().get(SecretStore.deviceToken))
-        },
-        home: {
-            if UIShots.alerts != nil { return nil }
-            return await MainActor.run { (NSApp.delegate as? GHActionsBar)?.alertsHome() }
-        },
-        desk: { EVENTS })
+    static let shared = CloudAlerts { id, args in
+        if UIShots.alerts != nil { return UIShots.alertAnswer(id) }
+        guard let app = NSApp.delegate as? GHActionsBar else { return .failed(AppActionCatalog.noDaemon) }
+        return await app.actions.run(id, ActionArgs(.object(args)))
+    }
 
-    /// The section of the settings.changed rows.
-    static let section = "cloudAlerts"
     static let title = "Sends through OverSire cloud"
-    /// At most one link try in this time.
-    static let linkEvery: TimeInterval = 600
     /// A report older than this is silent: the cloud holds the alerts.
     static let silentAfter: TimeInterval = 300
-    static let noCloudText = "Connect this Mac to OverSire cloud first: Settings › Accounts and sync."
+    /// The refusal of the home when it has no sign-in.
+    static let noCloudText = "This machine is not connected to the cloud. Run oversire cloud login."
 
     enum Access: Equatable { case noCloud, plan(String), ok }
+    typealias Run = @MainActor (String, [String: JSONValue]) async -> ActionResult
 
-    private let api: () -> (any AlertsAPI)?
-    private let home: () async -> DaemonClient?
-    private let desk: () -> EventDesk
-    private let hub: () -> String
+    private let run: Run
     let now: () -> Date
 
     private(set) var access: Access = .noCloud
@@ -45,198 +34,106 @@ final class CloudAlerts {
     private(set) var loadedAt: Date?
     /// The last test of each channel id.
     private(set) var tests: [String: AlertTestResult] = [:]
-    private var linkTriedAt: Date?
 
-    init(api: @escaping () -> (any AlertsAPI)?, home: @escaping () async -> DaemonClient?, desk: @escaping () -> EventDesk,
-         hub: @escaping () -> String = { RELAY.workerURL }, now: @escaping () -> Date = Date.init) {
-        self.api = api
-        self.home = home
-        self.desk = desk
-        self.hub = hub
+    init(now: @escaping () -> Date = Date.init, run: @escaping Run) {
         self.now = now
+        self.run = run
     }
-
-    var hasAPI: Bool { api() != nil }
 
     /// True when the page must read again: never read, or the last read is older than 1 min.
     var stale: Bool { !busy && (loadedAt.map { now().timeIntervalSince($0) > 60 } ?? true) }
 
     func refresh() { Task { await load() } }
 
-    /// Reads the state and 7 days of history. With alerts on, it also links the home daemon.
+    /// Reads the state and 7 days of history.
     func load() async {
-        guard let api = api() else {
+        busy = true
+        post()
+        let r = await run("alerts.show", [:])
+        busy = false
+        loadedAt = now()
+        switch r {
+        case .ok(_, let data):
+            if let s: AlertsState = Self.decode(data) {
+                apply(s)
+                error = data?["error"]?.string
+            }
+        case .notAllowed(Self.noCloudText):
             access = .noCloud
             state = nil
             history = []
             error = nil
-            loadedAt = now()
-            post()
-            return
+        case .failed(let m), .notAllowed(let m):
+            error = m
         }
-        busy = true
-        post()
-        let (s, h) = await Task.detached { (api.alerts(), api.alertHistory(days: 7)) }.value
-        busy = false
-        loadedAt = now()
-        switch s {
-        case .success(let st):
-            apply(st)
-            error = nil
-        case .failure(.notConfigured):
-            access = .noCloud
-            state = nil
-        case .failure(let e):
-            error = Self.text(e)
+        if access == .ok, case .ok(_, let data) = await run("alerts.history", [:]), let p: AlertHistoryPage = Self.decode(data) {
+            history = p.rows
         }
-        if case .success(let p) = h { history = p.rows }
-        post()
-        if access == .ok, state?.settings.enabled == true { await linkHome() }
-    }
-
-    /// Changes the settings. The page shows the change at once, and goes back when the cloud refuses it.
-    @discardableResult
-    func set(_ p: AlertSettingsPatch, from machine: String, actor: EventActor = .user) async -> Result<AlertsState, AlertsError> {
-        let old = state
-        show(p)
-        return await send(p, old: old, from: machine, actor: actor)
-    }
-
-    /// For a click: the page shows the change before the cloud answers.
-    func change(_ p: AlertSettingsPatch, from machine: String) {
-        let old = state
-        show(p)
-        Task { await send(p, old: old, from: machine, actor: .user) }
-    }
-
-    private func show(_ p: AlertSettingsPatch) {
-        guard var s = state else { return }
-        s.settings.apply(p)
-        state = s
         post()
     }
 
-    private func send(_ p: AlertSettingsPatch, old: AlertsState?, from machine: String, actor: EventActor) async -> Result<AlertsState, AlertsError> {
-        guard let api = api() else { return .failure(AlertsError(Self.noCloudText)) }
-        switch await Task.detached(operation: { api.setAlerts(p) }).value {
-        case .success(let s):
-            apply(s)
-            error = nil
-            let keys = Self.keys(p, old: old?.settings)
-            if !keys.isEmpty {
-                desk().action(.settingsChanged, item: nil, verb: "settings", "Cloud alerts settings changed from \(machine)",
-                              payload: ["section": .string(Self.section), "keys": .array(keys.map(JSONValue.string)), "from": .string(machine)],
-                              actorType: actor.type, actor: actor.name, via: actor.via)
-            }
+    /// For a click: the page shows the change before the home answers, and goes back when it is refused.
+    func change(_ p: AlertSettingsPatch) {
+        let old = state
+        if var s = state {
+            s.settings.apply(p)
+            state = s
             post()
-            if p.enabled == true { await linkHome() }
-            return .success(s)
-        case .failure(let e):
+        }
+        Task { await send(p, old: old) }
+    }
+
+    private func send(_ p: AlertSettingsPatch, old: AlertsState?) async {
+        switch await run("alerts.set", JSONValue(encoding: p)?.object ?? [:]) {
+        case .ok(_, let data):
+            if let s: AlertsState = Self.decode(data) { apply(s) }
+            error = nil
+        case .failed(let m), .notAllowed(let m):
             state = old
-            error = Self.text(e)
-            post()
-            return .failure(AlertsError(Self.text(e)))
+            error = m
         }
+        post()
     }
 
-    /// Adds a channel. The URL lives only in this call. The first channel also turns the alerts on.
-    func add(kind: String, name: String, url: String, actor: EventActor = .user) async -> Result<AlertChannel, AlertsError> {
-        guard let api = api() else { return .failure(AlertsError(Self.noCloudText)) }
-        let first = state.map { $0.channels.isEmpty && !$0.settings.enabled } ?? false
-        let body = AlertChannelAdd(kind: kind, name: name, url: url)
-        switch await Task.detached(operation: { api.addAlertChannel(body) }).value {
-        case .success(let c):
-            desk().action(.alertChannelAdded, item: nil, verb: "alert", "\(kindTitle(c.kind)) alert channel \(c.name) added",
-                          payload: ["channel": .string(c.id), "kind": .string(c.kind), "name": .string(c.name)],
-                          actorType: actor.type, actor: actor.name, via: actor.via)
-            if first { await set(AlertSettingsPatch(enabled: true), from: desk().machine(), actor: actor) }
+    /// Adds a channel. The URL lives only in this call.
+    func add(kind: String, name: String, url: String) async -> Result<AlertChannel, AlertsError> {
+        switch await run("alerts.channelAdd", ["kind": .string(kind), "name": .string(name), "url": .string(url)]) {
+        case .ok(_, let data):
             await load()
+            guard let c: AlertChannel = Self.decode(data) else { return .failure(AlertsError("The answer is not valid.")) }
             return .success(c)
-        case .failure(let e):
-            return .failure(AlertsError(Self.text(e)))
+        case .failed(let m), .notAllowed(let m):
+            return .failure(AlertsError(m))
         }
     }
 
-    func remove(_ id: String, actor: EventActor = .user) async -> Result<Void, AlertsError> {
-        guard let api = api() else { return .failure(AlertsError(Self.noCloudText)) }
-        let c = state?.channels.first { $0.id == id }
-        switch await Task.detached(operation: { api.removeAlertChannel(id) }).value {
-        case .success:
-            let kind = c?.kind ?? "unknown", name = c?.name ?? id
-            desk().action(.alertChannelRemoved, item: nil, verb: "alert", "\(kindTitle(kind)) alert channel \(name) removed",
-                          payload: ["channel": .string(id), "kind": .string(kind), "name": .string(name)],
-                          actorType: actor.type, actor: actor.name, via: actor.via)
+    func remove(_ id: String) async {
+        switch await run("alerts.channelRemove", ["id": .string(id)]) {
+        case .ok:
             tests[id] = nil
             await load()
-            return .success(())
-        case .failure(let e):
-            error = Self.text(e)
+        case .failed(let m), .notAllowed(let m):
+            error = m
             post()
-            return .failure(AlertsError(Self.text(e)))
         }
     }
 
     /// Sends a test message to a channel.
-    func test(_ id: String, actor: EventActor = .user) async -> AlertTestResult {
-        guard let api = api() else { return AlertTestResult(ok: false, message: Self.noCloudText) }
-        let r = Self.result(await Task.detached { api.testAlertChannel(id) }.value)
-        tests[id] = r
-        let kind = state?.channels.first { $0.id == id }?.kind ?? "unknown"
-        tested(kind: kind, channel: id, r, actor: actor)
+    func test(_ id: String) async {
+        tests[id] = await test(["id": .string(id)])
         post()
-        return r
     }
 
     /// Sends a test message to a URL before the add. The cloud does not keep the URL.
-    func testURL(kind: String, url: String, actor: EventActor = .user) async -> AlertTestResult {
-        guard let api = api() else { return AlertTestResult(ok: false, message: Self.noCloudText) }
-        let body = AlertChannelTest(kind: kind, url: url)
-        let r = Self.result(await Task.detached { api.testAlertTarget(body) }.value)
-        tested(kind: kind, channel: nil, r, actor: actor)
-        return r
+    func testURL(kind: String, url: String) async -> AlertTestResult {
+        await test(["kind": .string(kind), "url": .string(url)])
     }
 
-    private func tested(kind: String, channel: String?, _ r: AlertTestResult, actor: EventActor) {
-        var p: [String: JSONValue] = ["kind": .string(kind), "ok": .bool(r.ok)]
-        if let channel { p["channel"] = .string(channel) }
-        if let s = r.status { p["status"] = .int(s) }
-        desk().action(.alertChannelTested, item: nil, verb: "alert", "\(kindTitle(kind)) alert test \(r.ok ? "sent" : "failed")", payload: p,
-                      actorType: actor.type, actor: actor.name, via: actor.via)
-    }
-
-    /// Gives the home daemon a reporter code, when the cloud has no reporter or the home has no credential.
-    func linkHome() async {
-        guard let api = api(), let state else { return }
-        if let t = linkTriedAt, now().timeIntervalSince(t) < Self.linkEvery { return }
-        guard let client = await home() else { return }
-        linkTriedAt = now()
-        guard let info = try? await client.whoami() else { return }
-        let daemon = info.alerts?.state
-        guard state.reporter == nil || daemon == .unpaired, daemon != .reporting else { return }
-        let machine = info.machine.rawValue
-        guard info.has(DaemonInfo.cloudAlerts) else {
-            error = "Update oversire on \(machine). Then it sends its waits to the cloud."
-            post()
-            return
+    private func test(_ args: [String: JSONValue]) async -> AlertTestResult {
+        switch await run("alerts.channelTest", args) {
+        case .ok(let m, _): return AlertTestResult(ok: true, message: m)
+        case .failed(let m), .notAllowed(let m): return AlertTestResult(ok: false, message: m)
         }
-        switch await Task.detached(operation: { api.reporterCode() }).value {
-        case .failure(let e):
-            error = Self.text(e)
-        case .success(let code):
-            do {
-                let a = try await client.linkAlerts(AlertsLink(hub: hub(), code: code.code, name: machine))
-                error = a.error
-            } catch let e as ProviderError {
-                switch e {
-                case .vendor("409", let m): error = "\(machine) is not the home of the group: \(m)"
-                case .vendor("502", let m): error = "The cloud refused the code of \(machine): \(m)"
-                default: error = "\(machine) did not link: \(e.message)"
-                }
-            } catch {
-                self.error = "\(machine) did not link: \(error.localizedDescription)"
-            }
-        }
-        post()
     }
 
     // MARK: Text
@@ -256,11 +153,6 @@ final class CloudAlerts {
         let n = max(r.machines.count, 1)
         let machines = n == 1 ? "1 machine reports its waits" : "\(n) machines report their waits"
         return "\(plan) · \(machines) · last report from \(r.machine.rawValue) \(Self.age(now.timeIntervalSince(r.lastReportAt))) ago"
-    }
-
-    func statusLine(now: Date) -> String {
-        let d = statusDetail(now: now)
-        return d.isEmpty ? Self.title : Self.title + " · " + d
     }
 
     /// No report yet, or a silent reporter, is a warning.
@@ -364,31 +256,8 @@ final class CloudAlerts {
 
     private func post() { NotificationCenter.default.post(name: Self.changed, object: self) }
 
-    /// The keys of the patch that change the old settings.
-    static func keys(_ p: AlertSettingsPatch, old: AlertSettings?) -> [String] {
-        var k: [String] = []
-        if let v = p.enabled, v != old?.enabled { k.append("enabled") }
-        if let v = p.delayMin, v != old?.delayMin { k.append("delayMin") }
-        if let v = p.requests, v != old?.requests { k.append("requests") }
-        if let v = p.includeText, v != old?.includeText { k.append("includeText") }
-        return k
-    }
-
-    static func text(_ e: RelayFailure) -> String {
-        switch e {
-        case .notConfigured: return noCloudText
-        case .unauthorized: return "The cloud refused the device token of this Mac. Connect it again in Settings › Accounts and sync."
-        case .http(404): return "This cloud has no alerts. Update the cloud."
-        default: return e.description
-        }
-    }
-
-    private static func result(_ r: Result<AlertTestResult, RelayFailure>) -> AlertTestResult {
-        switch r {
-        case .success(let t): return t
-        case .failure(.refused(let code, let text)): return AlertTestResult(ok: false, status: code, message: text)
-        case .failure(let e): return AlertTestResult(ok: false, message: text(e))
-        }
+    private static func decode<T: Decodable>(_ data: JSONValue?) -> T? {
+        data.flatMap { try? DaemonClient.decode(JSONEncoder().encode($0)) }
     }
 }
 

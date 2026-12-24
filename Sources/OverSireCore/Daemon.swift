@@ -439,7 +439,6 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let links = "links"
     public static let testMaps = "test-maps"
     public static let appOpen = "app-open"
-    public static let cloudAlerts = "cloud-alerts"
     public static let approvals = "approvals"
     public static let arbor = "arbor"
     public static let keepGoing = "keep-going"

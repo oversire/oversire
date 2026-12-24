@@ -17,6 +17,15 @@ struct CloudActions {
                     kind: .settings, input: ActionSpec.args(["on": ("boolean", "On or off.")], required: ["on"])),
          ActionSpec(id: "cloud.status", title: "Cloud status",
                     help: "Reads the OverSire Cloud state that the home machine holds: on or off, the connection, and the hub health and devices. It does not call the cloud.",
-                    kind: .read)]
+                    kind: .read),
+         ActionSpec(id: "cloud.hooks", title: "Webhooks of the cloud",
+                    help: "Reads the state of the webhook of each repo and Plane workspace that you follow. It asks GitHub and Plane, and keeps the answer for 60 s.",
+                    kind: .read),
+         ActionSpec(id: "cloud.repairHooks", title: "Repair the webhooks",
+                    help: "Makes or repairs the webhooks. With no target, it repairs each hook that is not live. A person runs it.",
+                    kind: .settings, input: ActionSpec.args(["targets": ("array", "Repos as owner/name, or workspaces.")])),
+         ActionSpec(id: "cloud.setRetention", title: "Set how long the cloud keeps events",
+                    help: "Sets the hours that OverSire Cloud keeps the events of the webhooks.",
+                    kind: .settings, input: ActionSpec.args(["hours": ("integer", "1 to 720.")], required: ["hours"]))]
     }
 }

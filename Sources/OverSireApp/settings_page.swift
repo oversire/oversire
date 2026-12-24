@@ -102,7 +102,13 @@ final class SettingsPage: Page, NSTextFieldDelegate {
             case .projects: projects(body)
             case .repos:
                 let filters: [String: RepoListModel.Filter] = ["tracked": .tracked, "problems": .problems]
-                let repos = RepoListView(catalog: data.repoCatalog, setup: data.cloudSetup, filter: anchor.flatMap { filters[$0] } ?? .all) { [weak self] f in
+                // The hooks count only with the cloud.
+                let repos = RepoListView(catalog: data.repoCatalog, hooks: data.relay.cloudSignedIn ? data.relay.daemonHooks : nil,
+                                         filter: anchor.flatMap { filters[$0] } ?? .all, onFix: { [weak self] repo, button in
+                    guard let self else { return }
+                    button?.busy("Fixing…")
+                    self.data.actions.click("cloud.repairHooks", ["targets": .array([.string(repo)])], in: self.view.window) { [weak button] _ in button?.done() }
+                }) { [weak self] f in
                     self?.go(.settings(.projects, tab: .repos, anchor: filters.first { $0.value == f }?.key))
                 }
                 repos.identifier = SettingsAnchor.repos.id

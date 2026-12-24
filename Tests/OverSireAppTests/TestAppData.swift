@@ -72,7 +72,6 @@ final class TestAppData: AppData {
     lazy var prLanding = MainActor.assumeIsolated { PRLanding(store: projectStore, events: projectStore.events) }
     lazy var epicAutoClose = EpicAutoClose(path: nil, store: projectStore)
     lazy var updater = Updater()
-    lazy var cloudSetup = CloudSetup()
     lazy var repoCatalog = RepoCatalog()
     lazy var projectCatalog = ProjectCatalog()
     lazy var agentCatalog: AgentCatalog = {

@@ -41,7 +41,6 @@ protocol AppData: AnyObject {
     var stats: WorkStats { get }
     var busy: BusyTracker { get }
     var updater: Updater { get }
-    var cloudSetup: CloudSetup { get }
     var repoCatalog: RepoCatalog { get }
     var projectCatalog: ProjectCatalog { get }
     var agentCatalog: AgentCatalog { get }

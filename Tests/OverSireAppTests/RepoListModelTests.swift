@@ -8,6 +8,10 @@ final class RepoListModelTests: XCTestCase {
         ("empty", []),
     ]
 
+    private func hook(_ state: String, _ detail: String = "") -> HookStatus {
+        HookStatus(target: "", vendor: "github", state: state, detail: detail)
+    }
+
     private func model(_ hooks: [String: HookStatus]? = nil) -> RepoListModel {
         RepoListModel(catalog: catalog, picked: ["me/Alpha", "me/beta", "other/tool"], orgs: ["acme"], hooks: hooks)
     }
@@ -24,14 +28,14 @@ final class RepoListModelTests: XCTestCase {
     }
 
     func testCounts() {
-        let m = model(["me/Alpha": .live("200"), "acme/api": .error("404")])
+        let m = model(["me/Alpha": hook("live"), "acme/api": hook("error", "HTTP 404")])
         XCTAssertEqual(m.counts[.all], 6)
         XCTAssertEqual(m.counts[.tracked], 5)
-        XCTAssertEqual(m.counts[.problems], 4, "only Alpha has a live hook")
+        XCTAssertEqual(m.counts[.problems], 1, "a repo with no row is not a problem")
     }
 
     func testFilters() {
-        var m = model(["me/Alpha": .live("200"), "me/beta": .live("200"), "acme/api": .live("200"), "acme/web": .live("200")])
+        var m = model(["me/Alpha": hook("live"), "me/beta": hook("live"), "acme/api": hook("waiting"), "other/tool": hook("error")])
         m.filter = .tracked
         XCTAssertEqual(m.groups.flatMap(\.repos).map(\.name), ["me/Alpha", "me/beta", "acme/api", "acme/web", "other/tool"])
         XCTAssertFalse(m.groups.contains { $0.owner == "empty" }, "a filter hides an owner with no rows")
@@ -53,15 +57,15 @@ final class RepoListModelTests: XCTestCase {
     }
 
     func testBadges() {
-        let m = model(["me/Alpha": .live("200"), "me/beta": .pollingOnly("no admin"), "acme/api": .error("404"), "acme/web": .waiting])
+        let m = model(["me/Alpha": hook("live"), "me/beta": hook("pollingOnly", "No admin access"), "acme/api": hook("error", "HTTP 404"),
+                       "acme/web": hook("waiting")])
         let r = Dictionary(uniqueKeysWithValues: m.groups.flatMap(\.repos).map { ($0.name, $0.badge) })
         XCTAssertEqual(r["me/Alpha"], .webhook)
-        XCTAssertEqual(r["me/beta"], .pollingOnly("no admin"))
-        XCTAssertEqual(r["acme/api"], .failed("404"))
+        XCTAssertEqual(r["me/beta"], .pollingOnly("No admin access"))
+        XCTAssertEqual(r["acme/api"], .failed("HTTP 404"))
         XCTAssertEqual(r["acme/web"], .webhook)
-        XCTAssertEqual(r["other/tool"], .missing)
+        XCTAssertEqual(r["other/tool"], .some(nil), "a repo with no row has no badge")
         XCTAssertEqual(r["me/zeta"], .some(nil), "an untracked repo has no badge")
-        XCTAssertTrue(RepoListModel.Badge.missing.fixable)
         XCTAssertTrue(RepoListModel.Badge.failed("x").fixable)
         XCTAssertFalse(RepoListModel.Badge.pollingOnly("x").fixable)
         XCTAssertNil(model().groups[0].repos[0].badge, "no badge with the cloud off")

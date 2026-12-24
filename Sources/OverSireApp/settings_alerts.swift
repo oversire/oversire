@@ -9,7 +9,7 @@ extension SettingsPage {
         b.addArrangedSubview(AlertsWatch { [weak self] in self?.reloadSoon() })
         let now = a.now()
 
-        let noCloud = !a.hasAPI || a.access == .noCloud && a.state == nil && a.loadedAt != nil && !a.busy && a.error == nil
+        let noCloud = a.access == .noCloud && a.state == nil && a.loadedAt != nil && !a.busy && a.error == nil
         guard !noCloud else {
             b.addFull(alertSection(.cloudAlerts, tags: ["CLOUD"], [offer(
                 "cloud", "Alerts on your phone need OverSire cloud",
@@ -39,8 +39,7 @@ extension SettingsPage {
         }
 
         let on = s.settings.enabled
-        let machine = EVENTS.machine()
-        let change = { (p: AlertSettingsPatch) in CloudAlerts.shared.change(p, from: machine) }
+        let change = { (p: AlertSettingsPatch) in CloudAlerts.shared.change(p) }
         if let e = a.error { b.addFull(Banner(.warning, title: "Cloud alerts", body: e)) }
 
         let delay = AlertDelayRow(delayMin: s.settings.delayMin) { change(AlertSettingsPatch(delayMin: $0)) }
@@ -95,7 +94,7 @@ extension SettingsPage {
         let r = AlertConfirm.run(.init(title: "Remove \(c.name)?", info: "The cloud deletes the webhook URL of this channel. To use it again, add it with the URL.",
                                        buttons: ["Remove", "Cancel"], destructive: true))
         guard r.button == 0 else { return }
-        Task { _ = await CloudAlerts.shared.remove(c.id) }
+        Task { await CloudAlerts.shared.remove(c.id) }
     }
 
     /// A section with its own head: the title, tags such as CLOUD, and an action at the right.

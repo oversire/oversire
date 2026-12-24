@@ -37,6 +37,19 @@ extension UIShots {
         return win
     }
 
+    /// The home of a shot: it answers with the fakes of the scene.
+    static func alertAnswer(_ id: String) -> ActionResult {
+        let data: JSONValue?
+        switch id {
+        case "alerts.show":
+            guard let state = alertsState else { return .notAllowed(CloudAlerts.noCloudText) }
+            data = JSONValue(encoding: state)
+        case "alerts.history": data = JSONValue(encoding: AlertHistoryPage(from: Date().addingTimeInterval(-7 * 86400), rows: alertHistory))
+        default: return .notAllowed("No change in a shot.")
+        }
+        return .ok(summary: "", data: data)
+    }
+
     static let alertKinds = [
         NotifierKind(kind: "discord", title: "Discord", available: true,
                      help: "In Discord: **Server Settings › Integrations › Webhooks › New Webhook › Copy Webhook URL**."),
@@ -83,22 +96,4 @@ extension UIShots {
                             ]),
         ]
     }
-}
-
-/// The cloud of a shot: it answers with the fakes of the scene.
-struct UIShotsAlertsAPI: AlertsAPI {
-    private func state() -> Result<AlertsState, RelayFailure> {
-        let s = DispatchQueue.main.sync { UIShots.alertsState }
-        return s.map { .success($0) } ?? .failure(.notConfigured)
-    }
-    func alerts() -> Result<AlertsState, RelayFailure> { state() }
-    func setAlerts(_ p: AlertSettingsPatch) -> Result<AlertsState, RelayFailure> { state() }
-    func addAlertChannel(_ a: AlertChannelAdd) -> Result<AlertChannel, RelayFailure> { .failure(.refused(422, "No add in a shot.")) }
-    func removeAlertChannel(_ id: String) -> Result<RelayAPI.OK, RelayFailure> { .success(RelayAPI.OK()) }
-    func testAlertChannel(_ id: String) -> Result<AlertTestResult, RelayFailure> { .success(AlertTestResult(ok: true, status: 204, message: "Sent.")) }
-    func testAlertTarget(_ t: AlertChannelTest) -> Result<AlertTestResult, RelayFailure> { .success(AlertTestResult(ok: true, status: 204, message: "Sent.")) }
-    func alertHistory(days: Int) -> Result<AlertHistoryPage, RelayFailure> {
-        .success(AlertHistoryPage(from: Date().addingTimeInterval(-7 * 86400), rows: DispatchQueue.main.sync { UIShots.alertHistory }))
-    }
-    func reporterCode() -> Result<RelayAPI.PairingCode, RelayFailure> { .failure(.notConfigured) }
 }

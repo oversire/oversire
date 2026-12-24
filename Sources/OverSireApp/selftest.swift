@@ -192,11 +192,6 @@ private func selfTestRunMerge() {
 }
 
 private func selfTestCloudMisc() {
-
-    let token = String(repeating: "ab12", count: 16)
-    check(maskSecrets("put \(token) done") == "put •••• done", "secret masking")
-    check(maskSecrets("deploy abc123") == "deploy abc123", "masking leaves short hex")
-
     let noon = Date(timeIntervalSince1970: 86400 * 100 + 43200)
     let q = WriteQuota(rowsToday: 40_000, now: noon)
     check(q.projected == 80_000 && q.warn, "quota projection \(q.projected)")
