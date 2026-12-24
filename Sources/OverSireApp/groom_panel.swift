@@ -80,7 +80,7 @@ final class GroomPanel: Card {
         case .starting(let step):
             add(NSStackView(h: [Spinner(), NSTextField.text(step, size: 12.5, color: Palette.mut)], spacing: 8))
         case .grooming(let run):
-            add(NSTextField.text("The agent reads \(run.keys.count) items and the code of the project. It asks here when the code cannot tell. "
+            add(NSTextField.text("The agent reads \(run.open) items and the code of the project. It asks here when the code cannot tell. "
                                  + "Nothing goes to Plane before you click Apply.", size: 12.5, color: Palette.mut, lines: 2))
             add(foot(open + [ActionButton("Stop", style: .ghost) { agent.discard(pk) }],
                      note: "The work continues while you answer. The time counts only the work."))
@@ -245,7 +245,7 @@ final class GroomPanel: Card {
         let waiting = agent.handoff[pk]?.count ?? 0
         if waiting > 0 { info += " \(waiting) Enhance session\(waiting == 1 ? "" : "s") wait for a slot." }
         var acts: [NSView] = []
-        if agent.undoable.contains(pk) { acts.append(ActionButton("Undo last Groom") { undo() }) }
+        if agent.canUndo(pk) { acts.append(ActionButton("Undo last Groom") { undo() }) }
         acts.append(ActionButton("Dismiss", style: .ghost) { [agent, pk] in agent.dismiss(pk) })
         add(Banner(out.failed.isEmpty ? .ok : .warning, title: "Groom wrote \(out.written.count) of \(all) change\(all == 1 ? "" : "s").", body: info, actions: acts))
 

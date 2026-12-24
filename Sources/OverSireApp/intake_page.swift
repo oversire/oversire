@@ -59,7 +59,7 @@ final class IntakeListPage: Page {
         let plane = data.projectStore.plane
         var top: [PageRow] = [
             PageRow("header", caption, canEnhance ? open.count : -1, groom.available, groomKey, groomKey.flatMap { groom.pill($0)?.text },
-                    groomKey.map { groom.undoable.contains($0) } ?? false, plane.state) { [weak self] in
+                    groomKey.map { groom.canUndo($0) } ?? false, plane.state) { [weak self] in
                 var actions: [NSView] = plane.staleAccessory
                 if let self, groom.available { actions += self.groomActions(groomKey) }
                 if canEnhance {
@@ -90,7 +90,7 @@ final class IntakeListPage: Page {
             guard let st = groom.state(pk), let snap = data.projectStore.snapshots[pk] else { continue }
             let enhancing = st.isApplied ? (st.review?.vague.map { agent.find($0.keys.first ?? "").flatMap { agent.pill($0.target)?.text } ?? "" } ?? []) : []
             top.append(PageRow("groom." + pk, String(describing: st), groom.selected[pk]?.sorted() ?? [], GroomPanel.filter[pk]?.rawValue,
-                               groom.undoable.contains(pk), groom.handoff[pk]?.count ?? 0, enhancing, groom.pill(pk)?.text) { [weak self] in
+                               groom.canUndo(pk), groom.handoff[pk]?.count ?? 0, enhancing, groom.pill(pk)?.text) { [weak self] in
                 guard let self else { return NSView() }
                 return GroomPanel(st, projectKey: pk, identifier: snap.summary.identifier, agent: groom, enhance: agent, questions: self.data.questions,
                                   title: { [weak self] in self?.title(of: $0, in: pk) },
@@ -134,7 +134,7 @@ final class IntakeListPage: Page {
         let groom = data.groomAgent
         var out: [NSView] = []
         if let pk {
-            if groom.undoable.contains(pk), groom.state(pk)?.isApplied != true {
+            if groom.canUndo(pk), groom.state(pk)?.isApplied != true {
                 out.append(ActionButton("Undo last Groom", style: .link) { [weak self] in self?.undoGroom(pk) })
             }
             if let p = groom.pill(pk) { out.append(Pill(p.tone, text: p.text)) }

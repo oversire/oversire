@@ -14,7 +14,7 @@ Groom runs on your machine, through your daemon. It is free.
    - **Label**: only the backlog items with this label. The intake always has all its items.
    - **Stale check**: the agent checks the items older than 7, 14 or 30 days against git log, the PRs that name the key, and the code that the item names.
    - The estimate: the item count, the stale count, the skipped items and the time.
-3. **Start Groom** writes the items to one JSON Lines file on the daemon (`POST /v1/files`). Then it starts one session in place, in the main checkout of the project, with the Groom prompt. The start key is `groom:<PROJECT>`, for example `groom:TREBI`. The daemon keeps at most one live session for each key.
+3. **Start Groom** asks the home daemon to start the run. The daemon writes the items to one JSON Lines file. Then it starts one session in place, in the main checkout of the project, with the Groom prompt. The start key is `groom:<PROJECT>`, for example `groom:TREBI`. The daemon keeps at most one live session for each key. It follows the run and saves the review, so the run also ends when the app is closed. Each Mac of yours shows the review.
 4. The panel on the Intake page shows the pill **Grooming on mbp · 6m**. The time counts only the work, not the wait for an answer.
 5. The agent asks with the `AskUserQuestion` tool, for example "Merge these 3 items into TREBI-329?". The question cards show on the Groom panel and in the session. Answer in either place.
 6. The agent ends with one `oversire-result` block. It holds a list of proposals. Each proposal has a kind, the keys, a reason, the evidence and a confidence (`sure` or `maybe`).
@@ -64,11 +64,21 @@ A merge does not delete or archive an item. The other items stay as Cancelled du
 | Groomed · 6 changes | The result is ready to review. |
 | Writing 3 of 6 | Apply writes to Plane. |
 | Written 5 of 6 | Apply is done. A ⚠ shape shows when a line failed. |
-| Groom failed | The session ended with no result, did not show in 3 min, or worked 60 min with no result. The panel has **Try again**, **Open session** and **Dismiss**. |
+| Groom failed | The agent gave no result, did not start, reached a usage limit, or worked 60 min with no result. The panel has **Try again**, **Open session** and **Dismiss**. |
+
+## Command line
+
+```bash
+oversire groom start <PROJECT> [--intake-only] [--label L] [--stale-days N | --no-stale]
+oversire groom ask-again <PROJECT>
+oversire groom last [<PROJECT>]
+```
+
+`groom last` shows the reviews that wait and the Grooms that Undo can put back. Select the lines on the Groom panel of the app.
 
 ## Daemon version
 
-Groom needs a daemon with the capabilities `sessionKey` and `hostFiles`. With an older daemon, a start asks you to update the daemon.
+Groom needs a home daemon that has `oversire groom start`. With an older daemon, a start gives an error. Update the daemon.
 
 ## In the agent skill
 
@@ -76,7 +86,7 @@ Groom needs a daemon with the capabilities `sessionKey` and `hostFiles`. With an
 - The skill uses the kinds table above and the rules of `Contract/prompts/groom.md`.
 - It reads and triages the intake with `oversire intake`.
 - It writes to the tracker only after a yes in the chat.
-- `oversire ticket groom <PROJECT>` stops when a Groom of the app runs on this machine. It sets no key.
+- `oversire ticket groom <PROJECT>` stops when a Groom of the daemon runs on this machine. It sets no key.
 - The skill writes one `groom.applied` row for each item that it changes.
 - The Groom panel and **Undo last Groom** do not show the Groom of the skill.
 

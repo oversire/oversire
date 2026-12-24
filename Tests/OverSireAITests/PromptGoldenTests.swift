@@ -33,9 +33,6 @@ final class PromptGoldenTests: XCTestCase {
                                                          bodies: ["P-2": "body"], vision: "Small and native.", blockers: ["P-1": ["P-2"]])),
         ("session-summary", .sessionSummary, AgentPrompts.sessionInput(key: "K-1", title: "Title", transcript: "> hi\nok")),
         ("question", .question, AgentPrompts.questionInput(transcript: "t", question: "Why?")),
-        ("groom", .groom, GroomPrompt.input(project: "OVERSIRE", file: "/tmp/oversire/groom/items.jsonl", scope: .all, staleDays: 14,
-                                            vision: "Small and native.", note: "142 items. Skipped: OVERSIRE-311.")),
-        ("groom-intake", .groom, GroomPrompt.input(project: "TREBI", file: "f.jsonl", scope: .intake, staleDays: 7)),
         ("test-map-draft", .testMap, TestMapPrompts.input(
             outline: TestMapOutline(repo: "fritz/site", paths: ["Makefile", "api/main.py", "docs/a.md"], dirs: [], manifests: ["Makefile"],
                                     ciCommands: ["make test"]),

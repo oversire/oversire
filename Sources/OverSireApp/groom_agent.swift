@@ -3,51 +3,13 @@ import OverSireCore
 import OverSireAI
 
 // ─── Groom ───────────────────────────────────────────────────────────────────
-// One read-only session for each project (start key `groom:<PROJECT>`) reads the open items from a file on the daemon,
-// checks the code, asks the user what the code cannot tell, and ends with an `oversire-result` block of proposals.
-// Nothing goes to the tracker before Apply. Apply writes one item at a time (GroomApplier). Undo uses the GroomJournal.
-
-/// The calls of a runtime that runs a Groom session.
-typealias GroomHost = EnhanceHost & HostFileWriting
-
-/// What a Groom run reads from the tracker, through the home daemon.
-struct GroomReads {
-    var intakeDetails: ([IntakeItem], ProjectRef) async -> [String: IntakeDetail]
-    var commentCount: (Item, ProjectRef) async -> Int?
-    /// The items that changed after the last Groom of the project (store key).
-    var changed: (String) async -> [String]
-
-    static func store(_ s: ProjectStore, journal: GroomJournal) -> GroomReads {
-        GroomReads(
-            intakeDetails: { intake, project in
-                guard let items = try? JSONValue.encoded(intake) else { return [:] }
-                let r: Result<[String: IntakeDetail], ProviderError> = await s.remoteRows("intakeDetails", ["project": .string(project.storeKey), "intakeItems": items])
-                return (try? r.get()) ?? [:]
-            },
-            commentCount: { item, _ in
-                await withCheckedContinuation { c in
-                    DispatchQueue.main.async { s.comments(key: item.key) { c.resume(returning: (try? $0.get())?.count) } }
-                }
-            },
-            changed: { pk in
-                // The journal of the home is in this app until OVERSIRE-1286.
-                if await MainActor.run(body: { s.client }) {
-                    let r: Result<[String], ProviderError> = await s.remoteRows("groomChanged", ["project": .string(pk)])
-                    return (try? r.get()) ?? []
-                }
-                guard let t = await MainActor.run(body: { s.snapshots[pk].flatMap { s.tracker(of: $0.summary.ref) } }) else { return [] }
-                return await journal.changed(pk, tracker: t)
-            })
-    }
-}
+// One read-only session for each project (start key `groom:<PROJECT>`) reads the open items, checks the code, asks the
+// user what the code cannot tell, and ends with an `oversire-result` block of proposals. The daemon starts the session,
+// follows it and saves the review record (`groom.start`). The app shows the record. Nothing goes to the tracker before
+// Apply: the daemon writes the lines (`groom.apply`) and undoes them (`groom.undo`).
 
 final class GroomAgent {
     static let changed = Notification.Name("GroomAgentChanged")
-    /// The most work time of one run. The time that a question waits does not count.
-    static let timeout: TimeInterval = 3600
-    /// A started session that the daemon does not list in this time failed.
-    static let showTime: TimeInterval = 180
-    static let keyPrefix = StartKey.groomPrefix
     /// Enhance sessions at the same time after "Apply, then Enhance".
     static let enhanceSlots = 2
 
@@ -74,30 +36,19 @@ final class GroomAgent {
         }
     }
 
+    /// The clock and the session of a run that works.
     struct Run: Equatable {
-        var key: String                   // groom:<PROJECT>
         var session: SessionRef?
-        var pane: String?
-        var project: ProjectRef
-        var keys: [String]                // the input keys, uppercased
-        var intake: [String: IntakeItem] = [:]   // key → the intake item
-        var open: Int
-        var scope: GroomScope
-        var skipped: [String]
+        var open: Int                      // the items of the input
+        var earlier: TimeInterval = 0      // the work time of the turns before this one
         var since: Date
         var waited: TimeInterval = 0
         var askedAt: Date?
-        var seen = false
-        var recovered: Date?
-        var rounds = 1
-        /// "Ask again" sent a new turn: a done phase from before it is the old result.
-        var resent: Date?
 
-        func worked(_ now: Date) -> TimeInterval { now.timeIntervalSince(since) - waited - (askedAt.map { now.timeIntervalSince($0) } ?? 0) }
-        func overdue(_ now: Date) -> Bool { worked(now) - (recovered.map { $0.timeIntervalSince(since) } ?? 0) > GroomAgent.timeout }
+        func worked(_ now: Date) -> TimeInterval { earlier + now.timeIntervalSince(since) - waited - (askedAt.map { now.timeIntervalSince($0) } ?? 0) }
     }
 
-    /// The result to review. The other Macs of the user see it too.
+    /// The result to review.
     struct Review: Codable, Equatable {
         var result: GroomResult
         var keys: [String]
@@ -113,6 +64,30 @@ final class GroomAgent {
         /// The lines that Apply can write. Vague lines write nothing.
         var changes: [GroomResult.Proposal] { result.proposals.filter { $0.kind != .vague && $0.isApplicable(in: input) } }
         var vague: [GroomResult.Proposal] { result.proposals.filter { $0.kind == .vague && $0.isApplicable(in: input) } }
+    }
+
+    /// The review record that the daemon writes (`GroomReview` in groom.json). The other Macs of the user see it too.
+    struct Record: Decodable {
+        var state: String?                 // running, failed; nil: the review waits
+        var error: String?
+        var reply: String?
+        var open: Int
+        var worked: TimeInterval
+        var at: Date
+        var review: Review?                // nil: no result
+
+        private enum CodingKeys: String, CodingKey { case state, error, reply, open, worked, at }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            state = try c.decodeIfPresent(String.self, forKey: .state)
+            error = try c.decodeIfPresent(String.self, forKey: .error)
+            reply = try c.decodeIfPresent(String.self, forKey: .reply)
+            open = try c.decode(Int.self, forKey: .open)
+            worked = try c.decode(TimeInterval.self, forKey: .worked)
+            at = try c.decode(Date.self, forKey: .at)
+            review = try? Review(from: decoder)
+        }
     }
 
     enum State: Equatable {
@@ -142,53 +117,43 @@ final class GroomAgent {
 
     private(set) var states: [String: State] = [:]          // project key → state
     private(set) var selected: [String: Set<String>] = [:]  // project key → the checked proposal ids
-    /// Projects with a Groom that Undo can put back.
-    /// The projects with a journal. `--uishots` sets it.
+    /// The identifiers of the projects with a Groom that Undo can put back. `--uishots` sets it.
     var undoable: Set<String> = []
+    private var undoRead = false, readingUndo = false
     /// The vague items that wait for an Enhance slot.
     private(set) var handoff: [String: [EnhanceTarget]] = [:]
-    private var held: [String: Run] = [:]
-    private var dropped: Set<String> = []
-    private var recovering: Set<String> = []
-    private var reading: Set<String> = []
-    private var timer: Timer?
+    private var records: [String: Record] = [:]             // project key → the record of the daemon
+    /// The time of a record that this app replaced or removed. The mirror can give it one more time.
+    private var stale: [String: Date] = [:]
+    private var found: [String: (pane: String, session: SessionRef)] = [:]  // project key → the live session
+    private var finding: Set<String> = []                   // panes
+    private var tracked: [String: SessionRef] = [:]         // project key → the session whose questions show on the panel
     private var observers: [NSObjectProtocol] = []
     private let store: ProjectStore
-    private let memory: ProjectMemory
     private let questions: QuestionHub
     private let agents: AgentIndex
     private let queue: WorkQueue
     private let enhance: EnhanceAgent
     private let actions: AppActionCatalog
-    let journal: GroomJournal
-    let reads: GroomReads
-    var host: () -> (any GroomHost)? = { ENV.runtime as? any GroomHost }
+    var host: () -> (any EnhanceHost)? = { ENV.runtime as? any EnhanceHost }
     var now: () -> Date = { Date() }
-    var areas: (String) -> [String] = { _ in [] }
     /// For `--uishots`: a state for a project that has none.
     var sample: ((String) -> State?)?
     var outputs: AIOutputBook? { didSet { attach() } }
     private var outputsObserver: NSObjectProtocol?
 
-    init(store: ProjectStore, memory: ProjectMemory, questions: QuestionHub, agents: AgentIndex, queue: WorkQueue, enhance: EnhanceAgent,
-         journal: GroomJournal, actions: AppActionCatalog, reads: GroomReads? = nil) {
+    init(store: ProjectStore, questions: QuestionHub, agents: AgentIndex, queue: WorkQueue, enhance: EnhanceAgent, actions: AppActionCatalog) {
         self.store = store
-        self.memory = memory
         self.questions = questions
         self.agents = agents
         self.queue = queue
         self.enhance = enhance
-        self.journal = journal
         self.actions = actions
-        self.reads = reads ?? .store(store, journal: journal)
         let nc = NotificationCenter.default
         observers = [nc.addObserver(forName: AgentIndex.changed, object: agents, queue: nil) { [weak self] _ in self?.sync() },
                      nc.addObserver(forName: QuestionHub.changed, object: questions, queue: nil) { [weak self] _ in self?.sync() },
                      nc.addObserver(forName: EnhanceAgent.changed, object: enhance, queue: nil) { [weak self] _ in self?.pump() }]
-        Task {
-            let keys = await journal.projects()
-            await MainActor.run { self.undoable = Set(keys) }
-        }
+        readUndoable()
     }
 
     deinit {
@@ -203,24 +168,25 @@ final class GroomAgent {
         absorb()
     }
 
-    // A saved review shows after a restart, or when the other app finished the run. A review that the other app applied goes.
     private func absorb() {
         guard let outputs else { return }
-        let saved = Dictionary(outputs.all(.groomReview, as: Review.self).map { ($0.subject, $0.value) }, uniquingKeysWith: { a, _ in a })
-        for (pk, r) in saved {
-            switch states[pk] {
-            case nil, .failed: ready(pk, r, run: held[pk])
-            default: continue
-            }
+        let saved = Dictionary(outputs.all(.groomReview, as: Record.self).map { ($0.subject, $0.value) }, uniquingKeysWith: { a, _ in a })
+            .filter { $0.value.at != stale[$0.key] }
+        // Another app applied or discarded the review.
+        for pk in records.keys where saved[pk] == nil {
+            if case .applying = states[pk] { continue }
+            drop(pk)
+            undoRead = false
         }
-        for (pk, s) in states {
-            if case .ready = s, saved[pk] == nil { drop(pk) }
-        }
+        for (pk, r) in saved where records[pk]?.at != r.at { selected[pk] = nil }
+        records = saved
+        for pk in records.keys { show(pk) }
+        sync()
     }
 
     /// The Groom buttons show. With an old daemon they show too, and a start tells the user to update it.
     var available: Bool { AI_CFG.intakeAgent && host()?.capabilities.contains(.sessionHistory) == true }
-    var ready: Bool { available && host()?.capabilities.isSuperset(of: [.sessionKey, .hostFiles]) == true }
+    var ready: Bool { available && host()?.capabilities.contains(.sessionKey) == true }
 
     func state(_ projectKey: String) -> State? { states[projectKey] ?? sample?(projectKey) }
 
@@ -262,251 +228,124 @@ final class GroomAgent {
 
     // MARK: Start
 
-    func start(projectKey: String, options o: Options) {
-        guard let rt = host() else { set(projectKey, .failed("Install the OverSire daemon in Settings › Machines.", kept: nil)); return }
-        guard ready else { set(projectKey, .failed("Update the daemon on \(rt.account.id) to use Groom.", kept: nil)); return }
-        guard let snap = store.snapshots[projectKey], let plan = plan(projectKey, o) else { return }
-        guard let root = PROJECTS_CFG.orca.roots[projectKey], !root.isEmpty else {
-            set(projectKey, .failed("Choose an Orca workspace for \(snap.summary.identifier) first: start any item of the project once.", kept: nil))
-            return
-        }
-        guard !plan.tooMany else { set(projectKey, .failed(GroomInput.TooMany(count: plan.count).description, kept: nil)); return }
-        if let old = held.removeValue(forKey: projectKey) { stop(old) }
-        outputs?.remove(.groomReview, projectKey)
-        set(projectKey, .starting("Reading \(plan.count) items…"))
-        let reads = reads
-        let keys = store.intakeKeys
-        let vision = memory.vision(of: snap.summary.ref)?.text
-        let template = AGENTS.groomPrompt
-        let areas = areas
+    func start(projectKey pk: String, options o: Options) {
+        guard let rt = host() else { set(pk, .failed("Install the OverSire daemon in Settings › Machines.", kept: nil)); return }
+        guard ready else { set(pk, .failed("Update the daemon on \(rt.account.id) to use Groom.", kept: nil)); return }
+        guard let snap = store.snapshots[pk], let plan = plan(pk, o) else { return }
+        var args: [String: JSONValue] = ["project": .string(snap.summary.identifier), "intakeOnly": .bool(o.scope == .intake),
+                                         "staleDays": .int(o.stale ? o.staleDays : 0)]
+        if let label = o.label { args["label"] = .string(label) }
+        run("groom.start", args, on: pk, step: "Reading \(plan.count) items…")
+    }
+
+    /// "Ask again": a new turn in the same session. The agent checks its lines and sends a new block.
+    func askAgain(_ pk: String) {
+        guard case .ready = states[pk], let snap = store.snapshots[pk] else { return }
+        run("groom.askAgain", ["project": .string(snap.summary.identifier)], on: pk, step: "The agent checks its lines again…")
+    }
+
+    // The daemon does the call. Its new record then moves the state.
+    private func run(_ action: String, _ args: [String: JSONValue], on pk: String, step: String) {
+        stale[pk] = records.removeValue(forKey: pk)?.at
+        found[pk] = nil
+        track(pk, nil)
+        selected[pk] = nil
+        set(pk, .starting(step))
         Task {
-            do {
-                let details = await Self.intakeDetails(plan.intake, reads: reads, project: snap.summary.ref)
-                let counts = await Self.commentCounts(plan.backlog, reads: reads, project: snap.summary.ref)
-                let (items, intake) = Self.items(plan, snap: snap, intakeKeys: keys, details: details, comments: counts, areas: areas)
-                let data = try GroomInput.jsonLines(items)
-                let name = "groom-\(snap.summary.identifier.lowercased()).jsonl"
-                let paths = try await rt.writeFiles([HostFile(name: name, data: data)], workspacePath: root,
-                                                    dir: "/tmp/oversire/groom-" + UUID().uuidString.lowercased()) { _, _ in }
-                guard let file = paths.first else { throw ProviderError.transport("The daemon did not take the item file.") }
-                var note = ["The file has \(items.count) items."]
-                if !plan.skipped.isEmpty {
-                    note.append("These items are not in the file: they have a live session, wait in the queue, or are in a started state: "
-                                + plan.skipped.joined(separator: ", ") + ".")
+            let r = await actions.daemon(action, args)
+            await MainActor.run {
+                switch r {
+                case .ok: self.agents.poll()
+                case .failed(let m), .notAllowed(let m):
+                    // The daemon kept the old record.
+                    self.stale[pk] = nil
+                    self.set(pk, .failed(m, kept: nil))
                 }
-                if !o.stale { note.append("Do not do step 2: the user turned off the stale check.") }
-                let input = GroomPrompt.input(project: snap.summary.identifier, file: file, scope: o.scope, staleDays: o.staleDays,
-                                              vision: vision, note: note.joined(separator: " "))
-                var req = LaunchRequest(repo: root, agent: .claude, prompt: GroomPrompt.render(template, input),
-                                        title: "Groom " + snap.summary.identifier, inPlace: true, key: StartKey.groom(snap.summary.identifier))
-                let id = snap.summary.identifier
-                req.applyEnv(await MainActor.run { PROJECTS_CFG.runtime.launch("claude", name: id, key: id, title: "Groom " + id) })
-                let l = try await rt.launch(req)
-                await MainActor.run {
-                    let session = SessionRef(workspace: WorkspaceRef(account: rt.account, id: l.card), id: l.handle)
-                    self.begin(projectKey, Run(key: req.key!, session: session, pane: l.paneKey.isEmpty ? nil : l.paneKey, project: snap.summary.ref,
-                                               keys: items.map { $0.key.uppercased() }, intake: intake, open: items.count, scope: o.scope,
-                                               skipped: plan.skipped, since: self.now()))
-                    self.agents.poll()
-                }
-            } catch {
-                await MainActor.run { self.set(projectKey, .failed((error as? ProviderError)?.message ?? "\(error)", kept: nil)) }
             }
         }
     }
 
-    /// The bodies of the intake items: one listing, else one call for each item.
-    static func intakeDetails(_ intake: [IntakeItem], reads: GroomReads, project: ProjectRef) async -> [String: IntakeDetail] {
-        guard !intake.isEmpty else { return [:] }
-        return await reads.intakeDetails(intake, project)
-    }
+    // MARK: Record
 
-    /// The comment count of the due items: those with activity that the list does not cover. Newest first, at most `cap`.
-    /// The other items already have their current count.
-    static func commentCounts(_ items: [Item], reads: GroomReads, project: ProjectRef, cap: Int = 30) async -> [String: Int] {
-        var out: [String: Int] = [:]
-        for i in items.filter(\.commentsDue).sorted(by: { $0.activityAt > $1.activityAt }).prefix(cap) {
-            if let n = await reads.commentCount(i, project) { out[i.id] = n }
-        }
-        return out
-    }
-
-    /// The lines of the input file, and the intake item of each intake key. An intake item with no number yet is left out.
-    static func items(_ plan: Plan, snap: ProjectSnapshot, intakeKeys: [String: Int], details: [String: IntakeDetail],
-                      comments: [String: Int] = [:], areas: (String) -> [String]) -> (items: [GroomItem], intake: [String: IntakeItem]) {
-        let id = snap.summary.identifier
-        var intake: [String: IntakeItem] = [:]
-        let notes = plan.intake.compactMap { i -> GroomItem? in
-            guard let n = intakeKeys[i.workItemId] ?? details[i.workItemId]?.sequence else { return nil }
-            let d = details[i.workItemId], key = "\(id)-\(n)"
-            intake[key.uppercased()] = i
-            return GroomItem(key: key, title: i.name, body: d?.body ?? "", state: "Intake", labels: d?.labels ?? [],
-                             areas: areas(key), created: i.createdAt, updated: i.createdAt, intake: true, markers: OverSireBlock.markers)
-        }
-        return (notes + plan.backlog.map { i in
-            GroomItem(key: i.key, title: i.title, body: i.body ?? "", state: snap.option(i.statusOptionId)?.name ?? "", labels: i.labels,
-                      areas: areas(i.key), updated: i.updatedAt, comments: comments[i.id] ?? i.commentCount, markers: OverSireBlock.markers)
-        }, intake)
-    }
-
-    func begin(_ projectKey: String, _ run: Run) {
-        if let s = run.session, let snap = store.snapshots[projectKey] {
-            let url = URL(string: snap.summary.url) ?? URL(fileURLWithPath: "/")
-            questions.track(intake: s, item: ItemRef(project: run.project, id: run.key, key: snap.summary.identifier, url: url))
-        }
-        held[projectKey] = run
-        set(projectKey, .grooming(run))
-        startTimer()
-    }
-
-    private func startTimer() {
-        guard timer == nil else { return }
-        let t = Timer(timeInterval: 30, repeats: true) { [weak self] _ in self?.tick() }
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
-    }
-
-    private func tick() {
-        guard states.values.contains(where: \.isLive) else {
-            timer?.invalidate()
-            timer = nil
-            return
-        }
-        sync()
-        NotificationCenter.default.post(name: GroomAgent.changed, object: self)
-    }
-
-    private var live: [AgentSession] {
-        agents.cards.flatMap { c in c.agents.filter { $0.key?.hasPrefix(Self.keyPrefix) == true } }
-    }
-
-    func sync() {
-        let live = live
-        for (pk, s) in states where s.isLive { if let run = s.run { follow(pk, run, in: live) } }
-        recover(live)
-    }
-
-    private func follow(_ pk: String, _ old: Run, in live: [AgentSession]) {
-        var run = old
-        let t = now()
-        guard let a = live.first(where: { $0.key == run.key && (run.pane == nil || $0.paneKey == run.pane) }) else {
-            if run.seen {
-                finish(pk, run, .failed("The session ended with no result.", kept: nil))
-            } else if t.timeIntervalSince(run.since) > Self.showTime {
-                finish(pk, run, .failed("The session did not show on \(place). Try again.", kept: nil))
-            }
-            return
-        }
-        run.seen = true
-        if run.pane == nil { run.pane = a.paneKey }
-        held[pk] = run
-        let n = run.session.map { questions.count(session: $0) } ?? 0
-        let old = run.resent.map { a.since <= $0 } ?? false
-        switch a.phase {
-        case .failed:
-            finish(pk, run, .failed(a.message ?? "The session did not start.", kept: nil))
-        case .limited:
-            let until = a.limit?.resetsAt.map { " until \(clockFmt.string(from: $0))" } ?? ""
-            finish(pk, run, .failed("Usage limit\(until)", kept: nil))
-        case .done where n == 0 && !a.needsInput && !old:
-            read(pk, run, a)
-        default:
-            if n > 0 || a.needsInput {
-                if run.askedAt == nil { run.askedAt = t }
+    // The record gives the state. The live session gives the question and the clock.
+    private func show(_ pk: String) {
+        guard let r = records[pk] else { return }
+        if case .applying = states[pk] { return }
+        let session = found[pk]?.session
+        switch r.state {
+        case "running":
+            track(pk, session)
+            var run = states[pk]?.run.flatMap { $0.since == r.at ? $0 : nil } ?? Run(open: r.open, earlier: r.worked, since: r.at)
+            run.session = session
+            let n = session.map { questions.count(session: $0) } ?? 0
+            if n > 0 || live(pk)?.needsInput == true {
+                run.askedAt = run.askedAt ?? now()
                 set(pk, .asking(run, n: max(n, 1)))
             } else {
-                if let at = run.askedAt { run.waited += t.timeIntervalSince(at); run.askedAt = nil }
-                if run.overdue(t) {
-                    finish(pk, run, .failed("No result after 60 minutes of work. Open the session to look.", kept: nil))
-                } else {
-                    set(pk, .grooming(run))
-                }
+                if let at = run.askedAt { run.waited += now().timeIntervalSince(at); run.askedAt = nil }
+                set(pk, .grooming(run))
+            }
+        case "failed":
+            track(pk, nil)
+            set(pk, .failed(r.error ?? "The run failed.", kept: r.reply))
+        default:
+            track(pk, nil)
+            guard let review = r.review else { return }
+            if selected[pk] == nil { preselect(pk, review) }
+            set(pk, .ready(review, session.map { Run(session: $0, open: r.open, earlier: r.worked, since: r.at) }))
+        }
+    }
+
+    /// Finds the session of each record, and moves the runs that work.
+    func sync() {
+        readUndoable()
+        for pk in records.keys {
+            attach(pk)
+            switch states[pk] {
+            case .failed, .applied: continue
+            default: show(pk)
             }
         }
     }
 
-    // Reads the last turn once: the last message of the session list is clipped.
-    private func read(_ pk: String, _ run: Run, _ a: AgentSession) {
-        guard !reading.contains(pk) else { return }
-        guard let rt = host(), let ws = agents.cards.first(where: { $0.id == a.card }) else { settle(pk, run, a.message, nil); return }
-        reading.insert(pk)
+    private func live(_ pk: String) -> AgentSession? {
+        guard let id = store.snapshots[pk]?.summary.identifier else { return nil }
+        let key = StartKey.groom(id)
+        return agents.cards.lazy.flatMap(\.agents).first { $0.key == key && $0.phase != .failed }
+    }
+
+    // The daemon starts the session. The app finds it by its key, and its questions then show as cards.
+    private func attach(_ pk: String) {
+        guard let a = live(pk) else { found[pk] = nil; return }
+        guard let pane = a.paneKey, let card = a.card, found[pk]?.pane != pane, let rt = host(), finding.insert(pane).inserted else { return }
+        found[pk] = nil
         Task {
-            let d = try? await rt.history(of: a, in: ws, budget: HistoryBudget(earlier: 0, full: 1, maxChars: 200_000))
-            DispatchQueue.main.async {
-                self.reading.remove(pk)
-                guard let cur = self.states[pk]?.run, cur.pane == run.pane, self.states[pk]?.isLive == true else { return }
-                self.settle(pk, cur, d?.last.last?.text, a.message)
+            let t = try? await rt.sessions(WorkspaceRef(account: rt.account, id: card)).first { $0.paneKey == pane }?.ref
+            await MainActor.run {
+                self.finding.remove(pane)
+                guard let t else { return }
+                self.found[pk] = (pane, t)
+                self.sync()
             }
         }
     }
 
-    private func settle(_ pk: String, _ run: Run, _ last: String?, _ message: String?) {
-        var run = run
-        guard let result = [last, message].compactMap({ $0 }).lazy.compactMap({ GroomResult.parse(lastMessage: $0) }).first else {
-            finish(pk, run, .failed("The agent sent no result that OverSire can read. Its text is below.", kept: last ?? message))
-            return
-        }
-        if let at = run.askedAt { run.waited += now().timeIntervalSince(at); run.askedAt = nil }
-        if let s = run.session { questions.untrack(intake: s) }
-        held[pk] = run
-        let review = Review(result: result, keys: run.keys, intake: run.intake, open: run.open, scope: run.scope, skipped: run.skipped, rounds: run.rounds,
-                            worked: run.worked(now()), at: now())
-        outputs?.put(.groomReview, pk, hash: "", review, at: review.at, keep: 50)
-        ready(pk, review, run: run)
+    private func track(_ pk: String, _ session: SessionRef?) {
+        let old = tracked[pk]
+        guard old != session else { return }
+        tracked[pk] = session
+        if let old { questions.untrack(intake: old) }
+        guard let session, let snap = store.snapshots[pk] else { return }
+        let id = snap.summary.identifier
+        let url = URL(string: snap.summary.url) ?? URL(fileURLWithPath: "/")
+        questions.track(intake: session, item: ItemRef(project: snap.summary.ref, id: StartKey.groom(id), key: id, url: url))
     }
 
-    private func ready(_ pk: String, _ review: Review, run: Run?) {
-        preselect(pk, review)
-        set(pk, .ready(review, run))
-    }
-
-    private func finish(_ pk: String, _ run: Run, _ s: State) {
-        if let t = run.session { questions.untrack(intake: t) }
-        held[pk] = run
-        set(pk, s)
-    }
-
-    // A restart, or a run of the other app: the daemon has a Groom session that this app does not follow.
-    private func recover(_ live: [AgentSession]) {
-        guard !live.isEmpty, let rt = host(), ready else { return }
-        let known = Set(held.values.compactMap(\.pane)).union(dropped).union(recovering)
-        for a in live where a.phase != .failed {
-            guard let pane = a.paneKey, let key = a.key, let card = a.card, !known.contains(pane),
-                  let pk = project(of: key), let snap = store.snapshots[pk] else { continue }
-            let state = states[pk]
-            // A saved review of this session: the run comes back for Ask again.
-            let reviewed = state?.review.map { $0.at >= (a.startedAt ?? a.since) } ?? false
-            guard state == nil || reviewed || state?.isApplied == true else { continue }
-            recovering.insert(pane)
-            Task {
-                let t = try? await rt.sessions(WorkspaceRef(account: rt.account, id: card)).first { $0.paneKey == pane }?.ref
-                DispatchQueue.main.async {
-                    self.recovering.remove(pane)
-                    let plan = self.plan(pk, Options())
-                    let input = plan.map { GroomAgent.items($0, snap: snap, intakeKeys: self.store.intakeKeys, details: [:], areas: { _ in [] }) }
-                    let keys = input?.items.map { $0.key.uppercased() } ?? []
-                    var run = Run(key: key, session: t, pane: pane, project: snap.summary.ref, keys: keys, intake: input?.intake ?? [:], open: keys.count,
-                                  scope: .all, skipped: plan?.skipped ?? [], since: a.startedAt ?? a.since, seen: true, recovered: self.now())
-                    if case .ready(let r, nil) = self.states[pk] {
-                        run.keys = r.keys
-                        run.intake = r.intake
-                        run.open = r.open
-                        run.scope = r.scope
-                        self.held[pk] = run
-                        self.set(pk, .ready(r, run))
-                    } else if self.states[pk] == nil || self.states[pk]?.isApplied == true {
-                        self.begin(pk, run)
-                        self.sync()
-                    }
-                }
-            }
-        }
-    }
-
-    /// The project key of a start key groom:<IDENTIFIER>.
-    func project(of startKey: String) -> String? {
-        let id = startKey.dropFirst(Self.keyPrefix.count).uppercased()
-        return store.snapshot(id)?.summary.ref.storeKey
+    // Removes the record, so that the daemon saves no result for it.
+    private func forget(_ pk: String) {
+        stale[pk] = records.removeValue(forKey: pk)?.at ?? states[pk]?.review?.at
+        found[pk] = nil
+        outputs?.remove(.groomReview, pk)
     }
 
     // MARK: Review
@@ -522,37 +361,9 @@ final class GroomAgent {
         NotificationCenter.default.post(name: GroomAgent.changed, object: self)
     }
 
-    /// "Ask again": a new turn in the same session. The agent checks its lines and sends a new block.
-    func askAgain(_ pk: String) {
-        guard case .ready(_, let r?) = states[pk], let s = r.session, let rt = host() else { return }
-        var run = r
-        run.resent = now()
-        run.rounds += 1
-        run.askedAt = nil
-        outputs?.remove(.groomReview, pk)
-        begin(pk, run)
-        Task { [run] in
-            let text = "Check your proposals again. Ask me with AskUserQuestion about each line that you are not sure about. "
-                + "Then end with a new oversire-result block that holds all lines."
-            if case .failure(let e) = await Result(awaiting: { try await rt.send(s, text: text) }) {
-                await MainActor.run { self.finish(pk, run, .failed(e.message, kept: nil)) }
-            }
-        }
-    }
-
-    /// The items of the project as apply targets. An intake item gets its intake page as the link.
-    static func targets(_ snap: ProjectSnapshot, intake: [String: IntakeItem], url: String) -> [String: GroomApplier.Target] {
-        var out: [String: GroomApplier.Target] = [:]
-        for item in snap.items { if let r = item.ref(in: snap.summary.ref) { out[item.key.uppercased()] = .init(ref: r) } }
-        for (key, i) in intake {
-            out[key] = .init(ref: ItemRef(project: snap.summary.ref, id: i.workItemId, key: key, url: URL(string: url) ?? URL(fileURLWithPath: "/")), intake: i)
-        }
-        return out
-    }
-
     /// Writes the checked lines. With `enhance`, the vague items then wait for an Enhance slot.
     /// `only` writes again the failed lines of the last Apply ("Try again").
-    /// The write is the catalog action `groom.apply`: on a client it runs on the home, with the journal.
+    /// The daemon of the home writes them (`groom.apply`).
     func apply(_ pk: String, enhance withEnhance: Bool = false, only: Set<String>? = nil) {
         let review: Review
         var before = GroomOutcome()
@@ -572,11 +383,12 @@ final class GroomAgent {
             set(pk, .failed("OverSire cannot send the lines.", kept: nil))
             return
         }
-        let run = only == nil ? (held[pk] ?? states[pk]?.run) : nil
+        let session = only == nil ? states[pk]?.run?.session ?? found[pk]?.session : nil
         set(pk, .applying(review, done: 0, of: lines.count))
-        let args: [String: JSONValue] = ["project": .string(pk), "lines": sent, "intake": intake, "begin": .bool(only == nil)]
-        Task { [before] in
-            let r = await self.actions.run("groom.apply", ActionArgs(.object(args)))
+        var args: [String: JSONValue] = ["project": .string(pk), "lines": sent, "intake": intake, "begin": .bool(only == nil)]
+        args["review"] = (try? MirrorCodec.body(review))?["at"]
+        Task { [before, args] in
+            let r = await self.actions.daemon("groom.apply", args)
             await MainActor.run {
                 guard case .ok(_, let data?) = r, let raw = data["outcome"], let out = try? MirrorCodec.value(GroomOutcome.self, from: raw) else {
                     // The review stays in the book: a later change of the book shows it again.
@@ -585,14 +397,14 @@ final class GroomAgent {
                     self.set(pk, .failed(why.isEmpty ? "The home gave no result." : why, kept: nil))
                     return
                 }
-                if let run { self.held[pk] = nil; self.stop(run) }
-                if only == nil { self.outputs?.remove(.groomReview, pk) }
+                if let session { self.stop(session) }
+                if only == nil { self.forget(pk) }
                 var total = before
                 total.written += out.written
                 for id in out.written { total.failed[id] = nil }
                 total.failed.merge(out.failed) { _, b in b }
                 total.vague += out.vague.filter { !total.vague.contains($0) }
-                if data["undoable"]?.bool == true { self.undoable.insert(pk) }
+                if data["undoable"]?.bool == true { self.undoable.insert(snap.summary.identifier) }
                 self.set(pk, .applied(review, total))
                 if withEnhance { self.queueEnhance(pk, keys: out.vague, merged: Set(lines.flatMap(\.merged).map { $0.uppercased() })) }
             }
@@ -626,17 +438,52 @@ final class GroomAgent {
         }
     }
 
+    private struct Last: Decodable {
+        var project: String
+        var at: String?           // nil: a review waits, and there is no Groom to undo
+        var changed: [String]
+    }
+
+    /// The Grooms that Undo can put back (`groom.last`): all of them, or that of one project with its changed items.
+    /// Nil: the daemon did not answer.
+    private func last(_ project: String?) async -> [Last]? {
+        switch await actions.daemon("groom.last", project.map { ["project": .string($0)] } ?? [:]) {
+        case .ok(_, let data?): return (try? MirrorCodec.value([Last].self, from: data)) ?? []
+        case .notAllowed(let m) where m != AppActionCatalog.noDaemon: return []
+        default: return nil
+        }
+    }
+
+    func canUndo(_ pk: String) -> Bool { store.snapshots[pk].map { undoable.contains($0.summary.identifier) } ?? false }
+
+    /// One read that the daemon answers is enough: Apply and Undo of this app keep `undoable` current.
+    private func readUndoable() {
+        guard !undoRead, !readingUndo else { return }
+        readingUndo = true
+        Task {
+            let list = await last(nil)
+            await MainActor.run {
+                self.readingUndo = false
+                guard let list else { return }
+                self.undoRead = true
+                self.undoable = Set(list.filter { $0.at != nil }.map(\.project))
+                NotificationCenter.default.post(name: GroomAgent.changed, object: self)
+            }
+        }
+    }
+
     /// The items that changed after the last Groom. Undo leaves them as they are.
     func undoCheck(_ pk: String, done: @escaping ([String]) -> Void) {
+        guard let project = store.snapshots[pk]?.summary.identifier else { done([]); return }
         Task {
-            let changed = await reads.changed(pk)
+            let changed = await last(project)?.first?.changed ?? []
             await MainActor.run { done(changed) }
         }
     }
 
     func undo(_ pk: String, done: @escaping (GroomJournal.UndoOutcome) -> Void) {
         Task {
-            let r = await actions.run("groom.undo", ActionArgs(.object(["project": .string(pk)])))
+            let r = await actions.daemon("groom.undo", ["project": .string(pk)])
             await MainActor.run {
                 var out = GroomJournal.UndoOutcome()
                 switch r {
@@ -645,7 +492,7 @@ final class GroomAgent {
                 default: break
                 }
                 if out.failed[pk] == nil {
-                    self.undoable.remove(pk)
+                    if let id = self.store.snapshots[pk]?.summary.identifier { self.undoable.remove(id) }
                     if self.states[pk]?.isApplied == true { self.drop(pk) }
                 }
                 done(out)
@@ -658,34 +505,39 @@ final class GroomAgent {
     var canReveal: Bool { host() is any Revealing }
 
     func reveal(_ pk: String) {
-        guard let s = (held[pk] ?? state(pk)?.run)?.session, let rt = host() else { return }
+        guard let s = state(pk)?.run?.session ?? found[pk]?.session, let rt = host() else { return }
         Task {
             guard let r = rt as? any Revealing, case .failure(let e) = await Result(awaiting: { try await r.reveal(s) }) else { return }
             await MainActor.run { AlertConfirm.tell("Orca cannot show the session", info: e.message, in: NSApp.keyWindow) }
         }
     }
 
-    /// Stops the session and forgets the run and its review.
+    /// Stops the session and removes the record.
     func discard(_ pk: String) {
-        if let run = held[pk] ?? states[pk]?.run { stop(run) }
-        outputs?.remove(.groomReview, pk)
+        let session = states[pk]?.run?.session ?? found[pk]?.session
+        forget(pk)
+        if let session { stop(session) }
         drop(pk)
     }
 
-    func dismiss(_ pk: String) { drop(pk) }
+    func dismiss(_ pk: String) {
+        if records[pk]?.state == "failed" { forget(pk) }
+        drop(pk)
+        // A review that the error of a call hid comes back.
+        absorb()
+    }
 
     private func drop(_ pk: String) {
-        if let t = held.removeValue(forKey: pk)?.session { questions.untrack(intake: t) }
+        track(pk, nil)
         states[pk] = nil
         selected[pk] = nil
         NotificationCenter.default.post(name: GroomAgent.changed, object: self)
     }
 
-    private func stop(_ run: Run) {
-        if let t = run.session { questions.untrack(intake: t) }
-        if let p = run.pane { dropped.insert(p) }
-        guard let t = run.session, let rt = host() else { return }
-        Task { _ = try? await rt.close(t) }
+    private func stop(_ session: SessionRef) {
+        questions.untrack(intake: session)
+        guard let rt = host() else { return }
+        Task { _ = try? await rt.close(session) }
     }
 
     private func set(_ pk: String, _ s: State) {
