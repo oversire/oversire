@@ -326,16 +326,10 @@ struct ProjectsConfig: Codable {
 
     init() {}
 
-    /// Drops the picks and the all-of flags of accounts that are not tracker accounts.
-    mutating func dropStale(trackers: Set<String>) {
-        picked.removeAll { !trackers.contains($0.split(separator: "/").first.map(String.init) ?? "") }
-        allOf.removeAll { !trackers.contains($0) }
-    }
-
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         workspaces = try c.decodeIfPresent([PlaneWorkspace].self, forKey: .workspaces) ?? []
-        // Keys of GitHub projects ("owner/3") are stale. dropStale removes picks of removed accounts.
+        // Keys of GitHub projects ("owner/3") are stale.
         picked = (try c.decodeIfPresent([String].self, forKey: .picked) ?? []).filter { k in
             let parts = k.split(separator: "/")
             return parts.count == 2 && parts[1].count == 36
@@ -1435,8 +1429,8 @@ var MACHINES = MachinesConfig()
 var MY_EMAIL: String?
 var ACCOUNTS: [AccountConfig] = []
 var MODE: AppMode = .full
-/// On a client: the accounts of the file, unchanged. saveConfig writes them back.
-var KEPT_ACCOUNTS: [AccountConfig] = []
+/// The accounts of the file, as read. saveConfig writes them back: the home daemon holds the accounts (OVERSIRE-1283).
+var KEPT_ACCOUNTS: [AccountConfig]?
 let DEFAULT_BRANCHES: Set<String> = ["main", "develop"]
 
 let repoPattern = try! NSRegularExpression(pattern: "^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$")
@@ -1513,11 +1507,11 @@ func adoptAll(_ c: AppConfig) -> Bool {
     MY_EMAIL = c.email
     MODE = c.mode ?? .full
     ACCOUNTS = c.accountsToLoad()
-    KEPT_ACCOUNTS = MODE == .client ? c.accounts ?? [] : []
+    KEPT_ACCOUNTS = c.accounts
     var moved = false
     if MODE == .full {
-        PROJECTS_CFG.dropStale(trackers: Set(ACCOUNTS.filter { ENV.registry.descriptor($0.account.provider)?.layer == .tracker }.map(\.account.id)))
         moved = LegacyMigration.moveOrca(&ACCOUNTS, machines: &MACHINES, environment: PROJECTS_CFG.orca.legacyEnvironment)
+        if moved { KEPT_ACCOUNTS?.removeAll { $0.account.provider == LegacyMigration.orca } }
         AppEnvironment.applyLegacyFields(ACCOUNTS, to: &PROJECTS_CFG)
     }
     ENV.load(ACCOUNTS)
@@ -1550,6 +1544,7 @@ func adoptLive(_ new: AppConfig, mode: AppMode) -> Set<ConfigPart> {
         MACHINES.hooksConsent = m.hooksConsent
     }
     MY_EMAIL = c.email
+    KEPT_ACCOUNTS = c.accounts
     if mode == .full {
         let accounts = c.accountsToLoad()
         if accounts != ACCOUNTS {
@@ -1558,8 +1553,6 @@ func adoptLive(_ new: AppConfig, mode: AppMode) -> Set<ConfigPart> {
             ENV.load(ACCOUNTS)
             NotificationCenter.default.post(name: AppEnvironment.changed, object: nil)
         }
-    } else {
-        KEPT_ACCOUNTS = c.accounts ?? []
     }
     return restart
 }
@@ -1578,7 +1571,7 @@ func sameJSON<T: Encodable>(_ a: T, _ b: T) -> Bool {
     return (try? e.encode(a)) == (try? e.encode(b))
 }
 
-/// The config of the globals, as saveConfig writes it. On a client, the accounts are the kept ones.
+/// The config of the globals, as saveConfig writes it. The accounts are the kept ones.
 func currentConfig() -> AppConfig {
     var c = AppConfig(repos: PICKED_REPOS.filter { isValidRepo($0) },
                       orgs: PICKED_ORGS.isEmpty ? nil : PICKED_ORGS, pollInterval: POLL_NORMAL,
@@ -1587,7 +1580,7 @@ func currentConfig() -> AppConfig {
                       oneRowPerWorkflow: ONE_ROW_PER_WORKFLOW, latestAcrossBranches: LATEST_ACROSS_BRANCHES,
                       repoColors: REPO_COLORS.isEmpty ? nil : REPO_COLORS, autoUpdate: AUTO_UPDATE,
                       relay: RELAY, notifications: NOTIFICATIONS, tabs: TABS, projects: PROJECTS_CFG, ai: AI_CFG, general: GENERAL, linking: LINKING, agents: AGENTS, logs: LOGS_CFG)
-    c.accounts = MODE == .client ? KEPT_ACCOUNTS : ACCOUNTS
+    c.accounts = KEPT_ACCOUNTS
     c.mode = MODE == .client ? .client : nil
     c.machines = MACHINES == MachinesConfig() ? nil : MACHINES
     c.email = MY_EMAIL
@@ -1610,9 +1603,6 @@ func adoptShared(_ c: AppConfig) {
     if let a = c.ai { AIJobs(a).apply(to: &AI_CFG) }
     MACHINES.sessions = c.machines?.sessions
 }
-
-/// Called after each save. A save can change the project links of the vendor accounts.
-nonisolated(unsafe) var onConfigSaved: () -> Void = {}
 
 /// Called when a save took keys of another process from the file. It adopts them in the running app.
 nonisolated(unsafe) var onConfigMerged: (AppConfig) -> Void = { _ = adoptLive($0, mode: MODE) }
@@ -1648,5 +1638,4 @@ func saveConfig(send: Bool = true) {
             log.error("OverSire did not save config.json. The file has an error or cannot be written.")
         }
     }
-    if MODE == .full { onConfigSaved() }
 }

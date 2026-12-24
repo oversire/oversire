@@ -21,6 +21,7 @@ final class ContractTests: XCTestCase {
         "vendor-action-args": roundTrip(VendorActionArgs.self),
         "vendor-change": roundTrip(VendorChange.self),
         "vendor-account-row": roundTrip(VendorAccountRow.self),
+        "vendor-account-add-args": roundTrip(VendorAccountAddArgs.self),
         "vendor-accounts-sync": roundTrip(VendorAccountsSync.self),
         "vendor-accounts-sync-result": roundTrip(VendorAccountsSyncResult.self),
         "vendor-data-state": roundTrip(VendorDataState.self),

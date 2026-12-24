@@ -22,29 +22,6 @@ final class AppCallsTests: XCTestCase {
         XCTAssertNotNil(r.first?.data?["id"]?.string)
     }
 
-    // OVERSIRE-1238
-    func testAccountChangeFlushesBeforeThePost() async {
-        actor Order {
-            var steps: [String] = []
-            func add(_ s: String) { steps.append(s) }
-        }
-        let rows: [(action: String, outcome: ActionResult, flushes: Bool)] = [
-            ("vendorAccount.add", .ok(summary: "added"), true),
-            ("vendorAccount.add", .failed("no"), true),
-            ("vendorAccount.remove", .ok(summary: "removed"), true),
-            ("vendorAccount.list", .ok(summary: "list"), false),
-        ]
-        for row in rows {
-            let order = Order()
-            let outcome = row.outcome
-            let spec = ActionSpec(id: row.action, title: "T", help: "", kind: .outward) { _ in outcome }
-            let calls = AppCalls(catalog: ActionList([spec]), flush: { await order.add("flush") }) { _ in await order.add("post") }
-            await calls.handle(AppCall(id: "c", action: row.action, args: .object([:])))
-            let steps = await order.steps
-            XCTAssertEqual(steps, row.flushes ? ["flush", "post"] : ["post"], row.action)
-        }
-    }
-
     // OVERSIRE-1252: the app never sends on a call that it got.
     func testFrameWithNoBodyIsRefused() async {
         let posted = Posted()
@@ -409,38 +386,6 @@ final class AppCallsTests: XCTestCase {
         let r = await posted.results
         XCTAssertEqual(r.map(\.status), [.notAllowed])
         XCTAssertEqual(service.registers, 0)
-    }
-
-    // OVERSIRE-889
-    @MainActor
-    func testAgentCannotAddVendorAccount() async {
-        let rig = AccountDeskRig()
-        let desk = rig.desk
-        let specs = VendorAccountActions(link: ActionLink(TestAppData()), desk: { desk }).specs
-        for id in ["vendorAccount.add", "vendorAccount.remove"] {
-            let posted = Posted()
-            let calls = AppCalls(catalog: ActionList(specs)) { await posted.add($0) }
-            await calls.handle(AppCall(id: "a", action: id, args: .object(["provider": .string("plane"), "account": .string("acme"), "token": .string("x")]), agent: "claude s1"))
-            let r = await posted.results
-            XCTAssertEqual(r.map(\.status), [.notAllowed], id)
-            XCTAssertTrue(r.first?.summary.hasPrefix("An agent cannot run \(id)") == true, id)
-        }
-        XCTAssertEqual([rig.state.saved.count, rig.state.removed.count], [0, 0])
-    }
-
-    @MainActor
-    func testAgentCanListAndCheck() async {
-        let rig = AccountDeskRig()
-        let desk = rig.desk
-        rig.state.accounts = [AccountDeskRig.acme]
-        let specs = VendorAccountActions(link: ActionLink(TestAppData()), desk: { desk }).specs
-        for (id, args) in [("vendorAccount.list", [:]), ("vendorAccount.check", ["account": JSONValue.string("acme")])] {
-            let posted = Posted()
-            let calls = AppCalls(catalog: ActionList(specs)) { await posted.add($0) }
-            await calls.handle(AppCall(id: "a", action: id, args: .object(args), agent: "claude s1"))
-            let r = await posted.results
-            XCTAssertEqual(r.map(\.status), [.ok], id)
-        }
     }
 
     // OVERSIRE-936

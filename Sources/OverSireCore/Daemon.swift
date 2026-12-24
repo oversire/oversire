@@ -449,7 +449,6 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let agentTimeTie = "agent-time-tie"
     public static let cliClients = "cli-clients"
     public static let usageLimit = "usage-limit"
-    public static let vendorAccounts = "vendor-accounts"
     public static let vendorData = "vendor-data"
     /// The daemon has a table of actions (OVERSIRE-1252).
     public static let actions = "actions"
@@ -477,7 +476,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     }
 }
 
-/// The body of PUT /v1/vendor-accounts: the vendor accounts of the app of this machine. Loopback only.
+/// The body of PUT /v1/vendor-accounts: the vendor accounts of an app of release 1.
 public struct VendorAccountsSync: Codable, Sendable, Equatable {
     public var accounts: [VendorAccountSecret]
     /// Nil keeps the stored links of the daemon.

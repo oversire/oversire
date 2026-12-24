@@ -1188,6 +1188,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             n.agentDone = false
             PROJECTS_CFG.settings["SLING", default: ProjectLocalSettings()].notifications = n
         }
+        seedVendorAccounts()
         if let s = UIShots.bigtimer { seedBigTimer(s) }
         useSampleMachines()
         agentIndex.poll()
@@ -1198,12 +1199,27 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         }
     }
 
+    /// Settings › Accounts and sync: the rows of the home, in memory.
+    private func seedVendorAccounts() {
+        let repos = ["owner": "flarco", "repos": "flarco/oversire,flarco/arbor"]
+        SettingsPage.providersForm.rows = [
+            VendorAccountRow(id: "plane:ocral", provider: "plane", displayName: "Plane", layer: "tracker", values: ["workspace": "ocral"],
+                             auth: ["token"], secret: "set", state: "ok", user: "Ada Lovelace", projects: ["OVERSIRE"]),
+            VendorAccountRow(id: "github:flarco", provider: "github", displayName: "GitHub", layer: "codeHost", values: repos,
+                             auth: ["cli:gh"], secret: "gh", state: "ok", user: "ada", projects: []),
+            VendorAccountRow(id: "github-actions:flarco", provider: "github-actions", displayName: "GitHub Actions", layer: "ci", values: repos,
+                             auth: ["cli:gh", "token"], secret: "gh", state: "ok", user: "ada", projects: []),
+        ]
+    }
+
     private func seedBigTimer(_ state: String) {
         let a = AccountID(provider: .bigtimer, id: "bt.example.com")
         ACCOUNTS.removeAll { $0.account.provider == .bigtimer }
         ACCOUNTS.append(AccountConfig(account: a, values: ["server": "https://bt.example.com"]))
         ENV.load(ACCOUNTS)
-        ACCOUNT_DESK.seed(a, .success("Ada Lovelace"))
+        SettingsPage.providersForm.rows.append(VendorAccountRow(
+            id: "bigtimer:bt.example.com", provider: "bigtimer", displayName: "Big Timer", layer: "tracker",
+            values: ["server": "https://bt.example.com"], auth: ["token"], secret: "set", state: "ok", user: "Ada Lovelace", projects: []))
         let s: LiveFeedState
         switch state {
         case "connecting": s = .connecting

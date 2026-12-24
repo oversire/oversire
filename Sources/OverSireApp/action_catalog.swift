@@ -23,7 +23,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
             + MemberActions(link: link).specs + AppStartupActions(link: link).specs + ReadActions(link: link).specs + AlertActions().specs + PeopleActions(link: link, people: people).specs
             + LimitActions.specs + PriceActions.specs + AgentActions.specs + TimeActions.specs
             + AutopilotActions(link: link).specs + ConductActions(link: link).specs
-            + VendorAccountActions(link: link, desk: { ACCOUNT_DESK }).specs + CloudActions().specs + extra
+            + VendorAccountActions().specs + CloudActions().specs + extra
         byId = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
 

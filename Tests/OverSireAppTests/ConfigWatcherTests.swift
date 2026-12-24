@@ -193,12 +193,24 @@ final class ConfigReloadTests: XCTestCase {
         (REPOS, ACCOUNTS, MACHINES, MODE, MY_EMAIL, AUTO_UPDATE) = (savedExtra.repos, savedExtra.accounts, savedExtra.machines,
                                                                       savedExtra.mode, savedExtra.email, savedExtra.auto)
         ENV.load(savedExtra.accounts)
+        KEPT_ACCOUNTS = saved.accounts
     }
 
     private func edited(_ change: (inout AppConfig) -> Void) -> AppConfig {
         var c = currentConfig()
         change(&c)
         return c
+    }
+
+    // OVERSIRE-1283: the home holds the accounts. A start keeps the picks of each account and the list of the file.
+    func testStartKeepsAPickOfAnAccountNotInTheFile() {
+        let pick = "bt.example.com/\(UUID().uuidString)"
+        adoptAll(edited {
+            $0.projects?.picked = [pick]
+            $0.accounts = []
+        })
+        XCTAssertEqual(PROJECTS_CFG.picked, [pick])
+        XCTAssertEqual(currentConfig().accounts, [])
     }
 
     func testModeChangeNeedsRestart() async {

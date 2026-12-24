@@ -479,18 +479,14 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         c.appCalls = { [weak self] link in
             let client = link.client(http: DaemonTransport.shared)
             return self.map {
-                AppCalls(catalog: $0.actions, flush: { @MainActor [weak self] in await self?.vendorHandover.flush() }) {
-                    try await client.send($0)
-                }
+                AppCalls(catalog: $0.actions) { try await client.send($0) }
             }
         }
         c.onLocalLive = { [weak self] _ in
-            MainActor.assumeIsolated { self?.vendorHandover.connected() }
             Task { @MainActor in await AIHome.shared.connected() }
             self?.syncPublisher()
         }
         c.group?.onHomeChanged = { [weak self] in
-            MainActor.assumeIsolated { self?.vendorHandover.homeChanged() }
             Task { @MainActor in await AIHome.shared.connected() }
             self?.syncPublisher()
         }
@@ -500,18 +496,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     @MainActor private var thisMacIsHome: Bool {
         guard let l = machineHub.links.first(where: \.local), machineHub.isLive(l.machine) else { return false }
         return relay.group?.isHome(machine: l.machine, local: true) == true
-    }
-    lazy var vendorHandover: VendorHandover = MainActor.assumeIsolated {
-        let daemon = machineHub.local
-        return VendorHandover(world: VendorHandover.World(
-            mode: { MODE },
-            configRead: { CONFIG_READ },
-            isHome: { [unowned self] in thisMacIsHome },
-            info: { try? await daemon.whoami() },
-            accounts: { ENV.accounts },
-            secret: { ENV.secrets.secret($0) },
-            links: { [unowned self] in projectStore.snapshots.values.map { VendorProjectLink(identifier: $0.summary.identifier, account: $0.summary.ref.account) } },
-            send: { try await daemon.sync($0) }))
     }
     func applicationDidFinishLaunching(_ note: Notification) {
         napGuard = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "OverSire answers the CLI and the daemon at all times.")
@@ -693,15 +677,12 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             self.startQuestions()
             self.applyProjectSelection()
             self.bus.post(DataChange(.all, origin: .user))
-            MainActor.assumeIsolated { self.vendorHandover.changed() }
         }
         let resolved = projectCatalog.resolve(PROJECTS_CFG)
         let before = PROJECTS_CFG.settings
         PROJECTS_CFG.migrateRoots(resolved)
         if PROJECTS_CFG.settings != before { saveConfig() }
         projectStore.track(resolved, live: liveProjectKeys())
-        // A saved config can change the project links of the vendor accounts.
-        onConfigSaved = { [weak self] in Task { @MainActor in self?.vendorHandover.linksChanged() } }
         startConfigWatcher()
         MainActor.assumeIsolated { clientMirror?.start() }
         connectDaemon()
@@ -758,7 +739,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         NotificationCenter.default.addObserver(forName: ProjectStore.changed, object: projectStore, queue: .main) { [weak self] _ in
             self?.enhanceAgent.autoStart()
             self?.binder.reconcileParents()
-            MainActor.assumeIsolated { self?.vendorHandover.linksChanged() }
         }
         NotificationCenter.default.addObserver(forName: ReviewBook.changed, object: nil, queue: .main) { [weak self] _ in
             self?.binder.adopt(REVIEWS.rows)
@@ -1100,8 +1080,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     func applyRepoSelection() {
         // A client takes its repos from the mirror.
         guard MODE == .full else { return }
-        // A pick changes the repo accounts.
-        Task { @MainActor in self.vendorHandover.linksChanged() }
         let previous = REPOS
         REPOS = catalog.resolve(picked: PICKED_REPOS, orgs: PICKED_ORGS)
         assignRepoColors(REPOS)
