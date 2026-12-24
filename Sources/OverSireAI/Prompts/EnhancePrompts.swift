@@ -139,12 +139,6 @@ public enum EnhancePrompt {
     /// The user template of enhance.md. The user can change it in Settings.
     public static var template: String { PromptTemplate.all[.enhance]?.userTemplate ?? "" }
 
-    /// What the session enhances. The raw value fills `{{kind}}`.
-    public enum Kind: String, Sendable {
-        case intake = "a new intake item"
-        case ticket = "a tracker item"
-    }
-
     /// The first line of version 1. A saved template with it gets `{{kind}}`.
     static let oldOpening = "You enhance a new intake item."
 
@@ -153,17 +147,5 @@ public enum EnhancePrompt {
     public static func migrate(_ saved: String) -> String {
         if saved.contains("worker_done") { return template }
         return saved.replacingOccurrences(of: oldOpening, with: "You enhance {{kind}}.")
-    }
-
-    public static func input(kind: Kind = .intake, key: String, title: String, url: String, body: String, vision: String? = nil) -> AIInput {
-        var context = ["kind": kind.rawValue, "key": key, "title": title, "url": url]
-        if let vision, !vision.isEmpty { context["vision"] = vision }
-        return AIInput(text: body.isEmpty ? "(no description)" : String(body.prefix(6000)), context: context)
-    }
-
-    /// The template filled with the input. An empty template uses enhance.md.
-    public static func render(_ template: String, _ input: AIInput) -> String {
-        let t = template.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Self.template : template
-        return PromptTemplate.fill(t[...]) { $0 == "text" ? input.text : input[$0] }
     }
 }

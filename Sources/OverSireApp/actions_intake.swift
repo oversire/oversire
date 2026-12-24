@@ -2,10 +2,8 @@ import Foundation
 import OverSireCore
 import OverSireAI
 
-// The intake actions. The daemon runs them, but the app starts `intake.triageAll`.
+// The intake actions. The daemon runs them.
 struct IntakeActions {
-    let link: ActionLink
-
     var specs: [ActionSpec] {
         [
             triage("intake.accept", "Accept", "Accepts an intake item: it becomes a work item.", .change),
@@ -29,16 +27,7 @@ struct IntakeActions {
                                                "priority": ("string", "A priority name.")], required: ["project", "title"]),
                        capability: .intakeCreate),
             ActionSpec(id: "intake.triageAll", title: "Triage all with AI", help: "Starts an Enhance session for each pending intake item of a project.", kind: .change,
-                       input: ActionSpec.args(["project": ItemActions.project], required: ["project"]), capability: .intake) { [link] a in
-                await link.run { d, done in
-                    guard let snap = d.projectStore.snapshot(a.string("project") ?? ""), let items = snap.intake else {
-                        done(.notAllowed("\(a.string("project") ?? "The project") has no intake.")); return
-                    }
-                    guard !items.isEmpty else { done(.ok(summary: "The intake of \(snap.summary.identifier) is empty.")); return }
-                    items.forEach { d.enhanceAgent.start(projectKey: snap.summary.ref.storeKey, target: .intake($0)) }
-                    done(.ok(summary: "Enhance starts for \(items.count) intake item\(items.count == 1 ? "" : "s")."))
-                }
-            },
+                       input: ActionSpec.args(["project": ItemActions.project], required: ["project"]), capability: .intake),
         ]
     }
 
