@@ -193,7 +193,7 @@ public struct DaemonSession: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// One model of an agent CLI. The fields match ModelInfo of AgentBinder and agent-wire.
+/// One model of an agent CLI. The fields match ModelInfo of agent-wire.
 public struct AgentModel: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var name: String?

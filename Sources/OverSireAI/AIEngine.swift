@@ -2,10 +2,10 @@ import Foundation
 import OverSireCore
 
 // ─── AI work ─────────────────────────────────────────────────────────────────
-// An AITask is one unit of AI work. An AIEngine runs it. AIRouter picks the engine.
+// An AITask is one unit of AI work. The engine of the home daemon runs it.
 // Contract/schema/ai-task.json has the JSON form of AITask and AIResult.
 
-/// Open set. Today: the API key of the user and the local CLI (AgentBinder). Later: cloud credits.
+/// Open set. Today: the API key of the user and an agent CLI of the home. Later: cloud credits.
 public struct EngineID: RawRepresentable, Hashable, Sendable, Codable, ExpressibleByStringLiteral, CustomStringConvertible {
     public let rawValue: String
     public init(rawValue: String) { self.rawValue = rawValue }
@@ -121,10 +121,8 @@ public struct AIUsage: Hashable, Sendable, Codable {
     }
 }
 
-/// The reply of an engine. The store keeps the last results.
-public struct AIResult: StoreRecord {
-    public static let collection = "ai-results"
-
+/// The reply of an engine.
+public struct AIResult: Hashable, Sendable, Codable {
     public var schema: Int
     public var task: String
     public var engine: EngineID
@@ -140,13 +138,11 @@ public struct AIResult: StoreRecord {
         self.at = at
         self.usage = usage
     }
-
-    public var id: String { task }
 }
 
 public enum AIError: Error, Equatable, Sendable {
     case notConfigured
-    /// The engine cannot run now. The router tries the next engine.
+    /// The engine cannot run now.
     case unavailable(String)
     case unsupported(AITaskKind)
     case http(Int, String)
@@ -167,12 +163,26 @@ public enum AIError: Error, Equatable, Sendable {
     }
 }
 
-public protocol AIEngine: Sendable {
-    var id: EngineID { get }
-    /// False when the engine has no setup or no credit. The router then tries the next engine.
-    func available() async -> Bool
-    /// The reply text. Throw AIError.unavailable to give the task to the next engine.
-    func run(_ task: AITask) async throws -> String
+public enum AIFormat: String, Codable, Sendable { case openai, anthropic }
+
+/// The body of PUT /v1/ai/key on the daemon of this Mac. An empty key deletes the key.
+/// `format` and `baseURL` come together: the pair that a person tested.
+public struct AIKeySet: Hashable, Sendable, Codable {
+    public var key: String
+    public var format: AIFormat?
+    public var baseURL: String?
+
+    public init(key: String, format: AIFormat? = nil, baseURL: String? = nil) {
+        self.key = key
+        self.format = format
+        self.baseURL = baseURL
+    }
+}
+
+extension DaemonClient {
+    public func setAIKey(_ k: AIKeySet) async throws {
+        _ = try await send(json("PUT", "/v1/ai/key", k))
+    }
 }
 
 // ─── Cloud routes ────────────────────────────────────────────────────────────

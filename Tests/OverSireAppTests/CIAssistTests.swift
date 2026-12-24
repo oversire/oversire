@@ -28,7 +28,7 @@ final class CIAssistTests: XCTestCase {
         engine.on(.failureReason, .success(reply))
         let path = NSTemporaryDirectory() + "ci-assist-\(UUID().uuidString).json"
         defer { try? FileManager.default.removeItem(atPath: path) }
-        let cia = CIAssist(path: path, ai: { AIClient(cfg: AIConfig(), router: AIRouter(engines: [engine])) },
+        let cia = CIAssist(path: path, ai: { AIClient(cfg: AIConfig(), forward: engine.forward) },
                            changedFiles: { _, _ in ["Sources/Store.swift"] })
         let log = CILog.clean(try String(contentsOf: fixtureDir("ci").appendingPathComponent("job-log.txt"), encoding: .utf8))
 
@@ -60,7 +60,7 @@ final class CIAssistTests: XCTestCase {
     }
 
     private func assist(_ engine: FakeAIEngine) -> CIAssist {
-        CIAssist(path: NSTemporaryDirectory() + "ci-assist-\(UUID().uuidString).json", ai: { AIClient(cfg: AIConfig(), router: AIRouter(engines: [engine])) },
+        CIAssist(path: NSTemporaryDirectory() + "ci-assist-\(UUID().uuidString).json", ai: { AIClient(cfg: AIConfig(), forward: engine.forward) },
                  changedFiles: { _, _ in [] })
     }
 

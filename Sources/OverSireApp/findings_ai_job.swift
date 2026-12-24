@@ -97,7 +97,7 @@ final class FindingsAIJob {
             }
         }
         guard !ranked.isEmpty || note != nil else { return .failure(failure ?? .badReply("No findings and no CI stats.")) }
-        let model = ai.cfg.engine == .localCLI ? [ai.cfg.cliHarness, ai.cfg.cliModel].filter { !$0.isEmpty }.joined(separator: " · ") : ai.cfg.apiKey.model
+        let model = ai.cfg.engine == .localCLI ? [ai.cfg.cliHarness, ai.cfg.cliModel].filter { !$0.isEmpty }.joined(separator: " · ") : ai.cfg.model
         let out = VerifyFindingsAI(week: week, at: now, model: model.isEmpty ? nil : model,
                                    findings: ranked.map { VerifyFindingAI(id: $0.id, rank: $0.rank, why: $0.why, fix: $0.fix, fixShape: $0.fixShape,
                                                                          diff: $0.diff, steps: $0.steps.isEmpty ? nil : $0.steps) },

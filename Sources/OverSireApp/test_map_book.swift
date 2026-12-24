@@ -205,7 +205,7 @@ final class TestMapBook {
             guard let self else { return }
             let p: TestMapProposal
             do {
-                p = try TestMapPrompts.parse(try r.get(), base: v?.map.revision ?? 0, mode: mode, engine: ai.router.engines.first?.id ?? .apiKey, at: self.now())
+                p = try TestMapPrompts.parse(try r.get(), base: v?.map.revision ?? 0, mode: mode, engine: ai.cfg.engine.id, at: self.now())
             } catch {
                 done(.failure(.ai(error as? AIError ?? .badReply(error.localizedDescription))))
                 return

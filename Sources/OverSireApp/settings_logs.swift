@@ -248,10 +248,6 @@ extension SettingsPage {
                          settingsChanged()
                          logs?.prune()
                      }),
-            SwitchRow("Keep AI input and output", note: "Turn off to keep only the job, the time, the tokens and the result.", on: LOGS_CFG.keepAIText) {
-                LOGS_CFG.keepAIText = $0
-                settingsChanged()
-            },
             FieldRow("Detail", note: "Debug also logs each poll and each history read.",
                      PopUp(["Normal", "Debug"], selected: LOGS_CFG.debug ? 1 : 0, label: "Detail") { i in
                          LOGS_CFG.debug = i == 1

@@ -492,23 +492,27 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
         c.onLocalLive = { [weak self] _ in
             MainActor.assumeIsolated { self?.vendorHandover.connected() }
+            Task { @MainActor in await AIHome.shared.connected() }
             self?.syncPublisher()
         }
         c.group?.onHomeChanged = { [weak self] in
             MainActor.assumeIsolated { self?.vendorHandover.homeChanged() }
+            Task { @MainActor in await AIHome.shared.connected() }
             self?.syncPublisher()
         }
         return c
     }()
+    /// True when the link to the local daemon is live and this Mac is the home.
+    @MainActor private var thisMacIsHome: Bool {
+        guard let l = machineHub.links.first(where: \.local), machineHub.isLive(l.machine) else { return false }
+        return relay.group?.isHome(machine: l.machine, local: true) == true
+    }
     lazy var vendorHandover: VendorHandover = MainActor.assumeIsolated {
         let daemon = machineHub.local
         return VendorHandover(world: VendorHandover.World(
             mode: { MODE },
             configRead: { CONFIG_READ },
-            isHome: { [unowned self] in
-                guard let l = machineHub.links.first(where: \.local), machineHub.isLive(l.machine) else { return false }
-                return relay.group?.isHome(machine: l.machine, local: true) == true
-            },
+            isHome: { [unowned self] in thisMacIsHome },
             info: { try? await daemon.whoami() },
             accounts: { ENV.accounts },
             secret: { ENV.secrets.secret($0) },
@@ -1359,6 +1363,11 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         settings.call = actions.forward
         settings.sourceName = actions.sourceName
         settings.sent = { [weak self] in Task { @MainActor in (self?.clientMirror ?? self?.homeMirror)?.pull() } }
+        AIHome.shared.forward = actions.forward
+        AIHome.shared.thisHome = { [weak self] in
+            guard let self, self.thisMacIsHome else { return nil }
+            return self.localDaemon()
+        }
         projectCatalog.forwardRefresh = { [weak self] workspace, done in
             guard let self else { return }
             Task {

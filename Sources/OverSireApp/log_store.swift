@@ -75,10 +75,6 @@ final class LogStore: LogSink, @unchecked Sendable {
     func write(_ entry: LogEntry) {
         var e = Self.redact(entry, secrets: secrets)
         let c = cfg()
-        if !c.keepAIText {
-            e.input = nil
-            e.output = nil
-        }
         // A verbose warning is a quiet failure: a cancel, or a network error while this Mac is offline (OVERSIRE-431).
         let keep = e.verbose != true || c.debug
         if keep {

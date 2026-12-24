@@ -33,7 +33,7 @@ final class StatusJobTests: XCTestCase {
         job = StatusJob(path: dir.path + "/status.json", agents: agents,
                         queue: WorkQueue(writes: writes, store: projects, agents: agents))
         job.now = { [unowned self] in self.clock }
-        job.ai = { [unowned self] in AIClient(cfg: AIConfig(), router: AIRouter(engines: [self.engine])) }
+        job.ai = { [unowned self] in AIClient(cfg: AIConfig(), forward: self.engine.forward) }
         world = (WorkstreamIndex(), projects)
     }
 

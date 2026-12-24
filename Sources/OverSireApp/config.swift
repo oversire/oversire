@@ -1,9 +1,7 @@
 import Foundation
-import AgentBinder
 import OverSireCore
 import OverSireAI
 import OverSireSync
-import AIEngineAgentBinder
 import TrackerPlane
 import CryptoKit
 import os
@@ -947,7 +945,9 @@ struct RuntimeConfig: Codable, Equatable {
     static let intakeKey = "intake"
     static let knownAgents = ["claude", "codex", "opencode"]
     /// The CLIs that an agent can have as its base, in menu order.
-    static let baseCLIs = Harness.allBuiltIn.filter { ![.opencode2, .fake, .native].contains($0) }.map(\.rawValue)
+    static let baseCLIs = ["claude", "codex", "opencode", "pi", "copilot", "cursor", "gemini"]
+    /// The program name of a CLI.
+    static func program(_ cli: String) -> String { cli == "cursor" ? "cursor-agent" : cli }
 
     var agent = "claude"
     var prompt = RuntimeConfig.defaultPrompt
@@ -1011,10 +1011,10 @@ struct RuntimeConfig: Codable, Equatable {
         }
     }
 
-    /// The Harness name of a CLI name or a program path, else nil.
+    /// The CLI name of a CLI name or a program path, else nil.
     static func baseCLI(_ program: String) -> String? {
         let p = (program as NSString).lastPathComponent
-        let name = p == Harness.cursor.binaryName ? Harness.cursor.rawValue : p
+        let name = p == Self.program("cursor") ? "cursor" : p
         return baseCLIs.contains(name) ? name : nil
     }
 
@@ -1131,7 +1131,7 @@ struct RuntimeConfig: Codable, Equatable {
         commands[key] = t == defaultCommand(key).template && !added ? nil : t
     }
 
-    /// The agents of the Start and New menus: the CLIs of AgentBinder, then the added agents.
+    /// The agents of the Start and New menus: the base CLIs, then the added agents.
     var startAgents: [String] {
         var out = Self.baseCLIs
         for a in agents where !out.contains(a) { out.append(a) }
@@ -1238,7 +1238,11 @@ struct OrcaConfig: Codable, Equatable {
     }
 }
 
-enum AIEngineChoice: String, Codable { case apiKey, localCLI }
+enum AIEngineChoice: String, Codable {
+    case apiKey, localCLI
+
+    var id: EngineID { self == .localCLI ? .localCLI : .apiKey }
+}
 
 // What a job does when the local CLI fails. Each fallback goes to the log.
 enum AIFallback: String, Codable { case apiKey, wait, skip }
@@ -1246,7 +1250,7 @@ enum AIFallback: String, Codable { case apiKey, wait, skip }
 // The API key is in the Keychain, not here.
 struct AIConfig: Codable, Equatable {
     var engine = AIEngineChoice.apiKey
-    // The local CLI engine (AgentBinder). Empty model or effort uses the default of the CLI.
+    // The agent CLI engine. Empty model or effort uses the default of the CLI.
     var cliHarness = ""
     var cliModel = ""
     var cliEffort = ""
@@ -1308,17 +1312,27 @@ struct AIConfig: Codable, Equatable {
         assistant = try c.decodeIfPresent(JSONValue.self, forKey: .assistant)
     }
 
-    var apiKey: APIKeyConfig { APIKeyConfig(format: format, baseURL: baseURL, model: model, effort: effort, maxTokens: maxTokens) }
+    /// The keys of the section `engine` of the daemon. They have the same names here.
+    private static let engineKeys: Set = ["engine", "cliHarness", "cliModel", "cliEffort", "cliLimitPause", "fallback", "format",
+                                          "baseURL", "model", "effort", "maxTokens", "extraContext", "enabled"]
 
-    var localCLI: LocalCLIConfig {
-        LocalCLIConfig(harness: cliHarness, model: cliModel, effort: cliEffort, limitPause: Double(cliLimitPause))
+    var engineValues: [String: JSONValue] {
+        guard case .object(let all)? = try? MirrorCodec.body(self) else { return [:] }
+        return all.filter { Self.engineKeys.contains($0.key) }
+    }
+
+    /// Takes the engine settings of the home.
+    mutating func adopt(engine values: [String: JSONValue]) {
+        guard case .object(var all)? = try? MirrorCodec.body(self) else { return }
+        all.merge(values.filter { Self.engineKeys.contains($0.key) }) { _, new in new }
+        if let c = try? MirrorCodec.value(AIConfig.self, from: .object(all)) { self = c }
     }
 
     func fingerprint(key: String) -> String { Self.hash("\(format.rawValue)|\(baseURL)|\(model)|\(key)") }
 
     var cliFingerprint: String { Self.hash("\(EngineID.localCLI)|\(cliHarness)") }
 
-    private static func hash(_ raw: String) -> String {
+    static func hash(_ raw: String) -> String {
         SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -1339,7 +1353,7 @@ struct AIConfig: Codable, Equatable {
 // Settings › Logs.
 struct LogConfig: Codable, Equatable {
     var keepDays = 7
-    var keepAIText = true               // the input and the output of AI jobs
+    var keepAIText = true               // no code reads it: a save keeps it for an old app
     var debug = false                   // also each poll and each screen read
     var menuMark = true                 // a ▲ on the menu bar light while a problem is open
 

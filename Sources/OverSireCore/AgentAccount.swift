@@ -2,7 +2,6 @@ import Foundation
 
 // ─── Agent accounts ─────────────────────────────────────────────────────────
 // The JSON form is in Contract/schema/agent-account.json.
-// The names start with Agent: AgentBinder exports Limits, LimitWindow and WindowKey.
 
 /// The agent-wire account id. Opaque and stable, never an email.
 public struct AgentAccountID: RawRepresentable, Codable, Hashable, Sendable, ExpressibleByStringLiteral, CustomStringConvertible {

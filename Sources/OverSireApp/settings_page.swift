@@ -269,10 +269,10 @@ final class SettingsPage: Page, NSTextFieldDelegate {
     override func reveal(_ id: String) -> Bool { reveal(id, flash: nil) }
 
     // A titled card. A route anchor and the search scroll to it.
-    func section(_ anchor: SettingsAnchor, _ rows: [NSView]) -> NSView {
+    func section(_ anchor: SettingsAnchor, _ rows: [NSView], title: String? = nil) -> NSView {
         let c = ListCard()
         rows.forEach { c.add($0) }
-        let v = NSStackView(v: [SectionTitle(anchor.title)], spacing: 6)
+        let v = NSStackView(v: [SectionTitle(title ?? anchor.title)], spacing: 6)
         v.addFull(c)
         v.identifier = anchor.id
         return v

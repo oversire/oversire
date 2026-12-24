@@ -1,6 +1,20 @@
 import Foundation
 import OverSireCore
 
+/// The system and user text of one prompt.
+public struct AIPrompt: Hashable, Sendable {
+    public var system: String
+    public var user: String
+    /// Nil uses the limit of the engine settings.
+    public var maxTokens: Int?
+
+    public init(system: String, user: String, maxTokens: Int? = nil) {
+        self.system = system
+        self.user = user
+        self.maxTokens = maxTokens
+    }
+}
+
 extension AITaskKind {
     /// The prompt of the kind for the input. The text comes from Contract/prompts/<kind>.md.
     /// Each kind has an AIInput builder next to its reply parser.
