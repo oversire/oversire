@@ -147,9 +147,8 @@ final class DaemonTransportTests: XCTestCase {
         let c = DaemonClient(base: DaemonClient.loopback, token: nil, http: t)
         _ = try? await c.sessions()
         _ = try? await c.workspaces()
-        _ = try? await c.ask(session: "s", text: "hi")
         XCTAssertEqual(short.n, 1)
-        XCTAssertEqual(long.n, 2)
+        XCTAssertEqual(long.n, 1)
     }
 
     func testMemberCallGoesOnTheLongSession() async {

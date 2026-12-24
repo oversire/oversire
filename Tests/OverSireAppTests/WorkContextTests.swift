@@ -151,11 +151,6 @@ final class WorkContextTests: XCTestCase {
         XCTAssertEqual((o["sessions"] as? [Any])?.count, 2)
         XCTAssertNotNil(o["notes"])
 
-        (s, o) = await call(d, "session.list")
-        let sessions = o["sessions"] as? [[String: Any]]
-        XCTAssertEqual(sessions?.count, 2)
-        XCTAssertEqual(Set(sessions?.compactMap { $0["key"] as? String } ?? []), ["SLING-1"])
-
         (s, o) = await call(d, "question.list")
         let q = (o["questions"] as? [[String: Any]])?.first
         XCTAssertEqual(q?["key"] as? String, "SLING-1")

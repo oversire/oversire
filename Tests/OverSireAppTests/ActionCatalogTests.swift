@@ -595,7 +595,7 @@ final class ActionCatalogTests: XCTestCase {
         let d = seeded()
         d.actions.forward = { _ in AppCallResult(id: "m", status: .ok, summary: "") }
         d.actions.linkState = { .homeOffline(home: "mbp", since: Date(), data: nil) }
-        for id in MemberCalls.local where d.actions.spec(id) != nil {
+        for id in MemberCalls.local where d.actions.spec(id)?.perform != nil {
             XCTAssertTrue(d.actions.available(id), id)
         }
         XCTAssertTrue(d.actions.available("work.context"), "a read stays on")

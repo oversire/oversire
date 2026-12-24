@@ -26,45 +26,14 @@ struct SessionActions {
                                                                "why": ("string", "One sentence in the prompt, for example why the items are one chain.")],
                                                               required: ["keys"]), capability: .sessionInput),
             ActionSpec(id: "session.send", title: "Send to session", help: "Types the text into the agent terminal of the item and presses Return.", kind: .outward,
-                       input: ActionSpec.args(["key": key, "text": ("string", "The text.")], required: ["key", "text"]), capability: .sessionInput) { a in
-                await link.item(a) { d, f, done in
-                    guard let text = a.string("text"), !text.isEmpty else { done(.notAllowed("The text is empty.")); return }
-                    guard d.agentIndex.agent(f.item.key) != nil else { done(.notAllowed("\(f.item.key) has no session.")); return }
-                    d.agentIndex.send(f.item.key, text: text) { e in done(e.map { .failed($0.message) } ?? .ok(summary: "Sent to the session of \(f.item.key).")) }
-                }
-            },
+                       input: ActionSpec.args(["key": key, "text": ("string", "The text.")], required: ["key", "text"]), capability: .sessionInput),
             ActionSpec(id: "session.reveal", title: "Show terminal", help: "Shows the agent terminal of the item in Orca.", kind: .change,
-                       input: ActionSpec.args(["key": key, "card": ("string", "An Orca card id, in place of a key.")]), capability: .reveal) { a in
-                await link.run { d, done in
-                    if let card = a.string("card") {
-                        d.agentIndex.reveal(card: card) { done($0.map { .failed("Orca cannot show the worktree: \($0.message)") } ?? .ok(summary: "Orca shows the worktree.")) }
-                        return
-                    }
-                    guard let k = a.string("key"), d.agentIndex.agent(k) != nil else { done(.notAllowed("Give the key of an item with a session.")); return }
-                    d.agentIndex.reveal(k) { done($0.map { .failed("Orca cannot show the terminal: \($0.message)") } ?? .ok(summary: "Orca shows the terminal of \(k.uppercased()).")) }
-                }
-            },
+                       input: ActionSpec.args(["key": key, "card": ("string", "An Orca card id, in place of a key.")]), capability: .reveal),
             ActionSpec(id: "session.history", title: "Session history", help: "Reads the turns of the agent session of the item: the first prompt, earlier turns and the last turn.",
-                       kind: .read, input: ActionSpec.args(["key": key], required: ["key"]), capability: .sessionHistory) { a in
-                await link.item(a) { d, f, done in
-                    d.agentIndex.history(f.item.key) { r in
-                        switch r {
-                        case .success(let digest): done(.ok(summary: "\(digest.turns) turns.", data: JSONValue(encoding: digest)))
-                        case .failure(let e): done(.failed(e.message))
-                        }
-                    }
-                }
-            },
+                       kind: .read, input: ActionSpec.args(["key": key], required: ["key"]), capability: .sessionHistory),
             ActionSpec(id: "session.tail", title: "Session screen", help: "Reads the last lines of the agent terminal of the item.", kind: .read,
                        input: ActionSpec.args(["key": key, "lines": ("integer", "The number of lines, at most 200. Default 40.")], required: ["key"]),
-                       capability: .sessionTail) { a in
-                await link.item(a) { d, f, done in
-                    guard d.agentIndex.agent(f.item.key) != nil else { done(.notAllowed("\(f.item.key) has no session.")); return }
-                    d.agentIndex.tail(f.item.key, lines: min(200, max(1, a.int("lines") ?? 40))) { lines in
-                        done(.ok(summary: lines.isEmpty ? "The screen is empty." : lines.joined(separator: "\n")))
-                    }
-                }
-            },
+                       capability: .sessionTail),
             ActionSpec(id: "question.answer", title: "Answer question", help: "Answers an open agent question. `answers` maps each question item id to an option label, a list of labels, or free text. With one item, `answer` is enough.",
                        kind: .change, input: ActionSpec.args(["id": ("string", "The question id."), "answers": ("object", "Item id → label, labels or text."),
                                                               "answer": ("string", "The answer of a question with one item."), "note": ("string", "A note for the agent.")],
