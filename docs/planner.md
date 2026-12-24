@@ -47,12 +47,12 @@ The hub checks each line before it writes the suggestion. It drops a line that m
 - `hourly`: at most one run each hour. A held item gets a run at once.
 - `live`: a run on each trigger (item created, done or reopened, a queue change, a PR merged, a CI failure).
 
-## Signals from the Mac
+## Signals from the home
 
-The app sends two signals when it has a cloud account. Only paths leave the Mac, never file text.
+The home daemon collects two signals when it has a cloud account with the Planner. It writes them to the home store, and the state sync sends them to the cloud. Only paths leave the machine, never file text.
 
-- **Changed paths** (`ChangedPaths`). Every 120 s, for each running session with a checkout: `git diff --name-only` against the merge base with the default branch, plus the untracked files. The app sends a set only when it changed. The runner sends the same data as a `paths` message for its own work orders.
-- **Area candidates** (`AreaCandidates`). Once a day, for each project repo: the import graph of the Swift, Go and TS/JS files. Hubs are the top 5% of the nodes by importers. Clusters are groups of files that import each other. The hub turns them into proposed areas.
+- **Changed paths** (`ChangedPaths`). Every 120 s, for each session of the home that starts, works or waits and has an item: the files that each checkout of its folder (or of the worktree group of the item) changed since it left the HEAD of the main checkout, plus the untracked files. The daemon writes a list only when it changed. The runner sends the same data as a `paths` message for its own work orders.
+- **Area candidates** (`AreaCandidates`). Once a day, for each project with a local folder: the import graph of the Swift, Go and TS/JS files. Hubs are the top 5% of the nodes by importers. Clusters are groups of files that import each other. The hub turns them into proposed areas. `oversire area scan [PROJECT]` and the button Scan imports read them at once.
 
 ## Settings
 

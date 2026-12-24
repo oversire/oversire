@@ -247,7 +247,8 @@ extension SettingsPage {
         let book = data.planner
         let catalog = book.catalog(pk)
         let add = ActionButton("Add area…", symbol: "plus") { [weak self] in self?.addArea(pk) }
-        let scan = ActionButton("Scan imports", symbol: "arrow.triangle.branch") { [weak self] in self?.app?.scanImportGraphs(force: true) }
+        let scan = ActionButton("Scan imports", symbol: "arrow.triangle.branch")
+        scan.onClick = { [weak self, weak scan] in self?.scanImports(scan) }
         scan.toolTip = "Read the imports of the repo and propose areas. Only paths go to the cloud."
         scan.isEnabled = hasCloud
         let rows: [NSView] = catalog.areas.map { a in
@@ -276,6 +277,21 @@ extension SettingsPage {
         v.addFull(NSTextField.text("A path rule is a glob: * is one part of a path, ** is any number of parts. Your rules win over learned and graph rules.",
                                    size: 11.5, color: Palette.dim, lines: 2))
         return v
+    }
+
+    /// The home daemon reads the imports of each project. The candidates come back through the store.
+    private func scanImports(_ button: ActionButton?) {
+        guard let forward = data.actions.forward else { return ClickToast.show(AppActionCatalog.noDaemon, bad: true) }
+        button?.busy("Scanning…")
+        Task { @MainActor in
+            do {
+                let r = try await forward(MemberCallRequest(action: "area.scan"))
+                ClickToast.show(r.summary, bad: r.status != .ok)
+            } catch {
+                ClickToast.show((error as? ProviderError)?.message ?? error.localizedDescription, bad: true)
+            }
+            button?.done()
+        }
     }
 
     private func addArea(_ pk: String) {
