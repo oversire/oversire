@@ -152,34 +152,6 @@ final class EpicAutoCloseTests: XCTestCase {
         await poll()
         XCTAssertTrue(closer.memory.closed.isEmpty)
     }
-
-    func testActionSetsAndWritesOneRow() async throws {
-        let saved = PROJECTS_CFG
-        defer { PROJECTS_CFG = saved }
-        let rig = try await EpicRig()
-        let spec = EpicActions(link: ActionLink(rig.d)).specs.first { $0.id == "epic.autoClose" }!
-        let caller = ActionCaller.cli(agent: "codex s1")
-        let read = await spec.perform!(ActionArgs(.object(["project": .string("FAKE")]), caller: caller))
-        guard case .ok(_, let data) = read else { return XCTFail("\(read)") }
-        XCTAssertEqual(data?["on"]?.bool, true)
-        let off = await spec.perform!(ActionArgs(.object(["project": .string("FAKE"), "on": .bool(false)]), caller: caller))
-        guard case .ok(_, let offData) = off else { return XCTFail("\(off)") }
-        XCTAssertEqual(offData?["on"]?.bool, false)
-        XCTAssertFalse(PROJECTS_CFG.local("FAKE").closeDoneEpics)
-        let row = await rig.row(.projectSettingsChanged)
-        XCTAssertEqual(row?.actorType, .agent)
-        XCTAssertEqual(row?.payload?["fields"]?.array?.compactMap(\.string), ["epicAutoClose"])
-        XCTAssertEqual(row.map { EventCatalog.repo.problems($0) }, [])
-        let same = await spec.perform!(ActionArgs(.object(["project": .string("FAKE"), "on": .bool(false)]), caller: caller))
-        guard case .ok = same else { return XCTFail("\(same)") }
-        let n = await rig.outlet.rows.filter { $0.kind == .projectSettingsChanged }.count
-        XCTAssertEqual(n, 1, "no change, no row")
-        let readOff = await spec.perform!(ActionArgs(.object(["project": .string("FAKE")]), caller: caller))
-        guard case .ok(_, let readData) = readOff else { return XCTFail("\(readOff)") }
-        XCTAssertEqual(readData?["on"]?.bool, false)
-        let miss = await spec.perform!(ActionArgs(.object(["project": .string("NOPE")]), caller: caller))
-        XCTAssertEqual(miss, .notAllowed("OverSire has no loaded project NOPE."))
-    }
 }
 
 /// A mutable value that a test closure writes and the test reads.

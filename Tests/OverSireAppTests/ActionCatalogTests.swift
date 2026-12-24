@@ -464,188 +464,6 @@ final class ActionCatalogTests: XCTestCase {
         XCTAssertEqual(d.actions.supported(d).filter { ids.contains($0.id) }.count, ids.count)
     }
 
-    func testSetEpicByTitleAndNone() async throws {
-        let rig = try await EpicRig()
-        let key = rig.items[0].key
-        let set = await rig.d.actions.run("item.setEpic", args(["key": .string(key), "epic": .string("review DESK")]))
-        XCTAssertEqual(set, .ok(summary: "\(key) is in Review desk."))
-        var snap = await rig.snapshot()
-        XCTAssertEqual(snap?.epicId(of: rig.items[0].id), rig.epic.id)
-        let none = await rig.d.actions.run("item.setEpic", args(["key": .string(key), "epic": .string("none")]))
-        XCTAssertEqual(none, .ok(summary: "\(key) is in no epic."))
-        snap = await rig.snapshot()
-        XCTAssertNil(snap?.epicId(of: rig.items[0].id))
-        let bad = await rig.d.actions.run("item.setEpic", args(["key": .string(key), "epic": .string("Nope")]))
-        XCTAssertEqual(bad, .notAllowed("FAKE has no epic Nope. It has: e1 Review desk."))
-    }
-
-    func testCloseEpicRefusesOpenItems() async throws {
-        let rig = try await EpicRig()
-        for i in rig.items.prefix(2) { try await rig.fake.setEpic(rig.epic.id, for: i) }
-        await rig.reload()
-        let close = args(["project": .string("FAKE"), "epic": .string(rig.epic.id.rawValue)])
-        let refused = await rig.d.actions.run("epic.close", close)
-        XCTAssertEqual(refused, .notAllowed("2 items are open."))
-        for i in rig.items.prefix(2) { try await rig.fake.update(i, ItemPatch(status: "s-done")) }
-        await rig.reload()
-        let ok = await rig.d.actions.run("epic.close", close)
-        XCTAssertEqual(ok, .ok(summary: "Epic Review desk is done."))
-        let snap = await rig.snapshot()
-        XCTAssertEqual(snap?.epic(rig.epic.id)?.state, .done)
-    }
-
-    func testEpicListCreateUpdateAndAddItems() async throws {
-        let rig = try await EpicRig()
-        let make = await rig.d.actions.run("epic.create", args(["project": .string("FAKE"), "title": .string("Billing"), "targetDate": .string("2030-01-31")]))
-        guard case .ok(_, let data) = make else { return XCTFail("\(make)") }
-        let id = try XCTUnwrap(data?["id"]?.string)
-        let bad = await rig.d.actions.run("epic.create", args(["project": .string("FAKE"), "title": .string("X"), "targetDate": .string("soon")]))
-        XCTAssertEqual(bad, .notAllowed("targetDate must be a date as YYYY-MM-DD."))
-        let upd = await rig.d.actions.run("epic.update", args(["project": .string("FAKE"), "epic": .string("Billing"), "state": .string("active"), "targetDate": .string("none")]))
-        XCTAssertEqual(upd, .ok(summary: "Epic Billing is updated."))
-        let snap = await rig.snapshot()
-        XCTAssertEqual(snap?.epic(EpicID(rawValue: id))?.state, .active)
-        XCTAssertNil(snap?.epic(EpicID(rawValue: id))?.targetDate)
-        let none = await rig.d.actions.run("epic.update", args(["project": .string("FAKE"), "epic": .string("Billing")]))
-        XCTAssertEqual(none, .notAllowed("Give a field to change."))
-        let keys = rig.items.prefix(2).map { JSONValue.string($0.key) }
-        let add = await rig.d.actions.run("epic.addItems", args(["project": .string("FAKE"), "epic": .string(id), "keys": .array(keys)]))
-        XCTAssertEqual(add, .ok(summary: "2 items are in Billing."))
-        let added = await rig.snapshot()
-        XCTAssertEqual(rig.items.prefix(2).map { added?.epicId(of: $0.id)?.rawValue }, [id, id])
-        let missing = await rig.d.actions.run("epic.addItems", args(["project": .string("FAKE"), "epic": .string(id), "keys": .array([.string("FAKE-99")])]))
-        XCTAssertEqual(missing, .notAllowed("FAKE has no loaded item FAKE-99."))
-    }
-
-    func testPostEpicUpdateMarksAndRefreshes() async throws {
-        let rig = try await EpicRig()
-        let epic: Epic = rig.epic
-        _ = await rig.rows(count: 1)
-        let ok: Bool = await withCheckedContinuation { c in
-            DispatchQueue.main.async {
-                rig.d.projectStore.postEpicUpdate(epic, health: .offTrack, note: "Two items slip.", by: EventActor(type: .agent, name: "codex")) { c.resume(returning: $0) }
-            }
-        }
-        XCTAssertTrue(ok)
-        let kept = rig.fake.postedUpdates
-        XCTAssertEqual(kept.map(\.markdown), ["Two items slip."])
-        await until("the view shows the health") { await rig.snapshot()?.epic(epic.id)?.health == .offTrack }
-        await until("the mark ends") { await MainActor.run { rig.d.projectStore.writeActors.isEmpty } }
-        let missing: Bool = await withCheckedContinuation { c in
-            DispatchQueue.main.async {
-                var gone = epic
-                gone = Epic(id: "nope", title: gone.title, state: .active, url: "", project: gone.project)
-                rig.d.projectStore.postEpicUpdate(gone, health: .onTrack, note: "x") { c.resume(returning: $0) }
-            }
-        }
-        XCTAssertFalse(missing)
-        await until("the mark ends after a failure") { await MainActor.run { rig.d.projectStore.writeActors.isEmpty } }
-    }
-
-    func testUpdateHealthWritesOneRow() async throws {
-        let rig = try await EpicRig()
-        _ = await rig.rows(count: 1)
-        let secret = "Private plan text for the board."
-        let r = await rig.d.actions.run("epic.update", args(["project": .string("FAKE"), "epic": .string("Review desk"), "state": .string("active"),
-                                                              "health": .string("at_risk"), "note": .string(secret)]))
-        XCTAssertEqual(r, .ok(summary: "Epic Review desk is updated."))
-        let found = await rig.row(.epicUpdated)
-        let row = try XCTUnwrap(found)
-        let all = await rig.rows(count: 2)
-        XCTAssertEqual(all.filter { $0.kind == .epicUpdated }.count, 1)
-        XCTAssertEqual(row.payload?["fields"], .array([.string("state"), .string("health"), .string("note")]))
-        XCTAssertEqual(row.payload?["health"], .string("at_risk"))
-        XCTAssertEqual(row.payload?["state"], .string("active"))
-        XCTAssertFalse(row.summary.contains(secret))
-        XCTAssertFalse(String(describing: row.payload).contains(secret))
-        let posted = rig.fake.postedUpdates
-        XCTAssertEqual(posted.map(\.markdown), [secret])
-        XCTAssertEqual(posted.map(\.health), [.atRisk])
-        await until("the view shows the state") { await rig.snapshot()?.epic(rig.epic.id)?.state == .active }
-        // A health with no note gives a body.
-        let bare = await rig.d.actions.run("epic.update", args(["project": .string("FAKE"), "epic": .string("Review desk"), "health": .string("on_track")]))
-        XCTAssertEqual(bare, .ok(summary: "Epic Review desk is updated."))
-        let after = rig.fake.postedUpdates
-        XCTAssertEqual(after.last?.markdown, "Health: On track")
-        XCTAssertEqual(after.count, 2)
-        await until("the view shows the health") { await rig.snapshot()?.epic(rig.epic.id)?.health == .onTrack }
-    }
-
-    func testUpdateHealthOnPlaneRefused() async throws {
-        let rig = try await EpicRig(capabilities: [.epics])
-        let health = await rig.d.actions.run("epic.update", args(["project": .string("FAKE"), "epic": .string("Review desk"), "health": .string("at_risk")]))
-        XCTAssertEqual(health, .notAllowed("\(ENV.trackerName(rig.fake.account)) has no epic health."))
-        let note = await rig.d.actions.run("epic.update", args(["project": .string("FAKE"), "epic": .string("Review desk"), "note": .string("x")]))
-        XCTAssertEqual(note, health)
-        let posted = rig.fake.postedUpdates
-        XCTAssertTrue(posted.isEmpty)
-    }
-
-    func testUpdateBadHealth() async throws {
-        let rig = try await EpicRig()
-        let bad = await rig.d.actions.run("epic.update", args(["project": .string("FAKE"), "epic": .string("Review desk"), "health": .string("fine"),
-                                                                "state": .string("active")]))
-        XCTAssertEqual(bad, .notAllowed("No health fine. Use: on_track, at_risk, off_track."))
-        let snap = await rig.snapshot()
-        XCTAssertEqual(snap?.epic(rig.epic.id)?.state, .planned, "a bad health writes nothing")
-        let none = await rig.d.actions.run("epic.update", args(["project": .string("FAKE"), "epic": .string("Review desk")]))
-        XCTAssertEqual(none, .notAllowed("Give a field to change."))
-    }
-
-    /// An epic made by `epic.create` is usable at once, while the refresh hangs (OVERSIRE-565).
-    func testEpicCreateThenAddItemsWhileTheRefreshHangs() async throws {
-        let rig = try await EpicRig()
-        await MainActor.run { rig.d.projectStore.daemonRead = nil }
-        let make = await rig.d.actions.run("epic.create", args(["project": .string("FAKE"), "title": .string("Billing")]))
-        guard case .ok(_, let data) = make, let id = data?["id"]?.string else { return XCTFail("\(make)") }
-        let keys = rig.items.prefix(2).map { JSONValue.string($0.key) }
-        let add = await rig.d.actions.run("epic.addItems", args(["project": .string("FAKE"), "epic": .string(id), "keys": .array(keys)]))
-        XCTAssertEqual(add, .ok(summary: "2 items are in Billing."))
-        let added = await rig.snapshot()
-        XCTAssertEqual(rig.items.prefix(2).map { added?.epicId(of: $0.id)?.rawValue }, [id, id])
-        let upd = await rig.d.actions.run("epic.update", args(["project": .string("FAKE"), "epic": .string("Billing"), "state": .string("active")]))
-        XCTAssertEqual(upd, .ok(summary: "Epic Billing is updated."))
-        _ = await rig.d.actions.run("epic.create", args(["project": .string("FAKE"), "title": .string("Spare")]))
-        let close = await rig.d.actions.run("epic.close", args(["project": .string("FAKE"), "epic": .string("Spare")]))
-        guard case .ok = close else { return XCTFail("\(close)") }
-    }
-
-    private func inEpic(_ rig: EpicRig, _ n: Int) async throws {
-        for i in rig.items.prefix(n) { try await rig.fake.setEpic(rig.epic.id, for: i) }
-        await rig.reload()
-    }
-
-    func testRemoveItemsSetsNoEpic() async throws {
-        let rig = try await EpicRig()
-        try await inEpic(rig, 2)
-        let keys = rig.items.prefix(2).map { JSONValue.string($0.key) }
-        let cli = ActionArgs(.object(["project": .string("FAKE"), "keys": .array(keys)]), caller: .cli(agent: "codex"))
-        let r = await rig.d.actions.run("epic.removeItems", cli)
-        XCTAssertEqual(r, .ok(summary: "2 items are in no epic."))
-        let snap = await rig.snapshot()
-        for i in rig.items.prefix(2) { XCTAssertNil(snap?.epicId(of: i.id)) }
-        for i in rig.items.prefix(2) {
-            let mark = await rig.mark(i.id)
-            XCTAssertEqual(mark?.actorType, .agent)
-            XCTAssertEqual(mark?.actor, "codex")
-        }
-        let missing = await rig.d.actions.run("epic.removeItems", args(["project": .string("FAKE"), "keys": .array([.string("FAKE-99")])]))
-        XCTAssertEqual(missing, .notAllowed("FAKE has no loaded item FAKE-99."))
-    }
-
-    func testUpdateEpicWritesTheAgent() async throws {
-        let rig = try await EpicRig()
-        let cli = ActionArgs(.object(["project": .string("FAKE"), "epic": .string("Review desk"), "state": .string("active")]), caller: .cli(agent: "codex"))
-        let r = await rig.d.actions.run("epic.update", cli)
-        XCTAssertEqual(r, .ok(summary: "Epic Review desk is updated."))
-        let rows = await rig.rows(count: 2).filter { $0.kind == .epicUpdated }
-        XCTAssertEqual(rows.count, 1)
-        XCTAssertEqual(rows.first?.actorType, .agent)
-        XCTAssertEqual(rows.first?.actor, "codex")
-        XCTAssertEqual(rows.first?.payload?["fields"], .array([.string("state")]))
-        XCTAssertEqual(rows.first?.item, rig.epic.eventKey)
-    }
-
     /// All alerts go through AlertConfirm.
     func testNoAlertOutsideTheHelper() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/OverSireApp").standardized
@@ -850,8 +668,8 @@ final class ActionCatalogTests: XCTestCase {
 
     func testFullModeRunsHere() async {
         let d = seeded()
-        XCTAssertNil(d.actions.sentText("project.refresh"))
-        XCTAssertFalse(d.actions.forwards("project.refresh"))
+        XCTAssertNil(d.actions.sentText("queue.add"))
+        XCTAssertFalse(d.actions.forwards("queue.add"))
     }
 
     // OVERSIRE-1252: an action with no body goes to the daemon in both modes.
@@ -865,7 +683,7 @@ final class ActionCatalogTests: XCTestCase {
             catalog.full = full
             let r = await catalog.run("test.daemon", ActionArgs())
             XCTAssertEqual(r, .ok(summary: "Done."), "full \(full)")
-            XCTAssertEqual(catalog.forwards("project.refresh"), !full, "full \(full)")
+            XCTAssertEqual(catalog.forwards("queue.add"), !full, "full \(full)")
         }
     }
 

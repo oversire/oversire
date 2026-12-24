@@ -94,12 +94,7 @@ struct ItemActions {
             ActionSpec(id: "item.markRead", title: "Mark as read", help: "Clears the unread mark of an item.", kind: .change,
                        input: ActionSpec.args(["key": Self.key], required: ["key"])),
             ActionSpec(id: "project.refresh", title: "Refresh project", help: "Loads a project again from the tracker.", kind: .change,
-                       input: ActionSpec.args(["project": Self.project], required: ["project"])) { a in
-                await link.run { d, done in
-                    guard let snap = d.projectStore.snapshot(a.string("project") ?? "") else { done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return }
-                    d.projectStore.refresh([snap.summary.ref.storeKey]) { done(ActionLink.stored(d, $0, "\(snap.summary.identifier) is loaded again.")) }
-                }
-            },
+                       input: ActionSpec.args(["project": Self.project], required: ["project"])),
         ]
     }
 }

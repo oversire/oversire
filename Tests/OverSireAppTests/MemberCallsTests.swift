@@ -312,20 +312,6 @@ final class MemberCallsTests: XCTestCase {
         XCTAssertEqual(edit.relations, [relation])
     }
 
-    func testAddLabelWritesTheEvent() async throws {
-        let rig = try await EpicRig()
-        let r = await apply(rig, "project.addLabel", ["project": .string("FAKE"), "name": .string("groomed"), "color": .string("#3B82F6")])
-        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
-        let id = try XCTUnwrap(data["id"]?.string)
-        let labels = try await rig.fake.settings(rig.fake.project).labels
-        XCTAssertTrue(labels.contains { $0.id == id && $0.name == "groomed" })
-        let row = await rig.row(.projectSettingsChanged)
-        XCTAssertEqual(row?.payload?["label"], .string("groomed"))
-        XCTAssertEqual(row?.via, "app@mba")
-        let bad = await apply(rig, "project.addLabel", ["project": .string("FAKE"), "name": .string(" "), "color": .string("#fff")])
-        XCTAssertEqual(bad, .notAllowed("Give a name."))
-    }
-
     func testGroomApplyWritesGroomAppliedRows() async throws {
         let rig = try await EpicRig()
         let lines = [GroomResult.Proposal(kind: .done, keys: [rig.items[0].key], reason: "Shipped."),

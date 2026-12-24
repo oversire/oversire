@@ -302,12 +302,6 @@ final class ProjectStoreRemoteTests: XCTestCase {
                 await h.click(by: agent)
                 return [VendorMark(kind: .item, id: h.item(1).id, status: h.done, actor: agent)]
             }),
-            ("an epic", { h in
-                let epic: Epic = try await withCheckedThrowingContinuation { c in
-                    h.store.createEpic(EpicDraft(title: "E"), projectKey: h.key, by: agent) { c.resume(with: $0) }
-                }
-                return [VendorMark(kind: .epic, id: epic.id.rawValue, actor: agent)]
-            }),
             ("a comment of an agent", { h in
                 await ok { h.store.comment(itemId: h.item(1).id, body: "b", by: agent, done: $0) }
                 return [VendorMark(kind: .item, id: h.item(1).id, actor: agent)]

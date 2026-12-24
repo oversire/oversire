@@ -12,64 +12,13 @@ struct ProjectActions {
         return [
             ActionSpec(id: "project.setNorthStar", title: "Set north star", help: "Sets the north star of a project: 1 to \(MemoryDraft.maxText) characters.",
                        kind: .change, input: ActionSpec.args(["project": EpicActions.project, "text": ("string", "The north star text.")],
-                                                              required: ["project", "text"])) { a in
-                await link.run { d, done in
-                    guard let snap = d.projectStore.snapshot(a.string("project") ?? "") else {
-                        done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
-                    }
-                    let text: String
-                    do { text = try ProjectMemory.clean(a.string("text") ?? "") } catch {
-                        if case ProjectMemory.SaveError.tooLong(let n) = error {
-                            done(.failed("A north star has at most \(MemoryDraft.maxText) characters. This one has \(n).")); return
-                        }
-                        done(.failed("\(error)")); return
-                    }
-                    guard !text.isEmpty else { done(.notAllowed("Give a text.")); return }
-                    do { try d.memory.saveVision(text, of: snap.summary.ref) } catch { done(.failed("\(error)")); return }
-                    let ident = snap.summary.identifier
-                    d.projectStore.events.action(.projectNorthStarSet, item: nil, project: ident, verb: "north-star",
-                                                 "North star of \(ident) set (\(text.count) characters)",
-                                                 payload: ["project": .string(ident), "length": .int(text.count)],
-                                                 actorType: a.caller.actor.type, actor: a.caller.actor.name, via: a.caller.actor.via)
-                    done(.ok(summary: "The north star of \(ident) is set."))
-                }
-            },
+                                                              required: ["project", "text"])),
             ActionSpec(id: "project.updateSettings", title: "Update project settings",
                        help: "Changes the settings of a project in its tracker: name, description, logo, lead, default assignee, visibility, features or new labels.",
                        kind: .change,
                        input: ActionSpec.args(["project": EpicActions.project, "patch": ("object", "The change: ProjectSettingsPatch. A missing key stays as it is. A null clears the logo, the lead or the default assignee.")],
                                               required: ["project", "patch"]),
-                       capability: .projectSettingsEdit) { a in
-                await link.run { d, done in
-                    let store = d.projectStore
-                    guard let snap = store.snapshot(a.string("project") ?? "") else {
-                        done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
-                    }
-                    guard let v = a["patch"], let patch = try? MirrorCodec.value(ProjectSettingsPatch.self, from: v) else {
-                        done(.notAllowed("Give a change.")); return
-                    }
-                    guard !patch.isEmpty else { done(.notAllowed("Give a change.")); return }
-                    let ref = snap.summary.ref, name = ENV.trackerName(ref.account)
-                    guard let t = store.tracker(of: ref) as? any ProjectSettingsEditing else { done(ActionLink.unsupported(snap, "project settings editing")); return }
-                    if let field = patch.fields.sorted(by: { $0.rawValue < $1.rawValue }).first(where: { !t.editableSettings.contains($0) }) {
-                        done(.notAllowed("\(name) cannot change \(field.label.lowercased()).")); return
-                    }
-                    let fields = patch.fields.map(\.rawValue).sorted()
-                    CallPriority.task(.user) {
-                        let r = await Result(awaiting: { try await t.update(ref, patch) })
-                        DispatchQueue.main.async {
-                            if case .failure(let e) = r { done(.failed(e.message)); return }
-                            let ident = snap.summary.identifier
-                            store.events.action(.projectSettingsChanged, item: nil, project: ident, verb: "settings",
-                                                "Settings of \(ident) changed: \(fields.joined(separator: ", "))",
-                                                payload: ["project": .string(ident), "fields": .array(fields.map(JSONValue.string))],
-                                                actorType: a.caller.actor.type, actor: a.caller.actor.name, via: a.caller.actor.via)
-                            store.refresh([ref.storeKey])
-                            done(.ok(summary: "Changed \(fields.joined(separator: ", ")) of \(ident) in \(name)."))
-                        }
-                    }
-                }
-            },
+                       capability: .projectSettingsEdit),
             ActionSpec(id: "project.review", title: "Review setting",
                        help: "Gives where the code of a project is reviewed: in OverSire or as a pull request. Give `project`, or `key` and `dirs` (folders) to find the project. "
                            + "Returns {project, mode, effective, detected, root, repos, merge, shipMerges, cleanup, line}.",
@@ -195,33 +144,7 @@ struct ProjectActions {
             ActionSpec(id: "project.addLabel", title: "Add label", help: "Makes a label in the tracker project. Returns {id}.", kind: .change,
                        input: ActionSpec.args(["project": EpicActions.project, "name": ("string", "The label name."), "color": ("string", "The color, for example #3B82F6.")],
                                               required: ["project", "name", "color"]),
-                       capability: .labels) { a in
-                await link.run { d, done in
-                    let store = d.projectStore
-                    guard let snap = store.snapshot(a.string("project") ?? "") else {
-                        done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return
-                    }
-                    guard let name = a.string("name")?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { done(.notAllowed("Give a name.")); return }
-                    let ref = snap.summary.ref
-                    guard let t = store.tracker(of: ref) as? any LabelManaging, store.has(.labels, in: snap) else { done(ActionLink.unsupported(snap, "labels")); return }
-                    let color = a.string("color") ?? "#3B82F6"
-                    CallPriority.task(.user) {
-                        let r = await Result(awaiting: { try await t.createLabel(name, color: color, in: ref) })
-                        DispatchQueue.main.async {
-                            switch r {
-                            case .failure(let e): done(.failed(e.message))
-                            case .success(let id):
-                                let ident = snap.summary.identifier
-                                store.events.action(.projectSettingsChanged, item: nil, project: ident, verb: "settings",
-                                                    "Settings of \(ident) changed: labels",
-                                                    payload: ["project": .string(ident), "fields": .array([.string("labels")]), "label": .string(name)],
-                                                    actorType: a.caller.actor.type, actor: a.caller.actor.name, via: a.caller.actor.via)
-                                done(.ok(summary: "Label \(name) is in \(ident).", data: .object(["id": .string(id)])))
-                            }
-                        }
-                    }
-                }
-            },
+                       capability: .labels),
             ActionSpec(id: "project.catalogRefresh", title: "Refresh the project list",
                        help: "Fetches the projects of a tracker workspace again. A client app uses it for the picker of Track a project.", kind: .change,
                        input: ActionSpec.args(["workspace": ("string", "The tracker account id. Leave out to fetch all workspaces.")])),

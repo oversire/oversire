@@ -19,7 +19,6 @@ enum LocalChange: Equatable {
     case body(String)          // Markdown
     case priority(String?)     // name as in fields["Priority"]; nil removes it
     case parent(String?)       // parent item id; nil removes it
-    case epic(EpicID?)
     case field(name: String, value: String?)   // fields[name]; nil removes it
 }
 
@@ -703,45 +702,19 @@ final class ProjectStore {
     }
 
     /// A nil epic removes the item from its epic.
-    func setEpic(_ epic: EpicID?, itemId: String, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
-        write(itemId, by: actor, markHuman: true, failure: nil, patch: [.epic(epic)], done: done) { c, ref in
-            guard let t = c as? any EpicTracking else { throw ProviderError.unsupported(.epics) }
-            try await t.setEpic(epic, for: ref)
-        }
-    }
-
-    func createEpic(_ d: EpicDraft, projectKey: String, by actor: EventActor = .user, done: @escaping (Result<Epic, ProviderError>) -> Void) {
-        epicCall(projectKey, actor: actor, done: done) { t, snap in try await t.createEpic(d, in: snap.summary.ref) }
-    }
-
-    func updateEpic(_ e: Epic, _ patch: EpicPatch, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
-        epicCall(e.project.storeKey, actor: actor, done: { done($0.isOk) }) { t, _ in try await t.updateEpic(e, patch) }
-    }
-
-    /// Posts an epic update. The result keeps the new health on the epic until the refresh.
-    func postEpicUpdate(_ e: Epic, health: EpicHealth?, note: String, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
-        epicCall(e.project.storeKey, actor: actor, done: { done($0.isOk) }) { t, _ in
-            guard let u = t as? any EpicUpdating else { throw ProviderError.unsupported(.epicHealth) }
-            try await u.postUpdate(e, health: health, markdown: note)
-            var out = e
-            if let health { out.health = health }
-            return out
-        }
-    }
-
-    /// One epic write. It answers when the tracker answers. A user refresh follows and names `actor` in the epic rows.
+    /// Writes one epic. It answers when the tracker answers. A user refresh follows and names `actor` in the epic rows.
     /// A failure sets `lastError`.
-    private func epicCall(_ key: String, actor: EventActor, done: @escaping (Result<Epic, ProviderError>) -> Void,
-                          _ op: @escaping @Sendable (any EpicTracking, ProjectSnapshot) async throws -> Epic) {
+    func updateEpic(_ e: Epic, _ patch: EpicPatch, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
+        let key = e.project.storeKey
         guard let snap = snapshots[key], let client = trackers.tracker(snap.summary.ref.workspace) else {
             lastError = "OverSire has no loaded project \(key)."
-            done(.failure(.unauthorized))
+            done(false)
             return
         }
         CallPriority.task(.user) { [weak self] in
             let result = await Result(awaiting: {
                 guard let t = client as? any EpicTracking else { throw ProviderError.unsupported(.epics) }
-                return try await op(t, snap)
+                return try await t.updateEpic(e, patch)
             })
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -751,7 +724,7 @@ final class ProjectStore {
                 case .failure(let e):
                     self.lastError = e.message
                 }
-                done(result)
+                done(result.isOk)
                 self.refresh([key])
             }
         }
@@ -888,15 +861,15 @@ final class ProjectStore {
     }
 
     /// Answers when the tracker call ends, then starts the refresh. `actor`: an agent or the system is named in the rows
-    /// of the write. `markHuman` names a human too. The mark ends with the first read that started after the write.
+    /// of the write. The mark ends with the first read that started after the write.
     /// `patch`: what the view shows until that read.
-    private func write(_ itemId: String, by actor: EventActor = .user, markHuman: Bool = false, failure: String?,
+    private func write(_ itemId: String, by actor: EventActor = .user, failure: String?,
                        patch: [LocalChange] = [], done: @escaping (Bool) -> Void,
                        _ op: @escaping @Sendable (any Tracker, ItemRef) async throws -> Void) {
         guard let found = item(itemId), let client = trackers.tracker(found.snap.summary.ref.workspace),
               let ref = found.item.ref(in: found.snap.summary.ref) else { done(false); return }
         suppressNotify.insert(itemId)
-        let marked = actor.type != .human || markHuman
+        let marked = actor.type != .human
         CallPriority.task(.user) { [weak self] in
             let result = await Result(awaiting: { try await op(client, ref) })
             DispatchQueue.main.async {
@@ -1579,16 +1552,15 @@ extension ProjectStore {
         if let index = base.index {
             out.index = index.map { stub in
                 guard let c = changes[stub.id] else { return stub }
-                var state = stub.stateId, parent = stub.parentId, epic = stub.epicId
+                var state = stub.stateId, parent = stub.parentId
                 for change in c {
                     switch change {
                     case .status(let s): state = s
                     case .parent(let p): parent = p
-                    case .epic(let e): epic = e
                     default: break
                     }
                 }
-                return ItemStub(id: stub.id, parentId: parent, stateId: state, activityAt: stub.activityAt, epicId: epic, key: stub.key)
+                return ItemStub(id: stub.id, parentId: parent, stateId: state, activityAt: stub.activityAt, epicId: stub.epicId, key: stub.key)
             }
         }
         return out
@@ -1606,9 +1578,6 @@ extension ProjectStore {
             case .body(let b): out.body = b
             case .priority(let p): fields["Priority"] = p
             case .parent(let p): out.parentId = p
-            case .epic(let e):
-                out.epicId = e
-                out.otherEpicIds = nil
             case .field(let name, let value): fields[name] = value
             }
         }

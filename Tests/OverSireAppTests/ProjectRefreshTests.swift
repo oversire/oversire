@@ -41,8 +41,6 @@ final class ProjectRefreshTests: XCTestCase {
     func testPatchedAppliesTheChangesInOrder() throws {
         var item = slowItem("i1")
         item.parentId = "p1"
-        item.epicId = "e1"
-        item.otherEpicIds = ["e2"]
         let summary = ProjectSummary(ref: ref, identifier: "SLOW", title: "Slow", url: "https://x/SLOW", closed: false)
         let snap = ProjectSnapshot(summary: summary, statusOptions: [], items: [item, slowItem("i2")], fetchedAt: Date(),
                                    fields: [ProjectField(id: "priority", name: "Priority", options: StatusOption.priorities)])
@@ -53,7 +51,7 @@ final class ProjectRefreshTests: XCTestCase {
         XCTAssertEqual(ProjectStore.localChanges(ItemPatch(priority: "zzz", assignees: ["me"]), in: snap), [])
         let epic = Epic(id: "e3", title: "E", state: .active, url: "https://x/e3", project: ref)
         let w = LocalWrite(project: ref.storeKey, at: Date(), marks: [], items: [
-            "i1": ProjectStore.localChanges(patch, in: snap) + [.status("s3"), .epic("e3")], "gone": [.status("x")]], epics: [epic])
+            "i1": ProjectStore.localChanges(patch, in: snap) + [.status("s3")], "gone": [.status("x")]], epics: [epic])
         let out = ProjectStore.patched(snap, [w])
         let i1 = out.items[0]
         XCTAssertEqual(i1.title, "New")
@@ -61,8 +59,6 @@ final class ProjectRefreshTests: XCTestCase {
         XCTAssertEqual(i1.statusOptionId, "s3", "the last change wins")
         XCTAssertEqual(i1.fields["Priority"], "Urgent")
         XCTAssertNil(i1.parentId)
-        XCTAssertEqual(i1.epicId, "e3")
-        XCTAssertNil(i1.otherEpicIds)
         XCTAssertEqual(out.items[1], snap.items[1])
         XCTAssertEqual(out.items.count, 2)
         XCTAssertEqual(out.epics, [epic], "a nil epic list gets the epic")

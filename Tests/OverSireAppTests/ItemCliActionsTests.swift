@@ -53,22 +53,6 @@ final class ItemCliActionsTests: XCTestCase {
         await rig.reload()
     }
 
-    // MARK: Labels
-
-    func testAddLabelWritesAgentRow() async throws {
-        let rig = try await EpicRig()
-        let r = await run(rig, "project.addLabel", ["project": .string("FAKE"), "name": .string("ui"), "color": .string("#00FF00")])
-        guard case .ok(_, let data) = r else { return XCTFail("\(r)") }
-        XCTAssertNotNil(data?["id"]?.string)
-        let row = await rig.row(.projectSettingsChanged)
-        XCTAssertEqual(row?.actorType, .agent)
-        XCTAssertEqual(row?.actor, "codex s1")
-        XCTAssertEqual(row?.payload?["label"], .string("ui"))
-        XCTAssertEqual(row.map { EventCatalog.repo.problems($0) }, [])
-        let labels = try await rig.fake.labels(rig.fake.project)
-        XCTAssertEqual(labels.map(\.name), ["bug", "ui"])
-    }
-
     func testIntakeCreateMarksTheAgent() async throws {
         let rig = try await EpicRig()
         await MainActor.run { rig.d.projectStore.daemonRead = nil }
