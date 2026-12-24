@@ -33,7 +33,7 @@ final class InsightsPage: Page {
     override var parts: [PagePart] { tab == .usage ? usageQueries.all.map { USAGE.part($0, title: "Token usage") } : [] }
 
     /// The fix flow of the finding buttons. Tests and `--uishots` set their own.
-    lazy var flow: FindingFlow = MainActor.assumeIsolated { FindingFlow(fixer: FindingFixer(data: data), page: self) }
+    lazy var flow: FindingFlow = MainActor.assumeIsolated { FindingFlow(data: data, page: self) }
 
     private func legacyPrint() -> Int {
         let recs = DeployLog.shared.all()

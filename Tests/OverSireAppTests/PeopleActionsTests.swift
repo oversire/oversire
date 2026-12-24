@@ -19,9 +19,8 @@ final class PeopleActionsTests: XCTestCase {
 
     // MARK: Findings
 
-    func testFindingActionsKinds() async throws {
-        let rig = try await EpicRig(items: 0, epics: [], tracking: false)
-        let specs = Dictionary(uniqueKeysWithValues: FindingActions(link: ActionLink(rig.d), client: { nil }).specs.map { ($0.id, $0) })
+    func testFindingActionsKinds() {
+        let specs = Dictionary(uniqueKeysWithValues: FindingActions(client: { nil }).specs.map { ($0.id, $0) })
         XCTAssertEqual(specs.keys.sorted(), FindingActions.ids.sorted())
         XCTAssertEqual(specs["finding.list"]?.kind, .read)
         XCTAssertEqual(specs["finding.get"]?.kind, .read)
@@ -30,8 +29,7 @@ final class PeopleActionsTests: XCTestCase {
     }
 
     func testFindingIgnoreNeedsReason() async throws {
-        let rig = try await EpicRig(items: 0, epics: [], tracking: false)
-        let spec = FindingActions(link: ActionLink(rig.d), client: { nil }).specs.first { $0.id == "finding.ignore" }!
+        let spec = FindingActions(client: { nil }).specs.first { $0.id == "finding.ignore" }!
         let r = await spec.perform!(ActionArgs(.object(["id": .string("f1"), "reason": .string("  ")]), caller: .cli(agent: "claude s1")))
         XCTAssertEqual(r, .notAllowed("Give the reason."))
         let days = await spec.perform!(ActionArgs(.object(["id": .string("f1"), "reason": .string("Known."), "days": .int(7)])))

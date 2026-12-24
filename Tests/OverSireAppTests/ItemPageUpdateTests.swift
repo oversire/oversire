@@ -133,7 +133,7 @@ final class ItemPageUpdateTests: XCTestCase {
             keys.append($0.userInfo?[Cleaner.keyInfo] as? String)
         }
         let done = expectation(description: "run")
-        data.cleaner.run([], key: "eng-1", data: data) { _ in done.fulfill() }
+        data.cleaner.remove("eng-1", data: data) { _ in done.fulfill() }
         wait(for: [done], timeout: 5)
         NotificationCenter.default.removeObserver(o)
         XCTAssertEqual(keys, ["ENG-1", "ENG-1"])

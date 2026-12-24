@@ -38,7 +38,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     lazy var agentIndex = AgentIndex(writes: writes)
     private var machineHub: MachineHub?
     let workstreams = WorkstreamIndex()
-    let cleaner = Cleaner(defaults: UserDefaults(suiteName: "oversire-uishots")!)
+    let cleaner = Cleaner()
     lazy var queue = WorkQueue(writes: writes, store: projectStore, agents: agentIndex)
     lazy var pilot = QueuePilot(writes: writes, store: projectStore, queue: queue, reviews: REVIEWS, agents: agentIndex, events: projectStore.events)
     lazy var queueLog: QueueLogBook = {
@@ -590,30 +590,35 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         // Three finished items: one safe, one with changes and an open PR, one with a live agent.
         let finished = copy.items.filter { copy.isFinished($0) && $0.parentId != found.item.id }.sorted { $0.updatedAt > $1.updatedAt }.prefix(3)
         guard finished.count == 3 else { print("UISHOTS cleanup needs 3 finished items"); return }
-        let main = "/Users/ada/src/oversire", repo = "oversire/oversire"
-        var f = CleanupFacts()
-        f.bases[main] = "main"
-        f.repos[main] = repo
-        var cards: [Workspace] = []
-        func pr(_ n: Int, _ state: String, head: String) -> ChangeRequest {
-            ChangeRequest(number: n, title: "t", state: state, author: .init(login: "ada"), headRefName: head, baseRefName: "main",
-                          url: "https://github.com/\(repo)/pull/\(n)", createdAt: "", updatedAt: "", reviewDecision: nil, additions: 0, deletions: 0,
-                          isDraft: false, labels: [], body: nil)
-        }
+        var cards: [Workspace] = [], lines: [String: [CleanupLine]] = [:]
         for (n, item) in finished.enumerated() {
-            let b = item.key.lowercased(), path = "/Users/ada/orca/\(b)"
-            let live = n == 2 ? [AgentSession(phase: .waiting, since: Date().addingTimeInterval(-600), card: "uishots-clean-\(n)", paneKey: "c\(n)")] : []
-            cards.append(Workspace(id: "uishots-clean-\(n)", repo: "oversire", path: path, name: b, comment: nil, liveTerminals: n == 2 ? 1 : 0,
+            let b = item.key.lowercased(), id = "uishots-clean-\(n)", repo = "oversire/oversire"
+            let live = n == 2 ? [AgentSession(phase: .waiting, since: Date().addingTimeInterval(-600), card: id, paneKey: "c\(n)")] : []
+            cards.append(Workspace(id: id, repo: "oversire", path: "/Users/ada/orca/\(b)", name: b, comment: nil, liveTerminals: n == 2 ? 1 : 0,
                                    lastActivity: item.updatedAt, agents: live, branch: b))
-            f.states[path] = CheckoutState(branch: b, dirty: n == 1 ? 3 : 0, ahead: 0, base: "main")
-            f.remotes[main, default: []].insert(b)
-            f.pulls["\(repo)|\(b)"] = [pr(300 + n, n == 1 ? "OPEN" : "MERGED", head: b)]
-            if n == 0 { f.branches[main] = [GitBranch(name: b + "-spike", merged: true, checkedOut: false)] }
+            func worktree(_ state: String, safe: Bool) -> CleanupLine {
+                CleanupLine(id: "worktree|" + id, kind: .worktree, title: "Orca worktree \(b)", detail: "oversire · \(b). \(state)",
+                            safe: safe, removable: true, workspace: id)
+            }
+            switch n {
+            case 0:
+                lines[item.key] = [worktree("Merged · clean · no live agent", safe: true),
+                                   CleanupLine(id: "branch|oversire|\(b)-spike", kind: .localBranch, title: "Local branch \(b)-spike",
+                                               detail: "oversire · merged into main.", safe: true, removable: true),
+                                   CleanupLine(id: "remote|\(repo)|\(b)", kind: .remoteBranch, title: "Remote branch \(b)",
+                                               detail: "\(repo) · PR #300 is merged.", safe: true, removable: true)]
+            case 1:
+                lines[item.key] = [worktree("3 uncommitted changes.", safe: false),
+                                   CleanupLine(id: "pr|\(repo)#301", kind: .pr, title: "PR #301 is still open", detail: "\(repo) · OverSire does not close a PR.",
+                                               safe: false, removable: false, url: "https://github.com/\(repo)/pull/301")]
+            default:
+                lines[item.key] = [CleanupLine(id: "session|" + id, kind: .session, title: "Agent session in \(b) is live",
+                                               detail: "OverSire does not remove a worktree with a live agent.", safe: false, removable: false, workspace: id)]
+            }
         }
         print("UISHOTS cleanup \(finished.map(\.key))")
         agentIndex.seed(cards: agentIndex.cards + cards)
-        cleaner.load(f, records: [CleanupRecord(at: Date().addingTimeInterval(-1800), key: finished[finished.startIndex].key,
-                                         text: "Removed worktree \(finished[finished.startIndex].key.lowercased()) (\(finished[finished.startIndex].key) finished 1 h ago)")])
+        cleaner.load(lines)
     }
 
     /// One ask of OVERSIRE-143 (found by its terminal), one Orca form of OVERSIRE-140, one answer in Orca for OVERSIRE-142.

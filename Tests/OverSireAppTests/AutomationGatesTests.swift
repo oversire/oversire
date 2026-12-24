@@ -88,15 +88,6 @@ final class AutomationGatesTests: XCTestCase {
                                epics: [Epic(id: "e1", title: "Epic", state: .active, url: "u", project: ref)])
     }
 
-    func testCleanerAsksBeforeItRemoves() {
-        AGENTS.cleanup.auto = true
-        let c = Cleaner(defaults: UserDefaults(suiteName: "oversire-tests")!)
-        c.mayAct = { [unowned self] in self.no() }
-        c.sweep(TestAppData())
-        XCTAssertEqual(asked, 1)
-        XCTAssertTrue(c.running.isEmpty)
-    }
-
     func testWriteBackAsksBeforeItWrites() {
         AGENTS.writeBack.enabled = true
         let w = PlaneWriteBack(path: dir.path + "/writeback.json", store: projects, trackers: ENV)
@@ -132,10 +123,6 @@ final class AutomationGatesTests: XCTestCase {
                            agents: agents, events: EventDesk(outlet: NoRows()))
         p.mayAct = { [unowned self] in self.asked += 1; return gate() }
         p.tick(workstreams: WorkstreamIndex())
-        AGENTS.cleanup.auto = true
-        let c = Cleaner(defaults: UserDefaults(suiteName: "oversire-tests")!)
-        c.mayAct = { [unowned self] in self.asked += 1; return gate() }
-        c.sweep(TestAppData())
         AGENTS.writeBack.enabled = true
         let w = PlaneWriteBack(path: dir.path + "/writeback.json", store: projects, trackers: ENV)
         w.mayAct = { [unowned self] in self.asked += 1; return gate() }
@@ -144,8 +131,7 @@ final class AutomationGatesTests: XCTestCase {
         e.enabled = { _ in true }
         e.mayAct = { [unowned self] in self.asked += 1; return gate() }
         e.check([Self.readyEpicSnapshot()])
-        XCTAssertEqual(asked, 5)
+        XCTAssertEqual(asked, 4)
         XCTAssertTrue(e.inFlight.isEmpty)
-        XCTAssertTrue(c.running.isEmpty)
     }
 }

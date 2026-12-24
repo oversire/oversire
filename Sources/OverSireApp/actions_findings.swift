@@ -1,19 +1,9 @@
 import Foundation
 import OverSireCore
 
-// The CI waste finding actions. The reads go to the home daemon. The writes go through FindingFixer.
+// The CI waste finding actions. The reads and the ignore go to the home daemon. The daemon starts the fix.
 struct FindingActions {
-    let link: ActionLink
-    let client: @Sendable () async -> DaemonClient?
-    /// The fixer of one call. Nil when the app closes.
-    let fixer: @MainActor @Sendable () -> FindingFixer?
-
-    init(link: ActionLink, client: @escaping @Sendable () async -> DaemonClient? = { await VERIFY.client() },
-         fixer: (@MainActor @Sendable () -> FindingFixer?)? = nil) {
-        self.link = link
-        self.client = client
-        self.fixer = fixer ?? { link.data.map { FindingFixer(data: $0) } }
-    }
+    var client: @Sendable () async -> DaemonClient? = { await VERIFY.client() }
 
     static let ids = ["finding.list", "finding.get", "finding.fix", "finding.ignore"]
     private static let id = ("string", "The finding id.")
@@ -78,35 +68,7 @@ struct FindingActions {
         ActionSpec(id: "finding.fix", title: "Fix CI finding",
                    help: "Makes an item for the finding. `mode` session (default) also starts the Fix runbook on it. `project` is needed when no project links the repo.",
                    kind: .outward,
-                   input: ActionSpec.args(["id": Self.id, "project": ("string", "The project identifier."), "mode": ("string", "session or item.")], required: ["id"])) { a in
-            let mode = a.string("mode") ?? "session"
-            guard ["session", "item"].contains(mode) else { return .notAllowed("The mode must be session or item.") }
-            let f: VerifyFinding
-            switch await load(a) {
-            case .refused(let r): return r
-            case .finding(let v): f = v
-            }
-            return await Self.fix(f, project: a.string("project"), session: mode == "session", caller: a.caller, fixer: fixer)
-        }
-    }
-
-    @MainActor
-    private static func fix(_ f: VerifyFinding, project: String?, session: Bool, caller: ActionCaller, fixer: () -> FindingFixer?) async -> ActionResult {
-        guard let x = fixer() else { return .failed("The app is closing.") }
-        x.by = .agent
-        x.actor = caller.actor
-        do {
-            if session {
-                let run = try await x.fixInSession(f, project: project)
-                return .ok(summary: "\(run.item.key) · \(run.runbook.name) runbook started")
-            }
-            let item = try await x.makeItem(f, project: project)
-            return .ok(summary: "\(item.key) made")
-        } catch let e as FindingFixError {
-            return .notAllowed(e.localizedDescription)
-        } catch {
-            return .failed(RunbookActions.why(error))
-        }
+                   input: ActionSpec.args(["id": Self.id, "project": ("string", "The project identifier."), "mode": ("string", "session or item.")], required: ["id"]))
     }
 
     private var ignore: ActionSpec {
@@ -116,25 +78,18 @@ struct FindingActions {
             guard let reason = a.string("reason")?.trimmingCharacters(in: .whitespacesAndNewlines), !reason.isEmpty else { return .notAllowed("Give the reason.") }
             let days = a.int("days")
             if let days, days != 30 { return .notAllowed("`days` must be 30, or none for always.") }
-            let f: VerifyFinding
-            switch await load(a) {
-            case .refused(let r): return r
-            case .finding(let v): f = v
+            guard let id = a.string("id"), !id.isEmpty else { return .notAllowed("Give the finding id.") }
+            guard let c = await client() else { return .failed("The home daemon is not online.") }
+            let until = days.map { Date().addingTimeInterval(Double($0) * 86_400) }
+            do {
+                // A change by an agent says so in the event row.
+                let f = try await c.setFindingState(id, VerifyFindingPatch(state: .ignored, reason: reason, until: until),
+                                                    by: a.caller.actor.type == .agent ? .agent : .human)
+                await MainActor.run { VERIFY.apply(f) }
+                return .ok(summary: days.map { "\(f.id) ignored for \($0) days" } ?? "\(f.id) ignored")
+            } catch {
+                return .failed(DaemonClient.reason(error))
             }
-            return await Self.ignore(f, reason: reason, days: days, caller: a.caller, fixer: fixer)
-        }
-    }
-
-    @MainActor
-    private static func ignore(_ f: VerifyFinding, reason: String, days: Int?, caller: ActionCaller, fixer: () -> FindingFixer?) async -> ActionResult {
-        guard let x = fixer() else { return .failed("The app is closing.") }
-        x.by = .agent
-        x.actor = caller.actor
-        do {
-            try await x.ignore(f, reason: reason, days: days)
-            return .ok(summary: days.map { "\(f.id) ignored for \($0) days" } ?? "\(f.id) ignored")
-        } catch {
-            return .failed(error.localizedDescription)
         }
     }
 }
