@@ -14,12 +14,12 @@ final class AppCallsTests: XCTestCase {
         let rig = try await EpicRig()
         let posted = Posted()
         let calls = AppCalls(catalog: rig.d.actions) { await posted.add($0) }
-        await calls.handle(AppCall(id: "c1", action: "epic.list", args: .object(["project": .string("FAKE")])))
+        await calls.handle(AppCall(id: "c1", action: "epic.create", args: .object(["project": .string("FAKE"), "title": .string("Billing")])))
         let r = await posted.results
         XCTAssertEqual(r.count, 1)
         XCTAssertEqual(r.first?.id, "c1")
         XCTAssertEqual(r.first?.status, .ok)
-        XCTAssertEqual(r.first?.data?.array?.first?["title"]?.string, "Review desk")
+        XCTAssertNotNil(r.first?.data?["id"]?.string)
     }
 
     // OVERSIRE-1238

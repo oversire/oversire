@@ -31,39 +31,6 @@ struct EpicActions {
                     }
                 }
             },
-            ActionSpec(id: "epic.list", title: "List epics", help: "Lists the epics of a project, or of all projects, with the progress, the late days and the next items to start.",
-                       kind: .read, input: ActionSpec.args(["project": Self.project]), capability: .epics) { a in
-                await link.run { d, done in
-                    let snaps: [ProjectSnapshot]
-                    if let p = a.string("project") {
-                        guard let s = d.projectStore.snapshot(p) else { done(.notAllowed("OverSire has no loaded project \(p).")); return }
-                        snaps = [s]
-                    } else {
-                        snaps = d.projectStore.allEpics.reduce(into: [ProjectSnapshot]()) { out, e in
-                            if !out.contains(where: { $0.summary.ref.storeKey == e.snap.summary.ref.storeKey }) { out.append(e.snap) }
-                        }
-                    }
-                    var rows: [JSONValue] = []
-                    let ids = d.projectStore.epicShortIDs
-                    for s in snaps {
-                        let blocked = Set(s.items.filter { !d.projectStore.blockers(of: $0.key).isEmpty }.map(\.id))
-                        let keys = Dictionary(s.items.map { ($0.id, $0.key) }, uniquingKeysWith: { x, _ in x })
-                        for e in s.epics ?? [] {
-                            let r = s.rollup(e, blocked: blocked)
-                            var o: [String: JSONValue] = [
-                                "project": .string(s.summary.identifier), "id": .string(e.id.rawValue), "shortId": .string(ids[e]), "title": .string(e.title),
-                                "state": .string(e.state.rawValue), "progress": .string("\(r.done) of \(r.total) done"),
-                                "next": .array(r.next.compactMap { keys[$0] }.map(JSONValue.string)),
-                            ]
-                            if let late = r.lateDays { o["lateDays"] = .int(late) }
-                            if r.readyToClose { o["readyToClose"] = .bool(true) }
-                            if let h = e.health { o["health"] = .string(h.rawValue) }
-                            rows.append(.object(o))
-                        }
-                    }
-                    done(.ok(summary: "\(rows.count) epic\(rows.count == 1 ? "" : "s").", data: .array(rows)))
-                }
-            },
             ActionSpec(id: "epic.create", title: "New epic", help: "Makes an epic in a project. Returns its id.", kind: .change,
                        input: ActionSpec.args(["project": Self.project, "title": ("string", "The title."), "goal": ("string", "The goal, in Markdown."),
                                                "targetDate": Self.day, "startDate": Self.day, "lead": ("string", "A person id from people.list.")],
@@ -222,48 +189,6 @@ struct EpicActions {
                         }
                     }
                     next(0)
-                }
-            },
-            ActionSpec(id: "epic.show", title: "Show epic", help: "Gives an epic: the progress, the members, the numbered next steps and the forecast.",
-                       kind: .read, input: ActionSpec.args(["project": Self.projectOptional, "epic": Self.epic], required: ["epic"]),
-                       capability: .epics) { a in
-                await link.epic(a) { d, f, done in
-                    d.projectStore.loadPlan(f.snap.summary.ref.storeKey)
-                    let m = PlanModel.build(data: d, snap: f.snap, controls: PlanControls())
-                    done(.ok(summary: m.epicText(f.epic), data: m.epicJSON(f.epic, shortID: d.projectStore.epicShortIDs[f.epic])))
-                }
-            },
-            ActionSpec(id: "epic.plan", title: "Project plan", help: "Gives the plan of a project, or of one epic: the ordered steps, the critical path, "
-                           + "the slack and the forecast of each epic. Relations that did not load yet can change the order.",
-                       kind: .read, input: ActionSpec.args(["project": Self.projectOptional, "epic": ("string", "The short ID, the id, the key or the title of the epic. Empty: all open epics.")],
-                                                            required: []), capability: .epics) { a in
-                await link.run { d, done in
-                    let text = a.string("epic") ?? ""
-                    let snap: ProjectSnapshot
-                    var only: Epic?
-                    if text.isEmpty {
-                        guard let p = a.string("project"), !p.isEmpty else { done(.notAllowed("Give the project or an epic.")); return }
-                        guard let s = d.projectStore.snapshot(p) else { done(.notAllowed("OverSire has no loaded project \(p).")); return }
-                        snap = s
-                    } else {
-                        switch d.projectStore.lookUpEpic(text, project: a.string("project")) {
-                        case .refused(let why): done(.notAllowed(why)); return
-                        case .found(let s, let e): (snap, only) = (s, e)
-                        }
-                    }
-                    d.projectStore.loadPlan(snap.summary.ref.storeKey)
-                    let m = PlanModel.build(data: d, snap: snap, controls: PlanControls())
-                    done(.ok(summary: m.planText(only: only), data: m.planJSON(only: only, shortIDs: d.projectStore.epicShortIDs)))
-                }
-            },
-            ActionSpec(id: "epic.scope", title: "Run scope",
-                       help: "Gives the leaf tickets of a run of an epic or of a parent item: the open leaves in plan order, each with its "
-                       + "parent, its blockers in the scope and its open blockers outside the scope. Give an epic, or the key of a parent item. "
-                       + "Relations that did not load yet can change the order.",
-                       kind: .read, input: ActionSpec.args(["project": Self.projectOptional, "epic": Self.epic, "key": ItemActions.key]),
-                       capability: .epics) { a in
-                await link.run { d, done in
-                    done(Self.runScope(d, epic: a.string("epic") ?? "", key: a.string("key") ?? "", project: a.string("project")))
                 }
             },
         ]
