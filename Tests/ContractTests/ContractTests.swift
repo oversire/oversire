@@ -53,6 +53,7 @@ final class ContractTests: XCTestCase {
         "ai-task": roundTrip(AITask.self),
         "ai-result": roundTrip(AIResult.self),
         "queue-lane-state": roundTrip(QueueLaneState.self),
+        "read-mark": roundTrip(ReadMark.self),
         "store-op": roundTrip(StoreOp.self),
         "job": roundTrip(AIJob.self),
         "job-run": roundTrip(AIJobRun.self),

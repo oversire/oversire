@@ -31,7 +31,7 @@ final class ItemJournalTests: XCTestCase {
     }
 
     private func journal(_ events: FakeEvents) -> ItemJournal {
-        ItemJournal(reader: { events }, bus: ChangeBus(schedule: clock.schedule), lookPath: nil,
+        ItemJournal(reader: { events }, bus: ChangeBus(schedule: clock.schedule),
                     now: { self.t0.addingTimeInterval(self.clock.now) }, schedule: clock.schedule)
     }
 
@@ -82,7 +82,7 @@ final class ItemJournalTests: XCTestCase {
     }
 
     func testNoDaemonIsAFailure() async {
-        let j = ItemJournal(reader: { nil }, bus: ChangeBus(schedule: clock.schedule), lookPath: nil, schedule: clock.schedule)
+        let j = ItemJournal(reader: { nil }, bus: ChangeBus(schedule: clock.schedule), schedule: clock.schedule)
         j.load("K-1")
         await settle(j)
         XCTAssertEqual(j.part("K-1").state, .failed("No daemon is live."))

@@ -11,34 +11,28 @@ protocol ItemEventReader {
 extension MachineRuntime: ItemEventReader {}
 
 /// The event rows of the item trees that the app shows (OVERSIRE-383). It reads the home daemon, else the local one.
-/// An event frame adds its row to each tree that holds the item, with no new read. It also keeps your last look of each item.
+/// An event frame adds its row to each tree that holds the item, with no new read.
 /// Use it on the main thread.
 final class ItemJournal {
     static let pageSize = 1000
     static let maxPages = 5
-    static let keepLooks = 500
 
     private let reader: () async -> (any ItemEventReader)?
     private let bus: ChangeBus
-    var lookPath: String?
     private let now: () -> Date
     private let schedule: (TimeInterval, @escaping () -> Void) -> Void
     /// Upper-case key → the read of its tree. A failed read keeps the old rows.
     private var trees: [String: PartReader<[Event]>] = [:]
-    private var looks: [String: Date] = [:]
     /// False for `--uishots` and tests: the seeded rows stay.
     var reads = true
 
     init(reader: @escaping () async -> (any ItemEventReader)? = ItemJournal.homeReader, bus: ChangeBus = .shared,
-         lookPath: String? = (CONFIG_DIR as NSString).appendingPathComponent("looks.json"),
          now: @escaping () -> Date = Date.init,
          schedule: @escaping (TimeInterval, @escaping () -> Void) -> Void = ChangeBus.mainAfter) {
         self.reader = reader
         self.bus = bus
         self.now = now
         self.schedule = schedule
-        self.lookPath = lookPath
-        if let p = lookPath, let l = [String: Date].read(atPath: p) { looks = l }
     }
 
     /// The home daemon when it is live, else the daemon of this Mac.
@@ -120,18 +114,6 @@ final class ItemJournal {
     }
 
     // MARK: Looks
-
-    /// Your last look of the item on this Mac.
-    func lastLook(_ key: String) -> Date? { looks[key.uppercased()] }
-
-    func look(_ key: String, at: Date = Date()) {
-        looks[key.uppercased()] = at
-        if looks.count > Self.keepLooks {
-            for (k, _) in looks.sorted(by: { $0.value < $1.value }).prefix(looks.count - Self.keepLooks) { looks[k] = nil }
-        }
-        guard let p = lookPath else { return }
-        looks.write(atPath: p)
-    }
 
     /// The last look before `opened`: this Mac, or an item.viewed row of another Mac.
     func since(_ key: String, before local: Date?, opened: Date) -> Date? {

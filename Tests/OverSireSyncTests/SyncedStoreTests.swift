@@ -186,10 +186,10 @@ final class SyncedStoreTests: XCTestCase {
     func testLocalCollectionsDoNotSync() async throws {
         let hub = FakeStoreHub()
         let a = client("a", hub)
-        try await a.put(QueueLaneState(project: "plane/o/p", updatedAt: Date(timeIntervalSince1970: 0)))
+        try await a.put(AgentDef(name: "claude", updatedAt: Date(timeIntervalSince1970: 0)))
         let pending = await a.pending
         XCTAssertEqual(pending, 0)
-        let kept = try await a.get(QueueLaneState.self, id: "plane/o/p")
+        let kept = try await a.get(AgentDef.self, id: "claude")
         XCTAssertNotNil(kept)
     }
 

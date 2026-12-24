@@ -389,39 +389,41 @@ struct CloudLink: Equatable {
     let device: String
 }
 
-/// The copy of the store that this app syncs with. Contract: the replica table of OVERSIRE-253.
+/// The copy of the store that this app syncs with. Contract: the table of OVERSIRE-1256.
 enum StoreHome: Equatable {
-    /// The cloud hub of a paired Mac, as before the machine group.
+    /// The cloud hub of a paired Mac, while the home daemon does not sync with it.
     case cloud(CloudLink)
-    /// The home member of a group with no cloud: its daemon, or loopback when this Mac is home.
-    case member(MachineLink)
-    /// No group, or the home is offline. The outbox keeps the ops.
-    case local
+    /// The home member of the group: its daemon, or loopback when this Mac is home.
+    case member(MachineLink, device: String)
+    /// No home is live. The outbox keeps the ops.
+    case local(device: String)
 
     /// The sync identity. One SyncedStore (outbox and clocks) serves all replicas of one identity.
-    var identity: String? {
+    var identity: String {
         switch self {
         case .cloud(let c): return c.device
-        case .member: return AppEnvironment.appDevice
-        case .local: return nil
+        case .member(_, let device), .local(let device): return device
         }
     }
 
     func replica(http: any HTTPTransport, group: String?) -> StoreReplica? {
         switch self {
         case .cloud(let c): return StoreReplica(id: SyncedStore.cloudReplica, replication: CloudReplication(base: c.base, token: c.token, http: http))
-        case .member(let l):
+        case .member(let l, _):
             return StoreReplica(id: "member:\(group ?? "")/\(l.machine)", replication: CloudReplication(base: l.base, token: l.token, http: http))
         case .local: return nil
         }
     }
 }
 
-/// The paired cloud wins. Else the home member of the group, when it is live (`links` holds only the live links). Else local only.
-func storeHome(group: Group?, cloud: CloudLink?, links: [MachineLink]) -> StoreHome {
-    if let cloud { return .cloud(cloud) }
-    guard let group, group.cloud == nil, let home = links.first(where: { $0.machine == group.home.rawValue }) else { return .local }
-    return .member(home)
+/// `features`: those of the home daemon, nil when not read. `links` holds only the live links. A daemon with the feature
+/// actions syncs with the cloud itself, so a paired Mac keeps its own cloud sync only with an older daemon.
+func storeHome(group: Group?, cloud: CloudLink?, links: [MachineLink], features: [String]?, device: String) -> StoreHome {
+    // A group with a cloud has its store in the hub: its daemons refuse the ops.
+    guard let group, group.cloud == nil else { return cloud.map { .cloud($0) } ?? .local(device: device) }
+    guard let features, let home = links.first(where: { $0.machine == group.home.rawValue }) else { return .local(device: device) }
+    if let cloud, !features.contains(DaemonInfo.actions) { return .cloud(cloud) }
+    return .member(home, device: device)
 }
 
 extension AppEnvironment {
@@ -435,11 +437,10 @@ extension AppEnvironment {
         return id
     }()
 
-    /// A SyncedStore over the same files. The sync state of each identity has its own folder, so a new pairing starts clean.
-    func store(local: LocalStore, identity: String, replica: StoreReplica?,
+    /// A SyncedStore over the same files. The sync state of each identity has its own folder in `sync`.
+    func store(local: LocalStore, sync: URL, identity: String, replica: StoreReplica?,
                rehome: @escaping @Sendable (StoreNotHome) async -> StoreReplica?) -> SyncedStore {
-        let folder = identity == Self.appDevice ? "app" : identity
-        let dir = URL(fileURLWithPath: CONFIG_DIR).appendingPathComponent("sync").appendingPathComponent(folder)
+        let dir = sync.appendingPathComponent(identity == Self.appDevice ? "app" : identity)
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         return SyncedStore(local: local, replica: replica, device: identity, dir: dir,
                            cursors: CursorStore(url: dir.appendingPathComponent("cursor.json")), version: version, rehome: rehome)

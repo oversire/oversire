@@ -16,7 +16,7 @@ final class CatchUpTests: XCTestCase {
 
     /// The last item.viewed row, as the page finds it.
     func lastLook(_ rows: [Event]) -> Date? {
-        let j = ItemJournal(reader: { nil }, lookPath: nil)
+        let j = ItemJournal(reader: { nil })
         j.seed(JourneySample.key, rows)
         return j.since(JourneySample.key, before: nil, opened: now)
     }

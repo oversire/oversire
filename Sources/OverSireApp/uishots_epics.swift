@@ -79,7 +79,6 @@ extension UIShots {
                                   payload: ["group": .string("completed")]))
         }
         JOURNAL.reads = false
-        JOURNAL.lookPath = nil
         JOURNAL.seed(key, epicRows)
         EPIC_BURNUPS.enabled = false
         EPIC_STUBS.enabled = false
@@ -175,7 +174,6 @@ extension UIShots {
             row("tl-done", ago(2), .itemStateChanged, item: keys[0], summary: "\(keys[0]) moved to Done"),
         ]
         JOURNAL.reads = false
-        JOURNAL.lookPath = nil
         JOURNAL.seed(key, epicRows)
         EPIC_BURNUPS.enabled = false
         EPIC_STUBS.enabled = false
@@ -317,7 +315,6 @@ extension UIShots {
                                                                          actorType: .provider, actor: "github", via: "poll", summary: "#\(1390 + n) merged",
                                                                          payload: ["number": .int(1390 + n), "url": .string("https://github.com/sling/sling-cli/pull/\(1390 + n)")])) }
         JOURNAL.reads = false
-        JOURNAL.lookPath = nil
         JOURNAL.seed(epic.eventKey, [])
         EPIC_BURNUPS.enabled = false
         EPIC_STUBS.enabled = false

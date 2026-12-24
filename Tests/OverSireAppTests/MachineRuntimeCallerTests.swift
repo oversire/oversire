@@ -89,6 +89,74 @@ final class MachineRuntimeCallerTests: XCTestCase {
         }
     }
 
+    /// The daemon on this Mac gets the records of the app, then the mark of the hand-over (OVERSIRE-1256).
+    @MainActor
+    func testTheHandOverComesAfterTheRecords() async throws {
+        let g = Group(id: "g", name: "My machines", home: "mba", version: 1,
+                      members: [GroupMember(machine: "mba", host: "mba", addrs: [], port: 7690, roles: ["serve"], joinedAt: t0)], devices: [])
+        let d = FakeDaemon(machine: "mba", group: g)
+        d.info.features = [DaemonInfo.actions]
+        d.storeDown = true
+        let h = hub(d)
+        h.read = true
+        h.use([mba])
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("group-sync-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let writes = StoreWrites(store: LocalStore(dir: dir), http: d)
+        writes.open(mode: .full, relay: RelayConfig())
+        // A write at the start, with no home.
+        writes.put(Note(id: "n1", subject: .item(ItemRef(project: ProjectRef(account: AccountID(provider: "plane", id: "ocral"), id: "p", key: "OVERSIRE"),
+                                                         id: "i1", key: "OVERSIRE-1", url: URL(string: "https://app.plane.so/")!)),
+                        text: "at start", at: t0))
+        let desk = RunnerDesk(store: LocalStore(dir: dir), hub: RelayAnswers { RelayAPI(base: "http://relay", token: nil) }, http: d)
+        let sync = GroupSync(hub: h, writes: writes, desk: desk, http: d)
+        sync.stateLimit = .zero
+        let waits = expectation(description: "one try, then a wait")
+        sync.statePause = {
+            waits.fulfill()
+            try? await Task.sleep(for: .seconds(600))   // The end of the link cancels it.
+        }
+        h.setHealth("mba", .live)
+        sync.reread()
+        await fulfillment(of: [waits], timeout: 1)
+        XCTAssertFalse(d.calls.contains("POST /v1/state-owner"), "the home did not take the record")
+
+        d.storeDown = false
+        sync.stateLimit = .seconds(1)
+        h.setHealth("mba", .failed("down"))
+        sync.apply()
+        h.setHealth("mba", .live)
+        sync.apply()
+        _ = await Wait.until(timeout: .seconds(1)) { d.calls.contains("POST /v1/state-owner") }
+        let calls = d.calls
+        let records = try XCTUnwrap(calls.lastIndex(of: "POST /v1/store/ops"))
+        XCTAssertLessThan(records, try XCTUnwrap(calls.firstIndex(of: "POST /v1/state-owner"), "one more try at the next link"))
+        XCTAssertEqual((d.body(of: "POST /v1/store/ops")?["ops"] as? [[String: Any]])?.compactMap { $0["id"] as? String }, ["n1"])
+    }
+
+    @MainActor
+    func testAMacThatIsNotTheHomeHandsNothingOver() async throws {
+        let g = Group(id: "g", name: "My machines", home: "mbp", version: 1,
+                      members: [GroupMember(machine: "mbp", host: "mbp", addrs: [], port: 7690, roles: ["serve"], joinedAt: t0)], devices: [])
+        let d = FakeDaemon(machine: "mbp", group: g)
+        d.info.features = [DaemonInfo.actions]
+        let h = hub(d)
+        h.read = true
+        h.use([mbp])
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("group-sync-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let writes = StoreWrites(store: LocalStore(dir: dir), http: d)
+        writes.open(mode: .client, relay: RelayConfig())
+        let desk = RunnerDesk(store: LocalStore(dir: dir), hub: RelayAnswers { RelayAPI(base: "http://relay", token: nil) }, http: d)
+        let sync = GroupSync(hub: h, writes: writes, desk: desk, http: d)
+        h.setHealth("mbp", .live)
+        sync.reread()
+        _ = await Wait.until(timeout: .seconds(1)) { d.calls.contains("GET /v1/store/ops") }
+        let settled = await writes.settled(within: .seconds(1))
+        XCTAssertTrue(settled, "the store syncs with the remote home")
+        XCTAssertFalse(d.calls.contains("POST /v1/state-owner"))
+    }
+
     // MARK: MachineHub
 
     @MainActor

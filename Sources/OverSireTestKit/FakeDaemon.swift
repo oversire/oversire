@@ -33,6 +33,7 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     private var _joined: JoinResult?
     private var _update: DaemonUpdate?
     private var _leases: [String: Lease] = [:]
+    private var _storeDown = false
     private var _leaseCallers: ((String) -> Bool)?
     private var _models: [String: AgentModels] = [:]
     private var _runtimeAgents: [String: RuntimeAgentsPage] = [:]
@@ -97,6 +98,8 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     private func with<T>(_ f: () throws -> T) rethrows -> T { try lock.withLock(f) }
 
     public var online: Bool { get { with { _online } } set { with { _online = newValue } } }
+    /// True: the store routes answer 503.
+    public var storeDown: Bool { get { with { _storeDown } } set { with { _storeDown = newValue } } }
     public var info: DaemonInfo { get { with { _info } } set { with { _info = newValue } } }
     public var group: Group? { get { with { _group } } set { with { _group = newValue } } }
     public var sessions: [DaemonSession] { get { with { _sessions } } set { with { _sessions = newValue } } }
@@ -443,6 +446,12 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
             return (200, Data(#"{"ok":true}"#.utf8))
         case (_, let p) where p.count == 3 && p[1] == "leases":
             return try lease(method, p[2], url: url, body: body)
+        case (_, ["v1", "store", "ops"]):
+            if _storeDown { return (503, Data(#"{"error":"down"}"#.utf8)) }
+            if method == "GET" { return (200, Data(#"{"ops":[],"cursor":0,"more":false,"reset":false}"#.utf8)) }
+            let sent = try JSONSerialization.jsonObject(with: body ?? Data()) as? [String: Any]
+            return (200, try JSONSerialization.data(withJSONObject: ["accepted": sent?["ops"] ?? []]))
+        case ("POST", ["v1", "state-owner"]): return (200, Data(#"{"ok":true}"#.utf8))
         case ("GET", let p) where p.count == 4 && p[1] == "agents" && p[3] == "models": return try _models[p[2]].map(ok) ?? missing
         case ("GET", let p) where p.count == 4 && p[1] == "runtimes" && p[3] == "agents": return try _runtimeAgents[p[2]].map(ok) ?? missing
         case ("GET", let p) where p.count == 6 && p[1] == "runtimes" && p[3] == "agents" && p[5] == "models":

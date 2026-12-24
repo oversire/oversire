@@ -40,13 +40,13 @@ final class ProjectSaveTests: XCTestCase {
     func testCloseSavesMergeIntoOneWrite() throws {
         let held = Held()
         let s = store(held)
-        s.markRead(itemId: "a")
-        s.markRead(itemId: "b")
+        s.markActivityRead("a")
+        s.markActivityRead("b")
         XCTAssertEqual(held.work.count, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: statePath))
         held.work.forEach { $0() }
         s.flush()
-        XCTAssertEqual(Set(try disk()["readItems"] as? [String] ?? []), ["a", "b"])
+        XCTAssertEqual(Set(try disk()["readActivity"] as? [String] ?? []), ["a", "b"])
     }
 
     func testFlushWritesTheDueStateNow() throws {
@@ -64,9 +64,9 @@ final class ProjectSaveTests: XCTestCase {
     func testASaveAfterTheWriteSchedulesAgain() {
         let held = Held()
         let s = store(held)
-        s.markRead(itemId: "a")
+        s.markActivityRead("a")
         held.work.forEach { $0() }
-        s.markRead(itemId: "b")
+        s.markActivityRead("b")
         XCTAssertEqual(held.work.count, 2, "a save after the merged write needs its own write")
     }
 

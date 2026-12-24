@@ -133,7 +133,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
             if k != key {
                 timeline = nil; timelineFailed = false; tail = []
                 descEditor = nil; savedAt = nil; lastCurrent = nil
-                localLook = JOURNAL.lastLook(k)
+                localLook = data.projectStore.marks.lastLook(k)
                 openedAt = Date()
                 recapOpen = false
                 timelinePin = nil
@@ -142,7 +142,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
                 timeTree = true
                 timeTurn = nil
                 timeWantedTurn = nil
-                JOURNAL.look(k, at: openedAt)
+                data.projectStore.marks.look(k, at: openedAt)
             }
             tailAt = .distantPast
             dropLive()
