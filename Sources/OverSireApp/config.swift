@@ -980,6 +980,11 @@ struct RuntimeConfig: Codable, Equatable {
     var intakeAgent = RuntimeConfig.intakeKey
     /// The local agents moved to the home store one time (OVERSIRE-887).
     var agentsMigrated = false
+    /// The agents of this Mac that are on home now (OVERSIRE-1282). The app does not read their entry above.
+    /// `config.json` keeps the entry, so an older app sees the same as before.
+    var localAgentsMoved: [String] = []
+    /// The lines of the note of this move. Settings › Agents shows them until the user closes the note.
+    var localAgentsNote: [String] = []
     /// The store identities whose agents and accounts went to the home daemon (OVERSIRE-937).
     var homeDefsMoved: [String] = []
 
@@ -1001,6 +1006,8 @@ struct RuntimeConfig: Codable, Equatable {
         runbookNote = try c.decodeIfPresent(String.self, forKey: .runbookNote)
         intakeAgent = try c.decodeIfPresent(String.self, forKey: .intakeAgent) ?? Self.intakeKey
         agentsMigrated = try c.decodeIfPresent(Bool.self, forKey: .agentsMigrated) ?? false
+        localAgentsMoved = try c.decodeIfPresent([String].self, forKey: .localAgentsMoved) ?? []
+        localAgentsNote = try c.decodeIfPresent([String].self, forKey: .localAgentsNote) ?? []
         homeDefsMoved = try c.decodeIfPresent([String].self, forKey: .homeDefsMoved) ?? []
         if let saved = try c.decodeIfPresent([Runbook].self, forKey: .runbooks) {
             let m = Self.migrate(saved, defaults: defaultRunbooks)
@@ -1025,7 +1032,7 @@ struct RuntimeConfig: Codable, Equatable {
     /// A local entry wins over a shared agent of the same name.
     /// An agent kind of Orca (`orca:<id>`, OVERSIRE-1077) has the kind as its base CLI.
     func profile(_ agent: String) -> AgentProfile {
-        if let p = profiles[agent] { return p }
+        if isLocal(agent), let p = profiles[agent] { return p }
         if let id = OrcaAgentName.id(agent) { return AgentProfile(cli: id) }
         if let d = sharedDef(agent) { return AgentProfile(cli: d.cli, model: d.model ?? "", effort: d.effort ?? "") }
         return AgentProfile(cli: Self.baseCLI(agent) ?? Self.baseCLI(command(for: agent).program))
@@ -1038,7 +1045,7 @@ struct RuntimeConfig: Codable, Equatable {
 
     /// The agent has an entry on this Mac. It then hides a shared agent of the same name.
     func isLocal(_ agent: String) -> Bool {
-        commands[agent] != nil || profiles[agent] != nil || env[agent] != nil || runsOn[agent] != nil
+        !localAgentsMoved.contains(agent) && (commands[agent] != nil || profiles[agent] != nil || env[agent] != nil || runsOn[agent] != nil)
     }
 
     /// The shared record of the name, when no local entry hides it.
@@ -1046,7 +1053,7 @@ struct RuntimeConfig: Codable, Equatable {
 
     /// nil: the agent can run on the machine. Else the reason, for the start menu.
     func refusal(_ agent: String, on machine: String) -> String? {
-        AgentLaunch(profile: agent, cli: agent, runsOn: sharedDef(agent)?.runsOn ?? runsOn[agent]).refusal(on: machine)
+        AgentLaunch(profile: agent, cli: agent, runsOn: isLocal(agent) ? runsOn[agent] : sharedDef(agent)?.runsOn).refusal(on: machine)
     }
 
     /// The local entry as a record. nil: no local entry.
@@ -1059,6 +1066,7 @@ struct RuntimeConfig: Codable, Equatable {
 
     /// Writes a record as the local entry of its name.
     mutating func setLocal(_ d: AgentDef) {
+        localAgentsMoved.removeAll { $0 == d.name }
         profiles[d.name] = AgentProfile(cli: d.cli, model: d.model ?? "", effort: d.effort ?? "")
         commands[d.name] = d.command
         env[d.name] = d.env.isEmpty ? nil : d.env
@@ -1096,13 +1104,14 @@ struct RuntimeConfig: Codable, Equatable {
         let p = profile(agent)
         let c = command(for: agent)
         let shared = sharedDef(agent)
-        let own = shared?.env ?? env[agent] ?? []
+        let local = isLocal(agent)
+        let own = (local ? env[agent] : shared?.env) ?? []
         let ref = AgentSecretRef(agent: agent, scope: shared == nil ? device : AgentSecretRef.shared)
         let e = AgentEnv.merged(shared: Self.shared.allEnv, agent: own, agentRef: ref, name: name, key: key, title: title)
         return AgentLaunch(profile: agent, cli: p.cli ?? c.program, model: p.cli == nil || p.model.isEmpty ? nil : p.model,
                            effort: p.hasEffort && !p.effort.isEmpty ? p.effort : nil,
                            command: try? c.resolve(name: name, key: key, title: title),
-                           env: e.env, envSecrets: e.secrets, runsOn: shared?.runsOn ?? runsOn[agent],
+                           env: e.env, envSecrets: e.secrets, runsOn: local ? runsOn[agent] : shared?.runsOn,
                            definedAccount: shared?.account, mode: shared?.mode?.rawValue)
     }
 
@@ -1121,7 +1130,7 @@ struct RuntimeConfig: Codable, Equatable {
     var intakeCommand: LaunchCommand { command(for: intakeAgent) }
 
     func defaultCommand(_ key: String) -> LaunchCommand {
-        key == Self.intakeKey ? .intakeDefault : .defaultFor(AgentName(rawValue: profiles[key]?.cli ?? sharedDef(key)?.cli ?? key))
+        key == Self.intakeKey ? .intakeDefault : .defaultFor(AgentName(rawValue: (isLocal(key) ? profiles[key]?.cli : sharedDef(key)?.cli) ?? key))
     }
 
     // Saves a template. A template at its default removes the entry, except for an added agent: its entry is the agent.
@@ -1154,7 +1163,7 @@ struct RuntimeConfig: Codable, Equatable {
     // The known agents, then the added agents and the default agent.
     var agents: [String] {
         var out = Self.knownAgents
-        let names = Array(commands.keys) + Array(profiles.keys) + Array(Self.shared.defs.keys) + [agent]
+        let names = (Array(commands.keys) + Array(profiles.keys)).filter(isLocal) + Array(Self.shared.defs.keys) + [agent]
         for k in names.sorted() where k != Self.intakeKey && !out.contains(k) { out.append(k) }
         return out
     }
@@ -1171,7 +1180,7 @@ struct RuntimeConfig: Codable, Equatable {
     }
 
     // A hand-edited bad template falls back to the default.
-    private func saved(_ key: String) -> LaunchCommand? { commands[key].flatMap { Self.valid($0, key) } }
+    private func saved(_ key: String) -> LaunchCommand? { isLocal(key) ? commands[key].flatMap { Self.valid($0, key) } : nil }
 
     static func valid(_ t: String, _ key: String) -> LaunchCommand? {
         let c = LaunchCommand(t)

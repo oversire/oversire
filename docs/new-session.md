@@ -27,16 +27,22 @@ An agent is a name, a base CLI, a command, a model and an effort. Examples: `cla
 
 ### Shared agents, env and secrets (OVERSIRE-399)
 
-Settings › Agents has two lists:
+The home daemon keeps the agents and their accounts. Settings › Agents reads them from the `/v1` API of home, as the CLI does, and keeps a copy in `home-defs.json` for a start when home is offline (OVERSIRE-937). A change on home reads the list again. The cloud store does not keep them.
 
-- **Shared · all my Macs**: the home daemon keeps these agents and their accounts. Each app reads them from the `/v1` API of home, as the CLI does, and keeps a copy in `home-defs.json` for a start when home is offline (OVERSIRE-937). A change on home reads the list again. The cloud store does not keep them.
-- **This Mac only**: only this app sees these agents. A dashed box marks them. When a name is in both lists, the agent of this Mac wins on this Mac.
+An agent that is still on one Mac moves to home when the link to home is good (OVERSIRE-1282):
+
+| Home has | What happens |
+|---|---|
+| The same agent. **Runs on** does not count. | The agent of the Mac goes away. **Runs on** of the home agent gets this Mac when it is a list without it. |
+| No agent with the name | The agent moves with its name. |
+| Another agent with the name | The agent moves as `name-machine`. |
+
+`config.json` keeps the old entry, so an older app sees the same as before. The app does not read the entry of an agent in `localAgentsMoved`. A secret value does not move: a note on Settings › Agents tells which keys need a value on home. Until an agent moves, its row has the mark **this Mac only**, and only its editor has **Share with all Macs**.
 
 Each agent has env rows, and **Env for all agents** has rows for each agent. The env of an agent wins on the same key. A value takes `{name}`, `{KEY}`, `{key}` and `{title}`.
 
 - A **Secret** row keeps its value only on the home daemon. The app can set, replace or remove the value. It cannot read the value back. The start sends a reference, and the runner gets the value from home.
 - **Runs on** is **Any machine** or a list of machines. The start menu shows an agent dim when it cannot run on the Run sessions on machine.
-- **Share** and **Keep on this Mac only** move an agent between the lists. Type the secret values again after a move.
 - Settings › Machines › Agents on each machine shows which machine can start each agent, and which machine can get the secrets from home.
 
 ## The two routes
