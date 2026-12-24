@@ -120,12 +120,12 @@ final class IgnoreFindingSheet: NSViewController, NSTextFieldDelegate {
 final class FindingFlow {
     static let projectKey = "findingProject"
 
-    let fixer: FindingFixer
+    private let data: AppData
     private weak var page: Page?
     var busy: Set<String> = []
 
-    init(fixer: FindingFixer, page: Page) {
-        self.fixer = fixer
+    init(data: AppData, page: Page) {
+        self.data = data
         self.page = page
     }
 
@@ -134,26 +134,39 @@ final class FindingFlow {
     func run(_ a: FindingButtons.Action, _ f: VerifyFinding) {
         switch a {
         case .fix: project(for: f) { [weak self] p in self?.confirmFix(f, project: p) }
-        case .makeItem: project(for: f) { [weak self] p in self?.work(f, "Make item") { _ = try await $0.makeItem(f, project: p) } }
-        case .copy: fixer.copyPrompt(f); UILog.write("Copy", "prompt of \(f.id)")
+        case .makeItem: project(for: f) { [weak self] p in self?.fix(f, project: p, mode: "item", "Make item") }
+        case .copy:
+            let review = linked(f).flatMap { PROJECTS_CFG.review(of: $0.summary) }
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(FindingPrompt.text(f, item: f.item, review: review), forType: .string)
+            UILog.write("Copy", "prompt of \(f.id)")
         case .ignore:
             let sheet = IgnoreFindingSheet(f) { [weak self] reason, days in
-                self?.work(f, "Ignore") { try await $0.ignore(f, reason: reason, days: days) }
+                var values: [String: JSONValue] = ["id": .string(f.id), "reason": .string(reason)]
+                if let days { values["days"] = .int(days) }
+                self?.work(f, "finding.ignore", values, "Ignore")
             }
             page?.presentAsSheet(sheet)
         case .openMap:
-            guard let key = (try? fixer.snapshot(f, project: nil))?.summary.identifier else { tell(FindingFixError.noProject(f.repo), "Open the test map"); return }
+            guard let key = linked(f)?.summary.identifier else { tell("Open the test map", noProject(f)); return }
             page?.go(.projectSettings(key, .tests))
         case .openItem(let key): page?.go(.item(key, .runbook))
         case .openURL(let s): URL(string: s).map { _ = NSWorkspace.shared.open($0) }
         }
     }
 
+    /// The loaded project that links the repo of the finding.
+    private func linked(_ f: VerifyFinding) -> ProjectSnapshot? {
+        ProjectResolver(PROJECTS_CFG).project(forRepo: f.repo).flatMap { data.projectStore.snapshot($0) }
+    }
+
+    private func noProject(_ f: VerifyFinding) -> String { "No project links \(f.repo). Choose a project." }
+
     /// The project of the repo, else the choice of the user, with the last choice selected.
     private func project(for f: VerifyFinding, _ go: @escaping (String) -> Void) {
-        if let snap = try? fixer.snapshot(f, project: nil) { go(snap.summary.identifier); return }
-        let all = fixer.data.projectStore.snapshots.values.map(\.summary.identifier).sorted()
-        guard !all.isEmpty else { tell(FindingFixError.noProject(f.repo), "Fix the finding"); return }
+        if let snap = linked(f) { go(snap.summary.identifier); return }
+        let all = data.projectStore.snapshots.values.map(\.summary.identifier).sorted()
+        guard !all.isEmpty else { tell("Fix the finding", noProject(f)); return }
         let pop = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 260, height: 26), pullsDown: false)
         pop.addItems(withTitles: all)
         if let last = UserDefaults.standard.string(forKey: Self.projectKey) { pop.selectItem(withTitle: last) }
@@ -167,27 +180,39 @@ final class FindingFlow {
     }
 
     private func confirmFix(_ f: VerifyFinding, project: String) {
-        guard let book = fixer.runbook() else { tell(FindingFixError.noFixRunbook, "Fix in a session"); return }
-        let machine = fixer.starter.runtime()?.account.id ?? "the sessions machine"
+        guard let book = PROJECTS_CFG.runtime.runbook(Runbook.fixID) else {
+            tell("Fix in a session", "There is no Fix runbook. Add it again in Settings › Runbooks › Restore defaults.")
+            return
+        }
+        let machine = (ENV.runtime as? any RunbookRunning)?.account.id ?? "the sessions machine"
         let info = "Project: \(project)\nRunbook: \(book.name), \(book.steps.count) steps\nMachine: \(machine)\nNew item: \(FindingText.itemTitle(f))"
         AlertConfirm.ask("Fix in a session?", info: info, button: "Start", in: window) { [weak self] in
-            self?.work(f, "Fix in a session") { _ = try await $0.fixInSession(f, project: project) }
+            self?.fix(f, project: project, mode: "session", "Fix in a session")
         }
     }
 
-    private func work(_ f: VerifyFinding, _ what: String, _ body: @escaping (FindingFixer) async throws -> Void) {
+    private func fix(_ f: VerifyFinding, project: String, mode: String, _ what: String) {
+        work(f, "finding.fix", ["id": .string(f.id), "project": .string(project), "mode": .string(mode)], what)
+    }
+
+    private func work(_ f: VerifyFinding, _ action: String, _ values: [String: JSONValue], _ what: String) {
         guard !busy.contains(f.id) else { return }
         busy.insert(f.id)
         page?.pageBusy = true
-        Task { @MainActor [weak self] in
-            guard let self else { return }
-            do { try await body(self.fixer) } catch { self.tell(error, what) }
-            self.busy.remove(f.id)
-            self.page?.pageBusy = !self.busy.isEmpty
+        data.actions.run(action, values) { [weak self] r in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                switch r {
+                case .ok: break
+                case .failed(let m), .notAllowed(let m): self.tell(what, m)
+                }
+                self.busy.remove(f.id)
+                self.page?.pageBusy = !self.busy.isEmpty
+            }
         }
     }
 
-    private func tell(_ e: Error, _ what: String) {
-        AlertConfirm.tell("\(what) did not work", info: RunbookActions.why(e), in: window)
+    private func tell(_ what: String, _ why: String) {
+        AlertConfirm.tell("\(what) did not work", info: why, in: window)
     }
 }

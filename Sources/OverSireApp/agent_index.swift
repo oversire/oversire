@@ -179,6 +179,7 @@ final class AgentIndex: NSObject {
     var tracked: (String) -> Bool = { _ in false }
 
     var runtime: () -> (any AgentHost)? = { ENV.runtime as? any AgentHost }
+    var actions: () -> AppActionCatalog? = { (NSApp?.delegate as? AppData)?.actions }
     /// A daemon with no launch-env feature drops the env. The user says if the agent starts without it.
     var confirmNoEnv: (_ machine: String, _ answer: @escaping (Bool) -> Void) -> Void = { machine, answer in
         let a = AlertConfirm.run(AlertConfirm.Spec(title: "\(machine) does not know agent env. Start with no env?",
@@ -189,8 +190,6 @@ final class AgentIndex: NSObject {
 
     static let linkAge: TimeInterval = 30 * 86400
 
-    /// The card of the last session that OverSire started for the item, in the last 30 days.
-    func launchedCard(_ key: String) -> String? { links[key.uppercased()]?.workspace.id }
     private var observer: NSObjectProtocol?
 
     /// For `--uishots`: a session without Orca. The next poll replaces it.
@@ -427,59 +426,24 @@ final class AgentIndex: NSObject {
     var remote: Bool { runtime().map { !($0 is any Revealing) } ?? false }
 
     // Shows the item's terminal in Orca.
-    func reveal(_ key: String, done: @escaping (ProviderError?) -> Void) {
-        guard let a = agent(key), let card = a.card else { done(.notFound); return }
-        reveal(card: card, pick: { AgentIndex.pick($0, agent: a, key: key) }, done: done)
-    }
+    func reveal(_ key: String, done: @escaping (ProviderError?) -> Void) { act("session.reveal", ["key": .string(key)], done: done) }
 
     // Shows the first live terminal of a worktree in Orca.
-    func reveal(card: String, pick: @escaping ([RuntimeSession]) -> RuntimeSession? = { _ in nil }, done: @escaping (ProviderError?) -> Void) {
-        guard let rt = runtime() as? any Revealing & AgentHost else { done(.unsupported(.reveal)); return }
-        Task {
-            let r = await Result(awaiting: { () async throws -> Void in
-                let ts = try await rt.sessions(WorkspaceRef(account: rt.account, id: card))
-                guard let t = pick(ts) ?? ts.first(where: { !$0.orphaned }) else {
-                    throw ProviderError.vendor(code: "no_terminal", message: "The worktree has no live terminal")
-                }
-                try await rt.reveal(t.ref)
-            })
-            DispatchQueue.main.async { if case .failure(let e) = r { done(e) } else { done(nil) } }
-        }
-    }
-
-    /// The history of the session of the key, when the runtime can read it.
-    func history(_ key: String, budget: HistoryBudget = .standard, done: @escaping (Result<SessionDigest, ProviderError>) -> Void) {
-        guard let a = agent(key), let card = a.card, let ws = cards.first(where: { $0.id == card }),
-              let rt = runtime() as? any SessionHistoryReading else {
-            done(.failure(.unsupported(.sessionHistory)))
-            return
-        }
-        Task {
-            let start = Date()
-            let r = await Result(awaiting: { try await rt.history(of: a, in: ws, budget: budget) })
-            let ms = Int(Date().timeIntervalSince(start) * 1000)
-            switch r {
-            case .success(let d):
-                var e = LogEntry(level: .ok, area: .sessions, job: "History read", subject: key, host: "\(rt.account)",
-                                 message: "\(d.turns) turns", ms: ms)
-                e.verbose = true
-                APP_LOG.write(e)
-            case .failure(.unsupported): break
-            case .failure(let e):
-                APP_LOG.write(LogEntry(level: .warn, area: .sessions, job: "History read", subject: key, host: "\(rt.account)",
-                                       message: "Used the screen only: \(e.message)", ms: ms))
-            }
-            DispatchQueue.main.async { done(r) }
-        }
-    }
+    func reveal(card: String, done: @escaping (ProviderError?) -> Void) { act("session.reveal", ["card": .string(card)], done: done) }
 
     func send(_ key: String, text: String, done: @escaping (ProviderError?) -> Void) {
-        guard runtime() != nil else { done(.vendor(code: "no_runtime", message: "No machine runs the sessions. Pick one in Settings › Machines.")); return }
-        terminal(key) { rt, s in
-            guard let s else { return ProviderError.vendor(code: "no_terminal", message: "The session terminal is closed") }
-            if case .failure(let e) = await Result(awaiting: { try await rt.send(s, text: text) }) { return e }
-            return nil
-        } done: { done($0) }
+        act("session.send", ["key": .string(key), "text": .string(text)], done: done)
+    }
+
+    /// The home daemon sends the text and shows the terminal. `done` runs on the main thread.
+    private func act(_ id: String, _ values: [String: JSONValue], done: @escaping (ProviderError?) -> Void) {
+        guard let actions = actions() else { done(.vendor(code: id, message: AppActionCatalog.noDaemon)); return }
+        actions.run(id, values) { r in
+            switch r {
+            case .ok: done(nil)
+            case .failed(let why), .notAllowed(let why): done(.vendor(code: id, message: why))
+            }
+        }
     }
 
     func tail(_ key: String, lines n: Int = 8, done: @escaping ([String]) -> Void) {

@@ -78,7 +78,7 @@ final class AgentsPage: Page {
 
         let shown = all ? cards : active
         let lines = Dictionary(uniqueKeysWithValues: shown.compactMap { c in
-            cardKey(c).flatMap { data.cleaner.line(card: c, key: $0, data: data) }.map { (c.id, $0) }
+            cardKey(c).flatMap { data.cleaner.line(card: c, key: $0) }.map { (c.id, $0) }
         })
         let safe = shown.filter { lines[$0.id].map { $0.safe && $0.removable } == true }
         let unsafe = shown.filter { lines[$0.id].map { !($0.safe && $0.removable) } == true }
@@ -246,7 +246,7 @@ final class AgentsPage: Page {
         guard l.removable else { return }
         let run = { [weak self] in
             guard let self else { return }
-            self.data.actions.run("worktree.remove", ["key": .string(key), "lines": .array([.string(l.id)]), "force": .bool(!l.safe)]) { [weak self] in self?.failed($0) }
+            self.data.cleaner.remove(key, ["lines": .array([.string(l.id)]), "force": .bool(!l.safe)], data: self.data) { [weak self] in self?.failed($0) }
             self.reload()
         }
         guard ask || !l.safe else { run(); return }
@@ -268,7 +268,7 @@ final class AgentsPage: Page {
         AlertConfirm.ask("Remove \(cards.count) worktree\(cards.count == 1 ? "" : "s")?", info: info, button: "Remove", in: view.window) { [weak self] in
             guard let self else { return }
             for k in keys {
-                self.data.actions.run("worktree.remove", ["key": .string(k)]) { [weak self] in self?.failed($0) }
+                self.data.cleaner.remove(k, data: self.data) { [weak self] in self?.failed($0) }
             }
             self.reload()
         }

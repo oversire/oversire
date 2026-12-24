@@ -24,27 +24,8 @@ struct ReadActions {
     }
 
     private var sessionList: ActionSpec {
-        let link = link
-        return ActionSpec(id: "session.list", title: "Sessions", help: "Lists the agent sessions: the item sessions on this Mac and the sessions on the other machines of the group. "
-                   + "Returns {sessions}, each with the item key when OverSire knows it.", kind: .read) { _ in
-            await link.run { d, done in
-                let snap = MachinesController.shared.snapshot
-                let ctx = WorkContext(d)
-                var rows: [JSONValue] = []
-                for k in d.agentIndex.agents.keys.sorted() {
-                    for s in ctx.facts(k).sessions where s.local { rows.append(Self.adding(JSONValue(encoding: s), ["key": .string(k)])) }
-                }
-                let me = snap.info?.machine.rawValue
-                for (m, list) in snap.sessions.sorted(by: { $0.key < $1.key }) where m != me {
-                    for s in list {
-                        let f = WorkFacts.Session(machine: m, local: false, agent: s.harness, state: s.reason == .question ? "needsInput" : s.state.rawValue,
-                                                  since: s.stateSince, repo: s.repo, branch: s.branch, workspace: s.workspace, message: s.lastMessage.map(WorkContext.short))
-                        rows.append(Self.adding(JSONValue(encoding: f), ["key": WorkContext.key(of: s).map(JSONValue.string) ?? .null]))
-                    }
-                }
-                done(Self.ok("\(rows.count) session\(rows.count == 1 ? "" : "s").", .object(["sessions": .array(rows)])))
-            }
-        }
+        ActionSpec(id: "session.list", title: "Sessions", help: "Lists the agent sessions: the item sessions on this Mac and the sessions on the other machines of the group. "
+                   + "Returns {sessions}, each with the item key when OverSire knows it.", kind: .read)
     }
 
     private var questionList: ActionSpec {
@@ -85,10 +66,6 @@ struct ReadActions {
     }
 
     static func limit(_ a: ActionArgs, _ fallback: Int) -> Int { min(200, max(1, a.int("limit") ?? fallback)) }
-
-    static func adding(_ v: JSONValue?, _ fields: [String: JSONValue]) -> JSONValue {
-        .object((v?.object ?? [:]).merging(fields) { _, b in b })
-    }
 
     static func run(_ repo: String, _ r: Run, _ d: AppData) -> JSONValue {
         var o: [String: JSONValue] = ["repo": .string(repo), "id": .string(r.id), "number": .int(r.number), "workflow": .string(r.workflowName ?? r.name),

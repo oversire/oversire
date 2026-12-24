@@ -133,7 +133,6 @@ final class ActionCatalogTests: XCTestCase {
     func testDomainActionsRefuseUnknownTargets() async {
         let d = seeded()
         let cases: [(String, [String: JSONValue], String)] = [
-            ("worktree.remove", ["key": .string("SLING-1")], "SLING-1 has nothing to remove that is safe."),
             ("question.answer", ["id": .string("q9"), "answer": .string("yes")], "No open question q9."),
             ("status.approve", ["key": .string("SLING-1")], "No session result for SLING-1."),
         ]
@@ -176,7 +175,7 @@ final class ActionCatalogTests: XCTestCase {
             (projectStore|store)\.(setStatus|assignMe|comment|start|reopen|closeSubItems|triage|relate|setEpic|createEpic|updateEpic|edit|create)\(|tracker\??\.(move|post)\(|\
             (projectStore|store)\.update\(itemId|queue\.(add|remove|move|start)\(|agentIndex\.(send|reveal|start)\(|\
             statusJob\.(approve|hold|markBlocked|snooze)\(|job\.(approve|hold|markBlocked|snooze)\(|questions\.(answer|dismiss)\(|\
-            cleaner\.run\(|suggestions\.(accept|dismiss)\(
+            suggestions\.(accept|dismiss)\(
             """#)
         var hits: [String] = []
         for f in pages {
@@ -339,7 +338,7 @@ final class ActionCatalogTests: XCTestCase {
         let d = seeded()
         d.actions.forward = { _ in AppCallResult(id: "m", status: .ok, summary: "") }
         d.actions.linkState = { .homeOffline(home: "mbp", since: Date(), data: nil) }
-        for id in MemberCalls.local where d.actions.spec(id) != nil {
+        for id in MemberCalls.local where d.actions.spec(id)?.perform != nil {
             XCTAssertTrue(d.actions.available(id), id)
         }
         XCTAssertTrue(d.actions.available("work.context"), "a read stays on")

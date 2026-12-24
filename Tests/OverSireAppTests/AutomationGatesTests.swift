@@ -58,15 +58,6 @@ final class AutomationGatesTests: XCTestCase {
         XCTAssertEqual(asked, 1)
     }
 
-    func testCleanerAsksBeforeItRemoves() {
-        AGENTS.cleanup.auto = true
-        let c = Cleaner(defaults: UserDefaults(suiteName: "oversire-tests")!)
-        c.mayAct = { [unowned self] in self.no() }
-        c.sweep(TestAppData())
-        XCTAssertEqual(asked, 1)
-        XCTAssertTrue(c.running.isEmpty)
-    }
-
     // OVERSIRE-524: a client turns off each gate, also with no owner.
     func testClientTurnsOffEachGate() {
         XCTAssertTrue(ClientMode.mayAct(.full, owner: nil), "Full with no group acts")
@@ -81,11 +72,6 @@ final class AutomationGatesTests: XCTestCase {
                            agents: agents, events: EventDesk(outlet: NoRows()))
         p.mayAct = { [unowned self] in self.asked += 1; return gate() }
         p.tick(workstreams: WorkstreamIndex())
-        AGENTS.cleanup.auto = true
-        let c = Cleaner(defaults: UserDefaults(suiteName: "oversire-tests")!)
-        c.mayAct = { [unowned self] in self.asked += 1; return gate() }
-        c.sweep(TestAppData())
-        XCTAssertEqual(asked, 2)
-        XCTAssertTrue(c.running.isEmpty)
+        XCTAssertEqual(asked, 1)
     }
 }

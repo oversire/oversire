@@ -156,12 +156,18 @@ final class StatusJobTests: XCTestCase {
     func testAFailedSendKeepsTheStatusOpen() throws {
         seed(.done, message: "I stop here.")
         let s = made(.unfinished, next: ["Add the tests"])
-        agents.runtime = { nil }
+        let data = TestAppData()
+        data.actions.forward = { req in
+            XCTAssertEqual(req.action, "session.send")
+            XCTAssertEqual(req.args["key"]?.string, "A-1")
+            return AppCallResult(id: "c", status: .notAllowed, summary: "A-1 has no session.")
+        }
+        agents.actions = { data.actions }
         var err: ProviderError?
         let sent = expectation(description: "done")
         job.ask(s.id) { err = $0; sent.fulfill() }
         wait(for: [sent], timeout: 5)
-        XCTAssertEqual(err?.message, "No machine runs the sessions. Pick one in Settings › Machines.")
+        XCTAssertEqual(err?.message, "A-1 has no session.")
         XCTAssertEqual(job.status("A-1")?.handled, .open, "the user can try again")
         XCTAssertEqual(job.pending.count, 1)
     }

@@ -21,7 +21,7 @@ enum PlanTogether {
             return
         }
         PageToast.show(summary, action: ("Open", { agents?.reveal(card: card) { e in
-            MainActor.assumeIsolated { if let e { ClickToast.show("Orca cannot show the session: \(e.message)", bad: true) } }
+            MainActor.assumeIsolated { if let e { ClickToast.show(e.message, bad: true) } }
         } }), in: window)
     }
 }

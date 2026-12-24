@@ -460,7 +460,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
 
     private func headRow(snap: ProjectSnapshot, item: Item) -> PageRow {
         let prog = snap.progress(of: item.id)
-        let cleanup = data.cleaner.lines(item.key, data: data)
+        let cleanup = data.cleaner.lines(item.key)
         return PageRow("head", item, snap.summary, snap.statusOptions, prog.done, prog.total, snap.openSubItems(of: item.id),
                        snap.canCloseParent(item), data.questions.count(key: key), saving, data.queue.contains(key),
                        Self.sig(cleanup, data.statusJob.item(key)), canEnhance, refining,
@@ -669,7 +669,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
 
     // The card updates in place, so a check or a run does not build the page again.
     private func cleanupRow(_ item: Item) -> PageRow? {
-        let lines = data.cleaner.lines(item.key, data: data)
+        let lines = data.cleaner.lines(item.key)
         guard !lines.isEmpty else { return nil }
         let off = cleanupOff, running = data.cleaner.running.contains(item.key.uppercased())
         return PageRow("cleanup", Self.sig(lines), off, running, update: { ($0 as? CleanupCard)?.show(lines, off: off, running: running) }) { [unowned self] in
@@ -685,9 +685,9 @@ final class ItemPage: Page, NSTextFieldDelegate {
 
     // The Cleaner posts a change for this item when the run starts and ends.
     private func runCleanup() {
-        let chosen = data.cleaner.lines(key, data: data).filter { $0.safe && $0.removable && !cleanupOff.contains($0.id) }
+        let chosen = data.cleaner.lines(key).filter { $0.safe && $0.removable && !cleanupOff.contains($0.id) }
         guard !chosen.isEmpty else { return }
-        data.actions.run("worktree.remove", ["key": .string(key), "lines": .array(chosen.map { .string($0.id) })]) { [weak self] r in
+        data.cleaner.remove(key, ["lines": .array(chosen.map { .string($0.id) })], data: data) { [weak self] r in
             guard let self else { return }
             let failed: Bool = { if case .ok = r { return false } else { return true } }()
             guard failed || self.note != nil else { return }
@@ -1686,7 +1686,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         }
         let job = data.statusJob
         let print = kids.map { k in
-            ItemLine.hash(k, snap: snap, stream: data.workstreams.stream(k.key), status: job.item(k.key), cleanup: data.cleaner.lines(k.key, data: data))
+            ItemLine.hash(k, snap: snap, stream: data.workstreams.stream(k.key), status: job.item(k.key), cleanup: data.cleaner.lines(k.key))
         }
         rows.append(PageRow("list", print, progress.total) { [unowned self] in
             let list = StickyListCard.table(kids.isEmpty ? nil : self.subTable)
@@ -1696,7 +1696,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
                     if !lane.priority.isEmpty { list.add(WorkPage.laneRow(lane)) }
                     for e in lane.entries {
                         list.add(ItemLine(e.item, snap: snap, stream: self.data.workstreams.stream(e.item.key), status: job.item(e.item.key), layout: self.subTable,
-                                          cleanup: self.data.cleaner.lines(e.item.key, data: self.data)) { [weak self] in self?.go($0) })
+                                          cleanup: self.data.cleaner.lines(e.item.key)) { [weak self] in self?.go($0) })
                     }
                 }
             }

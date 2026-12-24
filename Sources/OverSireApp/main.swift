@@ -1128,10 +1128,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         workstreams.scan(cards: agentIndex.cards, roots: Array(PROJECTS_CFG.orca.roots.values), known: known) { [weak self] in
             self?.reloadList(DataChange(.agents))
             guard let self else { return }
-            self.cleaner.refresh(self) { [weak self] in
-                guard let self else { return }
-                self.cleaner.sweep(self)
-                self.reloadList(DataChange(.agents))
+            self.cleaner.refresh(self.actions) { [weak self] in
+                self?.reloadList(DataChange(.agents))
                 done?()
             }
         }
@@ -1145,7 +1143,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         let mode = MODE
         let may: () -> Bool = { [weak self] in ClientMode.mayAct(mode, owner: self?.automations?.mayAct) }
         pilot.mayAct = may
-        cleaner.mayAct = may
         VERIFY.rank = (may, { [weak self] in
             _ = try? await self?.actions.forward?(MemberCallRequest(action: "finding.rank"))
         })

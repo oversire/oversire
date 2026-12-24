@@ -12,10 +12,10 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
     init(data: AppData, extra: [ActionSpec] = []) {
         let link = ActionLink(data)
         self.link = link
-        all = ItemActions(link: link).specs + SessionActions(link: link).specs + QueueActions.specs + RunbookActions(link: link).specs
+        all = ItemActions(link: link).specs + SessionActions(link: link).specs + QueueActions.specs + RunbookActions().specs
             + RepoActions().specs + IntakeActions().specs + GroomActions(link: link).specs + MachineActions(link: link).specs
             + EpicActions.specs + ProjectActions(link: link).specs
-            + CIActions.specs + FindingActions(link: link).specs
+            + CIActions.specs + FindingActions().specs
             + MemberActions().specs + AppStartupActions(link: link).specs + ReadActions(link: link).specs + AlertActions().specs
             + LimitActions.specs + PriceActions.specs + AgentActions.specs + TimeActions.specs
             + AutopilotActions.specs + ConductActions(link: link).specs

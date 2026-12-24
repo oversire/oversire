@@ -419,7 +419,7 @@ final class ProjectPage: Page, PlanHost {
             let m = more[opt.id] ?? MoreRows()
             more[opt.id] = m
             rows += PageRow.limited(its, more: m, reload: { [weak self] in self?.reload() }) { [weak self, table, commands] i in
-                let stream = ws.stream(i.key), st = job.item(i.key), cleanup = data.cleaner.lines(i.key, data: data)
+                let stream = ws.stream(i.key), st = job.item(i.key), cleanup = data.cleaner.lines(i.key)
                 return PageRow(i.key, hash: ItemLine.hash(i, snap: snap, stream: stream, status: st, cleanup: cleanup)) {
                     ItemLine(i, snap: snap, stream: stream, status: st, layout: table, commands: commands, cleanup: cleanup) { self?.go($0) }
                 }
@@ -479,7 +479,7 @@ final class ProjectPage: Page, PlanHost {
             let m = more["epic." + g.id] ?? MoreRows()
             more["epic." + g.id] = m
             rows += PageRow.limited(shown, more: m, reload: { [weak self] in self?.reload() }) { [weak self, table, commands] i in
-                let stream = ws.stream(i.key), st = job.item(i.key), cleanup = data.cleaner.lines(i.key, data: data)
+                let stream = ws.stream(i.key), st = job.item(i.key), cleanup = data.cleaner.lines(i.key)
                 return PageRow(i.key, hash: ItemLine.hash(i, snap: snap, stream: stream, status: st, cleanup: cleanup)) {
                     ItemLine(i, snap: snap, stream: stream, status: st, layout: table, commands: commands, cleanup: cleanup) { self?.go($0) }
                 }
