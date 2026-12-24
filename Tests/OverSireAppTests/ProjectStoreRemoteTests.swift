@@ -181,23 +181,11 @@ final class ProjectStoreRemoteTests: XCTestCase {
     func testReceived() async throws {
         typealias Case = (name: String, run: @MainActor (Home) async throws -> Void)
         let cases: [Case] = [
-            ("an older copy keeps the click", { h in
+            ("a mark ends with the first read that started after the write", { h in
                 await h.click()
                 h.store.received(h.copy(after: -30))
-                XCTAssertEqual(h.status(), h.done)
-            }),
-            ("a newer copy shows the value of the service", { h in
-                await h.click()
-                let other = h.states[1].id
-                h.store.received(h.copy([h.item(1, status: other)], after: 1))
-                XCTAssertEqual(h.status(), other)
-            }),
-            ("a newer copy with no item change ends the write", { h in
-                await h.click()
-                h.store.received(h.copy(after: -30))
-                h.store.received(h.copy(after: -20))
+                XCTAssertEqual(h.store.writeMarks(h.key).map(\.id), [h.item(1).id])
                 h.store.received(h.copy(after: 1))
-                XCTAssertEqual(h.status(), h.todo, "the base never had the click in it")
                 XCTAssertTrue(h.store.writeMarks(h.key).isEmpty)
             }),
             ("items with no project doc wait for it", { h in
@@ -208,12 +196,6 @@ final class ProjectStoreRemoteTests: XCTestCase {
                 XCTAssertEqual(h.store.snapshots[h.key]?.items.map(\.id), [h.item(1).id, h.item(2).id])
                 h.store.received(h.copy())
                 XCTAssertEqual(h.store.snapshots[h.key]?.items.map(\.id), [h.item(1).id, h.item(3).id])
-            }),
-            ("a click does not end by time", { h in
-                await h.click()
-                h.clock += 3600
-                h.timers.fireAll()
-                XCTAssertEqual(h.status(), h.done)
             }),
             ("after a long break, a change tells nothing", { h in
                 h.clock += 2 * 86400

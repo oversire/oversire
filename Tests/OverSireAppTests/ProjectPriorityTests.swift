@@ -94,9 +94,8 @@ final class ProjectPriorityTests: XCTestCase {
             store.intakeDetail(projectKey: key, item: intake) { _ in }
             store.loadIntakeKeys(projectKey: key) {}
             store.update(itemId: item.id, ItemPatch(title: "New"), failure: "x") { _ in }
-            store.triage(projectKey: key, item: intake, action: .snooze(until: Date().addingTimeInterval(60))) { _ in }
         }
-        for name in ["comments", "timeline", "intakeDetail", "intakeSequences", "update", "triage"] {
+        for name in ["comments", "timeline", "intakeDetail", "intakeSequences", "update"] {
             await until("\(name) ran") { !probe.priorities(name).isEmpty }
             XCTAssertEqual(probe.priorities(name), [.user], name)
         }

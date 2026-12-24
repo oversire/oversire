@@ -53,22 +53,12 @@ final class ItemCliActionsTests: XCTestCase {
         await rig.reload()
     }
 
-    func testIntakeCreateMarksTheAgent() async throws {
-        let rig = try await EpicRig()
-        await MainActor.run { rig.d.projectStore.daemonRead = nil }
-        let r = await run(rig, "intake.create", ["project": .string("FAKE"), "title": .string("From an agent")])
-        guard case .ok(_, let data) = r, let id = data?["id"]?.string else { return XCTFail("\(r)") }
-        let marks = await MainActor.run { rig.d.projectStore.writeActors }
-        XCTAssertEqual(marks[id], agent)
-    }
-
     func testUIWriteKeepsHuman() async throws {
         let rig = try await EpicRig()
         try await mine(rig, rig.items[0])
         let ok: Bool = await withCheckedContinuation { c in
             DispatchQueue.main.async {
                 rig.d.projectStore.comment(itemId: rig.items[0].id, body: "From the UI.") { c.resume(returning: $0) }
-                XCTAssertEqual(rig.d.projectStore.writeActors, [:])
             }
         }
         XCTAssertTrue(ok)

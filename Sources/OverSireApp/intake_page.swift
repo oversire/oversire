@@ -264,6 +264,7 @@ final class IntakeListPage: Page {
 
     // Accepts the item and adds the start label. Checked Enhance changes go with it.
     private func queue(_ pk: String, _ item: IntakeItem) {
+        guard !busy.contains(item.id) else { return }
         busy.insert(item.id)
         reload()
         data.enhanceAgent.apply(projectKey: pk, item: item, accept: true, queue: true) { [weak self] err in
@@ -275,6 +276,7 @@ final class IntakeListPage: Page {
     }
 
     private func triage(_ pk: String, _ item: IntakeItem, _ action: IntakeAction) {
+        guard !busy.contains(item.id) else { return }
         busy.insert(item.id)
         reload()
         guard let (id, args) = action.action(project: pk, id: item.id) else { busy.remove(item.id); return }

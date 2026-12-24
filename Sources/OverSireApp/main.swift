@@ -757,10 +757,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         NotificationCenter.default.addObserver(forName: ReviewBook.changed, object: nil, queue: .main) { [weak self] _ in
             self?.binder.adopt(REVIEWS.rows)
         }
-        projectStore.onAccepted = { [weak self] key, title, project, actor in
-            guard let self, let snap = projectStore.snapshot(project) else { return }
-            binder.ensure(key: key, title: title, parent: nil, project: snap.summary, source: .intake, actor: actor)
-        }
         queue.areaBook = { [unowned self] in UIShots.cloud ?? self.relay.canRun ? self.areas : nil }
         queue.planner = { [unowned self] in UIShots.cloud ?? self.relay.canRun ? self.planner : nil }
         // OVERSIRE-1091: the lanes follow the map order.
@@ -1285,7 +1281,14 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         actions.forward = { [weak self] req in
             let (group, local) = await MainActor.run { (self?.relay.group, self?.localDaemon()) }
             guard let c = await group?.mirrorHome() ?? local else { throw ProviderError.transport("No home daemon.") }
-            return try await c.memberCall(req)
+            // The app shows no notice for its own change.
+            let quiet = await MainActor.run { () -> Set<String> in
+                guard let self, self.actions.spec(req.action)?.kind != .read else { return [] }
+                return self.projectStore.quiet(req.args)
+            }
+            let r = try await c.memberCall(req)
+            if r.status != .ok { await MainActor.run { self?.projectStore.unquiet(quiet) } }
+            return r
         }
         // A failed send calls sourceName off the main thread. It must not touch main state.
         let box = MainActor.assumeIsolated { clientMirror?.box }

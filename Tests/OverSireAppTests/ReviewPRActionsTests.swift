@@ -59,6 +59,7 @@ final class ReviewPRActionsTests: XCTestCase {
         let link = await r.rig.row(.itemLinkAdded)
         XCTAssertEqual(link?.payload?["title"], .string("PR #2"))
         XCTAssertEqual(r.rig.fake.addedLinks.count, 1)
+        await r.rig.reload()
         let status = await r.item()?.statusOptionId
         XCTAssertEqual(status, "s-review", "the item is In review")
     }

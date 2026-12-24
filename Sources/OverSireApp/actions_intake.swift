@@ -2,31 +2,20 @@ import Foundation
 import OverSireCore
 import OverSireAI
 
-// The intake actions. They triage through ProjectStore.
+// The intake actions. The daemon runs them, but the app starts `intake.triageAll`.
 struct IntakeActions {
     let link: ActionLink
 
     var specs: [ActionSpec] {
         [
-            triage("intake.accept", "Accept", "Accepts an intake item: it becomes a work item.", .change) { _, _, _ in .accept },
-            triage("intake.decline", "Decline", "Declines an intake item.", .change) { _, _, _ in .decline },
+            triage("intake.accept", "Accept", "Accepts an intake item: it becomes a work item.", .change),
+            triage("intake.decline", "Decline", "Declines an intake item.", .change),
             triage("intake.snooze", "Snooze", "Hides an intake item until a day at 9:00.", .change,
                    extra: ["days": ("integer", "Days from today. Default 1."),
-                           "until": ("string", "A day as YYYY-MM-DD (9:00 local time), or an ISO 8601 time, in place of days.")]) { a, _, _ in
-                if let u = a.string("until") {
-                    guard let t = Self.snoozeTime(u) else { throw IntakeArgError(message: "Give until as YYYY-MM-DD or an ISO 8601 time.") }
-                    return .snooze(until: t)
-                }
-                let d = Calendar.current.date(byAdding: .day, value: max(1, a.int("days") ?? 1), to: Date()) ?? Date()
-                return .snooze(until: Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: d) ?? d)
-            },
+                           "until": ("string", "A day as YYYY-MM-DD (9:00 local time), or an ISO 8601 time, in place of days.")]),
             triage("intake.merge", "Mark as duplicate", "Marks an intake item as a duplicate of a work item.", .change,
-                   extra: ["of": ("string", "The key or id of the work item that it duplicates. An intake key also works.")], required: ["of"], refs: ["of"]) { _, refs, item in
-                guard let keep = refs["of"] else { throw IntakeArgError(message: "Give the key of the work item.") }
-                guard keep.id != item.workItemId else { throw IntakeArgError(message: "An item cannot duplicate itself.") }
-                return .duplicate(of: keep.id)
-            },
-            triage("intake.delete", "Delete", "Deletes an intake item and its work item. This cannot be undone.", .outward) { _, _, _ in .delete },
+                   extra: ["of": ("string", "The key or id of the work item that it duplicates. An intake key also works.")], required: ["of"]),
+            triage("intake.delete", "Delete", "Deletes an intake item and its work item. This cannot be undone.", .outward),
             triage("intake.edit", "Edit", "Writes the description, the priority, other fields or relations of an intake item. The item stays in the intake.", .change,
                    extra: ["body": ("string", "The new description, in Markdown."), "priority": ("string", "The priority: urgent, high, medium, low or none."),
                            "patch": ("object", "The change: ItemPatch. `body` and `priority` replace the same fields of it."),
@@ -34,40 +23,11 @@ struct IntakeActions {
                            "parent": ("string", "The key of the parent item, or none to remove the parent."),
                            "kind": ("string", "With other: the relation to add: blockedBy, blocks, relatesTo or duplicate."),
                            "other": ("string", "With kind: the key of the other item.")],
-                   objects: ["relations"], refs: ["parent", "other"]) { a, refs, _ in
-                var patch = a["patch"].flatMap { try? MirrorCodec.value(ItemPatch.self, from: $0) } ?? ItemPatch()
-                if let b = a.string("body") { patch.bodyMarkdown = b }
-                if let p = a.string("priority") { patch.priority = p }
-                if let p = a.string("parent") { patch.parent = p.lowercased() == "none" ? "" : refs["parent"]?.id }
-                var relations = a["relations"].flatMap { try? MirrorCodec.value([ItemRelation].self, from: $0) } ?? []
-                if a.string("kind") != nil || a.string("other") != nil {
-                    guard let word = a.string("kind"), let other = refs["other"] else { throw IntakeArgError(message: "Give kind and other together.") }
-                    guard let kind = ItemActions.relationKind(word) else {
-                        throw IntakeArgError(message: "No relation kind \(word). Use: \(ItemActions.relationKinds.map(\.rawValue).joined(separator: ", ")).")
-                    }
-                    relations.append(ItemRelation(kind: kind, item: other))
-                }
-                return .update(IntakeEdit(patch: patch, relations: relations))
-            },
+                   objects: ["relations"]),
             ActionSpec(id: "intake.create", title: "New intake item", help: "Makes an intake item in a project. Returns the key, the work item id, the url and the intake item.", kind: .change,
                        input: ActionSpec.args(["project": ItemActions.project, "title": ("string", "The title."), "body": ("string", "The Markdown description."),
                                                "priority": ("string", "A priority name.")], required: ["project", "title"]),
-                       capability: .intakeCreate) { [link] a in
-                await link.run { d, done in
-                    guard let snap = d.projectStore.snapshot(a.string("project") ?? "") else { done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return }
-                    guard d.projectStore.has(.intakeCreate, in: snap) else { done(ActionLink.unsupported(snap, "intake")); return }
-                    let draft = ItemDraft(title: a.string("title") ?? "", bodyMarkdown: a.string("body"), priority: a.string("priority"))
-                    d.projectStore.createIntake(draft, projectKey: snap.summary.ref.storeKey, by: a.caller.actor) { r in
-                        switch r {
-                        case .failure(let e): done(.failed(e.message))
-                        case .success(let made):
-                            guard let intake = try? MirrorCodec.body(made.intake) else { done(.failed("The tracker gave an intake item that OverSire cannot read.")); return }
-                            done(.ok(summary: "\(made.item.key) is in the intake.",
-                                     data: .object(["key": .string(made.item.key), "id": .string(made.item.id), "url": .string(made.item.url.absoluteString), "intake": intake])))
-                        }
-                    }
-                }
-            },
+                       capability: .intakeCreate),
             ActionSpec(id: "intake.triageAll", title: "Triage all with AI", help: "Starts an Enhance session for each pending intake item of a project.", kind: .change,
                        input: ActionSpec.args(["project": ItemActions.project], required: ["project"]), capability: .intake) { [link] a in
                 await link.run { d, done in
@@ -82,104 +42,16 @@ struct IntakeActions {
         ]
     }
 
-    // MARK: Lookup
-
-    /// Runs `body` on the main thread and waits. Nil when the app closes.
-    private func onMain<T>(_ body: @escaping (AppData, @escaping (T) -> Void) -> Void) async -> T? {
-        await link.main(nil as T?) { d, done in body(d) { done($0) } }
-    }
-
-    private typealias Found = (snap: ProjectSnapshot, item: IntakeItem, key: String?)
-    private enum Located { case found(Found), refused(ActionResult) }
-
-    /// The project and the intake item of the `project` and `id` args.
-    private func locate(_ a: ActionArgs) async -> Located {
-        let project = a.string("project") ?? "", id = a.string("id") ?? ""
-        let r: Located? = await onMain { d, done in
-            guard let snap = d.projectStore.snapshot(project) else { done(.refused(.notAllowed("OverSire has no loaded project \(project)."))); return }
-            guard d.projectStore.has(.intake, in: snap) else { done(.refused(ActionLink.unsupported(snap, "intake"))); return }
-            d.projectStore.findIntake(id, projectKey: snap.summary.ref.storeKey) { r in
-                switch r {
-                case .success(let f): done(.found((snap, f.item, f.key)))
-                case .failure(.notFound): done(.refused(.notAllowed("No intake item \(id) in \(project).")))
-                case .failure(let e): done(.refused(.failed(e.message)))
-                }
-            }
-        }
-        return r ?? .refused(.failed("The app is closing."))
-    }
-
-    /// A loaded item, or an intake item, by key or id.
-    private func ref(_ value: String, in snap: ProjectSnapshot) async -> ItemRef? {
-        await onMain { d, done in
-            if let f = d.projectStore.item(key: value) ?? d.projectStore.item(value) {
-                done(f.item.ref(in: f.snap.summary.ref)); return
-            }
-            d.projectStore.findIntake(value, projectKey: snap.summary.ref.storeKey) { r in
-                guard case .success(let f) = r else { done(nil); return }
-                done(ItemRef(project: snap.summary.ref, id: f.item.workItemId, key: f.key ?? value,
-                             url: URL(string: snap.summary.url) ?? URL(fileURLWithPath: "/")))
-            }
-        }.flatMap { $0 }
-    }
-
-    // MARK: Triage
-
-    /// `action` gets the args, the items that `refs` name, and the intake item. It throws for a bad arg.
     private func triage(_ id: String, _ title: String, _ help: String, _ kind: ActionKind, extra: [String: (String, String)] = [:],
-                        required: [String] = [], objects: [String] = [], refs: [String] = [],
-                        _ action: @escaping (ActionArgs, [String: ItemRef], IntakeItem) throws -> IntakeAction?) -> ActionSpec {
+                        required: [String] = [], objects: [String] = []) -> ActionSpec {
         var props = extra
         props["project"] = ItemActions.project
         props["id"] = ("string", "The intake item id, the work item id or the key, for example OVERSIRE-12.")
         props["comment"] = ("string", "A comment for the work item, in Markdown. It goes first. When it fails, the item stays as it is.")
         return ActionSpec(id: id, title: title, help: help, kind: kind, input: ActionSpec.args(props, required: ["project", "id"] + required, objects: objects),
-                          capability: .intake) { [self] a in
-            let found: Found
-            switch await locate(a) {
-            case .refused(let r): return r
-            case .found(let f): found = f
-            }
-            var named: [String: ItemRef] = [:]
-            for name in refs {
-                guard let value = a.string(name), !(name == "parent" && value.lowercased() == "none") else { continue }
-                guard let r = await ref(value, in: found.snap) else { return .notAllowed("OverSire has no loaded item \(value).") }
-                named[name] = r
-            }
-            let act: IntakeAction
-            do {
-                guard let x = try action(a, named, found.item) else { return .notAllowed("Give the key of the work item.") }
-                act = x
-            } catch let e as IntakeArgError {
-                return .notAllowed(e.message)
-            } catch {
-                return .failed(error.localizedDescription)
-            }
-            let label = found.key.map { "\(title) \($0)" } ?? title
-            return await onMain { d, done in
-                d.projectStore.triage(projectKey: found.snap.summary.ref.storeKey, item: found.item, action: act, comment: a.string("comment"), by: a.caller.actor) {
-                    done(ActionLink.stored(d, $0, "\(label): \(found.item.name)."))
-                }
-            } ?? .failed("The app is closing.")
-        }
-    }
-
-    /// `until` as a time: ISO 8601, or YYYY-MM-DD at 9:00 local time.
-    static func snoozeTime(_ text: String) -> Date? {
-        if let t = parseISO(text) { return t }
-        guard text.range(of: #"^\d{4}-\d{2}-\d{2}$"#, options: .regularExpression) != nil else { return nil }
-        let f = DateFormatter()
-        f.calendar = Calendar.current
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "yyyy-MM-dd"
-        f.isLenient = false
-        guard let day = f.date(from: text) else { return nil }
-        return Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: day)
+                          capability: .intake)
     }
 }
-
-/// A bad arg of an intake action. The action answers with `notAllowed`.
-struct IntakeArgError: Error { let message: String }
 
 extension IntakeAction {
     /// The catalog action of a triage. nil for `.pending`: only the undo of Groom uses it.

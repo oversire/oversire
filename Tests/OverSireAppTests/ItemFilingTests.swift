@@ -46,15 +46,12 @@ final class ItemFilingTests: XCTestCase {
         }
     }
 
-    func testHomeFilingMakesAnIntakeItem() async throws {
+    func testHomeFilingReadsTheProject() async throws {
         let rig = try await EpicRig(items: 0, epics: [])
         let filing = ItemFiling.catalog(rig.d.actions, store: rig.d.projectStore)
         let p = rig.fake.project
         XCTAssertTrue(filing.can(p, .attachments))
         XCTAssertFalse(filing.can(p, .webhooks))
-        let made = try await filing.createIntake(ItemDraft(title: "Ask"), p)
-        let intake = try await rig.fake.intake(p)
-        XCTAssertEqual(intake.map(\.id), [made.intake.id])
         let on = await filing.intakeOn(p)
         XCTAssertEqual(on, true)
     }

@@ -218,7 +218,7 @@ extension AppEnvironment: RepoAccounts {}
 
 // ─── Optional features of the adapters ───────────────────────────────────────
 
-extension PlaneTracker: MemberListing, StatusTimeline, IntakeKeying, IntakeStatusListing, IntakeListing, LabelIdReading, ItemReading {}
+extension PlaneTracker: MemberListing, StatusTimeline, IntakeKeying, IntakeListing, LabelIdReading, ItemReading {}
 
 extension BigTimerTracker: MemberListing, ItemReading, OwnerEmail {}
 
