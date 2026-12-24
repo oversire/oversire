@@ -1,5 +1,4 @@
 import Cocoa
-import AgentBinder
 import OverSireCore
 import OverSireAI
 import OverSireSync
@@ -1180,7 +1179,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             AI_CFG.enabled = true
             AI_CFG.verified = AI_CFG.fingerprint(key: key)
         }
-        // cli-half: the detection runs, and 3 CLIs have no result yet.
+        // cli-half: the first read of the CLIs runs.
         if let e = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_ENGINE"], e.hasPrefix("cli") { Self.seedLocalCLI(half: e == "cli-half") }
         if UIShots.sampleLogs { seedLogs() }
         if UIShots.overrides {
@@ -1702,7 +1701,7 @@ extension UIShots {
                                          AgentModel(id: "claude-sonnet-5-5", name: "Sonnet 5.5"),
                                          AgentModel(id: "claude-haiku-5-5", name: "Haiku 5.5")], warning: nil)
         lists["codex"] = .init(models: [AgentModel(id: "gpt-5.5", name: "gpt-5.5"), AgentModel(id: "gpt-5.5-mini", name: "gpt-5.5-mini")],
-                               warning: "mbp cannot list the models: the daemon is older than 0.9. The list is from this Mac.")
+                               warning: "mbp cannot list the models: the daemon is older than 0.9.")
         AgentModelBook.shared.seed(lists)
     }
 
@@ -1967,23 +1966,21 @@ extension UIShots {
         AI_CFG.cliEffort = "low"
         AI_CFG.enabled = true
         AI_CFG.cliVerified = AI_CFG.cliFingerprint
-        let week = Date().addingTimeInterval(3 * 86400)
-        let five = Date().addingTimeInterval(2 * 3600)
-        let limits = Limits(plan: "max", windows: [LimitWindow(key: .fiveHour, minutes: 300, usedPercent: 18, resetsAt: five),
-                                                   LimitWindow(key: .weekly, minutes: 10080, usedPercent: 41, resetsAt: week)])
-        let bin = URL(fileURLWithPath: "/opt/homebrew/bin/x")
-        let all = [
-            Detection(harness: .claude, path: bin, version: "2.3.1 (Claude Code)", supported: true, ready: true, auth: .ok, authDetail: "flarco@…"),
-            Detection(harness: .codex, path: bin, version: "codex-cli 0.98.0", supported: true, ready: true, auth: .ok, authDetail: "ChatGPT Plus"),
-            Detection(harness: .opencode, path: bin, version: "1.4.2", supported: true, ready: true, auth: .ok, authDetail: "2 providers"),
-            Detection(harness: .gemini, path: bin, version: "0.21.0", supported: true, auth: .missing),
-            Detection(harness: .cursor, detail: .notInstalled),
-            Detection(harness: .copilot, detail: .notInstalled),
-        ]
-        let pending: [Harness] = half ? [.gemini, .cursor, .copilot] : []
-        LocalCLI.shared.seed(all.filter { !pending.contains($0.harness) }, plans: ["claude": limits, "codex": Limits(plan: "plus")],
-           models: ["claude": [ModelInfo(id: "claude-haiku-5-5", name: "Haiku 5.5"), ModelInfo(id: "claude-sonnet-5-5", name: "Sonnet 5.5", isDefault: true)]],
-           limits: limits, pending: pending)
+        func cli(_ harness: String, _ version: String?, login: String? = "ok", jobs: Bool = false) -> AICLI {
+            AICLI(harness: harness, version: version, supported: version != nil, ready: version != nil && login == "ok", login: login,
+                  detail: jobs ? nil : "\(harness) cannot run with its tools off. Choose claude, or set an API key.", jobs: jobs)
+        }
+        AIHome.shared.seed(status: AIStatus(ready: true, engines: [.init(id: .localCLI, ready: true)]), clis: half ? nil : [
+            cli("claude", "2.3.1 (Claude Code)", jobs: true), cli("codex", "codex-cli 0.98.0"), cli("opencode", "1.4.2"),
+            cli("gemini", "0.21.0", login: "missing"), cli("cursor", nil, login: nil), cli("copilot", nil, login: nil),
+        ], detecting: half)
+        MainActor.assumeIsolated {
+            var page = UIShots.limitsPage("limits")
+            page?.home = "mbp"
+            LIMITS.set(page: page, sessions: [], status: .ok, frozen: true)
+        }
+        AgentModelBook.shared.seed(["claude": .init(models: [AgentModel(id: "claude-haiku-5-5", name: "Haiku 5.5"),
+                                                            AgentModel(id: "claude-sonnet-5-5", name: "Sonnet 5.5", isDefault: true)])])
     }
 }
 

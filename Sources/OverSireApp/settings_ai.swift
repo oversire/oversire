@@ -1,8 +1,6 @@
 import Cocoa
 import OverSireCore
 import OverSireAI
-import AIEngineAgentBinder
-import AgentBinder
 
 // An API key field with Show and Hide. It commits on end editing only.
 final class KeyField: NSStackView, NSTextFieldDelegate {
@@ -48,7 +46,7 @@ final class KeyField: NSStackView, NSTextFieldDelegate {
     }
 }
 
-// Settings › AI: the engine (local CLI or API key), a Test for each, and the jobs that use AI. Each change saves at once.
+// Settings › AI: the engine of the home daemon (agent CLI or API key), a Test for each, and the jobs that use AI. Each change saves at once.
 // AI stays off until Test passes for the chosen engine.
 extension SettingsPage {
     static var aiTesting = false
@@ -57,7 +55,8 @@ extension SettingsPage {
     static var cliTestResult: (ok: Bool, text: String)?
 
     func ai(_ b: NSStackView) {
-        if !AI_CFG.isOn(key: aiKey) {
+        Task { await AIHome.shared.refresh() }
+        if !(AI_CFG.enabled && passed(AI_CFG.engine)) {
             b.addFull(Banner(.idle, title: "AI is off.",
                              body: "Pick the engine and press Test. The switches take effect when AI is on. The intake agent and flaky marks work without it."))
         }
@@ -70,30 +69,46 @@ extension SettingsPage {
         b.addFull(cloud)
     }
 
-    private var aiKey: String { UIShots.aiKey ?? AIClient.keyStore.get(AIClient.keyName) ?? "" }
+    private var aiKey: String { UIShots.aiKey ?? AIHome.shared.key() ?? "" }
+
+    /// The Test passed for the engine. A client has no key, so the home tells it.
+    private func passed(_ engine: AIEngineChoice) -> Bool {
+        if MODE == .client { return AIHome.shared.status?.engines.contains { $0.id == engine.id && $0.ready } == true }
+        return engine == .localCLI ? AI_CFG.cliVerifiedNow : AI_CFG.keyVerified(aiKey)
+    }
+
+    /// Saves a change of the AI settings here, then sends the changed engine settings to the home.
+    private func saveAI(_ change: (inout AIConfig) -> Void) {
+        let before = AI_CFG.engineValues
+        change(&AI_CFG)
+        saveConfig()
+        let new = AI_CFG.engineValues.filter { before[$0.key] != $0.value }
+        if new.isEmpty { return }
+        Task { @MainActor in
+            if let why = await AIHome.shared.send(new) { ClickToast.show(why, bad: true) }
+        }
+    }
 
     private func engine(_ b: NSStackView) {
         let cfg = AI_CFG
         let local = cfg.engine == .localCLI
         let pick = Segmented(["Local CLI · Free", "API key", "Cloud credits · Pro"], selected: local ? 0 : 1, label: "Engine") { [weak self] i in
-            if i < 2 {
-                AI_CFG.engine = i == 0 ? .localCLI : .apiKey
-                saveConfig()
-            }
+            if i < 2 { self?.saveAI { $0.engine = i == 0 ? .localCLI : .apiKey } }
             self?.reloadSoon()
         }
         pick.setEnabled(false, forSegment: 2)
         pick.setToolTip("Later. Cloud credits need OverSire Cloud.", forSegment: 2)
-        let verified = cfg.engineVerified(key: aiKey)
+        let verified = passed(cfg.engine)
         var rows: [NSView] = [
             FieldRow("Engine", note: local ? "Your coding agent CLI with its own login and plan." : "Your own endpoint and key.", pick),
-            SwitchRow("Use AI", note: verified ? "Turn off to stop all AI jobs." : "Test must pass first.", on: cfg.enabled && verified, enabled: verified) {
-                AI_CFG.enabled = $0
+            SwitchRow("Use AI", note: verified ? "Turn off to stop all AI jobs." : "Test must pass first.", on: cfg.enabled && verified, enabled: verified,
+                      saves: false) { [weak self] on in
+                self?.saveAI { $0.enabled = on }
+                ChangeBus.shared.post(.config())
             },
         ]
-        let extra = TextInput(cfg.extraContext, placeholder: "Titles start with a verb.", label: "Extra context", lines: 3) { v in
-            AI_CFG.extraContext = v
-            saveConfig()
+        let extra = TextInput(cfg.extraContext, placeholder: "Titles start with a verb.", label: "Extra context", lines: 3) { [weak self] v in
+            self?.saveAI { $0.extraContext = v }
         }
         let extraRow = NSStackView(v: [], spacing: 6)
         extraRow.edgeInsets = NSEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
@@ -104,84 +119,75 @@ extension SettingsPage {
         b.addFull(section(.engine, rows))
     }
 
-    // The CLIs on this Mac, the model, the effort, the plan limits, the fallback and a Test.
-    // The card builds again on each detection result, so the rows fill while the page is open.
+    // The CLIs of the home, the model, the effort, the plan limits, the fallback and a Test.
     private func localCLI(_ b: NSStackView) {
-        let cli = LocalCLI.shared
-        b.addFull(NotifiedView(LocalCLI.changed, object: cli) { [weak self] in self?.localCLICard() ?? NSView() })
-        cli.detect()
+        let home = AIHome.shared
+        for name in [AIHome.clisChanged, AgentModelBook.changed, LimitsBook.changed] {
+            b.addArrangedSubview(AlertsWatch(name) { [weak self] in self?.reloadWhenIdle() })
+        }
+        b.addFull(localCLICard())
+        if home.clis == nil, home.clisError == nil { Task { await home.loadCLIs() } }
+        if LIMITS.due(now: Date()) { LIMITS.refreshSoon() }
     }
 
     private func localCLICard() -> NSView {
-        let cli = LocalCLI.shared
-        let cfg = AI_CFG
-        if cfg.cliHarness.isEmpty, !cli.detecting, let first = cli.detections?.first(where: { $0.ready && Self.listed($0) }) {
-            AI_CFG.cliHarness = first.harness.rawValue
-            saveConfig()
+        let home = AIHome.shared
+        if MODE == .full, AI_CFG.cliHarness.isEmpty, let first = home.clis?.first(where: { $0.ready && $0.jobs }) {
+            saveAI { $0.cliHarness = first.harness }
         }
-        let h = AI_CFG.cliHarness
-        cli.loadModels(h)
-        let changed: () -> Void = { [weak self] in
+        let cfg = AI_CFG
+        let h = cfg.cliHarness
+        let book = AgentModelBook.shared
+        book.load(h)
+        let changed: ((inout AIConfig) -> Void) -> Void = { [weak self] change in
             Self.cliTestResult = nil
-            saveConfig()
+            self?.saveAI(change)
             self?.reloadSoon()
         }
         var rows: [NSView] = [Padded(NSTextField.text(
-            "OverSire runs your coding agent CLI through AgentBinder. Each job runs with no tools, in an empty folder, and uses your own login and plan. "
+            "The daemon runs your coding agent CLI. Each job runs with no tools, in an empty folder, and uses your own login and plan. "
                 + "The text goes only to the vendor of that CLI. A call takes 4 to 10 s in the background.",
             size: 12, color: Palette.mut, lines: 3), vertical: 8)]
-        if cli.detecting {
-            let p = cli.progress
-            let bar = UsageBar(Double(p.done) / Double(max(1, p.total)), color: Palette.acc)
-            bar.setAccessibilityElement(true)
-            bar.setAccessibilityLabel("Detecting, \(p.done) of \(p.total)")
-            rows.append(Row([Spinner(size: .mini), NSTextField.text("Detecting · \(p.done) of \(p.total)", size: 12, color: Palette.mut), Spacer(), bar],
-                            height: 30, label: "Detecting, \(p.done) of \(p.total)"))
-        }
+        if let why = home.clisError { rows.append(Padded(NSTextField.text(why, size: 12, color: Palette.warn, lines: 2), vertical: 8)) }
         rows.append(cliTable(h, pick: { name in
             guard name != AI_CFG.cliHarness else { return }
-            AI_CFG.cliHarness = name
-            AI_CFG.cliModel = ""
-            changed()
+            changed {
+                $0.cliHarness = name
+                $0.cliModel = ""
+            }
         }))
 
-        let models = cli.models[h] ?? []
+        let models = book.lists[h]?.models ?? []
         var ids = [""] + models.map(\.id)
         if !cfg.cliModel.isEmpty, !ids.contains(cfg.cliModel) { ids.append(cfg.cliModel) }
-        let titles = ids.map { id in id.isEmpty ? "Default of the CLI" : models.first { $0.id == id }?.name ?? id }
-        rows.append(FieldRow("Model", note: "From the model list of the CLI. Pick a small, fast model.",
-                             PopUp(titles, selected: ids.firstIndex(of: cfg.cliModel) ?? 0, label: "Model") { i in
-            AI_CFG.cliModel = ids[i]
-            saveConfig()
+        let titles = ids.map { $0.isEmpty ? "Default of the CLI" : book.name($0, cli: h) }
+        rows.append(FieldRow("Model", note: book.lists[h]?.warning ?? "From the model list of the CLI. Pick a small, fast model.",
+                             PopUp(titles, selected: ids.firstIndex(of: cfg.cliModel) ?? 0, label: "Model") { [weak self] i in
+            self?.saveAI { $0.cliModel = ids[i] }
         }))
         let efforts = ["", "low", "medium", "high"]
         rows.append(FieldRow("Effort", note: "For CLIs that have an effort level.",
-                             PopUp(["Default", "Low", "Medium", "High"], selected: efforts.firstIndex(of: cfg.cliEffort) ?? 0, label: "Effort") { i in
-            AI_CFG.cliEffort = efforts[i]
-            saveConfig()
+                             PopUp(["Default", "Low", "Medium", "High"], selected: efforts.firstIndex(of: cfg.cliEffort) ?? 0, label: "Effort") { [weak self] i in
+            self?.saveAI { $0.cliEffort = efforts[i] }
         }))
-        rows.append(limitsRow(cli.lastLimits ?? cli.plans[h]))
+        rows.append(limitsRow(Self.account(h)?.limits))
         let fallbacks: [AIFallback] = [.apiKey, .wait, .skip]
-        let keyOK = cfg.keyVerified(aiKey)
-        rows.append(FieldRow("If it fails", note: cfg.fallback == .apiKey && !keyOK
+        rows.append(FieldRow("If it fails", note: cfg.fallback == .apiKey && !passed(.apiKey)
                                 ? "The API key has no passed Test, so the job is skipped. Each fallback goes to the log."
                                 : "Wait tries once more after 2 min. Each fallback goes to the log.",
                              PopUp(["Use the API key", "Wait and try again", "Skip the job"], selected: fallbacks.firstIndex(of: cfg.fallback) ?? 0,
                                    label: "If it fails") { [weak self] i in
-            AI_CFG.fallback = fallbacks[i]
-            saveConfig()
+            self?.saveAI { $0.fallback = fallbacks[i] }
             self?.reloadSoon()
         }))
         rows.append(testRow(note: "Asks the CLI for one short answer.", testing: Self.cliTesting, result: Self.cliTestResult,
-                            verified: cfg.cliVerifiedNow, tested: !cfg.cliVerified.isEmpty, enabled: !h.isEmpty) { [weak self] in self?.runCLITest() })
-        let again: NSView = cli.detecting ? InlineSpinner("Detecting…") : ActionButton("Detect again", symbol: "arrow.clockwise") { cli.detect(again: true) }
-        rows.append(Row([TwoLine("Detection", "AgentBinder finds each CLI on PATH and reads its login. Press after you install or log in.", lines: 2),
+                            verified: passed(.localCLI), tested: !cfg.cliVerified.isEmpty, enabled: !h.isEmpty) { [weak self] in self?.runTest(.localCLI) })
+        let again: NSView = home.detecting ? InlineSpinner("Detecting…")
+            : ActionButton("Detect again", symbol: "arrow.clockwise") { Task { await home.loadCLIs(again: true) } }
+        rows.append(Row([TwoLine("Detection", "The daemon finds each CLI on PATH and reads its login. Press after you install or log in.", lines: 2),
                          Spacer(), again], height: 52, label: "Detection"))
-        return section(.localCLI, rows)
+        return section(.localCLI, rows, title: MODE == .client ? "Agent CLIs on \(data.clientName)" : nil)
     }
-
-    // The CLI and the agent library are not in the table.
-    private static func listed(_ d: Detection) -> Bool { d.harness != .fake && d.harness != .native }
 
     private func cliTable(_ selected: String, pick: @escaping (String) -> Void) -> NSView {
         let v = NSStackView(v: [], spacing: 0)
@@ -190,84 +196,81 @@ extension SettingsPage {
                         Spacer()], height: 28)
         Self.columns(head)
         v.addFull(head)
-        let all = LocalCLI.shared.detections ?? []
-        for d in all where Self.listed(d) {
-            let name = d.harness.rawValue
-            let login = Self.login(d)
-            let plan = LocalCLI.shared.plans[name].map(Self.planText) ?? (d.ready ? "—" : "")
-            let row = Row([NSTextField.text(d.harness.binaryName, size: 12.5, weight: .medium, mono: true),
-                           NSTextField.text(d.version.flatMap { v in v.split(separator: " ").first { $0.first?.isNumber == true }.map(String.init) } ?? "—", size: 12, color: Palette.mut, mono: true),
+        for c in AIHome.shared.clis ?? [] {
+            let program = RuntimeConfig.program(c.harness)
+            let login = Self.login(c)
+            // A CLI that cannot do short jobs shows its reason in place of the plan.
+            let plan = c.jobs ? NSTextField.text(Self.account(c.harness).map(Self.planText) ?? (c.ready ? "—" : ""), size: 12, color: Palette.mut)
+                : NSTextField.text(c.detail ?? "", size: 11, color: Palette.dim, lines: 3)
+            let row = Row([NSTextField.text(program, size: 12.5, weight: .medium, mono: true),
+                           NSTextField.text(c.version.flatMap { v in v.split(separator: " ").first { $0.first?.isNumber == true }.map(String.init) } ?? "—", size: 12, color: Palette.mut, mono: true),
                            NSStackView(h: [Glyph(login.symbol, color: login.color, size: 11),
-                                           TwoLine(login.text, d.authDetail ?? login.hint, titleSize: 12, weight: .regular)], spacing: 5),
-                           NSTextField.text(plan, size: 12, color: Palette.mut), Spacer()],
-                          height: 46, label: "\(d.harness.binaryName), \(login.text)")
+                                           TwoLine(login.text, login.hint, titleSize: 12, weight: .regular)], spacing: 5),
+                           plan, Spacer()],
+                          height: 46, label: [program, login.text, c.jobs ? nil : c.detail].compactMap { $0 }.joined(separator: ", "))
             Self.columns(row)
-            if d.supported {
-                row.selected = name == selected
-                row.onClick = { pick(name) }
-                row.toolTip = name == selected ? "OverSire uses this CLI" : "Use this CLI"
+            if c.supported, c.jobs {
+                row.selected = c.harness == selected
+                row.onClick = { pick(c.harness) }
+                row.toolTip = c.harness == selected ? "OverSire uses this CLI" : "Use this CLI"
             } else {
                 row.alphaValue = 0.6
             }
             v.addFull(row)
         }
-        // A CLI with no result yet: its name, a spinner and gray bars.
-        for h in LocalCLI.shared.pending {
-            let row = Row([NSTextField.text(h.binaryName, size: 12.5, weight: .medium, color: Palette.dim, mono: true),
-                           NSStackView(h: [Skeleton(width: 40), Spacer()], spacing: 0),
-                           NSStackView(h: [Spinner(size: .mini), Skeleton(width: 120), Spacer()], spacing: 6),
-                           NSStackView(h: [Skeleton(width: 90), Spacer()], spacing: 0), Spacer()],
-                          height: 46, label: "\(h.binaryName), detecting")
-            Self.columns(row)
-            v.addFull(row)
-        }
+        if AIHome.shared.clis == nil, AIHome.shared.detecting { v.addFull(InlineSpinner("Detecting…")) }
         return v
     }
 
     private static func columns(_ r: Row) {
-        for (v, w) in zip(r.stack.arrangedSubviews, [120, 80, 230, 200] as [CGFloat]) {
+        for (v, w) in zip(r.stack.arrangedSubviews, [120, 80, 200, 250] as [CGFloat]) {
             v.widthAnchor.constraint(equalToConstant: w).isActive = true
         }
     }
 
     // A shape and a word for the login state. Color is not the only signal.
-    private static func login(_ d: Detection) -> (symbol: String, color: NSColor, text: String, hint: String?) {
-        switch d.detail {
-        case .notInstalled?: return ("circle", Palette.dim, "Not installed", nil)
-        case .belowFloor(let f)?: return ("exclamationmark.triangle.fill", Palette.warn, "Needs \(f) or newer", "Update the CLI")
-        case .sandboxed?, .noDriver?: return ("circle", Palette.dim, "Not available", nil)
-        case nil: break
+    private static func login(_ c: AICLI) -> (symbol: String, color: NSColor, text: String, hint: String?) {
+        guard c.supported else {
+            return c.version == nil ? ("circle", Palette.dim, "Not installed", nil)
+                : ("exclamationmark.triangle.fill", Palette.warn, "Not available", "Update the CLI")
         }
-        switch d.auth {
-        case .ok: return ("checkmark.circle.fill", Palette.ok, "Logged in", nil)
-        case .missing: return ("exclamationmark.triangle.fill", Palette.warn, "Not logged in", "Run \(d.harness.binaryName) once")
-        case .unknown: return ("questionmark.circle", Palette.dim, "Login not known", "Test to check")
+        switch c.login {
+        case "ok": return ("checkmark.circle.fill", Palette.ok, "Logged in", nil)
+        case "missing": return ("exclamationmark.triangle.fill", Palette.warn, "Not logged in", "Run \(RuntimeConfig.program(c.harness)) once")
+        default: return ("questionmark.circle", Palette.dim, "Login not known", "Test to check")
         }
     }
 
-    private static func planText(_ l: Limits) -> String {
-        let windows = l.windows.filter { $0.key == .fiveHour || $0.key == .weekly }.map { PlanLimits.name($0) }
-        let plan = l.plan.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? ""
+    /// The account of a CLI from the agent accounts of the home. The one of the home machine comes first.
+    private static func account(_ harness: String) -> AgentAccount? {
+        let page = LIMITS.page
+        let all = page?.accounts.filter { $0.harness == harness } ?? []
+        return all.first { a in page?.home.map(a.machines.contains) == true } ?? all.first
+    }
+
+    private static func planText(_ a: AgentAccount) -> String {
+        let keys = Set(a.limits?.windows.map(\.key) ?? [])
+        let windows = [(AgentLimitWindowKey.fiveHour, "5 h"), (.weekly, "weekly")].filter { keys.contains($0.0) }.map(\.1)
+        let plan = a.plan.map { $0.prefix(1).uppercased() + $0.dropFirst() } ?? ""
         let limits = windows.isEmpty ? "" : windows.joined(separator: " and ") + " limits"
         return [plan, limits].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    private func limitsRow(_ l: Limits?) -> NSView {
+    private func limitsRow(_ l: AgentLimits?) -> NSView {
         let steps = [70, 80, 90, 95]
-        let pause = PopUp(steps.map { "\($0)%" }, selected: steps.firstIndex(of: AI_CFG.cliLimitPause) ?? 2, label: "Jobs pause above") { i in
-            AI_CFG.cliLimitPause = steps[i]
-            saveConfig()
+        let pause = PopUp(steps.map { "\($0)%" }, selected: steps.firstIndex(of: AI_CFG.cliLimitPause) ?? 2, label: "Jobs pause above") { [weak self] i in
+            self?.saveAI { $0.cliLimitPause = steps[i] }
         }
         var bars: [NSView] = []
         for w in (l?.windows ?? []).filter({ $0.key != .custom }).prefix(3) {
             let over = w.usedPercent >= Double(AI_CFG.cliLimitPause)
-            bars.append(NSStackView(h: [NSTextField.text(PlanLimits.name(w), size: 12, color: Palette.mut),
+            bars.append(NSStackView(h: [NSTextField.text(w.title, size: 12, color: Palette.mut),
                                         UsageBar(w.usedPercent / 100, color: over ? Palette.warn : Palette.acc),
                                         NSTextField.text("\(Int(w.usedPercent))%" + (over ? " ▲" : ""), size: 12, color: over ? Palette.warn : Palette.mut, mono: true)],
                                     spacing: 6))
         }
-        if bars.isEmpty { bars = [NSTextField.text("No limits read yet. Test reads them.", size: 12, color: Palette.dim)] }
-        return Row([TwoLine("Plan limits", "From the last call. Jobs pause above", lines: 2), Spacer()] + bars + [pause], height: 52, label: "Plan limits")
+        if bars.isEmpty { bars = [NSTextField.text("No limits read yet.", size: 12, color: Palette.dim)] }
+        return Row([TwoLine("Plan limits", "Jobs pause above", lines: 2), Spacer()] + bars + [pause], height: 52, label: "Plan limits")
     }
 
     private func testRow(note: String, testing: Bool, result: (ok: Bool, text: String)?, verified: Bool, tested: Bool, enabled: Bool,
@@ -285,29 +288,32 @@ extension SettingsPage {
     private func apiKey(_ b: NSStackView) {
         let cfg = AI_CFG
         let openai = cfg.format == .openai
-        let changed: () -> Void = { [weak self] in
+        let changed: ((inout AIConfig) -> Void) -> Void = { [weak self] change in
             Self.aiTestResult = nil
-            saveConfig()
+            self?.saveAI(change)
             self?.reloadSoon()
         }
         let format = Segmented(["OpenAI compatible", "Anthropic"], selected: openai ? 0 : 1, label: "Format") { i in
-            AI_CFG.format = i == 1 ? .anthropic : .openai
-            changed()
+            changed { $0.format = i == 1 ? .anthropic : .openai }
         }
         let urlHint = openai ? "https://api.openai.com/v1" : "https://api.anthropic.com"
         let url = TextInput(cfg.baseURL, placeholder: urlHint, label: "Endpoint", mono: true) { v in
-            AI_CFG.baseURL = v.trimmingCharacters(in: .whitespaces)
-            changed()
+            changed { $0.baseURL = v.trimmingCharacters(in: .whitespaces) }
         }
         let model = TextInput(cfg.model, placeholder: openai ? "gpt-5-mini" : "claude-haiku-5-5", label: "Model", mono: true) { v in
-            AI_CFG.model = v.trimmingCharacters(in: .whitespaces)
-            changed()
+            changed { $0.model = v.trimmingCharacters(in: .whitespaces) }
         }
         for f in [url, model] { f.widthAnchor.constraint(equalToConstant: 280).isActive = true }
-        let key = KeyField(aiKey, label: "API key") { v in
-            if v.isEmpty { AIClient.keyStore.delete(AIClient.keyName) } else { AIClient.keyStore.set(AIClient.keyName, v) }
-            changed()
-        }
+        let key: NSView = MODE == .client
+            ? NSTextField.text("The key is on \(data.clientName).", size: 12, color: Palette.mut)
+            : KeyField(aiKey, label: "API key") { v in
+                let old = AIClient.keyStore.get(AIClient.keyName) ?? ""
+                if v.isEmpty { AIClient.keyStore.delete(AIClient.keyName) } else { AIClient.keyStore.set(AIClient.keyName, v) }
+                changed { _ in }
+                Task {
+                    if v.isEmpty, !old.isEmpty { await AIHome.shared.removeKey() } else { await AIHome.shared.sendKey() }
+                }
+            }
         let base = cfg.baseURL.isEmpty ? urlHint : cfg.baseURL
         var rows: [NSView] = []
         if cfg.engine == .localCLI {
@@ -315,78 +321,74 @@ extension SettingsPage {
         }
         rows += [
             FieldRow("Format", format),
-            FieldRow("Endpoint", note: "POST " + (openai ? OpenAIDialect.endpoint(base) : AnthropicDialect.endpoint(base)), url),
+            FieldRow("Endpoint", note: "POST " + Self.endpoint(base, openai: openai), url),
             FieldRow("Model", model),
             FieldRow("API key", note: "The key stays in the Keychain.", key),
         ]
         if openai {
-            let efforts = OpenAIDialect.efforts
+            let efforts = ["none", "minimal", "low", "medium", "high"]
             rows.append(FieldRow("Reasoning effort", PopUp(efforts, selected: efforts.firstIndex(of: cfg.effort) ?? efforts.firstIndex(of: "low") ?? 0,
-                                                          label: "Reasoning effort") { i in
-                AI_CFG.effort = efforts[i]
-                saveConfig()
+                                                          label: "Reasoning effort") { [weak self] i in
+                self?.saveAI { $0.effort = efforts[i] }
             }))
         } else {
             let tokens = TextInput("\(cfg.maxTokens)", placeholder: "1024", label: "Max tokens", mono: true) { v in
-                AI_CFG.maxTokens = min(32000, max(64, Int(v) ?? 1024))
-                changed()
+                changed { $0.maxTokens = min(32000, max(64, Int(v) ?? 1024)) }
             }
             tokens.widthAnchor.constraint(equalToConstant: 100).isActive = true
             rows.append(FieldRow("Max tokens", tokens))
         }
         rows.append(testRow(note: "Sends one short request to the endpoint.", testing: Self.aiTesting, result: Self.aiTestResult,
-                            verified: cfg.keyVerified(aiKey), tested: !cfg.verified.isEmpty, enabled: !cfg.baseURL.isEmpty && !cfg.model.isEmpty) { [weak self] in
-            self?.runAITest()
+                            verified: passed(.apiKey), tested: !cfg.verified.isEmpty, enabled: !cfg.baseURL.isEmpty && !cfg.model.isEmpty) { [weak self] in
+            self?.runTest(.apiKey)
         })
         b.addFull(section(.apiKey, rows))
     }
 
-    private func runAITest() {
-        Self.aiTesting = true
-        Self.aiTestResult = nil
+    // The URL that the daemon calls, for the note of the endpoint.
+    private static func endpoint(_ base: String, openai: Bool) -> String {
+        var b = base.trimmingCharacters(in: .whitespacesAndNewlines)
+        while b.hasSuffix("/") { b.removeLast() }
+        if openai { return b.hasSuffix("/chat/completions") ? b : b + "/chat/completions" }
+        if b.hasSuffix("/v1/messages") { return b }
+        return b + (b.hasSuffix("/v1") ? "/messages" : "/v1/messages")
+    }
+
+    // Sends the settings and the key to the home, then asks it to test the engine.
+    private func runTest(_ engine: AIEngineChoice) {
+        let local = engine == .localCLI
+        if local { (Self.cliTesting, Self.cliTestResult) = (true, nil) } else { (Self.aiTesting, Self.aiTestResult) = (true, nil) }
         reload()
-        let tested = AI_CFG
+        let sent = AI_CFG
         let key = aiKey
-        AIClient(cfg: tested, router: AIRouter(engines: [APIKeyEngine(config: tested.apiKey, key: key, http: URLSessionTransport())])).test { [weak self] r in
-            Self.aiTesting = false
+        var tested = sent
+        tested.engine = engine
+        let done: (Result<TimeInterval, AIError>) -> Void = { [weak self] r in
+            let result: (ok: Bool, text: String)
             switch r {
             case .success(let t):
                 // A pass counts only for the values that were tested.
-                if tested.fingerprint(key: key) == AI_CFG.fingerprint(key: self?.aiKey ?? "") {
-                    if AI_CFG.verified.isEmpty, AI_CFG.engine == .apiKey { AI_CFG.enabled = true }
-                    AI_CFG.verified = AI_CFG.fingerprint(key: key)
+                let same = local ? tested.cliFingerprint == AI_CFG.cliFingerprint
+                    : tested.fingerprint(key: key) == AI_CFG.fingerprint(key: self?.aiKey ?? "")
+                if same {
+                    self?.saveAI { c in
+                        if (local ? c.cliVerified : c.verified).isEmpty, c.engine == engine { c.enabled = true }
+                        if local { c.cliVerified = c.cliFingerprint } else { c.verified = c.fingerprint(key: key) }
+                    }
                 }
-                Self.aiTestResult = (true, String(format: "Passed in %.1f s", t))
+                result = (true, String(format: "Passed in %.1f s", t))
             case .failure(let e):
-                AI_CFG.verified = ""
-                Self.aiTestResult = (false, e.message)
+                self?.saveAI { if local { $0.cliVerified = "" } else { $0.verified = "" } }
+                result = (false, e.message)
             }
-            settingsChanged()
+            if local { (Self.cliTesting, Self.cliTestResult) = (false, result) } else { (Self.aiTesting, Self.aiTestResult) = (false, result) }
+            if local { LIMITS.refreshSoon() }
+            ChangeBus.shared.post(.config())
             self?.reload()
         }
-    }
-
-    private func runCLITest() {
-        Self.cliTesting = true
-        Self.cliTestResult = nil
-        reload()
-        let tested = AI_CFG
-        AIClient(cfg: tested, router: AIRouter(engines: [LocalCLI.shared.engine(tested)])).test { [weak self] r in
-            Self.cliTesting = false
-            switch r {
-            case .success(let t):
-                if tested.cliFingerprint == AI_CFG.cliFingerprint {
-                    if AI_CFG.cliVerified.isEmpty, AI_CFG.engine == .localCLI { AI_CFG.enabled = true }
-                    AI_CFG.cliVerified = AI_CFG.cliFingerprint
-                }
-                Self.cliTestResult = (true, String(format: "Passed in %.1f s", t))
-            case .failure(let e):
-                AI_CFG.cliVerified = ""
-                Self.cliTestResult = (false, e.message)
-            }
-            LocalCLI.shared.refreshLimits()
-            settingsChanged()
-            self?.reload()
+        Task { @MainActor in
+            if let why = await AIHome.shared.send(sent.engineValues) { return done(.failure(.unavailable(why))) }
+            AIHome.shared.client(tested)?.test(done: done)
         }
     }
 

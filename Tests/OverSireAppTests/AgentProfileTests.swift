@@ -264,7 +264,7 @@ final class AgentProfileTests: XCTestCase {
     func testModelBookReadsOrcaModels() async throws {
         let http = ScriptedHTTP()
         let rt = MachineRuntime(machine: "mbp", client: DaemonClient(base: URL(string: "http://mbp:7690")!, token: "t", http: http))
-        let book = AgentModelBook(daemon: { rt }, local: { _ in [] }, schedule: { _, _ in })
+        let book = AgentModelBook(daemon: { rt }, schedule: { _, _ in })
         let flash = AgentModel(id: "opencode-go/deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash", efforts: ["low", "high", "max", "default"])
         http.add(try ScriptedHTTP.Reply(body: JSONEncoder().encode(AgentModels(agent: "opencode", models: [flash], source: "orca"))))
         book.load("orca:opencode", repo: "/Users/me/Projects/carromator")
@@ -294,7 +294,7 @@ final class AgentProfileTests: XCTestCase {
     }
 
     func testModelBookWarnsWhenTheListIsNotFromTheSessionsMachine() {
-        let book = AgentModelBook(daemon: { nil }, local: { _ in [] })
+        let book = AgentModelBook(daemon: { nil })
         book.seed(["claude": .init(models: [AgentModel(id: "claude-opus-5-5", name: "Opus 5.5")], warning: nil)])
         let p = AgentProfile(cli: "claude", model: "claude-opus-5-5", effort: "max")
         XCTAssertNil(book.warning(p))
@@ -310,14 +310,14 @@ final class AgentProfileTests: XCTestCase {
         XCTAssertNil(book.warning(AgentProfile(cli: "claude")), "Auto has no warning")
     }
 
-    func testModelBookFallsBackToThisMac() async {
-        let book = AgentModelBook(daemon: { nil }, local: { _ in [AgentModel(id: "default", name: "Default"), AgentModel(id: "m1", name: "M1")] })
+    func testModelBookWithNoDaemonHasOnlyTheReason() async {
+        let book = AgentModelBook(daemon: { nil })
         // The read posts a change when it starts too.
         let done = expectation(forNotification: AgentModelBook.changed, object: book) { _ in book.lists["claude"] != nil }
         book.load("claude")
         await fulfillment(of: [done], timeout: 5)
-        XCTAssertEqual(book.lists["claude"]?.models.map(\.id), ["m1"], "the default entry drops")
-        XCTAssertEqual(book.lists["claude"]?.warning, "No OverSire daemon runs on the sessions machine. The list is from this Mac.")
+        XCTAssertEqual(book.lists["claude"]?.models, [])
+        XCTAssertEqual(book.lists["claude"]?.warning, "No OverSire daemon runs on the sessions machine.")
     }
 
     // MARK: A failed daemon read
@@ -332,7 +332,7 @@ final class AgentProfileTests: XCTestCase {
         let http = ScriptedHTTP()
         let rt = MachineRuntime(machine: "mbp", client: DaemonClient(base: URL(string: "http://mbp:7690")!, token: "t", http: http))
         let clock = ManualSchedule()
-        let book = AgentModelBook(daemon: { rt }, local: { _ in [AgentModel(id: "m1", name: "M1")] }, schedule: clock.schedule)
+        let book = AgentModelBook(daemon: { rt }, schedule: clock.schedule)
         return ModelRig(book: book, http: http, clock: clock)
     }
 
@@ -349,28 +349,28 @@ final class AgentProfileTests: XCTestCase {
         guard case .stale = r.book.part("claude").state else { return XCTFail("the state is stale") }
         XCTAssertEqual(r.book.part("claude").retry?.k, 1)
 
-        r.http.add(try modelReply(["daemon-1"]))
+        r.http.add(try modelReply(["default", "daemon-1"]))
         r.book.part("claude").refresh()
         await r.book.read("claude").settled()
-        XCTAssertEqual(r.book.lists["claude"]?.models.map(\.id), ["daemon-1"])
+        XCTAssertEqual(r.book.lists["claude"]?.models.map(\.id), ["daemon-1"], "the default entry drops")
         XCTAssertNil(r.book.lists["claude"]?.warning)
         guard case .fresh = r.book.part("claude").state else { return XCTFail("the state is fresh") }
     }
 
     @MainActor
-    func testModelBookKeepsTheLocalListWhileTheDaemonFails() async throws {
+    func testAModelListThatTheDaemonCannotReadShowsAutoAndTheReason() async throws {
         let r = modelRig()
         r.book.load("claude")
         await r.book.read("claude").settled()
         let first = r.book.lists["claude"]
-        XCTAssertEqual(first?.models.map(\.id), ["m1"])
+        XCTAssertEqual(first?.models, [])
         XCTAssertTrue(first?.warning?.hasPrefix("mbp cannot list the models: ") == true)
-        XCTAssertTrue(first?.warning?.hasSuffix("The list is from this Mac.") == true)
+        XCTAssertEqual(r.book.detail(AgentProfile(cli: "claude")), "Auto")
 
         r.clock.advance(5)
         await r.book.read("claude").settled()
         XCTAssertEqual(r.http.requests.count, 2, "the plan reads again by itself")
-        XCTAssertEqual(r.book.lists["claude"], first, "the list stays")
+        XCTAssertEqual(r.book.lists["claude"], first, "the reason stays")
         XCTAssertEqual(r.book.part("claude").retry?.k, 2)
     }
 

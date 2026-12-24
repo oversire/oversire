@@ -38,7 +38,7 @@ When a session stops at a usage limit of its provider, the Session tab shows the
 - Return sends the text. Shift-Return adds a line. The text goes to the agent as a `sessionSend`.
 - **Stop turn** stops the current turn (the `interrupt` frame). The session stays open.
 - **Stop session** stops the session after a confirmation. The worktree and the turns stay.
-- **Open in a terminal** opens Terminal in the folder of the session (on this Mac only) and copies the harness session id. Resume the session by hand with the agent CLI. OverSire has no resume command, because AgentBinder has no API for it. Stop the chat session before you resume it.
+- **Open in a terminal** opens Terminal in the folder of the session (on this Mac only) and copies the harness session id. Resume the session by hand with the agent CLI. OverSire has no resume command, because it starts no terminal session of a chat session. Stop the chat session before you resume it.
 
 ## Runtime state
 

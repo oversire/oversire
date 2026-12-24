@@ -145,7 +145,7 @@ final class TestMapBookTests: XCTestCase {
         let engine = FakeAIEngine()
         engine.on(.testMap, .success(#"{"suites":[{"kind":"go","root":".","rules":[{"glob":"docs/**","target":"none"}]}],"notes":["Docs."]}"#))
         let c = DaemonClient(base: DaemonClient.loopback, token: nil, http: http)
-        let b = TestMapBook(home: { c }, local: { c }, ai: { AIClient(cfg: AIConfig(), router: AIRouter(engines: [engine])) }, now: { [at] in at })
+        let b = TestMapBook(home: { c }, local: { c }, ai: { AIClient(cfg: AIConfig(), forward: engine.forward) }, now: { [at] in at })
         load(b, ["oversire/cli"])
         let r: Result<TestMap, TestMapBook.Failure> = call { b.askAI("oversire/cli", mode: .check, project: "OVERSIRE", done: $0) }
         XCTAssertNotNil(try r.get().pending)
@@ -153,7 +153,7 @@ final class TestMapBookTests: XCTestCase {
         let sent = try XCTUnwrap(http.requests.last?.httpBody)
         let p = try DaemonClient.decoder.decode(TestMapProposal.self, from: sent)
         XCTAssertEqual(p.base, 3)
-        XCTAssertEqual(p.engine, "fake")
+        XCTAssertEqual(p.engine, "api-key")
         XCTAssertEqual(p.suites.first?.rules?.first?.source, .ai)
     }
 
@@ -163,7 +163,7 @@ final class TestMapBookTests: XCTestCase {
         let engine = FakeAIEngine()
         engine.on(.testMap, .success("no json"))
         let c = DaemonClient(base: DaemonClient.loopback, token: nil, http: http)
-        let b = TestMapBook(home: { c }, local: { c }, ai: { AIClient(cfg: AIConfig(), router: AIRouter(engines: [engine])) })
+        let b = TestMapBook(home: { c }, local: { c }, ai: { AIClient(cfg: AIConfig(), forward: engine.forward) })
         let r: Result<TestMap, TestMapBook.Failure> = call { b.askAI("a/b", mode: .draft, project: "P", done: $0) }
         guard case .ai(.badReply)? = r.failure else { return XCTFail("\(r)") }
     }

@@ -138,7 +138,7 @@ final class CIActionsTests: XCTestCase {
     private func withEngine(_ reply: String = #"{"cause":"lint found an unused import.","fix":"Remove it.","confidence":"high"}"#) -> FakeAIEngine {
         let engine = FakeAIEngine()
         engine.on(.failureReason, .success(reply))
-        data.ciAssist = CIAssist(path: data.tmp + "/ci-explain.json", ai: { AIClient(cfg: AIConfig(), router: AIRouter(engines: [engine])) },
+        data.ciAssist = CIAssist(path: data.tmp + "/ci-explain.json", ai: { AIClient(cfg: AIConfig(), forward: engine.forward) },
                                  changedFiles: { _, _ in [] })
         return engine
     }
@@ -227,7 +227,7 @@ final class CIActionsTests: XCTestCase {
         _ = withEngine()
         let engine = FakeAIEngine()
         engine.on(.failureReason, .success("not json"))
-        data.ciAssist = CIAssist(path: data.tmp + "/ci-bad.json", ai: { AIClient(cfg: AIConfig(), router: AIRouter(engines: [engine])) },
+        data.ciAssist = CIAssist(path: data.tmp + "/ci-bad.json", ai: { AIClient(cfg: AIConfig(), forward: engine.forward) },
                                  changedFiles: { _, _ in [] })
         failedRun()
         let r = await run("ci.explain", ["repo": .string("o/r"), "runId": .string("30")])

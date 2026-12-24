@@ -30,7 +30,7 @@ final class FindingsAIJobTests: XCTestCase {
     private func job(_ http: ScriptedHTTP = ScriptedHTTP(), may: Bool = true, now: Date) -> FindingsAIJob {
         let c = DaemonClient(base: URL(string: "http://127.0.0.1:1")!, token: nil, http: http)
         let engine = engine
-        let j = FindingsAIJob(ai: { AIClient(cfg: AIConfig(), router: AIRouter(engines: [engine])) }, client: { c }, mayAct: { may },
+        let j = FindingsAIJob(ai: { AIClient(cfg: AIConfig(), forward: engine.forward) }, client: { c }, mayAct: { may },
                               clock: { now }, state: dir.appendingPathComponent("findings-ai.json"))
         j.features = { [DaemonInfo.verifyFindingsAI] }
         j.done = {}

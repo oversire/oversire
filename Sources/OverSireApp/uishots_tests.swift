@@ -22,7 +22,6 @@ extension UIShots {
             ("CodeHostGitHubTests", ["Tests/CodeHostGitHubTests", "Sources/Providers/CodeHostGitHub"], 3),
             ("CIGitHubActionsTests", ["Tests/CIGitHubActionsTests", "Sources/Providers/CIGitHubActions"], 3),
             ("RuntimeDaemonTests", ["Tests/RuntimeDaemonTests", "Sources/Providers/RuntimeDaemon"], 2),
-            ("AIEngineAgentBinderTests", ["Tests/AIEngineAgentBinderTests", "Sources/AIEngineAgentBinder"], 3),
             ("LiveTests", ["Tests/LiveTests"], 6),
         ]
         let graph = TestGraph(repo: "oversire/oversire", suite: "swiftpm:.", kind: .swiftpm, version: 1, manifest: "9b2f6a0c",

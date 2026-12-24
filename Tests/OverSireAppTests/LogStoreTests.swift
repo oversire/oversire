@@ -64,15 +64,9 @@ final class LogStoreTests: XCTestCase {
         XCTAssertEqual(s.entries.first?.message.contains("[removed]"), true)
     }
 
-    func testTheSettingsDropTheAITextAndTheRoutineLines() {
+    func testNormalDetailDropsTheRoutineLines() {
         let s = store()
-        LOGS_CFG.keepAIText = false
-        var e = line()
-        e.input = "the prompt"
-        e.output = "the reply"
-        s.write(e)
-        XCTAssertNil(s.entries.first?.input)
-        XCTAssertNil(s.entries.first?.output)
+        s.write(line())
 
         var poll = line(job: "Plane poll")
         poll.verbose = true

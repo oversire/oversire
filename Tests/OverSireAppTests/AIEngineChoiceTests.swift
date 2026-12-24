@@ -1,23 +1,7 @@
 import XCTest
-import OverSireAI
 @testable import OverSireApp
 
 final class AIEngineChoiceTests: XCTestCase {
-    func testTheLocalCLIFallsBackToAPassedKey() throws {
-        var cfg = AIConfig()
-        cfg.baseURL = "https://api.anthropic.com"
-        cfg.model = "m"
-        cfg.verified = cfg.fingerprint(key: "k")
-        XCTAssertEqual(AIClient.engines(cfg, key: "k").map(\.id), [.apiKey])
-
-        cfg.engine = .localCLI
-        cfg.cliHarness = "claude"
-        XCTAssertEqual(AIClient.engines(cfg, key: "k").map(\.id), [.localCLI, .apiKey])
-        XCTAssertEqual(AIClient.engines(cfg, key: "other").map(\.id), [.localCLI], "a key with no passed Test is no fallback")
-        cfg.fallback = .skip
-        XCTAssertEqual(AIClient.engines(cfg, key: "k").map(\.id), [.localCLI])
-    }
-
     func testTheTestCoversTheEngineAndTheHarness() throws {
         var cfg = AIConfig()
         cfg.enabled = true

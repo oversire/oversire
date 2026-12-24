@@ -4,16 +4,14 @@ This page tells how OverSire runs its short AI jobs and how it logs its backgrou
 
 ## AI engines
 
-The AI jobs are short text jobs: the session status, the summary, the CI failure cause, the digest, the queue order, triage and others. Settings › AI sets the engines and their order.
+The AI jobs are short text jobs: the session status, the summary, the CI failure cause, the digest, titles, triage and others. The daemon of the home machine runs them. The app sends each task to the daemon (the action `ai.task`) and shows the answer. See "AI" in `cli/README.md`.
 
 | Engine | What it uses | Setup |
 |---|---|---|
-| Local CLI (`local-cli`) | An agent CLI on this Mac through AgentBinder, for example `claude` or `codex`. It uses the subscription of that CLI. | Install the CLI and log in. Select it in Settings › AI. |
-| API key (`api-key`) | The HTTP API of a vendor, in OpenAI or Anthropic format. | Put the key in Settings › AI. The key goes in the Keychain. |
+| Local CLI (`local-cli`) | An agent CLI of the home machine, on the subscription of that CLI. Only `claude` can do a short job now. | Install the CLI and log in on the home machine. Select it in Settings › AI. |
+| API key (`api-key`) | The HTTP API of a vendor, in OpenAI or Anthropic format. | Put the key in Settings › AI on the home Mac. |
 
-`AIRouter` tries the engines in the order of the settings. When an engine is not available (no CLI, a usage limit, no key), the router tries the next one. Each skip writes a warning line to the log, except an engine that is not set up.
-
-The Local CLI engine runs each job in a new empty folder. It denies each tool request of the CLI. AgentBinder sends the prompt over the structured protocol of the CLI.
+Settings › AI sends each change to the daemon. The app keeps the key in its Keychain item, and gives it to the daemon of this Mac when that daemon is the home. On a client, the page shows the settings of the home, and the key stays on the home. AI stays off until Test passes for the chosen engine.
 
 ## Logs
 
@@ -21,7 +19,7 @@ Each background job writes one line when it ends. The log stays on this Mac in `
 
 | Area | Jobs |
 |---|---|
-| AI | Each AI job: engine, model, tokens, time, input and output |
+| AI | Old lines only. The log of the daemon has the lines of the AI jobs. |
 | Sessions | The history read of a session |
 | Sync | The Plane and GitHub polls |
 | Runner | The work orders of the runner |
@@ -37,7 +35,7 @@ The Network, Command and UI areas are records. They open no problem, and the Log
 - **UI.** A line names the page and the label of the control. It has no typed text.
 
 - The log removes secrets before it writes a line: the API key of the settings, `Authorization` and `x-api-key` values, and known token formats.
-- Settings › Logs › Log settings sets the keep days (7 by default), the AI input and output, and the detail. Normal detail keeps no routine ok line, for example a poll that worked or a read that worked. Debug keeps all lines.
+- Settings › Logs › Log settings sets the keep days (7 by default) and the detail. Normal detail keeps no routine ok line, for example a poll that worked or a read that worked. Debug keeps all lines.
 - An adapter or a target with no AppKit writes through `LogSink`. The default is `NoLog`.
 
 ### Problems
