@@ -52,7 +52,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     lazy var prLanding = MainActor.assumeIsolated { PRLanding(store: projectStore, events: projectStore.events) }
     lazy var epicAutoClose = EpicAutoClose(path: nil, store: projectStore)
     lazy var updater = Updater()
-    lazy var cloudSetup = UIShots.sampleSetup()
     /// The catalog that the home mirror holds, for the shots.
     private let homeCatalog = MirrorCache(dir: HOME_MIRROR_DIR).catalog()
     lazy var repoCatalog: RepoCatalog = {
@@ -249,15 +248,14 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         }
     }()
 
-    static func sampleSetup() -> CloudSetup {
-        let s = CloudSetup()
-        s.trackedWorkspaces = { ["ocral"] }
-        guard live != nil else { return s }
-        for (i, r) in REPOS.enumerated() {
-            s.hooks.setStatus(r, i == 1 ? .error("404 from GitHub") : i == 2 || i == 3 ? .unknown : .live("200 · 2m ago"))
+    /// The `cloud.hooks` of the shots: rows only with OVERSIRE_UISHOTS_LIVE.
+    static func sampleHooks() -> [HookStatus]? {
+        guard live != nil else { return nil }
+        let repos = REPOS.enumerated().map { i, r in
+            HookStatus(target: r, vendor: "github", state: i == 1 ? "error" : i == 2 ? "pollingOnly" : "live",
+                       detail: i == 1 ? "HTTP 404" : i == 2 ? "No admin access" : "200 · 2m ago")
         }
-        s.hooks.setStatus(HookManager.planeKey("ocral"), .live("200 · 1m ago"))
-        return s
+        return repos + [HookStatus(target: "ocral", vendor: "plane", state: "live", detail: "1m ago")]
     }
 
     /// The `cloud.status` of the shots: a sign-in only with OVERSIRE_UISHOTS_LIVE.
@@ -1172,6 +1170,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             AI_CFG.digest = true
         }
         REPOS = repoCatalog.resolve(picked: PICKED_REPOS, orgs: PICKED_ORGS)
+        relay.daemonHooks = UIShots.sampleHooks()
         assignRepoColors(REPOS)
         projectStore.track(projectCatalog.resolve(PROJECTS_CFG), live: [])
         if let key = UIShots.aiKey {

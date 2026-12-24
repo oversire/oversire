@@ -89,6 +89,16 @@ final class LiveSync {
         }
     }
 
+    /// The last rows of `cloud.hooks`. Nil with an old daemon.
+    var daemonHooks: [HookStatus]? {
+        didSet {
+            guard daemonHooks != oldValue else { return }
+            onHooks?()
+            bus.post(DataChange(.connection, origin: .event))
+        }
+    }
+    var onHooks: (() -> Void)?
+
     /// The state of the cloud.
     private(set) var state: State = .off {
         didSet {

@@ -20,6 +20,23 @@ struct CloudStatus: Decodable, Equatable {
     var device: String?
     let signedIn: Bool
     var hub: Hub?
+    /// The sentence about the repos and workspaces with no webhook.
+    var missingText: String?
+}
+
+/// One row of `cloud.hooks`: the webhook of a repo or of a Plane workspace.
+struct HookStatus: Decodable, Equatable {
+    let target: String
+    let vendor: String
+    let state: String
+    let detail: String
+    var hint: String?
+
+    /// The hook is in place.
+    var isLive: Bool { state == "live" || state == "waiting" }
+    /// A repair can help. A polling-only target needs an admin.
+    var fixable: Bool { state == "error" || state == "unknown" }
+    var help: String { [detail, hint ?? ""].filter { !$0.isEmpty }.joined(separator: "\n") }
 }
 
 extension LiveSync.State {
@@ -41,14 +58,25 @@ extension LiveSync {
     var cloudDevice: String? { daemonCloud.map(\.device) ?? (RELAY.deviceID.isEmpty ? nil : RELAY.deviceID) }
     var canRun: Bool { cloudEnabled && cloudSignedIn && !cloudURL.isEmpty }
 
-    /// Reads `cloud.status` of a home with the feature actions. It does not go through the catalog:
-    /// an old daemon sends an action that it does not know back to this app. A client keeps its own values.
+    /// Reads `cloud.status` of a home with the feature actions.
     func refreshCloud(_ actions: AppActionCatalog) {
+        read("cloud.status", actions) { [weak self] (status: CloudStatus) in self?.daemonCloud = status }
+    }
+
+    /// Reads `cloud.hooks`. The home asks GitHub and Plane, and keeps the answer for 60 s.
+    func refreshHooks(_ actions: AppActionCatalog) {
+        struct Answer: Decodable { let hooks: [HookStatus] }
+        read("cloud.hooks", actions) { [weak self] (answer: Answer) in self?.daemonHooks = answer.hooks }
+    }
+
+    /// Does not go through the catalog: an old daemon sends an action that it does not know back
+    /// to this app. A client keeps its own values.
+    private func read<T: Decodable>(_ action: String, _ actions: AppActionCatalog, into set: @escaping (T) -> Void) {
         guard MODE == .full, group?.actingHome != nil, let forward = actions.forward else { return }
-        Task { @MainActor [weak self] in
-            guard let r = try? await forward(MemberCallRequest(action: "cloud.status")), r.status == .ok, let data = r.data,
-                  let status: CloudStatus = try? DaemonClient.decode(JSONEncoder().encode(data)) else { return }
-            self?.daemonCloud = status
+        Task { @MainActor in
+            guard let r = try? await forward(MemberCallRequest(action: action)), r.status == .ok, let data = r.data,
+                  let answer: T = try? DaemonClient.decode(JSONEncoder().encode(data)) else { return }
+            set(answer)
         }
     }
 }

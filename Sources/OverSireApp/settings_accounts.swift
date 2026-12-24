@@ -6,11 +6,9 @@ import OverSireSync
 final class LiveForm {
     weak var url: NSTextField?
     weak var code: NSSecureTextField?
-    weak var log: TermView?
     weak var retention: NSTextField?
     weak var unit: NSPopUpButton?
     var checked = false
-    var lastHookCheck = Date.distantPast
     /// The card on the screen. While it shows, `timer` reads `cloud.status` each 30 s.
     weak var card: NSView?
     var timer: Timer?
@@ -20,7 +18,6 @@ final class LiveForm {
 extension SettingsPage {
     static let liveForm = LiveForm()
     private var lf: LiveForm { SettingsPage.liveForm }
-    private var setup: CloudSetup { data.cloudSetup }
 
     func accounts(_ b: NSStackView) {
         if MODE == .client {
@@ -36,29 +33,20 @@ extension SettingsPage {
     }
 
     private func live(_ b: NSStackView) {
-        setup.onChange = { [weak self] in self?.reloadSoon() }
-        setup.onLog = { [weak self] in
-            guard let self else { return }
-            self.lf.log?.set(self.setup.log)
-        }
         // No app delegate in --uishots: the shots never call the cloud.
-        if !lf.checked, setup.busy == nil, app != nil { checkCloud() }
+        if !lf.checked, app != nil { checkCloud() }
 
         let joined = data.relay.cloudSignedIn
-        let idle = setup.busy == nil
         let (tone, title) = liveStatus()
         var rows: [NSView] = []
         var acts: [NSView] = []
         if joined {
             let check = ActionButton("Check again") { [weak self] in self?.checkCloud() }
-            check.isEnabled = idle
             let disc = ActionButton("Disconnect") { [weak self] in self?.disconnect() }
-            disc.isEnabled = idle
             acts = [check, disc]
         } else {
             let conn = ActionButton("Connect", style: .primary)
             conn.onClick = { [weak self, weak conn] in self?.connect(conn) }
-            conn.isEnabled = idle
             acts = [conn]
         }
         rows.append(Row([Glyph(tone, size: 14), TwoLine(title, liveDetail(), weight: .medium), Spacer()] + acts, height: 56, label: title))
@@ -68,9 +56,12 @@ extension SettingsPage {
                 guard let self else { return }
                 self.data.actions.click("cloud.setEnabled", ["on": .bool($0)], in: self.view.window) { [weak self] _ in self?.reload() }
             })
-            if hooksHere {
-                rows.append(githubHooks())
-                rows += planeHooks()
+            if let text = data.relay.daemonCloud?.missingText {
+                rows.append(Padded(Banner(.warning, title: "Missing webhooks.", body: text)))
+            }
+            if let hooks = data.relay.daemonHooks {
+                rows.append(githubHooks(hooks.filter { $0.vendor == "github" }))
+                rows += planeHooks(hooks.filter { $0.vendor == "plane" })
             }
             rows += streamRows()
         } else {
@@ -95,7 +86,7 @@ extension SettingsPage {
                                           body: "Projected \(q.projected.formatted()) of \(FREE_ROWS_PER_DAY.formatted()) writes today. Use Workers Paid, or track fewer repos.")))
             }
         }
-        rows.append(advanced())
+        if let hub = data.relay.daemonCloud?.hub { rows.append(advanced(hub)) }
 
         let head = NSStackView(h: [NSTextField.text("LIVE UPDATES", size: 11, weight: .semibold, color: Palette.dim), Pill(.idle, text: "Beta"), Spacer()], spacing: 8)
         let v = NSStackView(v: [head], spacing: 6)
@@ -111,7 +102,6 @@ extension SettingsPage {
     }
 
     func liveStatus() -> (Tone, String) {
-        if let busy = setup.busy { return (.running, busy) }
         guard data.relay.cloudSignedIn else { return (.idle, "Not connected") }
         if !data.relay.cloudEnabled { return (.idle, "Off · polling") }
         if data.relay.isHealthy || UIShots.live != nil { return (.ok, "Live via OverSire cloud") }
@@ -125,9 +115,6 @@ extension SettingsPage {
         let last = h.lastWebhookAt.map { "last event " + relativeAgo($0) } ?? "no event yet"
         return "\(n) device\(n == 1 ? "" : "s") · \(last) · \(h.rowsWrittenToday.formatted()) of \(FREE_ROWS_PER_DAY / 1000)k writes today"
     }
-
-    /// The webhook rows and the retention use the sign-in of this app, until OVERSIRE-1281.
-    private var hooksHere: Bool { UIShots.live != nil || !RELAY.workerURL.isEmpty }
 
     /// One row for each tracker account with a live feed. It needs no cloud.
     private func streamRows() -> [NSView] {
@@ -184,73 +171,71 @@ extension SettingsPage {
         }
     }
 
-    private func githubHooks() -> NSView {
-        let health = HookHealth(repos: REPOS, statuses: setup.hooks.statuses)
-        let repair = health.repair
+    private func githubHooks(_ repos: [HookStatus]) -> NSView {
+        let live = repos.filter(\.isLive).count
+        let failed = repos.filter { $0.state == "error" }.count
+        let repair = repos.filter(\.fixable).map(\.target)
         var top: [NSView] = [NSTextField.text("GitHub webhooks", size: 13, weight: .medium), Spacer(),
-                             NSTextField.text("\(health.live.count) of \(REPOS.count) repos", size: 12, color: Palette.dim)]
+                             NSTextField.text("\(live) of \(repos.count) repos", size: 12, color: Palette.dim)]
         if !repair.isEmpty {
-            let fix = ActionButton("Repair \(repair.count)", style: .primary) { [weak self] in self?.installHooks(repair) }
-            fix.isEnabled = setup.busy == nil
+            let fix = ActionButton("Repair \(repair.count)", style: .primary)
+            fix.onClick = { [weak self, weak fix] in self?.repairHooks(repair, fix) }
             top.append(fix)
         }
         let col = NSStackView(v: [], spacing: 10)
         col.addFull(NSStackView(h: top, spacing: 12))
-        if REPOS.isEmpty {
+        if repos.isEmpty {
             col.addFull(NSTextField.text("Track a repo to add a webhook.", size: 12, color: Palette.dim))
         } else {
-            col.addFull(HealthBar(health.counts, trailing: [ActionButton("Show in the repo list ›", style: .link) { [weak self] in
+            let counts = HealthCounts([.init(count: live, kind: .ok, word: "live"), .init(count: repos.count - live - failed, kind: .warning, word: "missing"),
+                                       .init(count: failed, kind: .failure, word: "failed")])
+            col.addFull(HealthBar(counts, trailing: [ActionButton("Show in the repo list ›", style: .link) { [weak self] in
                 self?.go(.settings(.projects, tab: .repos, anchor: "problems"))
             }]))
         }
         return Padded(col)
     }
 
-    private func planeHooks() -> [NSView] {
-        let slugs = setup.trackedWorkspaces()
-        guard !slugs.isEmpty else { return [FieldRow("Plane webhooks", note: "Track a Plane project to add a workspace webhook.", NSView())] }
-        return slugs.map { slug in
-            let st = setup.hooks.statuses[HookManager.planeKey(slug)] ?? .unknown
+    private func planeHooks(_ workspaces: [HookStatus]) -> [NSView] {
+        guard !workspaces.isEmpty else { return [FieldRow("Plane webhooks", note: "Track a Plane project to add a workspace webhook.", NSView())] }
+        return workspaces.map { hook in
             let pill: Pill
-            var done = false
-            switch st {
-            case .live: pill = Pill(.ok, text: "Live"); done = true
-            case .waiting: pill = Pill(.ok, text: "No delivery yet"); done = true
-            case .pollingOnly: pill = Pill(.warning, text: "Polls · needs an admin")
-            case .error: pill = Pill(.bad, text: "Failed")
-            case .unknown: pill = Pill(.queued, text: "Not checked")
+            switch hook.state {
+            case "live": pill = Pill(.ok, text: "Live")
+            case "waiting": pill = Pill(.ok, text: "No delivery yet")
+            case "pollingOnly": pill = Pill(.warning, text: "Polls · needs an admin")
+            case "error": pill = Pill(.bad, text: "Failed")
+            default: pill = Pill(.queued, text: "No webhook")
             }
-            pill.toolTip = setup.describe(st)
-            let act = ActionButton(done ? "Check again" : "Add webhook") { [weak self] in self?.planeHookAction(slug, done: done) }
-            act.isEnabled = setup.busy == nil
-            return Row([TwoLine("Plane webhooks", "Workspace \(slug)", weight: .medium), Spacer(), pill, act], height: 52, label: "Plane webhooks \(slug)")
+            pill.toolTip = hook.help
+            var views: [NSView] = [TwoLine("Plane webhooks", "Workspace \(hook.target)", weight: .medium), Spacer(), pill]
+            if hook.fixable {
+                let add = ActionButton("Add webhook")
+                add.onClick = { [weak self, weak add] in self?.repairHooks([hook.target], add) }
+                views.append(add)
+            }
+            return Row(views, height: 52, label: "Plane webhooks \(hook.target)")
         }
     }
 
-    private func advanced() -> NSView {
-        let d = Disclosure("Advanced: event retention, log", id: "live-advanced")
-        if let h = data.relay.daemonCloud?.hub, hooksHere {
-            let days = h.retentionHours % 24 == 0 && h.retentionHours >= 24
-            let n = NSTextField(string: String(days ? h.retentionHours / 24 : h.retentionHours))
-            n.alignment = .right
-            n.setAccessibilityLabel("Keep events for")
-            n.widthAnchor.constraint(equalToConstant: 56).isActive = true
-            n.target = self
-            n.action = #selector(retentionChanged)
-            let unit = NSPopUpButton()
-            unit.addItems(withTitles: ["hours", "days"])
-            unit.selectItem(at: days ? 1 : 0)
-            unit.setAccessibilityLabel("Unit")
-            unit.target = self
-            unit.action = #selector(retentionChanged)
-            lf.retention = n
-            lf.unit = unit
-            d.add(FieldRow("Keep events for", note: "1 hour to 30 days.", NSStackView(h: [n, unit], spacing: 6)))
-        }
-        let log = TermView(lines: setup.log, height: 140)
-        log.setAccessibilityLabel("Cloud log")
-        lf.log = log
-        d.add(Padded(log, vertical: 10))
+    private func advanced(_ hub: CloudStatus.Hub) -> NSView {
+        let d = Disclosure("Advanced: event retention", id: "live-advanced")
+        let days = hub.retentionHours % 24 == 0 && hub.retentionHours >= 24
+        let n = NSTextField(string: String(days ? hub.retentionHours / 24 : hub.retentionHours))
+        n.alignment = .right
+        n.setAccessibilityLabel("Keep events for")
+        n.widthAnchor.constraint(equalToConstant: 56).isActive = true
+        n.target = self
+        n.action = #selector(retentionChanged)
+        let unit = NSPopUpButton()
+        unit.addItems(withTitles: ["hours", "days"])
+        unit.selectItem(at: days ? 1 : 0)
+        unit.setAccessibilityLabel("Unit")
+        unit.target = self
+        unit.action = #selector(retentionChanged)
+        lf.retention = n
+        lf.unit = unit
+        d.add(FieldRow("Keep events for", note: "1 hour to 30 days.", NSStackView(h: [n, unit], spacing: 6)))
         return d
     }
 
@@ -259,10 +244,7 @@ extension SettingsPage {
     private func checkCloud() {
         lf.checked = true
         data.relay.refreshCloud(data.actions)
-        guard data.relay.cloudSignedIn, !RELAY.workerURL.isEmpty, Date().timeIntervalSince(lf.lastHookCheck) > 5 else { return }
-        setup.checkHooks(repos: REPOS)
-        setup.checkPlaneHooks(setup.trackedWorkspaces())
-        lf.lastHookCheck = Date()
+        data.relay.refreshHooks(data.actions)
     }
 
     private func watchCloud(_ card: NSView) {
@@ -283,7 +265,7 @@ extension SettingsPage {
     private func connect(_ button: ActionButton?) {
         let code = lf.code?.stringValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !code.isEmpty else {
-            setup.append("Enter a pairing code from the console")
+            MainActor.assumeIsolated { ClickToast.show("Enter a pairing code from the console", bad: true) }
             return
         }
         var args: [String: JSONValue] = ["credential": .string(code)]
@@ -304,26 +286,15 @@ extension SettingsPage {
         data.actions.click("cloud.logout", in: view.window) { [weak self] _ in self?.reload() }
     }
 
-    private func installHooks(_ repos: [String]) {
-        let s = setup
-        s.perform("Install webhooks", { s.installHooks(repos: repos) }) { [weak self] _ in
-            s.checkHooks(repos: REPOS)
-            self?.reload()
-        }
-    }
-
-    private func planeHookAction(_ slug: String, done: Bool) {
-        if done { setup.checkPlaneHooks([slug]); return }
-        let s = setup
-        s.perform("Install Plane webhook for \(slug)", { await s.installPlaneHooks([slug]) }) { _ in s.checkPlaneHooks([slug]) }
+    private func repairHooks(_ targets: [String], _ button: ActionButton?) {
+        button?.busy("Repairing…")
+        data.actions.click("cloud.repairHooks", ["targets": .array(targets.map { .string($0) })], in: view.window) { [weak button] _ in button?.done() }
     }
 
     @objc private func retentionChanged() {
         let n = Int(lf.retention?.stringValue.trimmingCharacters(in: .whitespaces) ?? "") ?? 0
         let hours = lf.unit?.indexOfSelectedItem == 1 ? n * 24 : n
-        guard (1...720).contains(hours) else { setup.append("Retention must be from 1 hour to 30 days."); return }
         guard hours != data.relay.daemonCloud?.hub?.retentionHours else { return }
-        let s = setup
-        s.perform("Set retention to \(hours) h", { s.setRetention(hours: hours) }) { [weak self] _ in self?.checkCloud() }
+        data.actions.click("cloud.setRetention", ["hours": .int(hours)], in: view.window)
     }
 }

@@ -50,14 +50,6 @@ final class CloudAlertsTests: XCTestCase {
         XCTAssertEqual(a.error, "Cloud alerts need a paid plan.")
     }
 
-    func testRefusalKeepsTheCloudText() {
-        XCTAssertEqual(RelayAPI.failure(422, Data(#"{"error":"Discord answered 401"}"#.utf8)), .refused(422, "Discord answered 401"))
-        XCTAssertEqual(RelayAPI.failure(402, Data(#"{"error":"paid plans only"}"#.utf8)).description, "paid plans only")
-        XCTAssertEqual(RelayAPI.failure(401, Data(#"{"error":"x"}"#.utf8)), .unauthorized)
-        XCTAssertEqual(RelayAPI.failure(500, Data(#"{"error":"x"}"#.utf8)), .http(500))
-        XCTAssertEqual(RelayAPI.failure(409, nil), .http(409))
-    }
-
     func testResultTexts() {
         let cal = Calendar.current
         let day = cal.startOfDay(for: Date())

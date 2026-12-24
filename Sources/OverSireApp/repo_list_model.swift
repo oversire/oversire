@@ -4,25 +4,15 @@ import Foundation
 struct RepoListModel {
     enum Filter: CaseIterable { case all, tracked, problems }
 
-    // The webhook state of a tracked repo. Missing and failed hooks can be fixed. A polling-only repo needs an admin.
+    // The webhook state of a tracked repo. A failed hook can be fixed. A polling-only repo needs an admin.
     enum Badge: Equatable {
-        case webhook, missing, pollingOnly(String), failed(String)
+        case webhook, pollingOnly(String), failed(String)
 
         var problem: Bool { self != .webhook }
-        var fixable: Bool {
-            switch self {
-            case .missing, .failed: return true
-            case .webhook, .pollingOnly: return false
-            }
-        }
+        var fixable: Bool { if case .failed = self { return true }; return false }
 
-        init(_ s: HookStatus?) {
-            switch s {
-            case .live?, .waiting?: self = .webhook
-            case .pollingOnly(let d)?: self = .pollingOnly(d)
-            case .error(let d)?: self = .failed(d)
-            default: self = .missing
-            }
+        init(_ s: HookStatus) {
+            self = s.isLive ? .webhook : s.state == "pollingOnly" ? .pollingOnly(s.help) : .failed(s.detail)
         }
     }
 
@@ -49,7 +39,7 @@ struct RepoListModel {
     private(set) var picked: Set<String>
     private(set) var orgs: Set<String>
     private let catalog: [(owner: String, repos: [String])]
-    // Nil when the cloud is off: then no repo has a badge.
+    // Nil with no rows of the home: then no repo has a badge. A repo with no row has no badge.
     private let hooks: [String: HookStatus]?
     var text = ""
     var filter = Filter.all
@@ -86,7 +76,7 @@ struct RepoListModel {
 
     private func repo(_ name: String) -> Repo {
         let tracked = isTracked(name)
-        return Repo(name: name, tracked: tracked, badge: tracked ? hooks.map { Badge($0[name]) } : nil)
+        return Repo(name: name, tracked: tracked, badge: tracked ? hooks?[name].map(Badge.init) : nil)
     }
 
     private var everything: [Repo] { owners.flatMap { repos(of: $0) }.map(repo) }
