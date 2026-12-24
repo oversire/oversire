@@ -9,6 +9,7 @@ final class AIOutputBook {
     enum Kind: String {
         case ciExplanation = "ci-explanation"
         case ciDigest = "ci-digest"
+        case ciFlaky = "ci-flaky"                 // a flaky workflow; the home daemon writes it
         case sessionStatus = "session-status"
         case enhanceWritten = "enhance-written"   // not an AI job: Enhance wrote the review of the subject
         case groomReview = "groom-review"         // the Groom result of a project, until Apply or Discard

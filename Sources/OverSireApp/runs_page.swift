@@ -629,7 +629,7 @@ final class RunPage: Page {
         let phase = link.flatMap { data.workstreams.stream($0.key)?.agent?.phase }
         let cia = data.ciAssist
         return PageRow.hash([String(describing: r), link?.key, link?.reason.rawValue, phase.map { String(describing: $0) },
-                             r.map { cia.isFlaky(repo: repo, $0) }, r.map { cia.retried($0) }])
+                             r.map { cia.isFlaky(repo: repo, $0) }])
     }
 
     private func load() {
@@ -752,9 +752,6 @@ final class RunPage: Page {
                                actions: [ActionButton("Open session") { [weak self] in self?.go(.item(s.key, .session)) }]))
         }
 
-        if cia.retried(r) {
-            col.addFull(Banner(.info, title: "OverSire re-ran the failed jobs once, because this workflow failed and then passed on the same commit before."))
-        }
         if r.isFailure && !watched(r) { col.addFull(causeCard(r)) }
 
         let jobsCard = ListCard()

@@ -238,7 +238,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         let lists = HomeLists(d, repos: REPOS, runs: grouped, prs: prGrouped, login: catalog.user)
         if d.runs != nil {
             detectTransitions(lists.runs)
-            ciAssist.observe(lists.runs)
             DeployLog.shared.record(lists.runs)
         }
         grouped = lists.runs
@@ -1010,7 +1009,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         if let r = d.runs {
             let runs = Self.mirrorOrder(r)
             detectTransitions(runs)
-            ciAssist.observe(runs)
             DeployLog.shared.record(runs)
             grouped = runs
         }
@@ -1172,7 +1170,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         cleaner.mayAct = may
         writeBack.mayAct = may
         sessions.mayAct = may
-        ciAssist.mayAct = may
         VERIFY.rank = (may, { [weak self] in
             _ = try? await self?.actions.forward?(MemberCallRequest(action: "finding.rank"))
         })
@@ -1357,11 +1354,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                     if let key = link?.key, let agent = workstreams.stream(key)?.agent {
                         watched = agent.phase == .working || agent.phase == .waiting
                     }
-                    if MODE == .full, ciAssist.shouldRetry(repo: repo, run, watched: watched) {
-                        log.info("Flaky: re-running \(wf) on \(run.headBranch) once before the alert")
-                        rerun(repo: repo, runs: [run], failedOnly: true)
-                        continue
-                    }
+                    // The home daemon runs this failure one time again. The alert comes for the next failure.
+                    if AI_CFG.flaky, !watched, run.isFailure, (run.attempt ?? 1) == 1, ciAssist.isFlaky(repo: repo, run) { continue }
                     if endingNotified(run) {
                         // The jobs doc is in only when the keeper read the run before. Else the body has no failed job.
                         let failure = run.isFailure ? MainActor.assumeIsolated {

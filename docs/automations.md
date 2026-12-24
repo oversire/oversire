@@ -10,6 +10,7 @@ The daemon of the home runs the automatic actions. The apps show the results. Th
 - **Plane write-back**: the status, the session comment and the PR links that OverSire writes to Plane.
 - **Parent guard**: a Done parent with open sub-items goes back to its last open state, with one comment (Settings › General). The home daemon does this one time for each close. If you close the parent again, it stays Done. Only a close of the last 7 days counts.
 - **Epic auto-close**: an open epic with all its items done goes to Done (Settings › Project › Epics, on by default). The home daemon does this one time for each change to "all items done". If you reopen the epic, it stays open until an item opens. An epic with no items never closes. The first run closes each epic that is ready to close. The next poll writes `epic.closed` with the actor `epic-auto-close`.
+- **Flaky re-run**: a new failure of a flaky workflow gets one run of its failed jobs (Settings › AI). The home daemon does it, also when the app is closed. The app sends no alert for this failure. The next failure gives the alert.
 - **AI jobs**: the CI failure reason, the CI digest and the session status. The daemon of the home runs them, also when the app is closed.
 
 An action that you start with a click runs on the Mac where you click. A click is never an automatic action.
@@ -28,9 +29,9 @@ The daemon routes are in the README of the CLI (sections "Leases" and "Automatio
 
 ## Memory
 
-Each job of the daemon keeps what it did in a file of `<data>/automation`: `guard.json` (parent guard) and `epics.json` (epic auto-close). A job writes its file before it writes to the tracker. Thus a restart does not make a second write.
+Each job of the daemon keeps what it did in a file of `<data>/automation`: `guard.json` (parent guard), `epics.json` (epic auto-close) and `flaky.json` (flaky re-run). A job writes its file before it writes to the tracker. Thus a restart does not make a second write.
 
-The first run takes the marks of the files of the app (`parent-guard.json` and `epic-autoclose.json` in `~/.config/oversire`). The daemon never writes these files. A new home copies the memory of the old home.
+The first run takes the marks of the files of the app (`parent-guard.json`, `epic-autoclose.json` and `ci-assist.json` in `~/.config/oversire`). The daemon never writes these files. A new home copies the memory of the old home.
 
 A job uses only the data that the daemon read after its start. Before the first read of the tracker, it writes nothing.
 
@@ -91,6 +92,7 @@ The owner writes the AI results to the synced store, collection `ai-outputs` (`A
 | `ci-explanation` | the run | the failure reason |
 | `ci-digest` | `today` | the digest of the day |
 | `session-status` | the item key | the status of its session |
+| `ci-flaky` | the repo and the workflow (`repo\|workflow`) | empty; `at` is the last flaky run |
 
 The other apps read the records. When the hash of the text agrees, they make no AI call. A dismiss of the digest stays on the Mac where you dismiss it.
 

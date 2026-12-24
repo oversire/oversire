@@ -767,20 +767,8 @@ private func selfTestSessionStatus() {
 }
 
 private func selfTestCIAssist() {
-    // CI assist: flaky runs and old configs.
+    // CI assist: old configs.
     do {
-        func run(_ id: Int, _ sha: String, _ c: String, _ at: String, wf: String = "ci") -> Run {
-            Run(id: String(id), name: wf, displayTitle: "t", status: "completed", conclusion: c, headBranch: "main", headSha: sha, event: "push",
-                url: "u/ci-\(id)", updatedAt: at, createdAt: at, startedAt: nil, number: id, workflowName: wf, actorLogin: nil)
-        }
-        let hist = [run(1, "a", "failure", "2026-10-01T10:00:00Z"), run(2, "a", "success", "2026-10-01T10:10:00Z"),
-                    run(3, "b", "success", "2026-10-01T11:00:00Z"), run(4, "b", "failure", "2026-10-01T11:10:00Z"),
-                    run(5, "c", "failure", "2026-10-01T12:00:00Z"), run(6, "c", "success", "2026-10-01T12:05:00Z", wf: "lint")]
-        check(CIAssist.flakyRuns(hist) == ["2"], "flaky: fail then pass on one commit and workflow \(CIAssist.flakyRuns(hist))")
-        var retry = run(7, "d", "success", "2026-10-01T13:00:00Z"); retry.attempt = 2
-        check(CIAssist.passedOnRetry(old: (1, true), new: retry), "flaky: attempt 2 passed after attempt 1 failed")
-        check(!CIAssist.passedOnRetry(old: (2, true), new: retry), "flaky: same attempt is not a retry")
-        check(!CIAssist.passedOnRetry(old: nil, new: retry), "flaky: no history, no mark")
         let oldAI = try? JSONDecoder().decode(AIConfig.self, from: Data(#"{"enabled":true,"model":"m","tidy":false}"#.utf8))
         check(oldAI?.enabled == true && oldAI?.tidy == false && oldAI?.flaky == true && oldAI?.digest == false && oldAI?.digestHour == 8, "old AI config decodes with the new defaults")
         // An old config still has the key of the global auto start (OVERSIRE-1101). It decodes, and the key does not come back.
