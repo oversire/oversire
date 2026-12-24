@@ -114,6 +114,16 @@ final class LiveSync {
     let secrets: SecretStore
     let cursors: CursorStore
 
+    /// The last `cloud.status` of a home with the feature actions. The home then holds the cloud link.
+    var daemonCloud: CloudStatus? {
+        didSet {
+            guard daemonCloud != oldValue else { return }
+            update()
+            if cloud == nil { state = daemonCloud.map(State.init) ?? .off }
+            bus.post(DataChange(.connection, origin: .event))
+        }
+    }
+
     /// The state of the cloud. Polling has no state here: it always runs.
     private(set) var state: State = .off {
         didSet {
@@ -203,7 +213,6 @@ final class LiveSync {
         if old > 0, cursors[CloudSource.cursorKey] == nil { cursors[CloudSource.cursorKey] = Cursor(rawValue: String(old)) }
     }
 
-    var canRun: Bool { RELAY.enabled && !RELAY.workerURL.isEmpty && !RELAY.deviceID.isEmpty }
     var isHealthy: Bool { state == .live }
 
     // MARK: Lifecycle
@@ -270,7 +279,7 @@ final class LiveSync {
         self.daemons = daemons
         self.feeds = feeds
         self.merger = merger
-        if cloud == nil { state = .off }
+        if cloud == nil { state = daemonCloud.map(State.init) ?? .off }
         updateHooked()
         watchNetwork()
         let stream = merger.events()
@@ -288,7 +297,7 @@ final class LiveSync {
     private func currentPlan() -> Plan {
         let fallback = canRun ? Set(unhooked()) : []
         return Plan(polled: REPOS.filter { !fallback.contains($0) }, fallback: REPOS.filter(fallback.contains),
-                    accounts: ENV.accounts, cloud: canRun,
+                    accounts: ENV.accounts, cloud: canRun && daemonCloud == nil,
                     normal: POLL_NORMAL, active: POLL_ACTIVE, safety: RELAY.reconcileInterval, links: machines?.active ?? [])
     }
 
@@ -301,9 +310,6 @@ final class LiveSync {
         pathWatch = nil
         state = .off
     }
-
-    /// The cloud starts over from the first event.
-    func forgetCloudCursor() { cursors[CloudSource.cursorKey] = nil }
 
     private func stopSources() {
         consumer?.cancel()

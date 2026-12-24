@@ -11,7 +11,7 @@ struct MemberCalls {
     /// Actions that run on the Mac where you click. A client never sends them.
     /// They change this Mac, read the mirror that this Mac holds, or read the daemons directly.
     static let local: Set<String> = [
-        "machine.list", "machine.mode", "cloud.status",
+        "machine.list", "machine.mode",
         "session.list", "session.history", "session.tail", "session.reveal", "item.favorite", "item.markRead",
         "item.get", "item.list", "activity.list", "pr.get", "pr.list", "run.get", "run.list", "insights.summary",
         "app.loginItem", "app.setLoginItem",
@@ -24,7 +24,7 @@ struct MemberCalls {
         "agent.list", "agent.get", "agent.save", "agent.remove", "agent.test",
         "account.list", "account.get", "account.save", "account.remove", "account.check", "account.importScan", "account.import",
         // They hold a token or change the Keychain of this Mac.
-        "vendorAccount.add", "vendorAccount.remove", "cloud.login", "cloud.logout", "cloud.setEnabled",
+        "vendorAccount.add", "vendorAccount.remove",
     ]
 
     /// The refusal of a local action. Older homes send the same text.

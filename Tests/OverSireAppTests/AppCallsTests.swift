@@ -476,24 +476,6 @@ final class AppCallsTests: XCTestCase {
     }
 
     @MainActor
-    func testAgentCannotChangeTheCloud() async {
-        let rig = CloudControlRig()
-        let control = rig.control
-        rig.state.token = true
-        rig.state.url = "https://c.example.com"
-        let specs = CloudActions(link: ActionLink(TestAppData()), control: { control }).specs
-        for (id, args) in [("cloud.login", ["credential": JSONValue.string("x")]), ("cloud.logout", [:]), ("cloud.setEnabled", ["on": JSONValue.bool(false)])] {
-            let posted = Posted()
-            let calls = AppCalls(catalog: ActionList(specs)) { await posted.add($0) }
-            await calls.handle(AppCall(id: "a", action: id, args: .object(args), agent: "claude s1"))
-            let r = await posted.results
-            XCTAssertEqual(r.map(\.status), [.notAllowed], id)
-            XCTAssertTrue(r.first?.summary.hasPrefix("An agent cannot run \(id)") == true, id)
-        }
-        XCTAssertEqual([rig.state.connects.count, rig.state.disconnects, rig.state.starts], [0, 0, 0])
-    }
-
-    @MainActor
     func testAgentCanListAndCheck() async {
         let rig = AccountDeskRig()
         let desk = rig.desk
@@ -562,11 +544,11 @@ final class AppCallsTests: XCTestCase {
         for id in AppCalls.thisMacOnly.sorted() { await calls.handle(AppCall(id: id, action: id, client: mba)) }
         let r = await results.results
         XCTAssertEqual(r.map(\.status), Array(repeating: .notAllowed, count: AppCalls.thisMacOnly.count))
-        XCTAssertEqual(r.first { $0.id == "cloud.login" }?.summary, "cloud.login runs only from a CLI on mbp.")
+        XCTAssertEqual(r.first { $0.id == "app.setLoginItem" }?.summary, "app.setLoginItem runs only from a CLI on mbp.")
         let none = await ran.callers
         XCTAssertTrue(none.isEmpty)
-        await calls.handle(AppCall(id: "here", action: "cloud.login", client: MemberCaller(machine: "mbp", name: "oversire CLI on mbp")))
-        await calls.handle(AppCall(id: "plain", action: "cloud.login"))
+        await calls.handle(AppCall(id: "here", action: "app.setLoginItem", client: MemberCaller(machine: "mbp", name: "oversire CLI on mbp")))
+        await calls.handle(AppCall(id: "plain", action: "app.setLoginItem"))
         let local = await results.results.suffix(2).map(\.status)
         XCTAssertEqual(local, [.ok, .ok])
     }

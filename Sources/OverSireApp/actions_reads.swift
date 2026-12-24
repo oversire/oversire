@@ -8,7 +8,7 @@ struct ReadActions {
     let link: ActionLink
 
     var specs: [ActionSpec] {
-        [workContext, itemGet, itemMarkdown, itemHistory, itemList, prList, prGet, runList, runGet, sessionList, questionList, queueList, activityList, insightsSummary, cloudStatus]
+        [workContext, itemGet, itemMarkdown, itemHistory, itemList, prList, prGet, runList, runGet, sessionList, questionList, queueList, activityList, insightsSummary]
     }
 
     private var workContext: ActionSpec {
@@ -408,57 +408,6 @@ struct ReadActions {
                                          "hoursThisWeek": .double((hours.reduce(0, +) * 10).rounded() / 10), "hoursPerDay": .array(hours.map { .double(($0 * 10).rounded() / 10) })]),
                 ]
                 done(Self.ok("\(failing) failing run\(failing == 1 ? "" : "s") · \(rv.count) review\(rv.count == 1 ? "" : "s") wait · \(mine.count - todo) items in progress.", .object(o)))
-            }
-        }
-    }
-
-    private static func msDate(_ ms: Double) -> JSONValue? { JSONValue(encoding: Date(timeIntervalSince1970: ms / 1000)) }
-
-    private var cloudStatus: ActionSpec {
-        let link = link
-        return ActionSpec(id: "cloud.status", title: "Cloud status", help: "Reads the OverSire Cloud state that the app holds: on or off, the connection, the hub health and devices, "
-                   + "credits, runners and work orders. It does not call the cloud.", kind: .read) { _ in
-            await link.run { d, done in
-                var o: [String: JSONValue] = ["enabled": .bool(RELAY.enabled), "connected": .bool(d.relay.canRun)]
-                switch d.relay.state {
-                case .off: o["state"] = .string("off")
-                case .connecting: o["state"] = .string("connecting")
-                case .live: o["state"] = .string("live")
-                case .error(let e): o["state"] = .string("error"); o["error"] = .string(e)
-                }
-                if !RELAY.workerURL.isEmpty { o["url"] = .string(RELAY.workerURL) }
-                if let t = d.relay.lastEventAt { o["lastEventAt"] = JSONValue(encoding: t) }
-                if let t = d.relay.lastPoll { o["lastPoll"] = JSONValue(encoding: t) }
-                if let h = d.cloudSetup.state.health {
-                    var hub: [String: JSONValue] = [:]
-                    hub["version"] = h.version.map(JSONValue.string) ?? .null
-                    hub["events"] = .int(h.events)
-                    hub["retentionHours"] = .int(h.retentionHours)
-                    hub["rowsWrittenToday"] = .int(h.rowsWrittenToday)
-                    hub["lastWebhookAt"] = h.lastWebhookAt.flatMap(Self.msDate) ?? .null
-                    var devices: [JSONValue] = []
-                    for v in h.devices {
-                        var device: [String: JSONValue] = [:]
-                        device["name"] = .string(v.name ?? v.id)
-                        device["connected"] = .bool(v.connected)
-                        device["lag"] = .int(v.lag)
-                        device["lastSeen"] = v.lastSeen.flatMap(Self.msDate) ?? .null
-                        devices.append(.object(device))
-                    }
-                    hub["devices"] = .array(devices)
-                    o["hub"] = .object(hub)
-                }
-                if d.relay.canRun {
-                    let r = CloudAIRecords.load(STORE_WRITES)
-                    if let b = r.billing {
-                        o["credits"] = .object(["plan": .string(b.plan), "balanceUSD": .double(Double(b.balanceMicroUSD) / 1_000_000),
-                                                "grantLeftUSD": .double(Double(b.grantLeftMicroUSD) / 1_000_000), "used80": .bool(b.notice80Sent)])
-                    }
-                    o["runners"] = .array(r.runners.map { .object(["device": .string($0.device), "online": .bool($0.online), "version": .string($0.version)]) })
-                    o["orders"] = .object(Dictionary(grouping: r.orders, by: \.state.rawValue).mapValues { .int($0.count) })
-                }
-                let summary = !RELAY.enabled ? "OverSire Cloud is off." : "OverSire Cloud: \(o["state"]?.string ?? "off")."
-                done(Self.ok(summary, .object(o)))
             }
         }
     }

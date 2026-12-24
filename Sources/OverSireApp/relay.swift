@@ -28,9 +28,6 @@ struct HookURLs: Equatable {
 }
 
 var RELAY = RelayConfig()
-// v3 is a Cat Eye relay that a migrated user deployed. It has no /v1/whoami.
-let CLOUD_MIN_VERSION = 3
-let CLOUD_APPS: Set<String> = ["oversire-cloud", "cat-eye-relay"]
 let RELAY_EVENTS = ["workflow_run", "workflow_job", "pull_request", "pull_request_review"]
 let FREE_ROWS_PER_DAY = 100_000
 
@@ -202,30 +199,6 @@ enum RelayFailure: Error, CustomStringConvertible, Equatable {
     }
 }
 
-/// Sends the answers of the question board through the hub. 409: no open question with the id. 410: the prompt expired.
-struct RelayAnswers: RunnerAnswerSending {
-    let api: @Sendable () -> RelayAPI
-
-    func send(session: String, answer: RunnerAnswer) async throws -> AnswerResult {
-        let api = api()
-        return try Self.map(await Task.detached { api.answer(session: session, question: answer) }.value)
-    }
-
-    func send(session: String, permission: PermissionAnswer) async throws -> AnswerResult {
-        let api = api()
-        return try Self.map(await Task.detached { api.answer(session: session, permission: permission.id, allow: permission.allow) }.value)
-    }
-
-    static func map(_ r: Result<RelayAPI.OK, RelayFailure>) throws -> AnswerResult {
-        switch r {
-        case .success: return .sent
-        case .failure(.http(409)): return .alreadyAnswered
-        case .failure(.http(404)), .failure(.http(410)): return .gone
-        case .failure(let e): throw ProviderError.transport(e.description)
-        }
-    }
-}
-
 // Blocking calls: use them off the main thread.
 struct RelayAPI {
     let base: String
@@ -280,37 +253,17 @@ struct RelayAPI {
     }
 
     struct OK: Decodable {}
-    struct Discovery: Decodable { let app: String; let version: String? }
     struct Secret: Decodable { let secret: String }
     struct PairingCode: Decodable { let code: String }
 
-    /// A pairing code of the runner role, for a runner on this Mac.
-    func runnerCode() -> Result<PairingCode, RelayFailure> { send("POST", "/v1/pairing") }
     /// A pairing code of the reporter role, for the home daemon.
     func reporterCode() -> Result<PairingCode, RelayFailure> { send("POST", "/v1/pairing", json: ["role": "reporter"]) }
-    /// The hub sends the answer to the runner as a work order.
-    func answer(session: String, permission: String, allow: Bool) -> Result<OK, RelayFailure> {
-        send("POST", "/v1/runner-sessions/\(Self.pathID(session))/permission", body: ["permission": permission, "allow": allow])
-    }
-    /// The hub sends the answer to the runner as a work order. It waits 60 min for an offline runner.
-    func answer(session: String, question: RunnerAnswer) -> Result<OK, RelayFailure> {
-        let body = (try? JSONEncoder().encode(question)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
-        return send("POST", "/v1/runner-sessions/\(Self.pathID(session))/answer", body: body)
-    }
     static func pathID(_ id: String) -> String { id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(["/"])) ?? id }
 
-    func discover() -> Discovery? {
-        guard case .success(let d) = send("GET", "/", as: Discovery.self), CLOUD_APPS.contains(d.app) else { return nil }
-        return d
-    }
-    func whoami() -> Result<WhoAmI, RelayFailure> { send("GET", "/v1/whoami") }
     func health() -> Result<RelayHealth, RelayFailure> { send("GET", "/v1/health") }
-    func events(after: Int) -> Result<CloudEventsPage, RelayFailure> { send("GET", "/v1/events?after=\(after)&limit=500") }
-    func ack(_ seq: Int) -> Bool { (try? send("POST", "/v1/ack", body: ["seq": seq], as: OK.self).get()) != nil }
     func registerSelf(name: String, repos: [String], orgs: [String] = []) -> Result<OK, RelayFailure> {
         send("PUT", "/v1/devices/self", body: ["name": name, "repos": repos, "orgs": orgs])
     }
-    func removeDevice(_ id: String) -> Bool { (try? send("DELETE", "/v1/devices/\(id)", as: OK.self).get()) != nil }
     func setRetention(hours: Int) -> Result<OK, RelayFailure> { send("PUT", "/v1/config", body: ["retentionHours": hours]) }
     func webhookSecret() -> String? { try? send("GET", "/v1/webhook-secret", as: Secret.self).get().secret }
     func putHook(repo: String, id: Int) -> Bool { (try? send("PUT", "/v1/hooks/\(repo)", body: ["hookId": id], as: OK.self).get()) != nil }
@@ -559,20 +512,8 @@ func relativeAgo(_ d: Date) -> String {
     return "\(s / 86400)d ago"
 }
 
-// ─── Cloud setup: connect, hooks, retention, devices ─────────────────────────
-// The cloud repo deploys the Worker and issues device tokens. This Mac only connects.
-
-struct SetupState {
-    var version: Int?
-    var joined = false
-    var joinError: String?
-    var health: RelayHealth?
-
-    var tooOld: Bool { version.map { $0 < CLOUD_MIN_VERSION } ?? false }
-}
-
-/// Why a connect to the cloud failed. The text never holds the credential.
-struct CloudSetupFailure: Error, Equatable { let message: String }
+// ─── Cloud setup: hooks and retention ────────────────────────────────────────
+// They use the sign-in that this app holds, until OVERSIRE-1281. The sign-in itself is on the home machine.
 
 final class CloudSetup {
     let secrets = SecretStore()
@@ -582,7 +523,6 @@ final class CloudSetup {
     // Main thread only.
     private(set) var log: [String] = []
     private(set) var busy: String?
-    private(set) var state = SetupState()
     var onChange: (() -> Void)?
     var onLog: (() -> Void)?
 
@@ -597,22 +537,6 @@ final class CloudSetup {
             if self.log.count > 500 { self.log.removeFirst(self.log.count - 500) }
             self.onLog?()
         }
-    }
-
-    /// Takes the one task slot. False when a task runs. Main thread only.
-    func begin(_ title: String) -> Bool {
-        guard busy == nil else { return false }
-        busy = title
-        onChange?()
-        append("▸ \(title)")
-        return true
-    }
-
-    /// Gives the task slot back.
-    func end(_ title: String, ok: Bool) {
-        append(ok ? "✓ \(title)" : "✗ \(title) failed")
-        busy = nil
-        onChange?()
     }
 
     // Runs one task at a time in the background. `body` returns false on failure.
@@ -630,99 +554,6 @@ final class CloudSetup {
                 then?(ok)
             }
         }
-    }
-
-    // MARK: Inspect
-
-    // Blocking.
-    func inspect() -> SetupState {
-        var s = SetupState()
-        guard !RELAY.workerURL.isEmpty else { return s }
-        s.version = api.discover().flatMap { Int($0.version ?? "") }
-        switch api.health() {
-        case .success(let h):
-            s.joined = true; s.health = h
-            // A migrated relay now has a hook route. Repair moves the hooks to the new URLs.
-            if case .success(let w) = api.whoami(), w.hookRoute != onMain({ RELAY.hookRoute }) {
-                onMain { RELAY.hookRoute = w.hookRoute; saveConfig() }
-                append("The cloud has new webhook URLs. Click Repair to move the hooks.")
-            }
-        case .failure(let f): s.joinError = secrets.get(SecretStore.deviceToken) == nil ? nil : f.description
-        }
-        return s
-    }
-
-    // For --uishots: a state without the cloud.
-    func seed(_ s: SetupState) { state = s }
-
-    func refreshState(then: (() -> Void)? = nil) {
-        work.async {
-            let s = self.inspect()
-            DispatchQueue.main.async { self.state = s; self.onChange?(); then?() }
-        }
-    }
-
-    // MARK: Connect
-
-    static func normalize(_ url: String) -> String? {
-        var u = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        while u.hasSuffix("/") { u.removeLast() }
-        if !u.contains("://") { u = "https://" + u }
-        guard let c = URLComponents(string: u), c.scheme == "https", let h = c.host, !h.isEmpty else { return nil }
-        return u
-    }
-
-    // Checks the URL and the token, then registers this Mac. `credential` is a pairing code or a device token.
-    // A failure has its reason. The credential is in no message.
-    func connect(url raw: String, credential: String) async -> Result<CloudLoginResult, CloudSetupFailure> {
-        func fail(_ message: String) -> Result<CloudLoginResult, CloudSetupFailure> {
-            append(message)
-            return .failure(CloudSetupFailure(message: message))
-        }
-        guard let url = CloudSetup.normalize(raw), let base = URL(string: url) else { return fail("Enter an https URL") }
-        let open = RelayAPI(base: url, token: nil)
-        guard let d = open.discover() else { return fail("No OverSire cloud answers at \(url)") }
-        guard Int(d.version ?? "") ?? 0 >= CLOUD_MIN_VERSION else { return fail("The cloud at \(url) is too old") }
-        let pairing = CloudPairing(base: base, http: URLSessionTransport.noRedirects)
-        var token = credential
-        var role: DeviceRole?
-        if let code = CloudPairing.code(credential) {
-            switch await Result(awaiting: { try await pairing.pair(code: code, name: Host.current().localizedName ?? "Mac") }) {
-            case .success(let r): token = r.token; role = r.role; append("Paired as device \(r.deviceId) (\(r.role.rawValue))")
-            case .failure(.unauthorized): return fail("The pairing code is not valid or is too old. Get a new one in the console.")
-            case .failure(let e): return fail("Pairing: \(e.message)")
-            }
-        }
-        let api = RelayAPI(base: url, token: token)
-        var id = onMain { RELAY.deviceID }
-        var route: String?
-        switch await Result(awaiting: { try await pairing.whoami(token: token) }) {
-        case .success(let w): id = w.deviceId; route = w.hookRoute; role = role ?? w.role
-        case .failure(.unauthorized): return fail("The cloud rejected the token")
-        case .failure(let f):
-            // A v3 relay has no whoami. Its health call still checks the token.
-            if case .failure(let h) = api.health() { return fail(h.description) }
-            if id.isEmpty { append("Device ID unknown (\(f.message)). Hooks of other Macs stay.") }
-        }
-        secrets.set(SecretStore.deviceToken, token)
-        // The webhook secret of an account is not the one of the old relay.
-        secrets.delete(SecretStore.webhookSecret)
-        onMain { RELAY.workerURL = url; RELAY.deviceID = id; RELAY.hookRoute = route; RELAY.enabled = true; saveConfig() }
-        if case .failure(let f) = api.registerSelf(name: Host.current().localizedName ?? "Mac", repos: onMain { REPOS }, orgs: trackedOrgs()) {
-            return fail("Register this Mac: \(f.description)")
-        }
-        if let s = api.webhookSecret() { secrets.set(SecretStore.webhookSecret, s) }
-        return .success(CloudLoginResult(url: url, device: id, role: role))
-    }
-
-    // Removes this Mac's token and settings. The hooks stay, because other Macs can use them.
-    func disconnect() {
-        secrets.delete(SecretStore.deviceToken)
-        secrets.delete(SecretStore.webhookSecret)
-        RELAY = RelayConfig()
-        saveConfig()
-        state = SetupState()
-        onChange?()
     }
 
     // MARK: Hooks
@@ -876,9 +707,6 @@ final class CloudSetup {
         case .failure(let f): append(f.description); return false
         }
     }
-
-    // The token of the device stays valid until the cloud deletes its DEVICE_<id> secret.
-    func removeDevice(_ id: String) -> Bool { api.removeDevice(id) }
 
     func describe(_ s: HookStatus) -> String {
         switch s {

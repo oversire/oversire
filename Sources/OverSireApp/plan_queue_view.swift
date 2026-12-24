@@ -238,20 +238,19 @@ final class PlanQueuePane: NSStackView {
     private func apply(_ s: Suggestion, _ draft: PlanDraft) {
         guard let data = host?.data else { return }
         pin(draft, data: data)
-        data.suggestions.accept(s.id, drop: [], by: Self.device)
+        data.suggestions.accept(s.id, drop: [], by: data.relay.cloudDevice)
         updated = true
         controls.queuePreview = false
         render()
     }
 
     private func dismiss(_ s: Suggestion) {
-        host?.data.suggestions.dismiss(s.id, by: Self.device)
+        host?.data.suggestions.dismiss(s.id, by: host?.data.relay.cloudDevice)
         updated = false
         controls.queuePreview = false
         render()
     }
 
-    private static var device: String? { RELAY.deviceID.isEmpty ? nil : RELAY.deviceID }
 
     /// The order lines of a plan change that the user accepts become the pins of the lane (decision Q12 of OVERSIRE-1090).
     private func pin(_ draft: PlanDraft, data: AppData) {
@@ -286,7 +285,7 @@ final class PlanQueuePane: NSStackView {
 
     /// The review of a plan change, as the item page shows it. `decided`: the user accepted the checked lines.
     private func planReview(_ s: Suggestion, _ draft: PlanDraft, data: AppData, decided: @escaping (Bool) -> Void) -> PlanReviewView {
-        let book = data.suggestions, device = Self.device, project = s.lane ?? ""
+        let book = data.suggestions, device = host?.data.relay.cloudDevice, project = s.lane ?? ""
         let planner = data.planner
         return PlanReviewView(s, draft: draft, store: data.projectStore, kind: { planner.kind($0, project: project) },
                               accept: { [weak self] drop in

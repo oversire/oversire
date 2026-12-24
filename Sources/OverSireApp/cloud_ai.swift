@@ -87,7 +87,8 @@ final class CloudAICard: NSStackView {
 
     /// The Usage tab of the console. Top-ups and the plan are there.
     static func openConsole() {
-        guard !RELAY.workerURL.isEmpty, let url = URL(string: RELAY.workerURL + "/console") else { return }
+        let base = (NSApp.delegate as? AppData)?.relay.cloudURL ?? ""
+        guard !base.isEmpty, let url = URL(string: base + "/console") else { return }
         NSWorkspace.shared.open(url)
     }
 }
@@ -101,7 +102,7 @@ extension Page {
     /// The review of a plan change. Accept and Dismiss write the decision through the store.
     func planReview(_ s: Suggestion, draft: PlanDraft, done: (() -> Void)? = nil) -> PlanReviewView {
         let book = data.suggestions
-        let device = RELAY.deviceID.isEmpty ? nil : RELAY.deviceID
+        let device = data.relay.cloudDevice
         let project = s.lane ?? ""
         let planner = data.planner
         return PlanReviewView(s, draft: draft, store: data.projectStore, kind: { planner.kind($0, project: project) },

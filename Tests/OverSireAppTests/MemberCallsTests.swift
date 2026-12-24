@@ -458,7 +458,7 @@ final class MemberCallsTests: XCTestCase {
 
     // OVERSIRE-889
     func testAccountActionsAreLocal() {
-        for id in ["vendorAccount.add", "vendorAccount.remove", "cloud.login", "cloud.logout", "cloud.setEnabled"] { XCTAssertTrue(MemberCalls.local.contains(id), id) }
+        for id in ["vendorAccount.add", "vendorAccount.remove"] { XCTAssertTrue(MemberCalls.local.contains(id), id) }
         for id in ["vendorAccount.list", "vendorAccount.check"] { XCTAssertFalse(MemberCalls.local.contains(id), id) }
     }
 }

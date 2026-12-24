@@ -1,4 +1,4 @@
-import Foundation
+import Cocoa
 import OverSireCore
 import OverSireSync
 
@@ -6,11 +6,37 @@ import OverSireSync
 // The roles of the machine group without the cloud: the runner path of the work orders (OVERSIRE-252)
 // and the home store (OVERSIRE-253). Both follow the links and the health of MachineHub. Main thread only.
 
+/// Sends the answer to a session of a runner that only the cloud reaches. The home holds the sign-in (`cloud.answer`).
+struct CloudAnswers: RunnerAnswerSending {
+    var forward: @Sendable (MemberCallRequest) async throws -> AppCallResult = { req in
+        guard let send = await MainActor.run(body: { (NSApp.delegate as? AppData)?.actions.forward }) else {
+            throw ProviderError.transport("No home daemon.")
+        }
+        return try await send(req)
+    }
+
+    func send(session: String, answer: RunnerAnswer) async throws -> AnswerResult {
+        try await send(["session": .string(session), "answer": JSONValue(encoding: answer) ?? .null])
+    }
+
+    func send(session: String, permission: PermissionAnswer) async throws -> AnswerResult {
+        try await send(["session": .string(session), "permission": .string(permission.id), "allow": .bool(permission.allow)])
+    }
+
+    private func send(_ args: [String: JSONValue]) async throws -> AnswerResult {
+        let r = try await forward(MemberCallRequest(action: "cloud.answer", args: .object(args)))
+        guard r.status == .ok else { throw ProviderError.transport(r.summary) }
+        switch r.data?["result"]?.string {
+        case "alreadyAnswered": return .alreadyAnswered
+        case "gone": return .gone
+        default: return .sent
+        }
+    }
+}
+
 /// The runner path of the orders and the answers. Its records go into the store files, as the hub records do.
 let RUNNER_DESK: RunnerDesk = {
-    let d = RunnerDesk(store: STORE_WRITES.files ?? STORE_WRITES.store,
-                       hub: RelayAnswers { RelayAPI(base: RELAY.workerURL, token: SecretStore().get(SecretStore.deviceToken)) },
-                       http: URLSessionTransport())
+    let d = RunnerDesk(store: STORE_WRITES.files ?? STORE_WRITES.store, hub: CloudAnswers(), http: URLSessionTransport())
     d.onWrite = { c in DispatchQueue.main.async { STORE_WRITES.changed(c) } }
     return d
 }()
@@ -36,6 +62,11 @@ final class GroupSync {
     var stateLimit: Duration = .seconds(60)
     var statePause: @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(60)) }
     private var handOver: Task<Void, Never>?
+    /// The device token of this app. The home takes it one time (OVERSIRE-1279).
+    var cloudToken: () -> String? = { SecretStore().get(SecretStore.deviceToken) }
+    /// The home with the feature actions, while its link is live. It holds the sign-in to the cloud.
+    private(set) var actingHome: String?
+    var onActingHome: (() -> Void)?
     /// The base of the /go/ links of each daemon with the feature links.
     private var webs: [String: URL] = [:]
     private var reading: Set<String> = []
@@ -152,13 +183,18 @@ final class GroupSync {
         let home = storeHome(group: group, cloud: cloud, links: up, features: group.flatMap { features[$0.home.rawValue] },
                              device: writes.device)
         writes.use(home)
+        let acting: String? = if case .member(let l, _) = home, features[l.machine]?.contains(DaemonInfo.actions) == true { l.machine } else { nil }
+        if acting != actingHome {
+            actingHome = acting
+            if acting != nil { onActingHome?() }
+        }
         handOverState(home)
         desk.update(choice)
         readDaemons()
     }
 
-    // The daemon starts its automations with the mark of the hand-over. Thus the records of this app go there first.
-    // Only the app on the home Mac does this, one time for each link.
+    // The daemon starts its automations with the mark of the hand-over. Thus the records of this app go there first,
+    // then its sign-in to the cloud. Only the app on the home Mac does this, one time for each link.
     private func handOverState(_ home: StoreHome) {
         guard case .member(let l, _) = home, l.local, features[l.machine]?.contains(DaemonInfo.actions) == true else {
             handOver?.cancel()
@@ -169,6 +205,7 @@ final class GroupSync {
         handOver = Task { @MainActor [weak self] in
             while !Task.isCancelled, let self {
                 if await self.writes.settled(within: self.stateLimit) {
+                    await self.handOverCloud(l)
                     do {
                         try await self.owner.handOver()
                         return
@@ -180,6 +217,21 @@ final class GroupSync {
                 }
                 await self.statePause()
             }
+        }
+    }
+
+    // The home takes a full sign-in when it has none. A failure waits for the next link.
+    @MainActor
+    private func handOverCloud(_ home: MachineLink) async {
+        guard RELAY.hookRoute != nil, !RELAY.deviceID.isEmpty, let token = cloudToken() else { return }
+        do {
+            let sign = CloudHandover(hub: RELAY.workerURL, device: RELAY.deviceID, token: token, on: RELAY.enabled)
+            // The user signed out on the home. The token stays: the sync folder has the name of the device.
+            guard try await home.client(http: http).handOver(sign).signedOut, RELAY.enabled else { return }
+            RELAY.enabled = false
+            saveConfig()
+        } catch {
+            log.info("Cloud hand-over: \(error.localizedDescription, privacy: .public)")
         }
     }
 

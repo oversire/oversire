@@ -25,7 +25,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
             + MemberActions(link: link).specs + AppStartupActions(link: link).specs + SettingsActions(link: link).specs + ReadActions(link: link).specs + AlertActions(link: link).specs + PeopleActions(link: link, people: people).specs
             + LimitActions(link: link).specs + PriceActions(link: link).specs + AgentActions(link: link).specs + TimeActions(link: link).specs
             + AutopilotActions(link: link).specs + ConductActions(link: link).specs
-            + VendorAccountActions(link: link, desk: { ACCOUNT_DESK }).specs + CloudActions(link: link, control: { CLOUD_CONTROL }).specs + extra
+            + VendorAccountActions(link: link, desk: { ACCOUNT_DESK }).specs + CloudActions().specs + extra
         byId = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
@@ -37,8 +37,8 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
     var full = false
     /// The name of the machine of the source app.
     var sourceName: @Sendable () -> String = { "home" }
-    /// Runs after a forwarded action that worked. The app pulls the mirror then.
-    var forwarded: (@Sendable () -> Void)?
+    /// Runs after a forwarded action that worked, with its id. The app pulls the mirror then.
+    var forwarded: (@Sendable (String) -> Void)?
 
     /// The link state of a client, for any thread. Nil in Full mode.
     var linkState: @Sendable () -> ClientLink? = { nil }
@@ -89,7 +89,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
             let r = try await forward(MemberCallRequest(action: id, args: args.values))
             switch r.status {
             case .ok:
-                forwarded?()
+                forwarded?(id)
                 return .ok(summary: r.summary, data: r.data)
             case .failed: return .failed(r.summary)
             case .notAllowed: return .notAllowed(oldHome(r.summary, action: id))

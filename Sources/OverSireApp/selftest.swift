@@ -212,9 +212,6 @@ private func selfTestRunMerge() {
 }
 
 private func selfTestCloudMisc() {
-    check(CloudSetup.normalize("cloud.example.dev/") == "https://cloud.example.dev", "cloud URL gets https")
-    check(CloudSetup.normalize("http://x.dev") == nil, "cloud URL must be https")
-    check(CloudSetup.normalize("  ") == nil, "empty cloud URL")
 
     let token = String(repeating: "ab12", count: 16)
     check(maskSecrets("put \(token) done") == "put •••• done", "secret masking")

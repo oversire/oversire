@@ -548,6 +548,10 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         LiveSync.migrateCursor(into: c.cursors)
         c.sink = self
         c.machines = machineHub
+        c.group?.onActingHome = { [weak self] in
+            guard let self else { return }
+            self.relay.refreshCloud(self.actions)
+        }
         c.unhooked = { [weak self] in self?.cloudSetup.unhookedRepos(REPOS) ?? [] }
         c.ciDegraded = { [weak self] in MainActor.assumeIsolated { self?.ciQuota.degraded ?? false } }
         c.onMirror = { [weak self] in Task { @MainActor in (self?.clientMirror ?? self?.homeMirror)?.pull() } }
@@ -1680,7 +1684,13 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         let box = MainActor.assumeIsolated { clientMirror?.box }
         actions.sourceName = { box?.name ?? "home" }
         if let box { actions.linkState = { box.value } }
-        actions.forwarded = { [weak self] in Task { @MainActor in (self?.clientMirror ?? self?.homeMirror)?.pull() } }
+        actions.forwarded = { [weak self] id in
+            Task { @MainActor in
+                guard let self else { return }
+                (self.clientMirror ?? self.homeMirror)?.pull()
+                if id.hasPrefix("cloud.") { self.relay.refreshCloud(self.actions) }
+            }
+        }
         DaemonBanner.oldHome = { [weak self] in
             guard let feed = self?.homeDefsFeed, feed.features?.contains(DaemonInfo.actions) == false else { return nil }
             return feed.machine

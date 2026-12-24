@@ -26,6 +26,11 @@ public final class DaemonClient: Sendable {
         try await call("PUT", "/v1/vendor-accounts", s)
     }
 
+    /// Loopback only. The sign-in of the app to the cloud. 409: this daemon is not home.
+    public func handOver(_ s: CloudHandover) async throws -> CloudHandoverAnswer {
+        try await call("PUT", "/v1/cloud/account", s)
+    }
+
     public func sessions() async throws -> DaemonSessionsPage { try await get("/v1/sessions?schema=\(Self.sessionSchema)") }
 
     /// Member route. 404: the daemon has no session with this id.

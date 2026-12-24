@@ -102,7 +102,11 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         return s
     }()
     lazy var statusJob = StatusJob(path: UIShots.tmp + "/session-status.json", agents: agentIndex, queue: queue)
-    let relay = LiveSync(secrets: SecretStore(service: "com.oversire.app.cloud"), cursors: CursorStore(url: nil))
+    lazy var relay: LiveSync = {
+        let r = LiveSync(secrets: SecretStore(service: "com.oversire.app.cloud"), cursors: CursorStore(url: nil))
+        r.daemonCloud = UIShots.sampleCloud()
+        return r
+    }()
     private let dir: String
     /// The output folder, for a scene in another file.
     var outDir: String { dir }
@@ -242,23 +246,20 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     static func sampleSetup() -> CloudSetup {
         let s = CloudSetup()
         s.trackedWorkspaces = { ["ocral"] }
-        guard let live else { return s }
-        let now = Date().timeIntervalSince1970 * 1000
-        let json = """
-        {"retentionHours": 168, "head": 9120, "events": 4210, "lastWebhookAt": \(now - 12_000), "rowsWrittenToday": \(live == "quota" ? 99_000 : 1_840),
-         "devices": [{"id": "d1", "name": "Studio", "lag": 0, "connected": true}, {"id": "d2", "name": "MacBook Air", "lag": 3, "lastSeen": \(now - 7_200_000), "connected": false}],
-         "hooks": [], "planeHooks": []}
-        """
-        var st = SetupState()
-        st.joined = true
-        st.version = CLOUD_MIN_VERSION
-        st.health = try? JSONDecoder().decode(RelayHealth.self, from: Data(json.utf8))
-        s.seed(st)
+        guard live != nil else { return s }
         for (i, r) in REPOS.enumerated() {
             s.hooks.setStatus(r, i == 1 ? .error("404 from GitHub") : i == 2 || i == 3 ? .unknown : .live("200 · 2m ago"))
         }
         s.hooks.setStatus(HookManager.planeKey("ocral"), .live("200 · 1m ago"))
         return s
+    }
+
+    /// The `cloud.status` of the shots: a sign-in only with OVERSIRE_UISHOTS_LIVE.
+    static func sampleCloud() -> CloudStatus {
+        guard let live else { return CloudStatus(enabled: false, state: "off", signedIn: false) }
+        let hub = CloudStatus.Hub(retentionHours: 168, rowsWrittenToday: live == "quota" ? 99_000 : 1_840, lastWebhookAt: Date().addingTimeInterval(-12),
+                                  devices: [.init(name: "Studio"), .init(name: "MacBook Air")])
+        return CloudStatus(enabled: true, state: "live", url: "https://oversire-cloud.example.workers.dev", device: "d1", signedIn: true, hub: hub)
     }
 
     static var heldOrders: [WorkOrder] {

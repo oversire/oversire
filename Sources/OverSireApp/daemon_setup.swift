@@ -121,13 +121,11 @@ final class DaemonSetup {
         busy = true
         error = nil
         NotificationCenter.default.post(name: Self.changed, object: self)
-        let api = RelayAPI(base: RELAY.workerURL, token: SecretStore().get(SecretStore.deviceToken))
+        let hub = (NSApp?.delegate as? AppData)?.relay.cloudURL ?? ""
         let name = Host.current().localizedName ?? "Mac"
         Task { @MainActor in
             do {
-                let pairing = pair ? DaemonInstaller.Pairing(hub: RELAY.workerURL, name: name) {
-                    try await Task.detached { try api.runnerCode().get().code }.value
-                } : nil
+                let pairing = pair ? DaemonInstaller.Pairing(hub: hub, name: name) { try await Self.runnerCode() } : nil
                 self.local = try await self.installer.install(keepAwake: keepAwake, pairing: pairing)
                 log.info("Daemon: installed\(pair ? " and paired" : "")")
             } catch {
@@ -140,6 +138,15 @@ final class DaemonSetup {
     }
 
     var needsLoad: Bool { !loaded }
+
+    /// A runner code of the cloud account. The home daemon holds the sign-in.
+    @MainActor
+    private static func runnerCode() async throws -> String {
+        guard let forward = (NSApp?.delegate as? AppData)?.actions.forward else { throw ProviderError.transport("No home daemon.") }
+        let r = try await forward(MemberCallRequest(action: "cloud.runnerCode"))
+        guard r.status == .ok, let code = r.data?["code"]?.string else { throw ProviderError.transport(r.summary) }
+        return code
+    }
 }
 
 /// The local runner row of the Cloud AI card.

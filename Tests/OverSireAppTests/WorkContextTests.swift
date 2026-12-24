@@ -280,10 +280,6 @@ final class WorkContextTests: XCTestCase {
         (s, o) = await call(d, "insights.summary")
         for k in ["runs", "prs", "items", "merged", "sessions"] { XCTAssertNotNil(o[k], k) }
         XCTAssertEqual((o["runs"] as? [String: Any])?["failing"] as? Int, 1)
-
-        (s, o) = await call(d, "cloud.status")
-        XCTAssertNotNil(o["state"])
-        XCTAssertEqual(o["connected"] as? Bool, false)
     }
 
     func testListOverTheByteLimitIsCutWithANote() async {
