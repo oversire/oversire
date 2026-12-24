@@ -10,13 +10,18 @@ final class AppActionsParityTests: XCTestCase {
         "vendor.list": .read, "vendor.skill": .read, "vendor.run": .change, "vendor.install": .change, "vendor.remove": .change,
     ]
 
+    /// The actions that the app runs. The daemon runs an action with no body, and its command is checked in `cli`.
     static var kinds: [String: ActionKind] {
-        var k = Dictionary(TestAppData().actions.all.map { ($0.id, $0.kind) }, uniquingKeysWith: { a, _ in a })
+        var k = Dictionary(TestAppData().actions.all.filter { $0.perform != nil }.map { ($0.id, $0.kind) }, uniquingKeysWith: { a, _ in a })
         k.merge(vendorKinds) { a, _ in a }
         return k
     }
 
-    static var decided: [String] { Array(AppCalls.allowed) + Array(AppCalls.humanOnly) + Array(AppCalls.excluded.keys) }
+    /// The sets keep the id of an action that moved to the daemon. Here they skip it.
+    static var decided: [String] {
+        let ids = kinds
+        return (Array(AppCalls.allowed) + Array(AppCalls.humanOnly) + Array(AppCalls.excluded.keys)).filter { ids[$0] != nil }
+    }
 
     func testEachActionHasADecision() {
         let ids = Set(Self.kinds.keys)
@@ -42,7 +47,8 @@ final class AppActionsParityTests: XCTestCase {
 
     func testContractListMatches() throws {
         let kinds = Self.kinds
-        let decisions: [(String, String)] = AppCalls.allowed.map { ($0, "allowed") } + AppCalls.humanOnly.map { ($0, "humanOnly") } + AppCalls.excluded.keys.map { ($0, "excluded") }
+        let decisions: [(String, String)] = (AppCalls.allowed.map { ($0, "allowed") } + AppCalls.humanOnly.map { ($0, "humanOnly") } + AppCalls.excluded.keys.map { ($0, "excluded") })
+            .filter { kinds[$0.0] != nil }
         let actions: [[String: Any]] = try decisions.sorted { $0.0 < $1.0 }.map { id, cli in
             var o: [String: Any] = ["id": id, "kind": try XCTUnwrap(kinds[id], "\(id) is not in the catalog").rawValue, "cli": cli]
             if let reason = AppCalls.excluded[id] { o["reason"] = reason }

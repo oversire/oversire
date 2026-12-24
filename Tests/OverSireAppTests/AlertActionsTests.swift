@@ -19,7 +19,7 @@ final class AlertActionsTests: XCTestCase {
 
     func testShowGivesTheState() async {
         let a = await actions(FakeAlertsAPI(.success(CloudAlertsTests.state())))
-        let r = await spec(a, "alerts.show").perform(ActionArgs())
+        let r = await spec(a, "alerts.show").perform!(ActionArgs())
         guard case .ok(let summary, let data?) = r else { return XCTFail("\(r)") }
         XCTAssertTrue(summary.hasPrefix("Cloud alerts on: "), summary)
         XCTAssertEqual(data["access"], .string("ok"))
@@ -27,7 +27,7 @@ final class AlertActionsTests: XCTestCase {
         XCTAssertEqual(data["statusLine"]?.string?.hasPrefix("Sends through OverSire cloud · Pro plan"), true)
 
         let none = await actions(FakeAlertsAPI(.failure(.notConfigured)))
-        let r2 = await spec(none, "alerts.show").perform(ActionArgs())
+        let r2 = await spec(none, "alerts.show").perform!(ActionArgs())
         XCTAssertEqual(r2, .notAllowed(CloudAlerts.noCloudText))
     }
 
@@ -35,21 +35,21 @@ final class AlertActionsTests: XCTestCase {
         let api = FakeAlertsAPI(.success(CloudAlertsTests.state()))
         let a = await actions(api)
         let url = "https://discord.com/api/webhooks/7/abc"
-        let r = await spec(a, "alerts.channelAdd").perform(ActionArgs(.object(["kind": .string("discord"), "name": .string("#ops"), "url": .string(url)]), caller: .cli(agent: nil)))
+        let r = await spec(a, "alerts.channelAdd").perform!(ActionArgs(.object(["kind": .string("discord"), "name": .string("#ops"), "url": .string(url)]), caller: .cli(agent: nil)))
         XCTAssertEqual(r.summary, "Channel #ops added.")
         XCTAssertEqual(api.adds, [AlertChannelAdd(kind: "discord", name: "#ops", url: url)])
-        let missing = await spec(a, "alerts.channelAdd").perform(ActionArgs(.object(["kind": .string("discord"), "name": .string("#ops")])))
+        let missing = await spec(a, "alerts.channelAdd").perform!(ActionArgs(.object(["kind": .string("discord"), "name": .string("#ops")])))
         XCTAssertEqual(missing, .notAllowed("Give the webhook URL."))
     }
 
     func testSetChecksTheArgs() async {
         let api = FakeAlertsAPI(.success(CloudAlertsTests.state()))
         let a = await actions(api)
-        let bad = await spec(a, "alerts.set").perform(ActionArgs(.object(["delayMin": .int(0)])))
+        let bad = await spec(a, "alerts.set").perform!(ActionArgs(.object(["delayMin": .int(0)])))
         XCTAssertEqual(bad, .notAllowed("Give a delay of 1 to 1440 minutes."))
-        let unknown = await spec(a, "alerts.set").perform(ActionArgs(.object(["requests": .array([.string("reply")])])))
+        let unknown = await spec(a, "alerts.set").perform!(ActionArgs(.object(["requests": .array([.string("reply")])])))
         XCTAssertEqual(unknown.summary, "Unknown request reply. Use permission, question, plan, turnQuestion or verifyQueue.")
-        let ok = await spec(a, "alerts.set").perform(ActionArgs(.object(["delayMin": .int(30), "requests": .array([.string("plan"), .string("verifyQueue")])])))
+        let ok = await spec(a, "alerts.set").perform!(ActionArgs(.object(["delayMin": .int(30), "requests": .array([.string("plan"), .string("verifyQueue")])])))
         XCTAssertEqual(ok.summary, "Cloud alerts saved: on, after 30 min.")
         XCTAssertEqual(api.patches, [AlertSettingsPatch(delayMin: 30, requests: [.plan, .verifyQueue])])
     }

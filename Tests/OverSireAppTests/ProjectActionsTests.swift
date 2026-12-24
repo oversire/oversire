@@ -7,7 +7,7 @@ import XCTest
 final class ProjectActionsTests: XCTestCase {
     private func call(_ rig: EpicRig, _ id: String, _ args: [String: JSONValue]) async -> ActionResult {
         let spec = ProjectActions(link: ActionLink(rig.d)).specs.first { $0.id == id }!
-        return await spec.perform(ActionArgs(.object(args)))
+        return await spec.perform!(ActionArgs(.object(args)))
     }
 
     // OVERSIRE-826
@@ -53,7 +53,7 @@ final class ProjectActionsTests: XCTestCase {
     private func update(_ rig: EpicRig, _ patch: ProjectSettingsPatch) async throws -> ActionResult {
         let spec = ProjectActions(link: ActionLink(rig.d)).specs.first { $0.id == "project.updateSettings" }!
         let args: [String: JSONValue] = ["project": .string("FAKE"), "patch": try MirrorCodec.body(patch)]
-        return await spec.perform(ActionArgs(.object(args), caller: .member(machine: "mba", name: "Fritz")))
+        return await spec.perform!(ActionArgs(.object(args), caller: .member(machine: "mba", name: "Fritz")))
     }
 
     func testUpdateSettingsWritesTheEvent() async throws {
@@ -108,7 +108,7 @@ final class ProjectActionsTests: XCTestCase {
         let rig = try await EpicRig()
         let spec = ProjectActions(link: ActionLink(rig.d)).specs.first { $0.id == "project.setReview" }!
         let args: JSONValue = .object(["project": .string("FAKE"), "mode": .string("pr"), "merge": .string("rebase"), "bases": .object(["app": .string("dev")])])
-        let r = await spec.perform(ActionArgs(args, caller: .cli(agent: "codex s1")))
+        let r = await spec.perform!(ActionArgs(args, caller: .cli(agent: "codex s1")))
         guard case .ok = r else { return XCTFail("\(r)") }
         let l = PROJECTS_CFG.local("FAKE").review
         XCTAssertEqual(l.mode, .pr)
@@ -122,7 +122,7 @@ final class ProjectActionsTests: XCTestCase {
         XCTAssertEqual(fields, ["reviewBases", "reviewMerge", "reviewMode"])
         XCTAssertEqual(row.map { EventCatalog.repo.problems($0) }, [])
 
-        let same = await spec.perform(ActionArgs(.object(["project": .string("FAKE"), "mode": .string("pr")]), caller: .cli(agent: "codex s1")))
+        let same = await spec.perform!(ActionArgs(.object(["project": .string("FAKE"), "mode": .string("pr")]), caller: .cli(agent: "codex s1")))
         guard case .ok = same else { return XCTFail("\(same)") }
         let n = await rig.outlet.rows.filter { $0.kind == .projectSettingsChanged }.count
         XCTAssertEqual(n, 1, "no change, no row")
@@ -161,7 +161,7 @@ final class ProjectActionsTests: XCTestCase {
         var a = args
         a["project"] = .string("FAKE")
         let spec = ProjectActions(link: ActionLink(rig.d)).specs.first { $0.id == "project.setLinks" }!
-        return await spec.perform(ActionArgs(.object(a), caller: caller))
+        return await spec.perform!(ActionArgs(.object(a), caller: caller))
     }
 
     private func strings(_ v: JSONValue?) -> [String]? { v?.array?.compactMap(\.string) }
@@ -285,7 +285,7 @@ final class ProjectActionsTests: XCTestCase {
     // OVERSIRE-1079
     private func runbooks(_ rig: EpicRig, _ id: String, _ args: [String: JSONValue]) async -> ActionResult {
         let spec = ProjectActions(link: ActionLink(rig.d), undo: RunbookUndo(bus: rig.d.bus)).specs.first { $0.id == id }!
-        return await spec.perform(ActionArgs(.object(args), caller: .cli(agent: "codex s1")))
+        return await spec.perform!(ActionArgs(.object(args), caller: .cli(agent: "codex s1")))
     }
 
     func testProjectRunbooksReadAndSet() async throws {
@@ -370,7 +370,7 @@ final class ProjectActionsTests: XCTestCase {
     // OVERSIRE-1073
     private func sessions(_ rig: EpicRig, _ id: String, _ args: [String: JSONValue]) async -> ActionResult {
         let spec = ProjectActions(link: ActionLink(rig.d)).specs.first { $0.id == id }!
-        return await spec.perform(ActionArgs(.object(args), caller: .cli(agent: "codex s1")))
+        return await spec.perform!(ActionArgs(.object(args), caller: .cli(agent: "codex s1")))
     }
 
     func testSessionsReadsTheSetting() async throws {

@@ -296,7 +296,7 @@ final class LimitActionsTests: XCTestCase {
 
     func testShowGivesThePage() async throws {
         let f = try LimitsFixture()
-        let r = await spec(f, "limits.show").perform(ActionArgs())
+        let r = await spec(f, "limits.show").perform!(ActionArgs())
         guard case .ok(let summary, let data?) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(data["accounts"]?.array?.count, 4)
         XCTAssertEqual(data["worstOpen"], .string("reached"))
@@ -305,17 +305,17 @@ final class LimitActionsTests: XCTestCase {
 
     func testAckWithNoAccountAcknowledgesAll() async throws {
         let f = try LimitsFixture()
-        let r = await spec(f, "limits.ack").perform(ActionArgs())
+        let r = await spec(f, "limits.ack").perform!(ActionArgs())
         XCTAssertEqual(r, .ok(summary: "All accounts acknowledged."))
         XCTAssertEqual(f.daemon.agentAckRequests.count, 1)
         XCTAssertNil(f.daemon.agentAckRequests.last?.account)
-        let undo = await spec(f, "limits.ack").perform(ActionArgs(.object(["undo": .bool(true)])))
+        let undo = await spec(f, "limits.ack").perform!(ActionArgs(.object(["undo": .bool(true)])))
         XCTAssertEqual(undo, .notAllowed("Give the account to undo."))
     }
 
     func testSetLevelsRefusesABadPair() async throws {
         let f = try LimitsFixture()
-        let r = await spec(f, "limits.setLevels").perform(ActionArgs(.object(["warnAt": .int(90), "highAt": .int(85)])))
+        let r = await spec(f, "limits.setLevels").perform!(ActionArgs(.object(["warnAt": .int(90), "highAt": .int(85)])))
         XCTAssertEqual(r, .notAllowed("Warn must be below High."))
         XCTAssertTrue(f.daemon.requests.isEmpty)
     }

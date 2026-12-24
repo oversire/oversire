@@ -31,18 +31,23 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
 
     func spec(_ id: String) -> ActionSpec? { byId[id] }
 
-    /// Set on a client. It sends an action to the source app and gives its result. Nil in Full mode.
+    /// Sends an action to the home daemon. The daemon runs it, or sends it to the source app.
     var forward: (@Sendable (MemberCallRequest) async throws -> AppCallResult)?
+    /// True in Full mode. The app then sends only the actions with no body.
+    var full = false
     /// The name of the machine of the source app.
     var sourceName: @Sendable () -> String = { "home" }
-    /// Runs after a forwarded action that worked. A client pulls the mirror then.
+    /// Runs after a forwarded action that worked. The app pulls the mirror then.
     var forwarded: (@Sendable () -> Void)?
 
     /// The link state of a client, for any thread. Nil in Full mode.
     var linkState: @Sendable () -> ClientLink? = { nil }
 
-    /// True when a client sends the action to the source app.
-    func forwards(_ id: String) -> Bool { forward != nil && byId[id] != nil && !MemberCalls.local.contains(id) }
+    /// True when the app sends the action: it has no body, or a client does not run it on its own Mac.
+    func forwards(_ id: String) -> Bool {
+        guard forward != nil, let spec = byId[id] else { return false }
+        return spec.perform == nil || (!full && !MemberCalls.local.contains(id))
+    }
 
     /// Why a client cannot run the action now, or nil. Only a forwarded action that changes something waits for the link.
     func refusal(_ id: String) -> String? {
@@ -56,8 +61,10 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
     /// The link of a client changed. Off controls look again.
     static let availabilityChanged = Notification.Name("ActionAvailabilityChanged")
 
-    /// The busy text of a button on a client, or nil when the action runs here.
-    func sentText(_ id: String) -> String? { forwards(id) ? "Sent to \(sourceName())…" : nil }
+    /// The busy text of a button on a client, or nil when the action runs on this Mac or in Full mode.
+    func sentText(_ id: String) -> String? { !full && forwards(id) ? "Sent to \(sourceName())…" : nil }
+
+    private static let noDaemon = "The OverSire daemon does not answer. Open Settings › Machines."
 
     /// A live read of a client: `mirror.read` on the source app. It gives the `data` of the answer.
     func read(_ values: [String: JSONValue]) async throws -> JSONValue {
@@ -88,7 +95,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
             case .notAllowed: return .notAllowed(oldHome(r.summary, action: id))
             }
         } catch let e as ProviderError {
-            if case .transport = e { return .failed("\(sourceName()) is offline. Try again when it is back.") }
+            if case .transport = e { return .failed(full ? Self.noDaemon : "\(sourceName()) is offline. Try again when it is back.") }
             return .failed(e.message)
         } catch let e as StoreNotHome {
             return .failed(e.message)
@@ -106,7 +113,8 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
         guard let spec = byId[id] else { return .notAllowed("No action \(id).") }
         if let text = refusal(id) { return .notAllowed(text) }
         if let forward, forwards(id) { return await send(id, args, via: forward) }
-        return await spec.perform(args)
+        guard let perform = spec.perform else { return .notAllowed(Self.noDaemon) }
+        return await perform(args)
     }
 
     /// For a click. `done` runs on the main thread.

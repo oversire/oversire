@@ -14,7 +14,7 @@ final class ProjectArtifactsActionTests: XCTestCase {
 
     private func call(_ rig: EpicRig, _ id: String, _ args: [String: JSONValue], caller: ActionCaller = .user) async -> ActionResult {
         let spec = ProjectActions(link: ActionLink(rig.d)).specs.first { $0.id == id }!
-        return await spec.perform(ActionArgs(.object(args), caller: caller))
+        return await spec.perform!(ActionArgs(.object(args), caller: caller))
     }
 
     private let btd = AgentAccountDef(id: "claude:btd", label: "BTD", harness: "claude", provider: .anthropic, login: .oauth)

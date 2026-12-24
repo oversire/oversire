@@ -44,7 +44,7 @@ final class RunbookActionsTests: XCTestCase {
 
     private func call(_ id: String, _ args: [String: JSONValue] = [:], as caller: ActionCaller = .user) async -> ActionResult {
         guard let s = actions.specs.first(where: { $0.id == id }) else { XCTFail("no action \(id)"); return .failed("") }
-        return await s.perform(ActionArgs(.object(args), caller: caller))
+        return await s.perform!(ActionArgs(.object(args), caller: caller))
     }
 
     private func refused(_ r: ActionResult) -> String? { if case .notAllowed(let m) = r { return m }; return nil }
@@ -322,7 +322,7 @@ final class RunbookActionsTests: XCTestCase {
         let set = { (args: [String: JSONValue]) async -> ActionResult in
             var a = args
             a["project"] = .string("SLING")
-            return await p.specs.first { $0.id == "project.setRunbooks" }!.perform(ActionArgs(.object(a)))
+            return await p.specs.first { $0.id == "project.setRunbooks" }!.perform!(ActionArgs(.object(a)))
         }
         let none = ProjectRunbookDefaults()
         XCTAssertEqual(ProjectRunbookDefaults(PROJECTS_CFG.local("SLING")), none)
@@ -360,7 +360,7 @@ final class RunbookActionsTests: XCTestCase {
     func testDeleteClearsPlanAndShip() async {
         PROJECTS_CFG.runtime.runbooks = PROJECTS_CFG.runtime.defaultRunbooks
         let p = projectActions()
-        let set = await p.specs.first { $0.id == "project.setRunbooks" }!.perform(ActionArgs(.object([
+        let set = await p.specs.first { $0.id == "project.setRunbooks" }!.perform!(ActionArgs(.object([
             "project": .string("SLING"), "plan": .string("fix"), "ship": .string("fix"),
         ])))
         guard case .ok = set else { return XCTFail("\(set)") }

@@ -454,6 +454,8 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let usageLimit = "usage-limit"
     public static let vendorAccounts = "vendor-accounts"
     public static let vendorData = "vendor-data"
+    /// The daemon has a table of actions (OVERSIRE-1252).
+    public static let actions = "actions"
 
     public func has(_ feature: String) -> Bool { features?.contains(feature) ?? false }
 

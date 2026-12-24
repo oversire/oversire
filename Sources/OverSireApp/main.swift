@@ -828,6 +828,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
         startConfigWatcher()
         MainActor.assumeIsolated { clientMirror?.start() }
+        connectDaemon()
         if MODE == .client { connectClient() }
         if MODE == .full { projectCatalog.refreshIfStale() }
         applyCaptureHotKey()
@@ -1665,25 +1666,31 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         o.start()
     }
 
-    /// A client sends each click and each live read to the source app, through the home daemon.
-    private func connectClient() {
-        let home: @Sendable () async -> DaemonClient? = { [weak self] in
-            let group = await MainActor.run { self?.relay.group }
-            return await group?.mirrorHome()
-        }
-        actions.forward = { req in
-            guard let c = await home() else { throw ProviderError.transport("No home daemon.") }
+    /// The home daemon runs each action with no body. A client also sends it each click that is not local.
+    private func connectDaemon() {
+        actions.full = MODE == .full
+        actions.forward = { [weak self] req in
+            let (group, local) = await MainActor.run { (self?.relay.group, self?.localDaemon()) }
+            guard let c = await group?.mirrorHome() ?? local else { throw ProviderError.transport("No home daemon.") }
             return try await c.memberCall(req)
         }
         // A failed send calls sourceName off the main thread. It must not touch main state.
         let box = MainActor.assumeIsolated { clientMirror?.box }
         actions.sourceName = { box?.name ?? "home" }
         if let box { actions.linkState = { box.value } }
+        actions.forwarded = { [weak self] in Task { @MainActor in (self?.clientMirror ?? self?.homeMirror)?.pull() } }
+        DaemonBanner.oldHome = { [weak self] in
+            guard let feed = self?.homeDefsFeed, feed.features?.contains(DaemonInfo.actions) == false else { return nil }
+            return feed.machine
+        }
+    }
+
+    /// A client sends each live read and each setting to the source app, through the home daemon.
+    private func connectClient() {
         let settings = ClientSettings.shared
         settings.call = actions.forward
         settings.sourceName = actions.sourceName
         settings.sent = { [weak self] in Task { @MainActor in self?.clientMirror?.pull() } }
-        actions.forwarded = { [weak self] in Task { @MainActor in self?.clientMirror?.pull() } }
         ClientWords.source = { [weak self] in self?.clientName }
         projectCatalog.forwardRefresh = { [weak self] workspace, done in
             guard let self else { return }

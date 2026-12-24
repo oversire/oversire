@@ -24,16 +24,15 @@ final class QueueIndexPage: Page {
 
     override var watches: DataDomains { [.queue, .agents, .projects, .relations, .questions, .runbooks, .config, .planner, .connection] }
 
-    /// Why autopilot does not run on this Mac (OVERSIRE-412). nil: it runs here.
-    /// device: the id of this app. Only the app on the home Mac holds the lease (OVERSIRE-1023), so the note does not read it.
-    static func autopilotNote(_ r: AutomationRole?, device: String) -> (title: String, body: String, action: String?)? {
+    /// Why autopilot does not run on this Mac (OVERSIRE-412), or nil. `this`: the name of this Mac.
+    static func autopilotNote(_ r: AutomationRole?, this: String) -> (title: String, body: String, action: String?)? {
         switch r {
+        case .away(this, .some)?:
+            return nil
         case .away(let h, .some)?:
-            return ("Autopilot runs on \(h), the home.", "The app on the home runs the automations. This Mac shows the results.", nil)
-        case .away(let h, nil)?:
-            // Before the first read, the home has no name.
-            return ("Autopilot waits for OverSire on \(h.isEmpty ? "the home Mac" : h).",
-                    "OverSire is closed on \(h.isEmpty ? "the home Mac" : h), the home. The automations run again when it is open there.", nil)
+            return ("Autopilot runs on \(h), the home.", "The home runs the automations. This Mac shows the results.", nil)
+        case .away(_, nil)?:
+            return ("Autopilot waits.", "The app gives its state to the daemon.", nil)
         case .paused(let h)?:
             return ("Autopilot waits for \(h.isEmpty ? "the home Mac" : h).",
                     "The home Mac gives the automations to one Mac. It is offline now.", "Retry")
@@ -69,7 +68,7 @@ final class QueueIndexPage: Page {
         }] + DaemonBanner.rows()
         // Why autopilot does not run on this Mac.
         let owner = MachinesController.shared.owner()
-        if on, let note = Self.autopilotNote(UIShots.autoRole ?? owner?.role, device: owner?.device ?? AppEnvironment.appDevice) {
+        if on, let note = Self.autopilotNote(UIShots.autoRole ?? owner?.role, this: data.agentPlaces.this) {
             top.append(PageRow("auto", note.title, note.action) {
                 guard let verb = note.action else { return Banner(.info, title: note.title, body: note.body, actions: []) }
                 let c = MachinesController.shared

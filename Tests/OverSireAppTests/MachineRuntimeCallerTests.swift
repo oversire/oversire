@@ -45,8 +45,9 @@ final class MachineRuntimeCallerTests: XCTestCase {
         XCTAssertNotEqual(sync.owner.role, AutomationRole.solo)
 
         sync.reread()
-        _ = await Wait.until(timeout: .seconds(1)) { sync.owner.role != AutomationRole.paused("") }
-        XCTAssertEqual(sync.owner.role, AutomationRole.paused("mbp"), "the group has a home, and this test has no link to it")
+        _ = await Wait.until(timeout: .seconds(1)) { sync.places(sessions: nil).home == "mbp" }
+        await sync.owner.refresh()
+        XCTAssertFalse(sync.owner.leads, "the daemon holds the lease, and the app never takes it")
     }
 
     func testALoadBeforeTheDaemonsAnswerIsNotSolo() async throws {
