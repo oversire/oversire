@@ -363,9 +363,8 @@ extension DaemonClient {
     }
 
     /// Member route, apps only. The kind, id and hash of each live doc.
-    /// `withCI` adds the `ci*` kinds. A daemon leaves them out otherwise.
-    public func mirrorIndex(withCI: Bool = false) async throws -> MirrorIndex {
-        try await mirrorCall(request("/v1/mirror/index" + (withCI ? "?with=ci" : "")))
+    public func mirrorIndex() async throws -> MirrorIndex {
+        try await mirrorCall(request("/v1/mirror/index"))
     }
 
     /// Member route, apps only. Only the holder of the automations lease can put.

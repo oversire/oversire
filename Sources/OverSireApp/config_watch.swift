@@ -184,7 +184,6 @@ protocol ConfigApplying: AnyObject {
     func applyRepoSelection()
     func applyProjectSelection()
     func refresh(force: Bool, completion: (() -> Void)?)
-    func updatePolling()
     func applyShowIn()
     @discardableResult func applyWindowHotKey() -> Bool
     @discardableResult func applyCaptureHotKey() -> Bool
@@ -209,7 +208,6 @@ enum ConfigReload {
         if let app {
             if live.contains(.shared(.repos)) { app.applyRepoSelection() }
             if live.contains(.shared(.ci)) || live.contains(.shared(.repos)) { app.refresh(force: true, completion: nil) }
-            if live.contains(.polling) { app.updatePolling() }
             if live.contains(.shared(.projects)) {
                 app.applyProjectSelection()
                 app.applyCaptureHotKey()

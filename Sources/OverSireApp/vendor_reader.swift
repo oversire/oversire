@@ -3,33 +3,18 @@ import OverSireCore
 import OverSireSync
 
 // ─── Vendor reader ───────────────────────────────────────────────────────────
-// Who reads the services for the lists of the home app: the app, or its daemon (OVERSIRE-1247).
-// The app keeps the choice of the daemon in its user defaults.
+// The daemon reads the services for the lists of the home app (OVERSIRE-1247).
 
 @MainActor
 final class VendorReader {
-    enum Reader: Equatable { case app, daemon }
-
-    static let choiceKey = "vendorReader"
-
-    private(set) var reader: Reader
     private(set) var state: VendorDataState?
-    var onChange: ((Reader) -> Void)?
     var onState: ((VendorDataState) -> Void)?
     /// All waits of the reader. Tests replace it.
     var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     private let client: () async -> DaemonClient?
-    private let choice: UserDefaults
     private let isHome: () -> Bool
     private let pull: () async -> Bool
-    private let accepted: () -> Bool
-
-    private var hasFeatures = false
-    /// The daemon answered one time after the start.
-    private var answered = false
-    private var asking: Task<Void, Never>?
-    private var following: Task<Void, Never>?
 
     /// The reads that the daemon did not take yet, as one request.
     private struct Backlog {
@@ -51,104 +36,41 @@ final class VendorReader {
     private var open = 0
     private var settlers: [FirstOf<Void>] = []
 
-    /// `isHome`: Full mode on the home. `accepted`: the daemon took the account list on the present connection.
-    init(client: @escaping () async -> DaemonClient?, choice: UserDefaults, isHome: @escaping () -> Bool,
-         pull: @escaping () async -> Bool, accepted: @escaping () -> Bool) {
+    /// `isHome`: this Mac is the home.
+    init(client: @escaping () async -> DaemonClient?, isHome: @escaping () -> Bool, pull: @escaping () async -> Bool) {
         self.client = client
-        self.choice = choice
         self.isHome = isHome
         self.pull = pull
-        self.accepted = accepted
-        reader = choice.bool(forKey: Self.choiceKey) ? .daemon : .app
     }
 
-    /// The value of `daemonReads` of the lease.
-    var keepsChoice: Bool { choice.bool(forKey: Self.choiceKey) }
+    /// The text for a home daemon that is too old for this app. Nil: the daemon is new enough, or it did not answer.
+    nonisolated static func tooOld(_ features: [String]?, machine: String?) -> String? {
+        guard let features, let machine, ![DaemonInfo.actions, DaemonInfo.vendorData].allSatisfy(features.contains) else { return nil }
+        return "The OverSire daemon on \(machine) is too old for this app. Run oversire update there."
+    }
 
+    /// Reads the state of the daemon each minute.
     func start() {
-        guard reader == .daemon else { return }
-        follow()
         Task { [weak self, pause] in
-            try? await pause(.seconds(60))
-            guard let self, !answered else { return }
-            set(.app)   // the choice stays
-        }
-    }
-
-    /// The features of the daemon. Nil: no answer.
-    func featuresChanged(_ features: [String]?) {
-        guard let features else { return }
-        answered = true
-        hasFeatures = features.contains(DaemonInfo.vendorAccounts) && features.contains(DaemonInfo.vendorData)
-        guard hasFeatures, isHome() else {
-            asking?.cancel()
-            choice.removeObject(forKey: Self.choiceKey)
-            set(.app)
-            return
-        }
-        if keepsChoice { set(.daemon) } else { ask() }
-    }
-
-    func accountsAccepted() {
-        if hasFeatures, !keepsChoice { ask() }
-    }
-
-    private func set(_ r: Reader) {
-        guard r != reader else { return }
-        reader = r
-        if r == .daemon {
-            follow()
-        } else {
-            following?.cancel()
-            state = nil
-            endTries()
-        }
-        onChange?(r)
-    }
-
-    /// Asks each 30 s until the daemon is ready.
-    private func ask() {
-        asking?.cancel()
-        asking = Task { [weak self, pause] in
-            while !Task.isCancelled, await self?.takeOver() == false {
-                try? await pause(.seconds(30))
-            }
-        }
-    }
-
-    /// True when there is nothing more to ask.
-    private func takeOver() async -> Bool {
-        guard reader == .app, !keepsChoice else { return true }
-        guard hasFeatures, accepted(), isHome() else { return false }
-        let s = try? await client()?.vendorData()
-        if Task.isCancelled { return true }
-        guard s?.ready == true, accepted(), isHome() else { return false }
-        choice.set(true, forKey: Self.choiceKey)
-        set(.daemon)
-        return true
-    }
-
-    private func follow() {
-        following?.cancel()
-        following = Task { [weak self, pause] in
-            while !Task.isCancelled {
-                await self?.readState()
+            while self != nil {
+                if let s = try? await self?.client()?.vendorData() {
+                    self?.state = s
+                    self?.onState?(s)
+                }
                 try? await pause(.seconds(60))
             }
         }
-    }
-
-    private func readState() async {
-        guard let s = try? await client()?.vendorData(), !Task.isCancelled else { return }
-        answered = true
-        state = s
-        onState?(s)
     }
 
     // MARK: Reads
 
     /// Asks the daemon to read, then pulls. A request that the daemon does not take goes again until it does.
     func read(_ r: VendorRefresh) async -> VendorRefreshAnswer {
+        // Only the home reads for a request. An other Mac pulls the shared copy.
+        guard isHome() else {
+            _ = await pull()
+            return VendorRefreshAnswer(done: true)
+        }
         if r.hint == true {
             _ = try? await send(r)
             return VendorRefreshAnswer(done: true)
@@ -214,7 +136,6 @@ final class VendorReader {
 
     private func keep(_ r: VendorRefresh, _ error: Error) async -> VendorRefreshAnswer {
         noAnswer = Self.isNoAnswer(error) ? Self.text(error) : nil
-        guard reader == .daemon else { return VendorRefreshAnswer(done: false) }
         return await withCheckedContinuation { c in
             let waiter = Waiter(once: FirstOf(c), places: Self.places(r))
             backlog = Backlog(request: backlog?.request.joined(r) ?? r, waiters: (backlog?.waiters ?? []) + [waiter])
@@ -242,7 +163,7 @@ final class VendorReader {
 
     /// True when no read waits.
     private func tryAgain() async -> Bool {
-        guard !Task.isCancelled, let batch = backlog else { return true }
+        guard let batch = backlog else { return true }
         backlog = nil
         do {
             let answer = try await send(batch.request)
@@ -251,9 +172,7 @@ final class VendorReader {
                 w.once.resume(VendorRefreshAnswer(done: answer.done, failed: answer.failed.filter { w.places.contains($0.place) }))
             }
         } catch {
-            if Task.isCancelled {
-                batch.waiters.forEach { $0.once.resume(VendorRefreshAnswer(done: false)) }
-            } else if Self.again(error) {
+            if Self.again(error) {
                 noAnswer = Self.isNoAnswer(error) ? Self.text(error) : nil
                 backlog = Backlog(request: backlog.map { batch.request.joined($0.request) } ?? batch.request,
                                   waiters: batch.waiters + (backlog?.waiters ?? []))
@@ -261,18 +180,9 @@ final class VendorReader {
                 for w in batch.waiters { w.once.resume(VendorRefreshAnswer(done: false, failed: Self.failures(w.places, Self.text(error)))) }
             }
         }
-        if Task.isCancelled { return true }
         if backlog != nil { return false }
         retrying = nil
         return true
-    }
-
-    /// The app reads again, and it reads all.
-    private func endTries() {
-        retrying?.cancel()
-        retrying = nil
-        backlog?.waiters.forEach { $0.once.resume(VendorRefreshAnswer(done: false)) }
-        backlog = nil
     }
 
     // MARK: Logs

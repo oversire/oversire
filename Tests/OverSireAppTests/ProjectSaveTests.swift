@@ -76,7 +76,7 @@ final class ProjectSaveTests: XCTestCase {
         _ = try await fake.create(ItemDraft(title: "One"), in: fake.project)
         let s = store(held, fake)
         let summary = try await fake.projects()[0]
-        await MainActor.run { s.track([summary], live: []) }
+        await MainActor.run { s.trackByDaemon([summary], trackers: Trackers(fake)) }
         for _ in 0..<300 where await MainActor.run(body: { s.snapshot("FAKE") }) == nil {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
@@ -91,7 +91,7 @@ final class ProjectSaveTests: XCTestCase {
         let s = store(Held(), fake)
         let summary = try await fake.projects()[0]
         let key = summary.ref.storeKey
-        await MainActor.run { s.track([summary], live: []) }
+        await MainActor.run { s.trackByDaemon([summary], trackers: Trackers(fake)) }
         for _ in 0..<300 where await MainActor.run(body: { s.snapshot("FAKE") }) == nil {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
@@ -104,8 +104,14 @@ final class ProjectSaveTests: XCTestCase {
             s.applyLocalSettings()
             changes.removeAll()
         }
-        await withCheckedContinuation { c in
-            DispatchQueue.main.async { s.refresh([key], force: false) { _ in c.resume() } }
+        let items = try await fake.items(fake.project, since: nil, limit: 50)
+        await MainActor.run {
+            guard let snap = s.snapshots[key] else { return XCTFail("no snapshot") }
+            var again = MirrorDelta()
+            again.reset = true
+            again.projects[key] = ProjectStore.withItems(snap, [])
+            again.items[key] = items
+            s.received(again)
         }
         let named = await MainActor.run { changes.contains { $0.projects.contains(key) } }
         XCTAssertFalse(named, "the digest ignores the local category, as on main")

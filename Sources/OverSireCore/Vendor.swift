@@ -41,6 +41,15 @@ public struct VendorRunOutput: Codable, Hashable, Sendable {
     }
 }
 
+/// Where the binary comes from: the OverSire copy, or the PATH folders.
+public enum VendorSource: String, Codable, Hashable, Sendable {
+    case oversire, path
+}
+
+public enum VendorState: String, Codable, Hashable, Sendable {
+    case ok, old, missing
+}
+
 /// One row of the data of vendor.list. `path` is the binary that vendor.run runs. No state: an app before OVERSIRE-580.
 public struct VendorCLIRow: Codable, Hashable, Sendable {
     public var provider: String

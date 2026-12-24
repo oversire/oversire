@@ -78,9 +78,6 @@ final class AppEnvironment: @unchecked Sendable {
     /// Runs after the Providers page removes an account, for example to delete its webhook.
     var onRemove: ((AccountID) -> Void)?
 
-    /// Runs after `save` wrote a secret of the account, with the adapter dropped.
-    var onSecretSaved: ((AccountID) -> Void)?
-
     // MARK: Accounts
 
     /// Keeps the adapters of accounts that did not change.
@@ -197,22 +194,6 @@ final class AppEnvironment: @unchecked Sendable {
     }
 
     func has(_ c: Capability) -> Bool { capabilities().contains(c) }
-
-    /// New code host and CI adapters that poll these repos, one for each owner and layer.
-    /// The repo list is the resolved one, so the repos of an org pick poll too.
-    func pollers(repos: [String]) -> [any Provider] {
-        let owners = repos.reduce(into: [String: [String]]()) { $0[repoOwner($1), default: []].append($1) }
-        return [Layer.codeHost, .ci].flatMap { layer in
-            owners.sorted { $0.key < $1.key }.compactMap { owner, list -> (any Provider)? in
-                let known = accounts(layer).first { $0.account.id.caseInsensitiveCompare(owner) == .orderedSame }
-                guard var c = known ?? registry.descriptors(layer).first.map({
-                    AccountConfig(account: AccountID(provider: $0.id, id: owner), values: ["owner": owner])
-                }) else { return nil }
-                c.values["repos"] = list.joined(separator: ",")
-                return try? registry.make(c, environment: io(c.account.provider))
-            }
-        }
-    }
 
     /// The key formats of the trackers, without repeats. With no tracker, the common PROJECT-12 form.
     var keyFormats: [KeyFormat] {
@@ -346,10 +327,7 @@ extension AppEnvironment {
                 wrote = true
             }
         }
-        if wrote {
-            dropAdapter(c.account)
-            onSecretSaved?(c.account)
-        }
+        if wrote { dropAdapter(c.account) }
         if let old, old != c.account { remove(old) }
         if Self.repoProviders.contains(c.account.provider) {
             let owner = c.account.id

@@ -52,10 +52,9 @@ final class EpicAutoCloseTests: XCTestCase {
         await poll()
         state = try await epicState()
         XCTAssertEqual(state, .done)
-        let row = await rig.row(.epicClosed)
-        XCTAssertEqual(row?.actorType, .system)
-        XCTAssertEqual(row?.actor, "epic-auto-close")
-        XCTAssertEqual(row?.payload?["reason"], .string("all-items-done"))
+        let mark = await rig.mark(rig.epic.id.rawValue)
+        XCTAssertEqual(mark?.actorType, .system)
+        XCTAssertEqual(mark?.actor, "epic-auto-close")
     }
 
     func testNoCloseWithNoItems() async throws {

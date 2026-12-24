@@ -854,7 +854,7 @@ final class AppWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, 
     @objc func refreshEverything() {
         data.refresh(force: true, completion: nil)
         page?.refresh(nil)
-        data.projectStore.refresh(data.projectStore.tracked.map(\.ref.storeKey), force: true, priority: .user) { _ in }
+        data.projectStore.refresh(data.projectStore.tracked.map(\.ref.storeKey))
         Task { await REVIEWS.refresh() }
         ENV.machines?.refresh(probe: true)
         AgentModelBook.shared.reloadFailed()

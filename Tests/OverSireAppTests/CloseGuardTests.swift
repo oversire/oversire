@@ -75,7 +75,6 @@ final class CloseGuardTests: XCTestCase {
         let seed = try await ProjectSnapshot(summary: fake.projects()[0], statusOptions: fake.statuses(fake.project),
                                              items: fake.items(fake.project, since: nil, limit: 50), fetchedAt: Date())
         await MainActor.run { d.projectStore.seed(seed) }
-        await MainActor.run { d.projectStore.hold = true }
         let closed = await d.actions.run("item.closeSubItems", ActionArgs(.object(["key": .string(parent.key)])))
         guard case .ok = closed else { return XCTFail("\(closed)") }
         let r = await d.actions.run("item.setStatus", ActionArgs(.object(["key": .string(parent.key), "status": .string("done")])))
@@ -86,7 +85,6 @@ final class CloseGuardTests: XCTestCase {
 
     func testSetStatusWithSubItemsShowsAtOnce() async throws {
         let store = store!, parent = parent!, child = child!
-        await MainActor.run { store.hold = true }
         let ok: Bool = await withCheckedContinuation { c in
             DispatchQueue.main.async { store.setStatusWithSubItems(itemId: parent.id, optionId: "s-done") { c.resume(returning: $0) } }
         }

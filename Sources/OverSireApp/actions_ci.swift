@@ -21,11 +21,6 @@ struct CIActions {
 
     static let repo = ("string", "The repo, for example oversire/oversire.")
 
-    private func quota() async -> (source: CISource, degraded: Bool) {
-        guard let k = await jobs() else { return (.poll, false) }
-        return await MainActor.run { (k.quota.source, k.quota.degraded) }
-    }
-
     private func untracked(_ repo: String) -> ActionResult? {
         tracked().contains(repo) ? nil : .notAllowed("OverSire does not track \(repo). Add the repo in Settings › Code hosts.")
     }
@@ -126,9 +121,8 @@ struct CIActions {
             let keeper = await jobs()
             let doc = await MainActor.run { keeper?.doc(repo: repo, job: job) }
             let complete = doc?.jobs.first { $0.id == job }?.status == "completed"
-            let q = await quota()
             let view = CILogView(repo: repo, jobId: job, run: doc?.run, lines: Array(all.suffix(n)), complete: complete, truncated: all.count > n,
-                                 cached: false, asOf: Date(), source: q.source, stale: false, degraded: q.degraded)
+                                 cached: false, asOf: Date(), source: .poll, stale: false, degraded: false)
             return data("\(view.lines.count) lines of job \(job).", view)
         }
     }
@@ -160,9 +154,8 @@ struct CIActions {
             if let r = untracked(repo) { return r }
             do {
                 let list = try await REPO_CLIENT.pipelines(repo)
-                let q = await quota()
                 let view = CIWorkflows(repo: repo, workflows: list.map { CIWorkflow(id: $0.id, name: $0.name, path: $0.path.isEmpty ? nil : $0.path) },
-                                       asOf: Date(), source: q.source, stale: false, degraded: q.degraded)
+                                       asOf: Date(), source: .poll, stale: false, degraded: false)
                 return data("\(list.count) workflows in \(repo).", view)
             } catch {
                 return .failed("The workflows of \(repo) are not available: \(error.localizedDescription)")

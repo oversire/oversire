@@ -643,7 +643,7 @@ final class ActionCatalogTests: XCTestCase {
     /// An epic made by `epic.create` is usable at once, while the refresh hangs (OVERSIRE-565).
     func testEpicCreateThenAddItemsWhileTheRefreshHangs() async throws {
         let rig = try await EpicRig()
-        await MainActor.run { rig.d.projectStore.hold = true }
+        await MainActor.run { rig.d.projectStore.daemonRead = nil }
         let make = await rig.d.actions.run("epic.create", args(["project": .string("FAKE"), "title": .string("Billing")]))
         guard case .ok(_, let data) = make, let id = data?["id"]?.string else { return XCTFail("\(make)") }
         let keys = rig.items.prefix(2).map { JSONValue.string($0.key) }
@@ -709,10 +709,11 @@ final class ActionCatalogTests: XCTestCase {
         XCTAssertEqual(r, .ok(summary: "2 items are in no epic."))
         let snap = await rig.snapshot()
         for i in rig.items.prefix(2) { XCTAssertNil(snap?.epicId(of: i.id)) }
-        let rows = await rig.rows(count: 5).filter { $0.kind == .epicItemRemoved }
-        XCTAssertEqual(rows.count, 2)
-        XCTAssertEqual(Set(rows.map(\.actorType)), [.agent])
-        XCTAssertEqual(Set(rows.map(\.actor)), ["codex"])
+        for i in rig.items.prefix(2) {
+            let mark = await rig.mark(i.id)
+            XCTAssertEqual(mark?.actorType, .agent)
+            XCTAssertEqual(mark?.actor, "codex")
+        }
         let missing = await rig.d.actions.run("epic.removeItems", args(["project": .string("FAKE"), "keys": .array([.string("FAKE-99")])]))
         XCTAssertEqual(missing, .notAllowed("FAKE has no loaded item FAKE-99."))
     }
@@ -912,8 +913,8 @@ final class ActionCatalogTests: XCTestCase {
     /// A client path reads a tracker through the home.
     func testClientPathsDoNotReadTheTrackerDirectly() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/OverSireApp").standardized
-        // The home runs these, or they hold the home branch.
-        let home: Set<String> = ["project_store.swift", "project_catalog.swift", "mirror_docs.swift", "main.swift", "AppEnvironment.swift", "plane_writeback.swift"]
+        // The home runs these, or they hold the home branch. uishots.swift reads for the shots only.
+        let home: Set<String> = ["project_store.swift", "project_catalog.swift", "mirror_docs.swift", "main.swift", "AppEnvironment.swift", "plane_writeback.swift", "uishots.swift"]
         let files = try FileManager.default.contentsOfDirectory(atPath: dir.path).filter {
             $0.hasSuffix(".swift") && !$0.hasPrefix("actions_") && !home.contains($0)
         }

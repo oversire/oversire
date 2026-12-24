@@ -72,8 +72,8 @@ What runs on the target:
 
 - The item, epic, intake, CI, vendor and other commands of the daemon. The daemon treats the paired CLI as a caller on its own Mac.
 - The app commands. The app of the target runs them. The rows show `cli@<machine>` and the agent.
-- `vendor run`. The app runs the vendor CLI with no working folder. The CLI sends no folder, and the app ignores a folder of a paired CLI.
-- The app refuses the actions that change the setup or the Keychain of its Mac (cloud login, logout and setEnabled, vendor account add and remove, the login item, vendor install and remove): "<action> runs only from a CLI on <Mac>."
+- `vendor run`. The daemon runs the vendor CLI with no working folder. The CLI sends no folder, and the daemon ignores a folder of a paired CLI.
+- The app refuses the actions that change the setup or the Keychain of its Mac (cloud login, logout and setEnabled, vendor account add and remove, the login item): "<action> runs only from a CLI on <Mac>." The daemon refuses vendor install and remove with the same text.
 
 What stays local: `daemon`, `hooks` (also the hook ingest), `orca`, `join`, `update`, `ticket`, `digest` and `visor`.
 

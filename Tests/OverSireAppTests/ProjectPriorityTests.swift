@@ -3,7 +3,7 @@ import OverSireCore
 import OverSireTestKit
 @testable import OverSireApp
 
-/// A user call goes in the user lane of the rate gate. A poll stays in the background lane (OVERSIRE-456).
+/// A user call goes in the user lane of the rate gate. A call of the app stays in the background lane (OVERSIRE-456).
 final class ProjectPriorityTests: XCTestCase {
     /// Wraps a FakeTracker and keeps the call priority that each call sees.
     final class Probe: Tracker, IntakeTriaging, IntakeKeying, StatusTimeline, @unchecked Sendable {
@@ -107,17 +107,5 @@ final class ProjectPriorityTests: XCTestCase {
         await MainActor.run { store.intakeDetail(projectKey: key, item: intake, priority: .background) { _ in } }
         await until("intakeDetail ran") { !probe.priorities("intakeDetail").isEmpty }
         XCTAssertEqual(probe.priorities("intakeDetail"), [.background])
-    }
-
-    func testPollIsBackgroundAndForcedWriteRefreshIsUser() async throws {
-        let store = store!, summary = summary!, key = key, item = item!, probe = probe!
-        await MainActor.run { store.track([summary], live: []) }
-        await until("the poll refresh ran") { !probe.priorities("items").isEmpty && !store.refreshing.contains(key) }
-        XCTAssertEqual(probe.priorities("items"), [.background])
-        probe.clear()
-        await MainActor.run { store.update(itemId: item.id, ItemPatch(title: "New"), failure: "x") { _ in } }
-        await until("the refresh after the write ran") { !probe.priorities("items").isEmpty }
-        XCTAssertEqual(probe.priorities("update"), [.user])
-        XCTAssertEqual(probe.priorities("items"), [.user])
     }
 }

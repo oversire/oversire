@@ -87,8 +87,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     let busy = BusyTracker()
     lazy var ciAssist = CIAssist(path: UIShots.tmp + "/ci.json")
     lazy var ciJobs: CIJobsKeeper = MainActor.assumeIsolated {
-        CIJobsKeeper(reader: NoCIReader(), quota: CIQuota(meter: RateMeter(), monitor: RateLimitMonitor(), live: { false }),
-                     store: URL(fileURLWithPath: UIShots.tmp + "/ci-jobs.json"), touch: { _ in })
+        CIJobsKeeper(reader: NoCIReader(), store: URL(fileURLWithPath: UIShots.tmp + "/ci-jobs.json"))
     }
 
     func ciRefresh(_ repo: String, done: @escaping (Bool) -> Void) { done(true) }
@@ -143,8 +142,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         projectStore = ProjectStore(trackers: ENV, notifier: ProjectNotifier(),
                                     statePath: tmp + "/state.json", activityPath: tmp + "/activity.jsonl")
         super.init()
-        projectStore.hold = UIShots.loading
-        projectStore.busy = busy
         queue.areaBook = { [unowned self] in UIShots.cloud == true ? self.areas : nil }
         queue.planner = { [unowned self] in UIShots.cloud == true ? self.planner : nil }
         queue.plan = { [unowned self] in WorkQueue.plan(of: $0, store: self.projectStore) }
@@ -1010,10 +1007,9 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             hc.add(HealthBar(health, trailing: [ActionButton("Show in the repo list ›", style: .link)]))
             col.addFull(hc)
             let more = ListCard()
-            let d = Disclosure("Advanced: event retention, reconcile poll, devices, log", id: "kit")
+            let d = Disclosure("Advanced: event retention, devices, log", id: "kit")
             if !d.isOpen { d.toggle() }
             d.add(FieldRow("Keep events for", NSTextField.text("7 days", size: 12.5)))
-            d.add(FieldRow("Reconcile poll while live", NSTextField.text("10 min", size: 12.5)))
             more.add(d)
             col.addFull(more)
             col.addFull(CardGrid([
@@ -1081,6 +1077,45 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         return g
     }
 
+    /// The runs and pull requests of the adapters, in repo order.
+    private static func fetch(_ repos: [String]) async -> ([(String, [Run])], [(String, [ChangeRequest])]) {
+        var runs: [(String, [Run])] = [], prs: [(String, [ChangeRequest])] = []
+        for repo in repos {
+            runs.append((repo, await REPO_CLIENT.runs(repo) ?? []))
+            prs.append((repo, await REPO_CLIENT.changes(repo)))
+        }
+        return (runs, prs)
+    }
+
+    /// One read of each tracked project. The app reads no tracker (the home daemon does), so the shots read it here.
+    @MainActor private func seedProjects() async {
+        guard !UIShots.loading else { return }
+        for p in projectStore.tracked {
+            guard let t = ENV.tracker(p.ref.workspace) else { print("UISHOTS \(p.identifier): no tracker"); continue }
+            do { projectStore.seed(try await Self.snapshot(t, p)) } catch { print("UISHOTS \(p.identifier): \(error)") }
+        }
+    }
+
+    /// The states, items, intake and epics of one project. The tests read their fake tracker with it.
+    static func snapshot(_ t: any OverSireCore.Tracker, _ summary: ProjectSummary) async throws -> ProjectSnapshot {
+        var ref = summary.ref
+        ref.key = summary.identifier
+        let me = try await t.probe().person
+        let states = try await t.statuses(ref)
+        // Before the items: the tracker then knows the pending intake items and does not load them as parents.
+        let intake = try? await (t as? any IntakeTriaging)?.intake(ref)
+        // Before the items too: the adapter then has a fresh member cache.
+        let epics = t.capabilities.contains(.epics) ? try? await (t as? any EpicTracking)?.epics(in: ref) : nil
+        let items = try await t.items(ref, since: nil, limit: 200)
+        var fields = [ProjectField(id: ProjectSnapshot.statusFieldId, name: "Status", options: states)]
+        if t.capabilities.contains(.priority) {
+            fields.append(ProjectField(id: ProjectSnapshot.priorityFieldId, name: "Priority", options: StatusOption.priorities.filter { $0.id != "none" }))
+        }
+        let index = try? await (t as? any ItemIndexing)?.index(ref)
+        return ProjectSnapshot(summary: summary, statusOptions: states, items: items, fetchedAt: Date(), fields: fields,
+                               me: me.name, meId: me.id, index: index, intake: intake, epics: epics)
+    }
+
     func refresh(force: Bool, completion: (() -> Void)?) {
         if UIShots.loading {
             _ = busy.begin("Refreshing runs and pull requests: \(REPOS.count) repos")
@@ -1089,8 +1124,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         }
         let repos = REPOS
         Task {
-            let (found, prs) = await GHActionsBar.fetch(repos, prs: true)
-            var runs = found.map { ($0.0, $0.1 ?? []) }
+            let (found, prs) = await Self.fetch(repos)
+            var runs = found
             if ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_RUNNING"] == "1" { runs = UIShots.running(runs) }
             if ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_STUCK"] == "1" { runs = UIShots.stuck(runs) }
             DispatchQueue.main.async {
@@ -1150,7 +1185,10 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         useSampleMachines()
         agentIndex.poll()
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        refresh(force: true) { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.shoot() } }
+        Task { @MainActor in
+            await self.seedProjects()
+            self.refresh(force: true) { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.shoot() } }
+        }
     }
 
     private func seedBigTimer(_ state: String) {
@@ -1356,7 +1394,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             case "error": state = .error("The hub did not answer.")
             default: state = .off
             }
-            w.sidebar.live.set(LiveLineModel(state: state, lastBurst: state == .live ? Date() : nil, pollEvery: POLL_NORMAL,
+            w.sidebar.live.set(LiveLineModel(state: state, lastBurst: state == .live ? Date() : nil,
                                              liveFeeds: UIShots.bigtimer == nil ? 0 : self.relay.liveFeedCount))
         } else if p == "popover" || p == "popover:offline" || p == "popover:autopilot" || p == "popover:all-paused" {
             // popover:offline: the footer of a Mac with no network path (OVERSIRE-431).
@@ -1483,8 +1521,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.agentsScene(p, in: w)
         } else if UIShots.settingsClientScenes.contains(p) {
             self.settingsClientScene(p, in: w)
-        } else if UIShots.vendorScenes.contains(p) {
-            self.vendorsScene(p, in: w)
         } else if UIShots.clientScenes.contains(p) {
             self.clientScene(p, in: w)
         } else if MachinesSnapshot.scenes.contains(p) {
@@ -1542,7 +1578,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             }
             MachinesController.shared.link = { nil }
         }
-        if UIShots.settingsClientScenes.contains(p) || p == "vendors:client" {
+        if UIShots.settingsClientScenes.contains(p) {
             MODE = .full
             KEPT_ACCOUNTS = []
             ClientSettings.shared.reset()
@@ -2434,61 +2470,6 @@ extension UIShots {
         w.router.go(scene == "accounts-client" ? .settings(.accounts) : .settings(.agents))
     }
 
-    /// OVERSIRE-583: Settings › Accounts and sync › Vendor CLIs. Fake closures: no scene calls the network or writes a file.
-    static let vendorScenes = ["vendors:mixed", "vendors:busy", "vendors:failed", "vendors:empty", "vendors:client"]
-
-    func vendorsScene(_ scene: String, in w: AppWindow) {
-        let own = NSHomeDirectory() + "/.config/oversire/vendors"
-        func plane(_ version: String?, source: VendorSource?, state: VendorState, path: String?, ownVersion: String? = nil, job: VendorJob? = nil) -> VendorCLIRow {
-            VendorCLIRow(provider: "plane", vendor: "Plane", binary: "plane-cli", path: path, version: version, minVersion: "0.2.0",
-                         source: source, state: state, accounts: ["plane:ocral"], projects: ["OVERSIRE"], ownVersion: ownVersion, job: job)
-        }
-        func bigtimer(_ version: String?, source: VendorSource?, state: VendorState, path: String?, ownVersion: String? = nil, job: VendorJob? = nil) -> VendorCLIRow {
-            VendorCLIRow(provider: "bigtimer", vendor: "Big Timer", binary: "big-timer-cli", path: path, version: version, minVersion: "1.0.12",
-                         source: source, state: state, accounts: ["bigtimer:bt.bigtimedata.io"], projects: [], ownVersion: ownVersion, job: job)
-        }
-        func gh(_ installed: Bool) -> VendorCLIRow {
-            VendorCLIRow(provider: "github", vendor: "GitHub", binary: "gh", path: installed ? "/opt/homebrew/bin/gh" : nil,
-                         version: installed ? "2.102.0" : nil, source: installed ? .path : nil, state: installed ? .ok : .missing,
-                         accounts: ["github:flarco"], projects: [])
-        }
-        let ownPlane = plane("0.2.2", source: .oversire, state: .ok, path: own + "/plane/0.2.2/plane-cli", ownVersion: "0.2.2")
-        let offers = ["plane": "0.2.3", "bigtimer": "1.0.12"]
-        let checked = Date().addingTimeInterval(-300)
-        var rows: [VendorCLIRow] = []
-        let c = VendorsController.shared
-        switch scene {
-        case "vendors:mixed":
-            rows = [ownPlane, bigtimer("1.0.11", source: .path, state: .old, path: "/opt/homebrew/bin/big-timer-cli"), gh(true)]
-            c.seed(rows: rows, offers: offers, checkedAt: checked)
-        case "vendors:busy":
-            rows = [ownPlane,
-                    bigtimer("1.0.12", source: .oversire, state: .ok, path: own + "/bigtimer/1.0.12/big-timer-cli", ownVersion: "1.0.12", job: .removing),
-                    gh(true)]
-            c.seed(rows: rows, offers: offers, busy: ["plane": .installing], checkedAt: checked)
-        case "vendors:failed":
-            rows = [ownPlane, bigtimer(nil, source: nil, state: .missing, path: nil), gh(false)]
-            c.seed(rows: rows, offers: ["plane": "0.2.3"],
-                   offerError: VendorInstallError.rateLimited.description,
-                   errors: ["plane": VendorsModel.Failure(job: .installing, text: VendorInstallError.badDigest(archive: "plane-cli_darwin_arm64.tar.gz").description)],
-                   checkedAt: checked)
-        default:
-            c.seed(rows: [], checkedAt: nil)
-        }
-        let fixed = rows
-        c.list = { fixed }
-        c.offer = { id in offers[id].map { .success($0) } ?? .failure(.failed(VendorInstallError.rateLimited.description)) }
-        c.installCall = { _ in VendorOutcome(status: .failed, summary: "The uishots make no install.", change: nil) }
-        c.removeCall = { _ in VendorOutcome(status: .failed, summary: "The uishots make no remove.", change: nil) }
-        c.pathCopy = { _ in nil }
-        if scene == "vendors:client" {
-            settingsClientScene("accounts-client", in: w)
-        } else {
-            w.router.go(.settings(.general))   // a fresh page
-        }
-        w.router.go(.settings(.accounts, anchor: "vendors"))
-    }
-
     /// Settings › Machines with sample data, and its dialogs.
     static func machines(_ scene: String, in w: AppWindow) {
         let c = MachinesController.shared
@@ -2757,7 +2738,6 @@ struct NoCIReader: CIDetailReading {
     func jobs(_ repo: String, runId: String) async -> [Job]? { nil }
     func failures(_ repo: String, runId: String, jobs: [Job]) async -> [Failure] { [] }
     func rawLog(_ repo: String, jobId: String) async -> String? { nil }
-    func checks(_ repo: String, sha: String) async -> [CICheck]? { nil }
 }
 
 extension UIShots {

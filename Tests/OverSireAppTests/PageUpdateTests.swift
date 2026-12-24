@@ -314,7 +314,7 @@ final class LiveLineTests: XCTestCase {
         XCTAssertEqual(LiveLineModel(state: .live).title, "Connected")
         XCTAssertEqual(LiveLineModel(state: .connecting).title, "Connecting…")
         XCTAssertEqual(LiveLineModel(state: .connecting).detail, "polling meanwhile")
-        XCTAssertEqual(LiveLineModel(state: .error("x"), pollEvery: 60).detail, "polling every 60 s")
+        XCTAssertEqual(LiveLineModel(state: .error("x")).detail, "polling meanwhile")
         XCTAssertEqual(LiveLineModel(state: .error("x")).mark, .disconnected)
         XCTAssertEqual(LiveLineModel(state: .off).title, "Polling")
         XCTAssertNil(LiveLineModel(state: .off).detail)

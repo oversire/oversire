@@ -10,14 +10,7 @@ extension BigTimerTracker {
         id: .bigtimer, layer: .tracker, displayName: "Big Timer", symbol: "timer",
         fields: [ConfigField(key: "server", label: "Server URL", kind: .url, help: "The address of the Big Timer server."),
                  ConfigField(key: "token", label: "API token", kind: .secret, help: "A btk_ token with write scope.")],
-        auth: [.token], epicFields: [.goal, .startDate, .targetDate, .lead], epicNoun: "epic",
-        cli: VendorCLI(binary: "big-timer-cli", tokenEnv: "BIGTIMER_TOKEN", hostEnv: "BIGTIMER_SERVER", hostField: "server",
-                       managedEnv: "BIGTIMER_MANAGED_BY", lockedFlags: ["--server", "-s", "--token", "-t"],
-                       deniedCommands: [["auth", "login"], ["auth", "logout"], ["auth", "join"], ["auth", "rotate"],
-                                        ["token", "create"], ["sync", "stream"]],
-                       minVersion: "1.0.12", skillCommand: ["skill"],
-                       release: .githubRelease(repo: "Big-Time-Data/big-timer-releases", tagPrefix: "cli-v",
-                                               asset: "big-timer-cli_{version}_darwin_{arch}.tar.gz"))
+        auth: [.token], epicFields: [.goal, .startDate, .targetDate, .lead], epicNoun: "epic"
     ) { config, env in
         guard let raw = config.values["server"]?.trimmingCharacters(in: .whitespaces),
               let id = BigTimerTracker.account(forServer: raw),

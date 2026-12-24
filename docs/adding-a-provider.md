@@ -67,32 +67,7 @@ public static let descriptor = ProviderDescriptor(
 
 ### The vendor CLI (optional)
 
-A vendor can have a command line tool. `oversire vendor run` then runs it for the agents. The app puts the token from its Keychain in an environment variable of the child process. The token never enters the shell of the agent. Set `cli:` in the descriptor, before `make`:
-
-```swift
-cli: VendorCLI(binary: "linear-cli", tokenEnv: "LINEAR_API_KEY", hostEnv: "LINEAR_HOST", hostField: "host",
-               defaultHost: "https://api.linear.app", accountEnv: "LINEAR_TEAM", projectEnv: "LINEAR_PROJECT",
-               managedEnv: "LINEAR_MANAGED_BY", lockedFlags: ["--api-key", "--host"],
-               deniedCommands: [["auth", "login"], ["listen"]], minVersion: "1.4.0",
-               projectFlags: ["--project", "-p"], skillCommand: ["skill"],
-               release: .githubRelease(repo: "acme/linear-cli", tagPrefix: "v", asset: "linear-cli_{version}_darwin_{arch}.tar.gz"))
-```
-
-- `binary` is a name, never a path. The app looks in `~/.config/oversire/vendors/<vendor>/<version>/` first, then in `/opt/homebrew/bin`, `/usr/local/bin` and `/usr/bin`. A PATH copy wins only when the OverSire copy is older than `minVersion` and the PATH copy is not.
-- `release` tells `oversire vendor install` where to get the CLI. `.trebiCatalog(entry:)` takes the newest version of the signed Trebi catalog. `.githubRelease(repo:tagPrefix:asset:)` takes the newest `<tagPrefix><version>` release that is not a draft or a prerelease, and checks the archive with its `checksums.txt`. `asset` has the slots `{version}` and `{arch}`. `.homebrew(formula:)` means that OverSire does not install it: the user runs `brew install`. Nil also means no install. The archive must hold `binary` at its top level.
-- `minVersion` is the lowest version that the app runs. The app reads `<binary> --version` once for each file. `vendor run` refuses an older binary. Nil means no floor (`gh`).
-- `tokenEnv` gets the token of the account. Nil means that the CLI keeps its own login (`gh`). The app removes the token value from stdout and stderr.
-- `hostEnv` gets the value of the field `hostField`. An empty value gives `defaultHost`.
-- `accountEnv` gets the workspace, else the account id. `projectEnv` gets the project key of `--project`.
-- `managedEnv` gets `OverSire`. A CLI of ours then runs in its managed mode.
-- `passEnv` names the variables that the app copies from its own environment. The child gets no other variable.
-- `lockedFlags` are the flags that the app sets itself (the host and the token). The app refuses a call that has one of them. Only an argument that starts with `-` is compared.
-- `deniedCommands` are the leading command words that the app refuses: login, config changes, and commands that never end.
-- `projectFlags` are the flags that the app sets from `--project`. The app refuses them only in a call with `--project`. A call with `--account` can give them.
-- `skillCommand` is the args that print the agent reference of the CLI, for example `["skill"]`. A `skill` command prints the embedded SKILL.md. With `managedEnv` set, it leaves out login, token and config. Nil means that the app does not run one (`gh skill` is a different command).
-- `oversire vendor skill <provider id>` shows a header from the descriptor and that text. The app runs the skill command with the managed value only: no token, host or account. When the command fails, the text points to the help.
-- The app refuses args that start with a flag, except `--help` and `-h`. The vendor command must come first. The args can also start with `help`.
-- The app runs one call at a time for each account, with no TTY, a time limit of 45 s and an output limit of 1 MiB. It writes one `vendor.call` event for each run, with the command words and the exit code, never the args.
+The daemon runs the vendor CLI of `oversire vendor run`. The app has no code for it. See `cli/docs/adding-a-provider.md`.
 
 ## 3. Implement the base protocol
 
@@ -128,7 +103,7 @@ Rules for `poll(since:)`:
 - A `ProviderEvent` needs a `kind` and a `subject`, for example `kind: .item` and `subject: .item(ItemRef(...))`. The subject tells the app what to read again.
 - Two polls must not give the same event again. Make each event id stable, for example `"linear-<account>-<item>-<updatedAt>"`.
 - Use an ETag or an `updated_since` filter when the vendor has one. A poll with no change must cost little.
-- Set `busy: true` when a subject is in progress, for example a running build. The app then polls at the active interval.
+- Set `busy: true` when a subject is in progress, for example a running build.
 - Set `retryAfter` and `budget` from the rate headers when the vendor sends them.
 
 `Sources/Providers/RuntimeDaemon/MachinePoll.swift` is a short example. `Sources/Providers/TrackerPlane/PlanePoll.swift` uses `updated_at` filters.
@@ -313,6 +288,6 @@ Polling is enough for a new adapter. For faster updates, the cloud can take the 
 
 A vendor can push its changes over a stream, with no cloud. Conform to `LiveFeeding` and add the `.liveFeed` capability. The protocol gives `liveFeed(lastEventID:)`, a stream of `LiveSignal` values (`alive`, `changed`, `resync`), and `liveFeedTimeout`.
 
-The signals are hints. `LiveFeedSource` in `OverSireSync` keeps the stream open, connects again with a backoff, and pulls `poll(since:)` after each `changed`. A `resync` signal or an expired cursor makes `poll` give a page with `baseline: true`. The app then refreshes all projects of the account.
+The signals are hints. The daemon runs the live feed of the app, not the app itself: see `cli/docs/adding-a-provider.md`.
 
-Give the adapter an `HTTPStreaming` transport through `ProviderEnvironment.streaming`. A 401 stops the feed until the next token edit or "Connect again". Add the vendor to `AppEnvironment.liveFeedProviders`. Test the adapter with `FakeLiveFeed` and the conformance suite.
+Give the adapter an `HTTPStreaming` transport through `ProviderEnvironment.streaming`. A 401 stops the feed until the next token edit. Add the vendor to `AppEnvironment.liveFeedProviders`. Test the adapter with `FakeLiveFeed` and the conformance suite.

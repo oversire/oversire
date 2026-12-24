@@ -58,7 +58,6 @@ final class AutopilotActionsTests: XCTestCase {
         sling = seed("SLING", id: "p2", title: "Sling")
         car = seed("CAR", id: "p3", title: "Carromator")
         // The actions find the project in the tracked projects, as the app does.
-        d.projectStore.hold = true
         d.projectStore.track([over, sling, car], live: [])
         PROJECTS_CFG.setOrcaRoot(over, "/Users/fritz/Projects/oversire-workspace")
         PROJECTS_CFG.setOrcaRoot(sling, "/Users/fritz/Projects/sling-workspace")

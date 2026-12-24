@@ -428,7 +428,6 @@ struct ReadActions {
                 }
                 if !RELAY.workerURL.isEmpty { o["url"] = .string(RELAY.workerURL) }
                 if let t = d.relay.lastEventAt { o["lastEventAt"] = JSONValue(encoding: t) }
-                if let t = d.relay.lastPoll { o["lastPoll"] = JSONValue(encoding: t) }
                 if let h = d.cloudSetup.state.health {
                     var hub: [String: JSONValue] = [:]
                     hub["version"] = h.version.map(JSONValue.string) ?? .null

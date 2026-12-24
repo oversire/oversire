@@ -162,7 +162,6 @@ final class ConfigReloadTests: XCTestCase {
         func applyRepoSelection() { calls.append("repos") }
         func applyProjectSelection() { calls.append("projects") }
         func refresh(force: Bool, completion: (() -> Void)?) { calls.append("refresh") }
-        func updatePolling() { calls.append("polling") }
         func applyShowIn() { calls.append("showIn") }
         func applyWindowHotKey() -> Bool { calls.append("windowKey"); return true }
         func applyCaptureHotKey() -> Bool { calls.append("captureKey"); return true }
@@ -237,7 +236,7 @@ final class ConfigReloadTests: XCTestCase {
         XCTAssertEqual(diff.projects, ["TREBI"])
         XCTAssertEqual(PROJECTS_CFG.local("TREBI").github, ["trebi-ai"])
         XCTAssertEqual(POLL_NORMAL, 77)
-        XCTAssertEqual(app.calls, ["polling", "projects", "captureKey"])
+        XCTAssertEqual(app.calls, ["projects", "captureKey"])
         clock.advance(1)
         XCTAssertEqual(got, 1)
         await desk.settled()

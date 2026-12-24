@@ -13,18 +13,15 @@ final class LiveForm {
     var lastHookCheck = Date.distantPast
 }
 
-// Settings › Accounts and sync: services, live updates and polling.
+// Settings › Accounts and sync: services and live updates.
 extension SettingsPage {
     static let liveForm = LiveForm()
-    static let pollNormal = [15, 30, 60, 120, 300]
-    static let pollActive = [5, 10, 20, 30]
     private var lf: LiveForm { SettingsPage.liveForm }
     private var setup: CloudSetup { data.cloudSetup }
 
     func accounts(_ b: NSStackView) {
         if MODE == .client {
             clientProviders(b)
-            clientVendors(b)
             let v = NSStackView(v: [SectionTitle("Live updates")], spacing: 6)
             v.addFull(NSTextField.text("Live updates come from \(data.clientName).", size: 12, color: Palette.dim, lines: 0))
             v.identifier = SettingsAnchor.live.id
@@ -32,7 +29,6 @@ extension SettingsPage {
             return
         }
         providers(b)
-        vendors(b)
         live(b)
     }
 
@@ -93,17 +89,6 @@ extension SettingsPage {
                                           body: "Projected \(q.projected.formatted()) of \(FREE_ROWS_PER_DAY.formatted()) writes today. Use Workers Paid, or track fewer repos.")))
             }
         }
-        rows.append(FieldRow("Poll every", note: "For repos without a webhook, and when the cloud is off.",
-                             Segmented(Self.pollNormal.map(Self.seconds), selected: Self.pollNormal.firstIndex(of: Int(POLL_NORMAL)) ?? 2, label: "Poll every") { [weak self] i in
-            POLL_NORMAL = TimeInterval(Self.pollNormal[i])
-            self?.pollChanged()
-        }))
-        rows.append(FieldRow("Poll a run in progress every", note: "While the popover is open.",
-                             Segmented(Self.pollActive.map(Self.seconds), selected: Self.pollActive.firstIndex(of: Int(POLL_ACTIVE)) ?? 1,
-                                       label: "Poll a run in progress every") { [weak self] i in
-            POLL_ACTIVE = TimeInterval(Self.pollActive[i])
-            self?.pollChanged()
-        }))
         rows.append(advanced())
 
         let head = NSStackView(h: [NSTextField.text("LIVE UPDATES", size: 11, weight: .semibold, color: Palette.dim), Pill(.idle, text: "Beta"), Spacer()], spacing: 8)
@@ -112,13 +97,11 @@ extension SettingsPage {
         rows.forEach { card.add($0) }
         v.addFull(card)
         let direct = ENV.accounts.contains { ENV.hasLiveFeed($0.account) } ? " Big Timer sends its changes to this Mac directly, with no cloud." : ""
-        v.addFull(NSTextField.text("OverSire cloud sends GitHub and Plane webhooks to this Mac, so pages update in seconds. With the cloud live, a poll only checks the state at the reconcile time." + direct,
+        v.addFull(NSTextField.text("OverSire cloud sends GitHub and Plane webhooks to this Mac, so pages update in seconds." + direct,
                                    size: 11.5, color: Palette.dim, lines: 0))
         v.identifier = SettingsAnchor.live.id
         b.addFull(v)
     }
-
-    static func seconds(_ s: Int) -> String { s < 60 ? "\(s) s" : "\(s / 60) min" }
 
     func liveStatus() -> (Tone, String) {
         let s = setup.state
@@ -149,11 +132,7 @@ extension SettingsPage {
             let m = Self.streamRow(data.relay.feedState(a), pollMinutes: PROJECTS_CFG.pollMinutes, vendor: vendor)
             let pill = Pill(Self.tone(m.tone), text: m.pill)
             pill.toolTip = m.tip
-            var views: [NSView] = [TwoLine("\(vendor) stream", "Server \(a.id)", weight: .medium), Spacer(), pill]
-            if let action = m.action {
-                views.append(ActionButton(action) { [weak self] in self?.data.relay.reconnectFeed(a) })
-            }
-            return Row(views, height: 52, label: "\(vendor) stream \(a.id)")
+            return Row([TwoLine("\(vendor) stream", "Server \(a.id)", weight: .medium), Spacer(), pill], height: 52, label: "\(vendor) stream \(a.id)")
         }
     }
 
@@ -162,7 +141,6 @@ extension SettingsPage {
         let tone: String
         let symbol: String
         let tip: String
-        let action: String?
     }
 
     static func tone(_ word: String) -> Tone {
@@ -176,29 +154,29 @@ extension SettingsPage {
         }
     }
 
-    /// The pill, the tooltip and the button of the stream row. The tone is a word, because `Tone` is not Equatable.
+    /// The pill and the tooltip of the stream row. The tone is a word, because `Tone` is not Equatable.
     static func streamRow(_ s: LiveFeedState, pollMinutes n: Int, vendor: String = "Big Timer") -> StreamRowModel {
         let polls = "Projects poll every \(n) min."
-        func model(_ pill: String, _ tone: String, _ tip: String, retry: Bool) -> StreamRowModel {
-            StreamRowModel(pill: pill, tone: tone, symbol: Self.tone(tone).symbol, tip: tip, action: retry ? "Connect again" : nil)
+        func model(_ pill: String, _ tone: String, _ tip: String) -> StreamRowModel {
+            StreamRowModel(pill: pill, tone: tone, symbol: Self.tone(tone).symbol, tip: tip)
         }
         switch s {
         case .live:
-            return model("Live", "ok", "\(vendor) sends each change to this Mac. A project polls only when its data is older than 30 min.", retry: false)
+            return model("Live", "ok", "\(vendor) sends each change to the home daemon.")
         case .connecting:
-            return model("Connecting", "running", "OverSire opens the stream. Projects poll every \(n) min meanwhile.", retry: false)
+            return model("Connecting", "running", "OverSire opens the stream. Projects poll every \(n) min meanwhile.")
         case .retrying(let e):
-            return model("Polls · reconnects", "warning", "The stream stopped: \(e.message). \(polls) OverSire connects again soon.", retry: true)
+            return model("Polls · reconnects", "warning", "The stream stopped: \(e.message). \(polls) OverSire connects again soon.")
         case .stopped(.unauthorized):
-            return model("Token refused", "bad", "\(vendor) refused the token. \(polls) Edit the token on the \(vendor) card.", retry: true)
+            return model("Token refused", "bad", "\(vendor) refused the token. \(polls) Edit the token on the \(vendor) card.")
         case .stopped(.forbidden):
-            return model("No access", "bad", "The token cannot read the stream. \(polls)", retry: true)
+            return model("No access", "bad", "The token cannot read the stream. \(polls)")
         case .stopped(.notFound):
-            return model("Polls · no stream", "idle", "This \(vendor) server has no live stream. Update the server to get live updates. \(polls)", retry: false)
+            return model("Polls · no stream", "idle", "This \(vendor) server has no live stream. Update the server to get live updates. \(polls)")
         case .stopped(let e):
-            return model("Failed", "bad", "The stream stopped: \(e.message). \(polls)", retry: true)
+            return model("Failed", "bad", "The stream stopped: \(e.message). \(polls)")
         case .off:
-            return model("Off", "queued", "Add a token for this account to get live updates.", retry: false)
+            return model("Off", "queued", "Add a token for this account to get live updates.")
         }
     }
 
@@ -246,7 +224,7 @@ extension SettingsPage {
     }
 
     private func advanced() -> NSView {
-        let d = Disclosure("Advanced: event retention, reconcile poll, devices, log", id: "live-advanced")
+        let d = Disclosure("Advanced: event retention, devices, log", id: "live-advanced")
         if let h = setup.state.health {
             let days = h.retentionHours % 24 == 0 && h.retentionHours >= 24
             let n = NSTextField(string: String(days ? h.retentionHours / 24 : h.retentionHours))
@@ -265,14 +243,6 @@ extension SettingsPage {
             lf.unit = unit
             d.add(FieldRow("Keep events for", note: "1 hour to 30 days.", NSStackView(h: [n, unit], spacing: 6)))
         }
-        let rec = TextInput(String(Int((RELAY.reconcileInterval ?? 600) / 60)), label: "Reconcile poll") { [weak self] v in
-            RELAY.reconcileInterval = TimeInterval(min(max(Int(v) ?? 10, 1), 120) * 60)
-            saveConfig()
-            self?.data.relay.update()
-        }
-        rec.alignment = .right
-        rec.widthAnchor.constraint(equalToConstant: 56).isActive = true
-        d.add(FieldRow("Reconcile poll while live", note: "Minutes, from 1 to 120.", rec))
         for dev in setup.state.health?.devices ?? [] {
             let me = dev.id == RELAY.deviceID
             let seen = dev.connected ? "Connected" : (dev.lastSeen.map { "Seen " + relativeAgo(Date(timeIntervalSince1970: $0 / 1000)) } ?? "Never seen")
@@ -289,13 +259,6 @@ extension SettingsPage {
         lf.log = log
         d.add(Padded(log, vertical: 10))
         return d
-    }
-
-    func pollChanged() {
-        saveConfig()
-        app?.relay.update()
-        app?.updatePolling()
-        ChangeBus.shared.post(.config())
     }
 
     // MARK: Actions

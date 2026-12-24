@@ -5,16 +5,9 @@ import XCTest
 
 /// Each action has one CLI decision (OVERSIRE-652). `OVERSIRE_WRITE_CONTRACT=1` writes Contract/schema/cli-access.json again.
 final class AppActionsParityTests: XCTestCase {
-    /// The vendor calls are not in the catalog.
-    static let vendorKinds: [String: ActionKind] = [
-        "vendor.list": .read, "vendor.skill": .read, "vendor.run": .change, "vendor.install": .change, "vendor.remove": .change,
-    ]
-
     /// The actions that the app runs. The daemon runs an action with no body, and its command is checked in `cli`.
     static var kinds: [String: ActionKind] {
-        var k = Dictionary(TestAppData().actions.all.filter { $0.perform != nil }.map { ($0.id, $0.kind) }, uniquingKeysWith: { a, _ in a })
-        k.merge(vendorKinds) { a, _ in a }
-        return k
+        Dictionary(TestAppData().actions.all.filter { $0.perform != nil }.map { ($0.id, $0.kind) }, uniquingKeysWith: { a, _ in a })
     }
 
     /// The sets keep the id of an action that moved to the daemon. Here they skip it.
@@ -27,7 +20,6 @@ final class AppActionsParityTests: XCTestCase {
         let ids = Set(Self.kinds.keys)
         XCTAssertEqual(Set(Self.decided), ids)
         XCTAssertEqual(Self.decided.count, Set(Self.decided).count, "An action has two decisions: \(Dictionary(grouping: Self.decided, by: { $0 }).filter { $1.count > 1 }.keys.sorted())")
-        XCTAssertEqual(Set(VendorCalls.actions), Set(Self.vendorKinds.keys))
     }
 
     func testExcludedHaveReasons() {

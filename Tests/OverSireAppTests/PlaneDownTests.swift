@@ -35,7 +35,7 @@ final class PlaneDownTests: XCTestCase {
     private func built(_ page: Page) -> [NSView] { PageSection.flatten(page.sections() ?? []).map { $0.make() } }
 
     private func trackAndWait(_ want: (PagePart) -> Bool) async throws {
-        data.projectStore.track([summary], live: [])
+        data.projectStore.trackByDaemon([summary], trackers: NoTrackers())
         let ok = await Wait.until(timeout: .seconds(3)) { want(data.projectStore.plane) && !data.projectsLoading }
         XCTAssertTrue(ok, "the state did not come")
     }
@@ -48,14 +48,6 @@ final class PlaneDownTests: XCTestCase {
         XCTAssertEqual(idle.id, "plane")
         data.projectStore.seed(ProjectSnapshot(summary: summary, statusOptions: [], items: [], fetchedAt: Date()))
         guard case .fresh = data.projectStore.part([key]).state else { return XCTFail("the state is fresh") }
-    }
-
-    /// Plane polls again with no data: the failure stays, so a page does not say "no items".
-    func testThePlanePartStaysFailedWhilePlaneReadsAgain() async throws {
-        try await trackAndWait { if case .failed = $0.state { return true } else { return false } }
-        data.projectStore.refresh([key], force: true, priority: .user) { _ in }
-        XCTAssertTrue(data.projectStore.refreshing.contains(key))
-        guard case .failed = data.projectStore.plane.state else { return XCTFail("the state stays failed") }
     }
 
     func testMyItemsWithPlaneDownShowsTheFailure() async throws {

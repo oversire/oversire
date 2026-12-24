@@ -120,7 +120,7 @@ final class ProjectCatalog {
         if !force, case .loading = fetch(slug) { return }
         guard !isClient else { return forward(slug) }
         guard let client = trackers.tracker(slug) else {
-            status[slug] = .failed(ProjectStore.noToken)
+            status[slug] = .failed("Add a token for this account in Settings › Accounts and sync.")
             notify()
             return
         }

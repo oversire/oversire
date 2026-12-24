@@ -130,7 +130,7 @@ struct ProjectActions {
                                                 "Settings of \(ident) changed: \(fields.joined(separator: ", "))",
                                                 payload: ["project": .string(ident), "fields": .array(fields.map(JSONValue.string))],
                                                 actorType: a.caller.actor.type, actor: a.caller.actor.name, via: a.caller.actor.via)
-                            store.refresh([ref.storeKey], force: true) { _ in }
+                            store.refresh([ref.storeKey])
                             done(.ok(summary: "Changed \(fields.joined(separator: ", ")) of \(ident) in \(name)."))
                         }
                     }

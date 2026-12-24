@@ -39,7 +39,8 @@ final class PlanStarterTests: XCTestCase {
     /// Tracks the project in the home store, so that the store reads the fake tracker.
     private func track(_ summary: ProjectSummary) async {
         let store = data.projectStore
-        await MainActor.run { store.track([summary], live: []) }
+        let fake = fake!
+        await MainActor.run { store.trackByDaemon([summary], trackers: Trackers(fake)) }
         let seen = await Wait.until { await MainActor.run { store.snapshot(summary.identifier) != nil } }
         XCTAssertTrue(seen, "timeout: the first snapshot")
     }

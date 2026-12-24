@@ -254,10 +254,3 @@ func sortedByRecent(_ g: [(String, [Run])]) -> [(String, [Run])] {
     }.map { $0.repo }
 }
 
-// Replaces the entries of the refreshed repos and keeps the order of `order`.
-func mergeGrouped<T>(_ old: [(String, [T])], _ fresh: [(String, [T])], order: [String]) -> [(String, [T])] {
-    var byRepo = Dictionary(old.map { ($0.0, $0.1) }, uniquingKeysWith: { a, _ in a })
-    for (repo, items) in fresh { byRepo[repo] = items }
-    return order.map { ($0, byRepo[$0] ?? []) }
-}
-
