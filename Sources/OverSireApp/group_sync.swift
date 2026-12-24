@@ -47,7 +47,9 @@ final class GroupSync {
         self.http = http
         let leases = LeaseDirectory(http: http)
         self.leases = leases
-        owner = AutomationOwner(home: { leases.home($0) }, device: AppEnvironment.appDevice, name: { leases.selfName }, client: MODE == .client)
+        owner = AutomationOwner(home: { leases.home($0) }, device: AppEnvironment.appDevice, name: { leases.selfName },
+                                // The daemon holds the lease (OVERSIRE-1252). The app only reads the holder.
+                                client: true)
         writes.group = { [weak self] in self?.group?.id }
         writes.rehome = { [weak self] e in await MainActor.run { self?.rehome(e) } }
         observer = NotificationCenter.default.addObserver(forName: MachineHub.changed, object: hub, queue: .main) { [weak self] _ in

@@ -43,7 +43,7 @@ final class RepoActionsTests: XCTestCase {
     private func run(_ id: String, agent: String?, _ extra: [String: JSONValue] = [:]) async -> ActionResult {
         var args: [String: JSONValue] = ["repo": .string("o/r"), "number": .int(5)]
         args.merge(extra) { $1 }
-        return await specs[id]!.perform(ActionArgs(.object(args), caller: .cli(agent: agent)))
+        return await specs[id]!.perform!(ActionArgs(.object(args), caller: .cli(agent: agent)))
     }
 
     func testAgentMergeRefusedByDefault() async {

@@ -16,7 +16,7 @@ final class VendorAccountActionsTests: XCTestCase {
 
     private func run(_ id: String, _ args: [String: JSONValue], as caller: ActionCaller = .user) async -> ActionResult {
         guard let spec = specs.first(where: { $0.id == id }) else { XCTFail("no action \(id)"); return .failed("none") }
-        return await spec.perform(ActionArgs(.object(args), caller: caller))
+        return await spec.perform!(ActionArgs(.object(args), caller: caller))
     }
 
     private let add: [String: JSONValue] = ["provider": .string("plane"), "values": .object(["workspace": .string("acme")]), "token": .string("sekret-1")]

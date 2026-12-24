@@ -23,14 +23,14 @@ final class CIActionsTests: XCTestCase {
     }
 
     private func run(_ id: String, _ args: [String: JSONValue]) async -> ActionResult {
-        await spec[id]!.perform(ActionArgs(.object(args)))
+        await spec[id]!.perform!(ActionArgs(.object(args)))
     }
 
     func testCIRefusalIsNotAllowed() async {
         rig.rights.set(AgentCIRights(cancel: false, approve: false))
         let args = ActionArgs(.object(["repo": .string("fake/app"), "run": .string("1")]), caller: .cli(agent: "codex"))
         for id in ["ci.cancel", "ci.approve"] {
-            let r = await spec[id]!.perform(args)
+            let r = await spec[id]!.perform!(args)
             guard case .notAllowed(let m) = r else { return XCTFail("\(id): \(r)") }
             XCTAssertTrue(m.contains("Settings"), m)
         }
@@ -39,7 +39,7 @@ final class CIActionsTests: XCTestCase {
 
     func testCINoopIsOk() async {
         rig.fake.put(FakeCI.run(id: "1", status: "in_progress", conclusion: nil, attempt: 2))
-        let r = await spec["ci.rerun"]!.perform(ActionArgs(.object(["repo": .string("fake/app"), "run": .string("1")]), caller: .cli(agent: nil)))
+        let r = await spec["ci.rerun"]!.perform!(ActionArgs(.object(["repo": .string("fake/app"), "run": .string("1")]), caller: .cli(agent: nil)))
         guard case .ok(let summary, let body?) = r else { return XCTFail("\(r)") }
         XCTAssertTrue(summary.contains("No new rerun"), summary)
         XCTAssertEqual(body.object?["noop"]?.bool, true)

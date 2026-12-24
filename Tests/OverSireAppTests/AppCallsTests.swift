@@ -45,6 +45,24 @@ final class AppCallsTests: XCTestCase {
         }
     }
 
+    // OVERSIRE-1252: the app never sends on a call that it got.
+    func testFrameWithNoBodyIsRefused() async {
+        let posted = Posted()
+        let catalog = AppActionCatalog(data: TestAppData(), extra: [ActionSpec(id: "test.daemon", title: "T", help: "", kind: .change)])
+        catalog.forward = { _ in
+            XCTFail("a call of a frame went to the daemon")
+            return AppCallResult(id: "m", status: .ok, summary: "")
+        }
+        let calls = AppCalls(catalog: catalog, humanOnly: ["test.daemon", "test.gone"]) { await posted.add($0) }
+        await calls.handle(AppCall(id: "a", action: "test.daemon", args: .object([:])))
+        await calls.handle(AppCall(id: "b", action: "test.gone", args: .object([:])))
+        let click = await MemberCalls().handle(MemberCall(id: "c", action: "test.daemon", args: .object([:]), from: MemberCaller(machine: "mba", name: "Fritz")),
+                                               actions: catalog) {}
+        let r = await posted.results + [click]
+        XCTAssertEqual(r.map(\.status), [.notAllowed, .notAllowed, .notAllowed])
+        XCTAssertEqual(Set(r.map(\.summary)), ["Update the OverSire daemon: run oversire update."])
+    }
+
     // OVERSIRE-617
     func testReviewActionsAllowed() {
         for id in ["project.review", "project.setReview", "review.openPR", "review.mergePR"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }

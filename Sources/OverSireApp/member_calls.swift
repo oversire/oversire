@@ -41,7 +41,7 @@ struct MemberCalls {
         } else {
             caller = .member(machine: c.from.machine, name: c.from.name)
         }
-        let r = await actions.run(c.action, ActionArgs(c.args, caller: caller))
+        let r = await actions.runFrame(c.action, ActionArgs(c.args, caller: caller))
         let out: AppCallResult
         switch r {
         case .ok(let summary, let data): out = AppCallResult(id: c.id, status: .ok, summary: summary, data: data)

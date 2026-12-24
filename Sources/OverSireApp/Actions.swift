@@ -70,10 +70,11 @@ struct ActionSpec: Sendable {
     let input: JSONValue
     /// The action hides when no provider has the capability.
     let capability: Capability?
-    let perform: @Sendable (ActionArgs) async -> ActionResult
+    /// The body of the action. Nil: the daemon runs it.
+    let perform: (@Sendable (ActionArgs) async -> ActionResult)?
 
     init(id: String, title: String, help: String, kind: ActionKind, input: JSONValue = ActionSpec.noArgs,
-         capability: Capability? = nil, perform: @escaping @Sendable (ActionArgs) async -> ActionResult) {
+         capability: Capability? = nil, perform: (@Sendable (ActionArgs) async -> ActionResult)? = nil) {
         self.id = id
         self.title = title
         self.help = help
@@ -102,13 +103,21 @@ struct ActionSpec: Sendable {
 protocol ActionCatalog: Sendable {
     /// The actions that apply now.
     func specs() async -> [ActionSpec]
+    /// The entry of `id`, also when no provider has its capability.
+    func spec(_ id: String) -> ActionSpec?
     func run(_ id: String, _ args: ActionArgs) async -> ActionResult
 }
 
 extension ActionCatalog {
     func run(_ id: String, _ args: ActionArgs) async -> ActionResult {
-        guard let spec = await specs().first(where: { $0.id == id }) else { return .notAllowed("No action \(id).") }
-        return await spec.perform(args)
+        guard let perform = spec(id)?.perform else { return .notAllowed("No action \(id).") }
+        return await perform(args)
+    }
+
+    /// Runs a call that came in a frame. The app never sends it on, so the action needs a body here.
+    func runFrame(_ id: String, _ args: ActionArgs) async -> ActionResult {
+        guard spec(id)?.perform != nil else { return .notAllowed("Update the OverSire daemon: run oversire update.") }
+        return await run(id, args)
     }
 }
 
@@ -119,4 +128,5 @@ struct ActionList: ActionCatalog {
     init(_ all: [ActionSpec]) { self.all = all }
 
     func specs() async -> [ActionSpec] { all }
+    func spec(_ id: String) -> ActionSpec? { all.first { $0.id == id } }
 }

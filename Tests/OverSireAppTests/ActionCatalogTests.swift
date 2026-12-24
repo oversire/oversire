@@ -969,6 +969,21 @@ final class ActionCatalogTests: XCTestCase {
         XCTAssertFalse(d.actions.forwards("item.setStatus"))
     }
 
+    // OVERSIRE-1252: an action with no body goes to the daemon in both modes.
+    func testNoBodyGoesToTheDaemon() async {
+        let d = seeded()
+        let catalog = AppActionCatalog(data: d, extra: [ActionSpec(id: "test.daemon", title: "T", help: "", kind: .change)])
+        let alone = await catalog.run("test.daemon", ActionArgs())
+        XCTAssertEqual(alone, .notAllowed("The OverSire daemon does not answer. Open Settings › Machines."))
+        catalog.forward = { _ in AppCallResult(id: "m", status: .ok, summary: "Done.") }
+        for full in [true, false] {
+            catalog.full = full
+            let r = await catalog.run("test.daemon", ActionArgs())
+            XCTAssertEqual(r, .ok(summary: "Done."), "full \(full)")
+            XCTAssertEqual(catalog.forwards("item.setStatus"), !full, "full \(full)")
+        }
+    }
+
     // OVERSIRE-1023: the home Mac cannot be a client, so the command refuses it with the reason of the Mode row.
     func testMachineModeRefusesTheHome() async {
         var sw = ModeSwitch()

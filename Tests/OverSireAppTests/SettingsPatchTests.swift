@@ -40,7 +40,7 @@ final class SettingsPatchTests: XCTestCase {
     func testAppliesAndWritesEvent() async {
         let (old, value) = toggled()
         let want = !AGENTS.enhanceVague
-        let r = await spec().perform(patch("agents", value: value, base: old.hashes["agents"] ?? ""))
+        let r = await spec().perform!(patch("agents", value: value, base: old.hashes["agents"] ?? ""))
         guard case .ok = r else { return XCTFail("\(r)") }
         XCTAssertEqual(AGENTS.enhanceVague, want)
         for _ in 0..<200 where await outlet.rows.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
@@ -56,14 +56,14 @@ final class SettingsPatchTests: XCTestCase {
         final class Seen: @unchecked Sendable { var list: [SettingsSection] = [] }
         let seen = Seen()
         let (old, value) = toggled()
-        _ = await spec { seen.list.append($0) }.perform(patch("agents", value: value, base: old.hashes["agents"] ?? ""))
+        _ = await spec { seen.list.append($0) }.perform!(patch("agents", value: value, base: old.hashes["agents"] ?? ""))
         XCTAssertEqual(seen.list, [.agents])
     }
 
     func testConflictOnOldHash() async {
         let (_, value) = toggled()
         let before = AGENTS
-        let r = await spec().perform(patch("agents", value: value, base: "old"))
+        let r = await spec().perform!(patch("agents", value: value, base: "old"))
         XCTAssertEqual(r, .failed("Changed on mbp. Look again."))
         XCTAssertEqual(AGENTS, before)
         let out = await MemberCalls().handle(MemberCall(id: "1", action: "settings.patch", args: patch("agents", value: value, base: "old").values,
@@ -77,25 +77,25 @@ final class SettingsPatchTests: XCTestCase {
     func testRefusesNonMember() async {
         let (old, value) = toggled()
         let before = AGENTS
-        let r = await spec().perform(patch("agents", value: value, base: old.hashes["agents"] ?? "", caller: .user))
+        let r = await spec().perform!(patch("agents", value: value, base: old.hashes["agents"] ?? "", caller: .user))
         guard case .notAllowed = r else { return XCTFail("\(r)") }
         XCTAssertEqual(AGENTS, before)
     }
 
     func testRefusesUnknownSection() async {
-        let r = await spec().perform(patch("accounts", value: .object([:]), base: ""))
+        let r = await spec().perform!(patch("accounts", value: .object([:]), base: ""))
         XCTAssertEqual(r, .notAllowed("Unknown section."))
     }
 
     func testRefusesAValueThatDoesNotDecode() async {
         let old = homeSettings(from: currentConfig())
-        let r = await spec().perform(patch("agents", value: .object(["enhanceVague": .string("yes")]), base: old.hashes["agents"] ?? ""))
+        let r = await spec().perform!(patch("agents", value: .object(["enhanceVague": .string("yes")]), base: old.hashes["agents"] ?? ""))
         guard case .notAllowed = r else { return XCTFail("\(r)") }
     }
 
     func testSameValueWritesNothing() async {
         let old = homeSettings(from: currentConfig())
-        let r = await spec().perform(patch("agents", value: old.value(.agents), base: old.hashes["agents"] ?? ""))
+        let r = await spec().perform!(patch("agents", value: old.value(.agents), base: old.hashes["agents"] ?? ""))
         guard case .ok(let m, _) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(m, "Agents settings did not change.")
         try? await Task.sleep(nanoseconds: 50_000_000)

@@ -190,7 +190,7 @@ final class AppCalls: @unchecked Sendable {
             guard let vendor else { return AppCallResult(id: call.id, status: .notAllowed, summary: "The app does not run \(call.action) from the CLI.") }
             return await vendor.handle(call)
         }
-        switch await catalog.run(call.action, ActionArgs(call.args, caller: caller)) {
+        switch await catalog.runFrame(call.action, ActionArgs(call.args, caller: caller)) {
         case .ok(let summary, let data): return AppCallResult(id: call.id, status: .ok, summary: summary, data: data)
         case .failed(let m): return AppCallResult(id: call.id, status: .failed, summary: m)
         case .notAllowed(let m): return AppCallResult(id: call.id, status: .notAllowed, summary: m)

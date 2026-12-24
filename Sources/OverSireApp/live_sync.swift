@@ -365,7 +365,7 @@ final class LiveSync {
                     }
                 case .memberCall(let c)?:
                     DispatchQueue.main.async { [weak self] in
-                        guard let self, self.group?.isHome(machine: machine, local: l.local) == true, self.group?.owner.leads == true else {
+                        guard let self, self.group?.isHome(machine: machine, local: l.local) == true else {
                             log.info("member call refused id=\(c.id, privacy: .public) from=\(c.from.machine, privacy: .public)")
                             return
                         }

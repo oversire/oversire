@@ -18,7 +18,7 @@ final class ReviewPRActionsTests: XCTestCase {
 
         func call(_ id: String, _ args: [String: JSONValue], caller: ActionCaller = .cli(agent: "codex s1")) async -> ActionResult {
             let spec = actions.specs.first { $0.id == id }!
-            return await spec.perform(ActionArgs(.object(args), caller: caller))
+            return await spec.perform!(ActionArgs(.object(args), caller: caller))
         }
 
         func item() async -> Item? { await MainActor.run { rig.d.projectStore.item(key: "FAKE-1")?.item } }

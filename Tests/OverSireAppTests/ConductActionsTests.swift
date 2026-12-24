@@ -62,7 +62,7 @@ final class ConductActionsTests: XCTestCase {
     }
 
     private func run(_ id: String, _ args: [String: JSONValue] = [:]) async -> ActionResult {
-        await actions.specs.first { $0.id == id }!.perform(ActionArgs(.object(args)))
+        await actions.specs.first { $0.id == id }!.perform!(ActionArgs(.object(args)))
     }
 
     private func heldRun() throws -> ConductRun { try verifyFixture(ConductRun.self, "conduct-run", "held") }

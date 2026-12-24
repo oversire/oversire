@@ -155,9 +155,9 @@ final class PeopleActionsTests: XCTestCase {
     func testFindingIgnoreNeedsReason() async throws {
         let rig = try await EpicRig(items: 0, epics: [], tracking: false)
         let spec = FindingActions(link: ActionLink(rig.d), client: { nil }).specs.first { $0.id == "finding.ignore" }!
-        let r = await spec.perform(ActionArgs(.object(["id": .string("f1"), "reason": .string("  ")]), caller: .cli(agent: "claude s1")))
+        let r = await spec.perform!(ActionArgs(.object(["id": .string("f1"), "reason": .string("  ")]), caller: .cli(agent: "claude s1")))
         XCTAssertEqual(r, .notAllowed("Give the reason."))
-        let days = await spec.perform(ActionArgs(.object(["id": .string("f1"), "reason": .string("Known."), "days": .int(7)])))
+        let days = await spec.perform!(ActionArgs(.object(["id": .string("f1"), "reason": .string("Known."), "days": .int(7)])))
         XCTAssertEqual(days, .notAllowed("`days` must be 30, or none for always."))
     }
 }
