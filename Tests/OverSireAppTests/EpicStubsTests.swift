@@ -64,20 +64,6 @@ final class EpicStubsTests: XCTestCase {
         XCTAssertFalse(s.part("EPIC-A")?.state.didFail ?? true)
     }
 
-    /// An epic member past the item limit has only an index stub. The read uses the stub id.
-    func testReadItemUsesTheIndexForAnItemPastTheLimit() async throws {
-        let rig = try await EpicRig(items: 2, epics: [], tracking: false)
-        let fake = rig.fake, past = rig.items[1]
-        let summary = try await fake.projects()[0]
-        let loaded = try await fake.items(fake.project, since: nil, limit: 10).filter { $0.id != past.id }
-        let stub = ItemStub(id: past.id, parentId: nil, stateId: nil, activityAt: nil, key: past.key)
-        rig.d.projectStore.seed(ProjectSnapshot(summary: summary, statusOptions: try await fake.statuses(fake.project), items: loaded,
-                                                fetchedAt: Date(), index: [stub]))
-        XCTAssertNil(rig.d.projectStore.item(key: past.key))
-        let r = await withCheckedContinuation { c in rig.d.projectStore.readItem(key: past.key) { c.resume(returning: $0) } }
-        XCTAssertEqual(try r.get().title, "Item 2")
-    }
-
     func testDisabledReadsNothing() async throws {
         let fake = FakeTracker()
         let a = try await make(fake, "First")

@@ -218,9 +218,9 @@ extension AppEnvironment: RepoAccounts {}
 
 // ─── Optional features of the adapters ───────────────────────────────────────
 
-extension PlaneTracker: MemberListing, SelfAssigning, StatusTimeline, IntakeKeying, IntakeStatusListing, IntakeListing, LabelIdReading, ItemReading {}
+extension PlaneTracker: SelfAssigning, IntakeStatusListing, LabelIdReading, ItemReading {}
 
-extension BigTimerTracker: MemberListing, SelfAssigning, ItemReading, OwnerEmail {}
+extension BigTimerTracker: SelfAssigning, ItemReading, OwnerEmail {}
 
 extension PlaneTracker: OwnerEmail {
     func ownerEmail() async -> String? {
@@ -251,15 +251,7 @@ extension MachineRuntime: AgentTerminal {
 }
 
 extension GitHubCodeHost: RepoAddressing {}
-extension ActionsCI: RepoAddressing, KnownJobFailures, RawLogReading {}
-
-extension PlaneTracker: AssetLinking {
-    func assetIds(in markdown: String) -> Set<String> {
-        let ns = markdown as NSString
-        return Set(PlaneMarkup.assetRE.matches(in: markdown, range: NSRange(location: 0, length: ns.length))
-            .map { ns.substring(with: $0.range(at: 2)) })
-    }
-}
+extension ActionsCI: RepoAddressing {}
 
 // ─── Account owners ──────────────────────────────────────────────────────────
 // The Providers page owns the tracker and runtime accounts. GitHub and GitHub Actions follow

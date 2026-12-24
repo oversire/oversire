@@ -704,7 +704,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         startConfigWatcher()
         MainActor.assumeIsolated { clientMirror?.start() }
         connectDaemon()
-        if MODE == .client { connectClient() }
+        connectReads()
+        if MODE == .client { ClientWords.source = { [weak self] in self?.clientName } }
         applyCaptureHotKey()
         applyWindowHotKey()
         snap.applyHotKeys()
@@ -1344,9 +1345,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
     }
 
-    /// A client sends each live read to the source app, through the home daemon.
-    private func connectClient() {
-        ClientWords.source = { [weak self] in self?.clientName }
+    /// The home daemon answers each live read.
+    private func connectReads() {
         RepoClient.home = { [weak self] what, args in
             guard let self else { throw ProviderError.notFound }
             var values = args

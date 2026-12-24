@@ -45,8 +45,6 @@ protocol RepoAccounts: AnyObject {
 
 /// Optional adapter features that RepoClient uses when an adapter has them.
 protocol RepoAddressing: Provider { func repoRef(_ path: String) -> RepoRef }
-protocol KnownJobFailures: CIProvider { func failures(_ r: RunRef, jobs: [Job]) async throws -> [Failure] }
-protocol RawLogReading: CIProvider { func rawLog(_ j: JobRef) async throws -> String }
 
 /// The CI reads of the jobs keeper and the CI actions. RepoClient conforms.
 protocol CIDetailReading: Sendable {
@@ -58,7 +56,7 @@ protocol CIDetailReading: Sendable {
 
 /// CI and pull request calls for repos named "owner/name". A failed list call sets lastFetchError.
 struct RepoClient {
-    /// Set on a client: the details of a run come from the home through `mirror.read`, never from a local login.
+    /// The details of a run come from the home daemon through `mirror.read`.
     static var home: ((_ what: String, _ args: [String: JSONValue]) async throws -> JSONValue)?
 
     let accounts: RepoAccounts
@@ -129,41 +127,22 @@ struct RepoClient {
 
     func commitMessage(_ repo: String, sha: String) async -> String? {
         guard !sha.isEmpty else { return nil }
-        if Self.home != nil {
-            let text = await readHome("commitMessage", ["repo": .string(repo), "sha": .string(sha)], as: String.self)
-            return text?.isEmpty == false ? text : nil
-        }
-        return try? await Result(awaiting: { let h = try host(repo); return try await h.commitMessage(Self.repoRef(h, repo), sha: sha) }).get()
+        let text = await readHome("commitMessage", ["repo": .string(repo), "sha": .string(sha)], as: String.self)
+        return text?.isEmpty == false ? text : nil
     }
 
     func jobs(_ repo: String, runId: String) async -> [Job]? {
-        if Self.home != nil { return await readHome("jobs", ["repo": .string(repo), "runId": .string(runId)], as: [Job].self) }
-        return try? await Result(awaiting: { let c = try ci(repo); return try await c.jobs(Self.runRef(c, repo, id: runId)) }).get()
+        await readHome("jobs", ["repo": .string(repo), "runId": .string(runId)])
     }
 
     func failures(_ repo: String, runId: String, jobs: [Job]) async -> [Failure] {
-        if Self.home != nil {
-            guard let list = try? JSONValue.encoded(jobs) else { return [] }
-            return await readHome("failures", ["repo": .string(repo), "runId": .string(runId), "jobs": list], as: [Failure].self) ?? []
-        }
-        return (try? await Result(awaiting: {
-            let c = try ci(repo)
-            let r = Self.runRef(c, repo, id: runId)
-            if let k = c as? any KnownJobFailures { return try await k.failures(r, jobs: jobs) }
-            return try await c.failures(r)
-        }).get()) ?? []
+        guard let list = try? JSONValue.encoded(jobs) else { return [] }
+        return await readHome("failures", ["repo": .string(repo), "runId": .string(runId), "jobs": list]) ?? []
     }
 
-    /// The end of the raw job log.
+    /// The end of the job log.
     func rawLog(_ repo: String, jobId: String) async -> String? {
-        if Self.home != nil { return await readHome("jobLog", ["repo": .string(repo), "jobId": .string(jobId)], as: String.self) }
-        return try? await Result(awaiting: {
-            let c = try ci(repo)
-            let j = JobRef(run: Self.runRef(c, repo, id: ""), id: jobId)
-            if let raw = c as? any RawLogReading { return try await raw.rawLog(j) }
-            guard let l = c as? any LogReading else { throw ProviderError.unsupported(.logs) }
-            return try await l.log(j, lines: 400).joined(separator: "\n")
-        }).get()
+        await readHome("jobLog", ["repo": .string(repo), "jobId": .string(jobId)])
     }
 
     func pipelines(_ repo: String) async throws -> [Pipeline] {

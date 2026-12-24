@@ -4,10 +4,6 @@ import OverSireTestKit
 import XCTest
 @testable import OverSireApp
 
-extension FakeTracker: MemberListing {
-    public func memberNames() async -> [String: String] { ["me": "Me Fake", "bob": "Bob Stone"] }
-}
-
 /// The item actions that the `oversire` CLI runs through app calls.
 final class ItemCliActionsTests: XCTestCase {
     let agent = EventActor(type: .agent, name: "codex s1")

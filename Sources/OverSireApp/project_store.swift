@@ -59,18 +59,11 @@ extension TrackerDirectory {
 }
 
 /// Optional tracker features that the store uses when a tracker has them.
-protocol MemberListing: Tracker { func memberNames() async -> [String: String] }
 protocol SelfAssigning: Tracker { func assignMe(_ i: ItemRef) async throws }
-protocol StatusTimeline: Tracker { func timeline(_ i: ItemRef, statuses: [StatusOption], current: String?) async throws -> [ActivityEntry] }
-protocol IntakeKeying: Tracker { func intakeSequences(_ p: ProjectRef) async throws -> [String: Int] }
 /// The intake items with a status other than pending, for example snoozed ones.
 protocol IntakeStatusListing: Tracker { func intake(_ p: ProjectRef, statuses: Set<IntakeStatus>) async throws -> [IntakeItem] }
-/// All pending intake bodies in one listing. Work item id → detail.
-protocol IntakeListing: Tracker { func intakeDetails(_ p: ProjectRef) async throws -> [String: IntakeDetail] }
 /// One item without comments and links, for a read that needs only the fields.
 protocol ItemReading: Tracker { func item(_ i: ItemRef) async throws -> Item }
-/// A tracker whose Markdown names uploaded files by id.
-protocol AssetLinking: AssetResolving { func assetIds(in markdown: String) -> Set<String> }
 
 // Last snapshots, the activity feed, and unread state. The home daemon reads the trackers.
 // The first snapshot of a project gives no notice, so launch is quiet.
@@ -100,9 +93,7 @@ final class ProjectStore {
     var client = MODE == .client
     /// The catalog of the home. A client reads the capabilities of a project from it.
     var catalog: ClientCatalog?
-    /// Set on a client. It asks the source app for the reads that need a live tracker. `what` is "comments", "timeline",
-    /// "options", "intakeDetail", "labels", "links", "projectSettings", "attachments", "attachmentLink", "intakeKeys",
-    /// "images", "intakeDetails", "item" or "groomChanged". It gives the `data` of the answer.
+    /// Asks the home daemon for the reads that need a live tracker (`mirror.read`). It gives the `data` of the answer.
     var remote: ((_ what: String, _ args: JSONValue) async throws -> JSONValue)?
     /// Items that came before their project doc, by store key.
     private var orphans: [String: [Item]] = [:]
@@ -152,9 +143,18 @@ final class ProjectStore {
     var events: EventDesk = EVENTS
     /// An intake item became a work item. The binder binds its worktree.
     var onAccepted: ((_ key: String, _ title: String, _ project: String, _ actor: EventActor) -> Void)?
-    private var assetCache: [String: (url: String, at: Date)] = [:]
     private(set) lazy var relations = RelationCache(
-        tracker: { [weak self] in self?.trackers.tracker($0.project.workspace) as? any RelationManaging },
+        read: { [weak self] key, fresh in
+            let r: Result<[String: [ItemRelation]], ProviderError> = await self?.remoteRows("relations", ["items": .array([.string(key)]), "fresh": .bool(fresh)])
+                ?? .failure(.notFound)
+            guard let list = try r.get()[key] else { throw ProviderError.transport("The relations of \(key) did not load.") }
+            return list
+        },
+        supports: { [weak self] ref in
+            guard let self, let snap = self.snapshot(ref.project.storeKey) else { return false }
+            return self.has(.relations, in: snap)
+        },
+        writer: { [weak self] in self?.trackers.tracker($0.project.workspace) as? any RelationManaging },
         ref: { [weak self] key in self?.item(key: key).flatMap { $0.item.ref(in: $0.snap.summary.ref) } },
         disk: RelationDisk(folder: URL(fileURLWithPath: (statePath as NSString).deletingLastPathComponent).appendingPathComponent("relations")),
         project: { [weak self] in self?.item(key: $0)?.key },
@@ -361,49 +361,24 @@ final class ProjectStore {
 
     /// The comments of an item from its tracker, on the main thread.
     func comments(key: String, done: @escaping (Result<[Comment], ProviderError>) -> Void) {
-        if remote != nil {
-            remoteRead("comments", ["item": .string(key)], done: done)
-            return
-        }
-        guard let found = item(key: key), let client = trackers.tracker(found.snap.summary.ref.workspace),
-              let ref = found.item.ref(in: found.snap.summary.ref) else {
-            done(.failure(.notFound))
-            return
-        }
-        CallPriority.task(.user) {
-            let r = await Result(awaiting: { try await client.comments(ref) })
-            DispatchQueue.main.async { done(r) }
-        }
+        remoteRead("comments", ["item": .string(key)], done: done)
     }
 
     func timeline(itemId: String, done: @escaping ([ActivityEntry]) -> Void) {
         timelineRead(itemId: itemId) { done((try? $0.get()) ?? []) }
     }
 
-    /// The timeline of an item. A failure comes only from the source app of a client. A local failure gives no entries.
+    /// The timeline of an item.
     func timelineRead(itemId: String, done: @escaping (Result<[ActivityEntry], ProviderError>) -> Void) {
         guard let found = item(itemId) else { done(.success([])); return }
-        let client = trackers.tracker(found.snap.summary.ref.workspace)
-        guard client != nil || remote != nil else { done(.success([])); return }
         let stamp = isoFmt.string(from: found.item.activityAt)
         let cacheKey = itemId + "|" + stamp
         if let hit = timelineCache[cacheKey] { done(.success(hit.entries)); return }
-        guard let ref = found.item.ref(in: found.snap.summary.ref) else { done(.success([])); return }
         if timelineWaiters[cacheKey] != nil { timelineWaiters[cacheKey]?.append(done); return }
         timelineWaiters[cacheKey] = [done]
         let projectKey = found.key
-        let states = found.snap.statusOptions
-        let current = found.snap.option(found.item.statusOptionId)?.name
-        let remote = self.remote
         CallPriority.task(.user) { [weak self] in
-            let result: Result<[ActivityEntry], ProviderError>
-            if remote != nil {
-                result = await self?.remoteRows("timeline", ["item": .string(itemId)]) ?? .failure(.notFound)
-            } else if let client {
-                result = await Result(awaiting: { try await ProjectStore.timeline(client, ref, statuses: states, current: current) })
-            } else {
-                result = .success([])
-            }
+            let result: Result<[ActivityEntry], ProviderError> = await self?.remoteRows("timeline", ["item": .string(itemId)]) ?? .failure(.notFound)
             guard let self else { return }
             DispatchQueue.main.async {
                 let waiters = self.timelineWaiters.removeValue(forKey: cacheKey) ?? []
@@ -418,10 +393,8 @@ final class ProjectStore {
                     }
                     self.timelineCache[cacheKey] = (stamp, entries)
                     out = .success(entries)
-                } else if remote != nil, case .failure(let e) = result {
-                    out = .failure(e)
                 } else {
-                    out = .success([])
+                    out = result
                 }
                 waiters.forEach { $0(out) }
                 if case .success = out { self.publish(DataChange(.projects, projects: [projectKey])) }
@@ -543,29 +516,10 @@ final class ProjectStore {
     // The labels of the project and the members of the workspace, for the item window menus.
     func options(projectKey: String, done: @escaping (ItemOptions) -> Void) {
         if let hit = optionCache[projectKey], -hit.at.timeIntervalSinceNow < 600 { done(hit.options); return }
-        if remote != nil {
-            remoteRead("options", ["project": .string(projectKey)]) { [weak self] (r: Result<ItemOptions, ProviderError>) in
-                guard case .success(let o) = r else { done(ItemOptions(labels: [], members: [])); return }
-                self?.optionCache[projectKey] = (o, Date())
-                done(o)
-            }
-            return
-        }
-        guard let snap = snapshots[projectKey], let client = trackers.tracker(snap.summary.ref.workspace) else {
-            done(ItemOptions(labels: [], members: []))
-            return
-        }
-        let project = snap.summary.ref
-        CallPriority.task(.user) { [weak self] in
-            let labels = (try? await (client as? any LabelManaging)?.labels(project)) ?? []
-            let names = await (client as? any MemberListing)?.memberNames() ?? [:]
-            let members = names.map { StatusOption(id: $0.key, name: $0.value, color: "") }
-                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-            let options = ItemOptions(labels: labels, members: members)
-            DispatchQueue.main.async {
-                self?.optionCache[projectKey] = (options, Date())
-                done(options)
-            }
+        remoteRead("options", ["project": .string(projectKey)]) { [weak self] (r: Result<ItemOptions, ProviderError>) in
+            guard case .success(let o) = r else { done(ItemOptions(labels: [], members: [])); return }
+            self?.optionCache[projectKey] = (o, Date())
+            done(o)
         }
     }
 
@@ -605,27 +559,8 @@ final class ProjectStore {
     }
 
     /// The fields of one item from the tracker, not from the snapshot. The editor reads it before a save.
-    /// A loaded item, or an index stub past the item limit. A stub uses the project URL: the tracker reads by id.
-    private func readTarget(_ key: String) -> (ProjectSnapshot, ItemRef)? {
-        if let found = item(key: key) { return found.item.ref(in: found.snap.summary.ref).map { (found.snap, $0) } }
-        let k = key.uppercased()
-        for snap in snapshots.values {
-            guard let s = snap.index?.first(where: { $0.key?.uppercased() == k }), let url = URL(string: snap.summary.url) else { continue }
-            return (snap, ItemRef(project: snap.summary.ref, id: s.id, key: s.key ?? key, url: url))
-        }
-        return nil
-    }
-
     func readItem(key: String, done: @escaping (Result<Item, ProviderError>) -> Void) {
-        if remote != nil {
-            remoteRead("item", ["item": .string(key)], done: done)
-            return
-        }
-        guard let (snap, ref) = readTarget(key), let client = trackers.tracker(snap.summary.ref.workspace) else { done(.failure(.notFound)); return }
-        CallPriority.task(.user) {
-            let r = await Result(awaiting: { try await Self.item(client, ref) })
-            DispatchQueue.main.async { done(r) }
-        }
+        remoteRead("item", ["item": .string(key)], done: done)
     }
 
     func relate(itemId: String, _ patch: RelationPatch, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
@@ -682,79 +617,30 @@ final class ProjectStore {
 
     /// The labels of a project.
     func labels(projectKey: String, done: @escaping (Result<[StatusOption], ProviderError>) -> Void) {
-        if remote != nil { remoteRead("labels", ["project": .string(projectKey)], done: done); return }
-        guard let snap = snapshot(projectKey), let client = trackers.tracker(snap.summary.ref.workspace) else { done(.failure(.notFound)); return }
-        let project = snap.summary.ref
-        CallPriority.task(.user) {
-            let r = await Result(awaiting: {
-                guard let l = client as? any LabelManaging else { throw ProviderError.unsupported(.labels) }
-                return try await l.labels(project)
-            })
-            DispatchQueue.main.async { done(r) }
-        }
+        remoteRead("labels", ["project": .string(projectKey)], done: done)
     }
 
     /// The links of an item. A tracker with no links, or a failed read, gives none.
     func links(itemId: String, done: @escaping ([URL]) -> Void) {
-        if remote != nil {
-            remoteRead("links", ["item": .string(itemId)]) { (r: Result<[URL], ProviderError>) in done((try? r.get()) ?? []) }
-            return
-        }
-        guard let found = item(itemId), let client = trackers.tracker(found.snap.summary.ref.workspace) as? any LinkManaging,
-              let ref = found.item.ref(in: found.snap.summary.ref) else { done([]); return }
-        CallPriority.task(.user) {
-            let urls = (try? await client.links(ref)) ?? []
-            DispatchQueue.main.async { done(urls) }
-        }
+        remoteRead("links", ["item": .string(itemId)]) { (r: Result<[URL], ProviderError>) in done((try? r.get()) ?? []) }
     }
 
     /// The tracker settings of a project, and the fields that the tracker can change.
     func projectSettings(projectKey: String, done: @escaping (Result<ProjectSettingsRead, ProviderError>) -> Void) {
-        if remote != nil { remoteRead("projectSettings", ["project": .string(projectKey)], done: done); return }
-        guard let snap = snapshot(projectKey), let client = trackers.tracker(snap.summary.ref.workspace) else { done(.failure(.notFound)); return }
-        let project = snap.summary.ref
-        CallPriority.task(.user) {
-            let r = await Result(awaiting: {
-                guard let t = client as? any ProjectSettingsReading else { throw ProviderError.unsupported(.projectSettings) }
-                let editable = (t as? any ProjectSettingsEditing)?.editableSettings ?? []
-                return ProjectSettingsRead(settings: try await t.settings(project), editable: editable)
-            })
-            DispatchQueue.main.async { done(r) }
-        }
+        remoteRead("projectSettings", ["project": .string(projectKey)], done: done)
     }
 
     /// The uploaded files of an item.
     func attachments(of ref: ItemRef, done: @escaping (Result<[ItemAttachment], ProviderError>) -> Void) {
-        if remote != nil {
-            remoteRead("attachments", ["ref": (try? MirrorCodec.body(ref)) ?? .null], done: done)
-            return
-        }
-        guard let t = attachmentReader(ref) else { done(.failure(.unsupported(.attachmentsRead))); return }
-        CallPriority.task(.user) {
-            let r = await Result(awaiting: { try await t.attachments(of: ref) })
-            DispatchQueue.main.async { done(r) }
-        }
+        remoteRead("attachments", ["ref": (try? MirrorCodec.body(ref)) ?? .null], done: done)
     }
 
     /// A signed download link of an uploaded file.
     func attachmentLink(_ a: ItemAttachment, of ref: ItemRef, done: @escaping (Result<URL, ProviderError>) -> Void) {
-        if remote != nil {
-            let args: [String: JSONValue] = ["ref": (try? MirrorCodec.body(ref)) ?? .null, "attachment": (try? MirrorCodec.body(a)) ?? .null]
-            remoteRead("attachmentLink", args) { (r: Result<String, ProviderError>) in
-                done(r.flatMap { s in URL(string: s).map { .success($0) } ?? .failure(.decoding("The link of the file is not a URL.")) })
-            }
-            return
+        let args: [String: JSONValue] = ["ref": (try? MirrorCodec.body(ref)) ?? .null, "attachment": (try? MirrorCodec.body(a)) ?? .null]
+        remoteRead("attachmentLink", args) { (r: Result<String, ProviderError>) in
+            done(r.flatMap { s in URL(string: s).map { .success($0) } ?? .failure(.decoding("The link of the file is not a URL.")) })
         }
-        guard let t = attachmentReader(ref) else { done(.failure(.unsupported(.attachmentsRead))); return }
-        CallPriority.task(.user) {
-            let r = await Result(awaiting: { try await t.attachmentURL(a, of: ref) })
-            DispatchQueue.main.async { done(r) }
-        }
-    }
-
-    private func attachmentReader(_ ref: ItemRef) -> (any AttachmentReading)? {
-        guard let t = tracker(of: ref.project), t.capabilities.contains(.attachmentsRead) else { return nil }
-        return t as? any AttachmentReading
     }
 
     /// True when the tracker of the project has the capability.
@@ -1137,23 +1023,9 @@ final class ProjectStore {
 
     // MARK: Intake
 
-    func intakeDetail(projectKey: String, item: IntakeItem, priority: CallPriority = .user, done: @escaping (Result<IntakeDetail, ProviderError>) -> Void) {
-        if remote != nil {
-            let intake = (try? MirrorCodec.body(item)) ?? .object([:])
-            remoteRead("intakeDetail", ["project": .string(projectKey), "intake": intake], done: done)
-            return
-        }
-        guard let snap = snapshots[projectKey], let client = trackers.tracker(snap.summary.ref.workspace) else {
-            done(.failure(.unauthorized)); return
-        }
-        let project = snap.summary.ref
-        CallPriority.task(priority) {
-            let r = await Result(awaiting: {
-                guard let t = client as? any IntakeTriaging else { throw ProviderError.unsupported(.intake) }
-                return try await t.intakeDetail(item, in: project)
-            })
-            DispatchQueue.main.async { done(r) }
-        }
+    func intakeDetail(projectKey: String, item: IntakeItem, done: @escaping (Result<IntakeDetail, ProviderError>) -> Void) {
+        let intake = (try? MirrorCodec.body(item)) ?? .object([:])
+        remoteRead("intakeDetail", ["project": .string(projectKey), "intake": intake], done: done)
     }
 
     /// The intake items of a project with one of the statuses. A pending read uses the snapshot.
@@ -1180,15 +1052,10 @@ final class ProjectStore {
 
     /// Loads the numbers of the items that have none. `done` runs on the main queue.
     func fillIntakeKeys(projectKey: String, for items: [IntakeItem], done: @escaping () -> Void) {
-        guard items.contains(where: { intakeKeys[$0.workItemId] == nil }), let snap = snapshots[projectKey],
-              let client = trackers.tracker(snap.summary.ref.workspace) as? any IntakeKeying else { done(); return }
-        let project = snap.summary.ref
-        CallPriority.task(.user) {
-            let r = await Result(awaiting: { try await client.intakeSequences(project) })
-            DispatchQueue.main.async {
-                if case .success(let found) = r { self.intakeKeys.merge(found) { $1 } }
-                done()
-            }
+        guard items.contains(where: { intakeKeys[$0.workItemId] == nil }) else { done(); return }
+        remoteRead("intakeKeys", ["project": .string(projectKey)]) { [weak self] (r: Result<[String: Int], ProviderError>) in
+            if case .success(let found) = r { self?.intakeKeys.merge(found) { $1 } }
+            done()
         }
     }
 
@@ -1289,73 +1156,29 @@ final class ProjectStore {
                       actorType: actor.type, actor: actor.name, via: actor.via)
     }
 
-    /// The intake numbers of a project, from the tracker. The home answers a client with this.
-    func intakeSequences(projectKey: String) async -> Result<[String: Int], ProviderError> {
-        guard let snap = snapshot(projectKey), let client = trackers.tracker(snap.summary.ref.workspace) else { return .failure(.notFound) }
-        let project = snap.summary.ref
-        return await Result(awaiting: {
-            guard let t = client as? any IntakeKeying else { throw ProviderError.unsupported(.intake) }
-            return try await t.intakeSequences(project)
-        })
-    }
-
     // The numbers do not change, so one load per new item is enough.
     func loadIntakeKeys(projectKey: String, done: @escaping () -> Void) {
         guard let snap = snapshots[projectKey], let intake = snap.intake,
               intake.contains(where: { intakeKeys[$0.workItemId] == nil && !askedKeys.contains($0.workItemId) }), !loadingKeys.contains(projectKey) else { return }
-        let read: @Sendable () async -> Result<[String: Int], ProviderError>
-        if remote != nil {
-            read = { [weak self] in await self?.remoteRows("intakeKeys", ["project": .string(projectKey)]) ?? .failure(.notFound) }
-        } else {
-            guard let client = trackers.tracker(snap.summary.ref.workspace) as? any IntakeKeying else { return }
-            let project = snap.summary.ref
-            read = { await Result(awaiting: { try await client.intakeSequences(project) }) }
-        }
         loadingKeys.insert(projectKey)
         let asked = intake.map(\.workItemId)
-        CallPriority.task(.user) { [weak self] in
-            let r = await read()
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.loadingKeys.remove(projectKey)
-                guard case .success(let found) = r else { return }
-                // An id with no number stays asked. Without this, each page build asks again and builds again.
-                self.askedKeys.formUnion(asked)
-                let before = self.intakeKeys.count
-                self.intakeKeys.merge(found) { $1 }
-                if self.intakeKeys.count != before { done() }
-            }
+        remoteRead("intakeKeys", ["project": .string(projectKey)]) { [weak self] (r: Result<[String: Int], ProviderError>) in
+            guard let self else { return }
+            self.loadingKeys.remove(projectKey)
+            guard case .success(let found) = r else { return }
+            // An id with no number stays asked. Without this, each page build asks again and builds again.
+            self.askedKeys.formUnion(asked)
+            let before = self.intakeKeys.count
+            self.intakeKeys.merge(found) { $1 }
+            if self.intakeKeys.count != before { done() }
         }
     }
 
     // Plane images have an asset id as src. This puts signed download links in their place.
     func resolveImages(_ markdown: String, projectKey: String, done: @escaping (String) -> Void) {
-        if remote != nil {
-            Task { [weak self] in
-                let r: Result<String, ProviderError>? = await self?.remoteRows("images", ["project": .string(projectKey), "markdown": .string(markdown)])
-                await MainActor.run { done((try? r?.get()) ?? markdown) }
-            }
-            return
-        }
-        let linker = snapshots[projectKey].flatMap { trackers.tracker($0.summary.ref.workspace) as? any AssetLinking }
-        let ids = linker?.assetIds(in: markdown) ?? []
-        let todo = ids.filter { id in assetCache[id].map { -$0.at.timeIntervalSinceNow > 3000 } ?? true }
-        func apply() -> String {
-            var out = markdown
-            for id in ids { if let u = assetCache[id]?.url { out = out.replacingOccurrences(of: "](\(id))", with: "](\(u))") } }
-            return out
-        }
-        guard !todo.isEmpty, let client = linker else {
-            done(apply()); return
-        }
-        CallPriority.task(.user) { [weak self] in
-            var found: [(String, String)] = []
-            for id in todo { if let u = try? await client.assetURL(id) { found.append((id, u.absoluteString)) } }
-            DispatchQueue.main.async {
-                guard let self else { return }
-                for (id, u) in found { self.assetCache[id] = (u, Date()) }
-                done(apply())
-            }
+        guard markdown.contains("![") else { done(markdown); return }
+        remoteRead("images", ["project": .string(projectKey), "markdown": .string(markdown)]) { (r: Result<String, ProviderError>) in
+            done((try? r.get()) ?? markdown)
         }
     }
 
@@ -1371,7 +1194,7 @@ final class ProjectStore {
                 if prev.name != i.name || prev.priority != i.priority { notifier.intake(i, .changed, body: nil, in: snap) }
             } else if reads < 5 {
                 reads += 1
-                intakeDetail(projectKey: snap.summary.ref.storeKey, item: i, priority: .background) { [weak self] r in
+                intakeDetail(projectKey: snap.summary.ref.storeKey, item: i) { [weak self] r in
                     self?.notifier.intake(i, .new, body: try? r.get().body, in: snap)
                 }
             } else {
@@ -1810,11 +1633,6 @@ extension ProjectStore {
 }
 
 extension ProjectStore {
-    static func timeline(_ t: any Tracker, _ i: ItemRef, statuses: [StatusOption], current: String?) async throws -> [ActivityEntry] {
-        if let t = t as? any StatusTimeline { return try await t.timeline(i, statuses: statuses, current: current) }
-        return try await (t as? any TimelineReading)?.timeline(i) ?? []
-    }
-
     /// The fields of one item. A tracker with ItemReading loads no comments and no links.
     static func item(_ t: any Tracker, _ i: ItemRef) async throws -> Item {
         if let r = t as? any ItemReading { return try await r.item(i) }

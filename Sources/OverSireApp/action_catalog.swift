@@ -22,7 +22,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
             + RepoActions(link: link, ci: ops).specs + IntakeActions(link: link).specs + GroomActions(link: link).specs + MachineActions(link: link).specs
             + EpicActions(link: link).specs + ProjectActions(link: link).specs + ReviewPRActions(link: link).specs
             + CIActions(link: link, jobs: { await MainActor.run { link.data?.ciJobs } }, reader: REPO_CLIENT, ops: ops).specs + FindingActions(link: link).specs
-            + MemberActions(link: link).specs + AppStartupActions(link: link).specs + ReadActions(link: link).specs + AlertActions().specs + PeopleActions(link: link, people: people).specs
+            + MemberActions().specs + AppStartupActions(link: link).specs + ReadActions(link: link).specs + AlertActions().specs + PeopleActions(link: link, people: people).specs
             + LimitActions.specs + PriceActions.specs + AgentActions.specs + TimeActions.specs
             + AutopilotActions(link: link).specs + ConductActions(link: link).specs
             + VendorAccountActions(link: link, desk: { ACCOUNT_DESK }).specs + CloudActions().specs + extra
