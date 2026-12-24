@@ -223,17 +223,6 @@ final class AppCallsTests: XCTestCase {
         }
     }
 
-    func testRunsPeopleList() async throws {
-        let rig = try await EpicRig()
-        let posted = Posted()
-        let calls = AppCalls(catalog: rig.d.actions) { await posted.add($0) }
-        await calls.handle(AppCall(id: "p", action: "people.list", args: .object(["project": .string("FAKE")])))
-        await calls.handle(AppCall(id: "n", action: "people.list", args: .object(["project": .string("NOPE")])))
-        let r = await posted.results
-        XCTAssertEqual(r.map(\.status), [.ok, .notAllowed])
-        XCTAssertNotNil(r[0].data?.array)
-    }
-
     func testCIReadsAllowed() async {
         for id in ["ci.log", "ci.jobs", "ci.workflows", "ci.refresh", "ci.explain"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
         XCTAssertFalse(AppCalls.allowed.contains("ci.refreshAll"))

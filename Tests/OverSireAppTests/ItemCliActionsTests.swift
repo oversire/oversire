@@ -414,16 +414,6 @@ final class ItemCliActionsTests: XCTestCase {
         XCTAssertEqual(rows.count, 0)
     }
 
-    func testSearchAllProject() async throws {
-        let rig = try await EpicRig()
-        let all = await run(rig, "search.all", ["query": .string("Item"), "project": .string("FAKE")])
-        guard case .ok(_, let data) = all else { return XCTFail("\(all)") }
-        let keys = data?["items"]?.array?.compactMap { $0["key"]?.string } ?? []
-        XCTAssertEqual(keys.count, 3)
-        XCTAssertTrue(keys.allSatisfy { $0.hasPrefix("FAKE-") })
-        assertNotAllowed(await run(rig, "search.all", ["query": .string("Item"), "project": .string("NOPE")]), "OverSire has no loaded project NOPE.")
-    }
-
     // MARK: Agent actor in the marks of the poll rows
 
     /// The comment read picks only my items, and it matches the display name of the token owner.

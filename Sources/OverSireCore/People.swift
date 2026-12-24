@@ -46,46 +46,4 @@ public struct PersonDetail: Codable, Sendable, Hashable {
         if !sources.isEmpty { try c.encode(sources, forKey: .sources) }
         if !machines.isEmpty { try c.encode(machines, forKey: .machines) }
     }
-
-    /// Joins the same person from many lists. Two emails decide when both are there (case-insensitive).
-    /// Else the same login decides. The first entry gives the id and the name. All sources and machines stay.
-    public static func merge(_ lists: [[PersonDetail]]) -> [PersonDetail] {
-        func key(_ s: String?) -> String? {
-            s.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.flatMap { $0.isEmpty ? nil : $0 }
-        }
-        var out: [PersonDetail] = []
-        for p in lists.joined() {
-            let email = key(p.email), login = key(p.login)
-            let hits = out.indices.filter { i in
-                let e = key(out[i].email)
-                if let email, let e { return email == e }
-                return login != nil && login == key(out[i].login)
-            }
-            guard let first = hits.first else {
-                out.append(p)
-                continue
-            }
-            // A person can join two entries: one by email, one by login. Two other emails stay apart.
-            for i in hits.dropFirst().reversed() where key(out[i].email) == nil || key(out[i].email) == key(out[first].email) {
-                out[first].absorb(out[i])
-                out.remove(at: i)
-            }
-            out[first].absorb(p)
-        }
-        return out
-    }
-
-    private mutating func absorb(_ o: PersonDetail) {
-        if login == nil { login = o.login }
-        if email == nil { email = o.email }
-        for s in o.sources where !sources.contains(s) { sources.append(s) }
-        for m in o.machines where !machines.contains(m) { machines.append(m) }
-    }
-}
-
-/// The people that the app knows. The consumer joins trackers, code hosts and machines behind it.
-public protocol People: Sendable {
-    /// The people of one project. Nil gives all people.
-    func people(for project: ProjectRef?) async throws -> [PersonRef]
-    func person(_ ref: PersonRef) async throws -> PersonDetail
 }

@@ -135,7 +135,7 @@ final class WorkContextTests: XCTestCase {
     func testReadToolsAreReadKind() {
         let kind = Dictionary(uniqueKeysWithValues: TestAppData().actions.all.map { ($0.id, $0.kind) })
         for id in ["work.context", "pr.list", "pr.get", "run.list", "run.get", "session.list", "question.list",
-                   "queue.list", "insights.summary", "cloud.status"] {
+                   "queue.list", "cloud.status"] {
             XCTAssertEqual(kind[id], .read, id)
         }
     }
@@ -187,10 +187,6 @@ final class WorkContextTests: XCTestCase {
         XCTAssertEqual((o["lanes"] as? [Any])?.count, 1)
         (_, o) = await call(d, "queue.list", ["project": .string("OTHER")])
         XCTAssertEqual((o["lanes"] as? [Any])?.count, 0)
-
-        (s, o) = await call(d, "insights.summary")
-        for k in ["runs", "prs", "items", "merged", "sessions"] { XCTAssertNotNil(o[k], k) }
-        XCTAssertEqual((o["runs"] as? [String: Any])?["failing"] as? Int, 1)
     }
 
     // MARK: Byte limit

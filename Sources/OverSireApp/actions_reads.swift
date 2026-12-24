@@ -8,7 +8,7 @@ struct ReadActions {
     let link: ActionLink
 
     var specs: [ActionSpec] {
-        [workContext, prList, prGet, runList, runGet, sessionList, questionList, queueList, insightsSummary]
+        [workContext, prList, prGet, runList, runGet, sessionList, questionList, queueList]
     }
 
     private var workContext: ActionSpec {
@@ -216,40 +216,6 @@ struct ReadActions {
                 let plans = d.suggestions.openPlans().filter { s in only == nil || shown.contains { $0.project == s.lane } }.map { s in JSONValue.object(["id": .string(s.id), "lane": s.lane.map(JSONValue.string) ?? .null]) }
                 done(Self.ok("\(q.count) item\(q.count == 1 ? "" : "s") in \(q.lanes.count) lane\(q.lanes.count == 1 ? "" : "s").",
                              .object(["lanes": .array(lanes), "plans": .array(plans)])))
-            }
-        }
-    }
-
-    private var insightsSummary: ActionSpec {
-        let link = link
-        return ActionSpec(id: "insights.summary", title: "Insights", help: "Reads the counters of Home and Insights: failing and running runs, the CI pass rate of 7 days, open PRs and reviews, "
-                   + "your items, items closed and PRs merged this week, session hours this week.", kind: .read) { _ in
-            await link.run { d, done in
-                let now = Date(), cal = Calendar.current
-                let runs = d.grouped.flatMap(\.1)
-                let pass = WorkStats.passRate(runs, now: now, calendar: cal)
-                let rv = WorkStats.reviews(d.prGrouped.flatMap(\.1))
-                let mine = MainActor.assumeIsolated { WorkPage.mine(d) }
-                let todo = mine.filter { ($0.snap.option($0.item.statusOptionId)?.category ?? .todo) == .todo }.count
-                let closed = WorkStats.closed(d.projectStore.activity(limit: 2000, project: nil), mine: { e in
-                    d.projectStore.snapshots[e.projectKey].flatMap { s in s.items.first { $0.id == e.itemId }?.isMine(s.me) } ?? false
-                }, now: now, calendar: cal)
-                let merged = d.stats.merged(repos: REPOS)
-                let hours = d.stats.sessionHours
-                let working = d.agentIndex.agents.keys.filter { d.agentIndex.state($0) == .working }.count
-                let failing = failingRuns(d.grouped).count
-                let o: [String: JSONValue] = [
-                    "runs": .object(["failing": .int(failing), "running": .int(activeRuns(d.grouped).count),
-                                     "passRate7d": pass.rate.map(JSONValue.double) ?? .null, "passRateDaily": .array(pass.daily.map { $0.map(JSONValue.double) ?? .null })]),
-                    "prs": .object(["open": .int(d.prGrouped.reduce(0) { $0 + $1.1.count }), "reviewsWaiting": .int(rv.count),
-                                    "oldestReview": rv.oldest.flatMap { JSONValue(encoding: $0) } ?? .null]),
-                    "items": .object(["mineInProgress": .int(mine.count - todo), "mineNotStarted": .int(todo), "closedThisWeek": .int(closed.reduce(0, +)),
-                                      "closedPerDay": .array(closed.map(JSONValue.int))]),
-                    "merged": .object(["thisWeek": merged.map { .int($0.reduce(0, +)) } ?? .null, "perDay": merged.map { .array($0.map(JSONValue.int)) } ?? .null]),
-                    "sessions": .object(["open": .int(d.agentIndex.agents.count), "working": .int(working),
-                                         "hoursThisWeek": .double((hours.reduce(0, +) * 10).rounded() / 10), "hoursPerDay": .array(hours.map { .double(($0 * 10).rounded() / 10) })]),
-                ]
-                done(Self.ok("\(failing) failing run\(failing == 1 ? "" : "s") · \(rv.count) review\(rv.count == 1 ? "" : "s") wait · \(mine.count - todo) items in progress.", .object(o)))
             }
         }
     }

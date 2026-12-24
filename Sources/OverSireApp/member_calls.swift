@@ -13,7 +13,7 @@ struct MemberCalls {
     static let local: Set<String> = [
         "machine.list", "machine.mode",
         "session.list", "session.history", "session.tail", "session.reveal", "item.favorite", "item.markRead",
-        "pr.get", "pr.list", "run.get", "run.list", "insights.summary",
+        "pr.get", "pr.list", "run.get", "run.list",
         "app.loginItem", "app.setLoginItem",
         // They hold a token or change the Keychain of this Mac.
         "vendorAccount.add", "vendorAccount.remove",
@@ -77,6 +77,8 @@ struct MemberActions {
                                                "jobs": ("array", "The jobs of the run, for failures.")], required: ["what"],
                                               objects: ["intakeItems", "jobs"])),
             ActionSpec(id: "app.refresh", title: "Refresh the app", help: "Loads all data again from the providers, for a client app.", kind: .change),
+            ActionSpec(id: "people.list", title: "People", help: "Lists the people of a project, or of all projects: tracker members, code host collaborators and the owner of the group machines. Use the ids with item.assign.",
+                       kind: .read, input: ActionSpec.args(["project": ItemActions.project])),
         ]
     }
 }
