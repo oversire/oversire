@@ -312,7 +312,7 @@ With two or more Macs in the group, only the app on the home Mac runs the automa
 | Live agent state on this machine or over Tailscale | Public webhook ingress (GitHub, Plane) |
 | Work orders from a paired app or CLI | Relay when the client cannot reach the daemon |
 | Home store between the machines of the user | Mobile push and cloud alerts |
-| The browser UI on this machine or over Tailscale, also on a phone (planned) | Team features: Planner, area claims, more users |
+| The browser UI on this machine or over Tailscale, also on a phone | Team features: Planner, area claims, more users |
 | Notices on this Mac and in an open page (planned) | AI credits |
 | | Sync of the app state through the cloud |
 
