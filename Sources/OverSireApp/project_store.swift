@@ -105,10 +105,6 @@ final class ProjectStore {
     private var membersAsked: Set<String> = []
     private var timelineWaiters: [String: [(Result<[ActivityEntry], ProviderError>) -> Void]] = [:]
     private var suppressNotify = Set<String>()
-    /// Item id → the agent that posted a comment, until the comment read names it in the comment row.
-    private var commentActors: [String: (actor: EventActor, until: Date)] = [:]
-    /// How long an agent comment waits for its comment read.
-    var commentMarkTTL: TimeInterval = 300
     /// Takes the epic rows. Tests set their own desk.
     var events: EventDesk = EVENTS
     private(set) lazy var relations = RelationCache(
@@ -245,15 +241,11 @@ final class ProjectStore {
         publish(DataChange(.projects, projects: Set(changed), origin: .poll))
     }
 
-    /// The actors of the open writes and agent comments of a project. The daemon puts them in its event rows.
+    /// The actors of the open writes of a project. The daemon puts them in its event rows.
     func writeMarks(_ key: String) -> [VendorMark] {
         var out: [String: VendorMark] = [:]
         for m in openMarks where m.project == key {
             out[m.id] = VendorMark(kind: m.kind, id: m.id, status: m.status ?? out[m.id]?.status, actor: m.actor)
-        }
-        let ids = Set((snapshots[key]?.items ?? []).map(\.id))
-        for (id, c) in commentActors where c.until > now() && ids.contains(id) {
-            out[id] = VendorMark(kind: .item, id: id, status: out[id]?.status, actor: c.actor)
         }
         return out.values.sorted { $0.id < $1.id }
     }
@@ -500,18 +492,6 @@ final class ProjectStore {
         guard membersAsked.insert(projectKey).inserted else { return nil }
         options(projectKey: projectKey) { [weak self] _ in self?.publish(DataChange(.projects, projects: [projectKey])) }
         return nil
-    }
-
-    func comment(itemId: String, body: String, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
-        // The comment row comes later, from the comment read. The mark waits for it.
-        if actor.type != .human { commentActors[itemId] = (actor, now().addingTimeInterval(commentMarkTTL)) }
-        let done = { [weak self] (ok: Bool) in
-            if !ok { self?.commentActors[itemId] = nil }
-            done(ok)
-        }
-        write(itemId, by: actor, failure: "Could not post the comment", done: done) { c, ref in
-            try await c.comment(ref, markdown: body)
-        }
     }
 
     /// The fields of one item from the tracker, not from the snapshot. The editor reads it before a save.
@@ -974,7 +954,6 @@ final class ProjectStore {
         snapshots[key] = made.isEmpty ? snap : ProjectStore.adding(made, to: snap)
         digests[key] = nil
         notifyIntake(old: old, new: snap)
-        commentActors = commentActors.filter { $0.value.until > now() }
         if away, old != nil {
             suppressNotify.subtract(changes.map(\.itemId))
             return

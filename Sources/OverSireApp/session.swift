@@ -26,21 +26,16 @@ final class SessionNotes {
     private(set) var summaries: [String: SessionSummary] = [:]
     private(set) var answers: [String: [(q: String, a: String)]] = [:]
     private(set) var busy: Set<String> = []
-    private var phases: [String: AgentSession.Phase] = [:]
     private let path: String
     private let agents: AgentIndex
     private let store: ProjectStore
-    private let writeBack: PlaneWriteBack
-    /// False when another app owns the automations (AutomationOwner).
-    var mayAct: () -> Bool = { true }
     private let q = DispatchQueue(label: "com.oversire.app.sessions", qos: .utility)
     var projectsDir = (NSHomeDirectory() as NSString).appendingPathComponent(".claude/projects")
 
-    init(path: String, agents: AgentIndex, store: ProjectStore, writeBack: PlaneWriteBack) {
+    init(path: String, agents: AgentIndex, store: ProjectStore) {
         self.path = path
         self.agents = agents
         self.store = store
-        self.writeBack = writeBack
         if let s = [String: SessionSummary].read(atPath: path) { summaries = s }
     }
 
@@ -186,20 +181,6 @@ final class SessionNotes {
         }
         if let s = summaries[k] { out += "\n" + s.markdown }
         return out
-    }
-
-    // When an agent ends, write one summary comment on the item.
-    func tick() {
-        let now = agents.agents.mapValues(\.phase)
-        defer { phases = now }
-        guard AI_CFG.sessionSummary, AGENTS.writeBack.enabled, AGENTS.writeBack.sessionComment, mayAct() else { return }
-        for (k, p) in now where p == .done {
-            guard let old = phases[k], old == .working || old == .waiting else { continue }
-            summarize(k) { [weak self] s in
-                guard let self, let s else { return }
-                self.writeBack.comment(key: k, markdown: s.markdown) { _ in }
-            }
-        }
     }
 
     private func save() {

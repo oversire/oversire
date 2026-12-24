@@ -75,25 +75,6 @@ final class AutomationGatesTests: XCTestCase {
         XCTAssertTrue(c.running.isEmpty)
     }
 
-    func testWriteBackAsksBeforeItWrites() {
-        AGENTS.writeBack.enabled = true
-        let w = PlaneWriteBack(path: dir.path + "/writeback.json", store: projects, trackers: ENV)
-        w.mayAct = { [unowned self] in self.no() }
-        w.sync([])
-        XCTAssertEqual(asked, 1)
-    }
-
-    func testSessionNotesAskBeforeTheComment() {
-        AI_CFG.sessionSummary = true
-        AGENTS.writeBack.enabled = true
-        AGENTS.writeBack.sessionComment = true
-        let w = PlaneWriteBack(path: dir.path + "/writeback.json", store: projects, trackers: ENV)
-        let n = SessionNotes(path: dir.path + "/sessions.json", agents: agents, store: projects, writeBack: w)
-        n.mayAct = { [unowned self] in self.no() }
-        n.tick()
-        XCTAssertEqual(asked, 1)
-    }
-
     // OVERSIRE-524: a client turns off each gate, also with no owner.
     func testClientTurnsOffEachGate() {
         XCTAssertTrue(ClientMode.mayAct(.full, owner: nil), "Full with no group acts")
@@ -114,11 +95,7 @@ final class AutomationGatesTests: XCTestCase {
         let c = Cleaner(defaults: UserDefaults(suiteName: "oversire-tests")!)
         c.mayAct = { [unowned self] in self.asked += 1; return gate() }
         c.sweep(TestAppData())
-        AGENTS.writeBack.enabled = true
-        let w = PlaneWriteBack(path: dir.path + "/writeback.json", store: projects, trackers: ENV)
-        w.mayAct = { [unowned self] in self.asked += 1; return gate() }
-        w.sync([])
-        XCTAssertEqual(asked, 4)
+        XCTAssertEqual(asked, 3)
         XCTAssertTrue(c.running.isEmpty)
     }
 }

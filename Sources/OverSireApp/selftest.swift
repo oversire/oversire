@@ -788,20 +788,8 @@ private func selfTestCIAssist() {
     }
 }
 
-private func selfTestBlock() {
-    // OverSire block: replace between the markers, keep the text around it.
+private func selfTestEvents() {
     do {
-        let body = "<p>Author text</p><ul><li>a</li></ul>"
-        let once = OverSireBlock.merge(body, block: "<p>v1</p>")
-        check(once == body + "<p>\(OverSireBlock.start)</p><p>v1</p><p>\(OverSireBlock.end)</p>", "block: added at the end")
-        let twice = OverSireBlock.merge(once + "<p>Later note</p>", block: "<p>v2</p>")
-        check(twice == body + "<p>\(OverSireBlock.start)</p><p>v2</p><p>\(OverSireBlock.end)</p><p>Later note</p>", "block: replaced in place")
-        check(OverSireBlock.current(twice) == "</p><p>v2</p><p>", "block: read back")
-        let plane = "<p>x</p><p class=\"editor-paragraph-block\">\(OverSireBlock.start)</p><p>old</p><p class=\"editor-paragraph-block\">\(OverSireBlock.end)</p>"
-        check(OverSireBlock.merge(plane, block: "<p>new</p>") == "<p>x</p>" + OverSireBlock.wrap("<p>new</p>"), "block: Plane classes on the marker lines")
-        let legacy = "<p>x</p><p>Cat Eye block ▾ (Cat Eye updates this part)</p><p>old</p><p>Cat Eye block ▴</p>"
-        check(OverSireBlock.current(legacy) == "</p><p>old</p><p>", "block: reads the Cat Eye markers")
-        check(OverSireBlock.merge(legacy, block: "<p>new</p>") == "<p>x</p>" + OverSireBlock.wrap("<p>new</p>"), "block: replaces the Cat Eye block")
         // A relay event that changes a run names its repo; the same poll result names none.
         func fr(_ status: String, _ c: String?) -> Run {
             Run(id: "9", name: "ci", displayTitle: "t", status: status, conclusion: c, headBranch: "fritz-1/x", headSha: "s", event: "push",
@@ -856,13 +844,6 @@ private func selfTestBlock() {
         }
         let daily = InsightsPage.daily([dr("success", ago: 60), dr("failure", ago: 120), dr("success", ago: 86_400 * 2)], days: 3, now: noon)
         check(daily.count == 3 && daily[2].rate == 0.5 && daily[1].rate == nil && daily[0].rate == 1, "insights: daily pass rate with a gap")
-        var ws = Workstream(key: "FRITZ-1")
-        ws.agent = AgentSession(phase: .working, since: Date().addingTimeInterval(-3_000))
-        let md = PlaneWriteBack.blockMarkdown(ws)
-        check(md.contains("Working since") && !md.contains("50m"), "block: no running time, so it does not change each minute")
-        let bound = PlaneWriteBack.blockMarkdown(ws, binding: WorktreeBinding(key: "FRITZ-1", machine: "mbp", root: "/w", group: ".wt/fritz-1",
-                                                                              branch: "fritz-1", parent: "FRITZ-0"))
-        check(bound.contains("- Worktree: `.wt/fritz-1` on mbp") && bound.contains("- Review in: FRITZ-0"), "block: binding lines")
     }
 }
 
@@ -956,7 +937,7 @@ func runSelfTest() {
     selfTestQueue()
     selfTestSessionStatus()
     selfTestCIAssist()
-    selfTestBlock()
+    selfTestEvents()
     selfTestSnapStatus()
     selfTestSessionPrompts()
     print("SELFTEST OK — \(report.insights) insights, report \(report.chars) chars")

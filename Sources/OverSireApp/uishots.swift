@@ -6,7 +6,7 @@ import RuntimeDaemon
 
 // `oversire --uishots <dir> [path …]` opens the window with real data, read only, and saves
 // one PNG per route and theme. It sends no global input, so it is safe while someone uses the Mac.
-// Plane state is a copy; re-run, write-back and agent starts do nothing here.
+// Plane state is a copy; re-run and agent starts do nothing here.
 final class UIShots: NSObject, AppData, NSApplicationDelegate {
     var grouped: [(String, [Run])] = []
     let bus = ChangeBus.shared
@@ -86,8 +86,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
                                      enhance: enhanceAgent, journal: GroomJournal(store: writes.store), actions: actions)
     lazy var attachments = MainActor.assumeIsolated { AttachmentBook(store: projectStore) }
     let descriptionDrafts = DescriptionDrafts()
-    lazy var sessions = SessionNotes(path: UIShots.tmp + "/sessions.json", agents: agentIndex, store: projectStore,
-                                     writeBack: PlaneWriteBack(path: UIShots.tmp + "/wb.json", store: projectStore, trackers: ENV))
+    lazy var sessions = SessionNotes(path: UIShots.tmp + "/sessions.json", agents: agentIndex, store: projectStore)
     let busy = BusyTracker()
     lazy var ciAssist = CIAssist(path: UIShots.tmp + "/ci.json")
     lazy var ciJobs: CIJobsKeeper = MainActor.assumeIsolated {
@@ -1146,12 +1145,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
                         print("UISHOTS stream \(s.key) item=\(s.item != nil) agent=\(s.agent.map { "\($0.phase)" } ?? "-") checkouts=\(s.checkouts.map(\.branch)) runs=\(s.runs.map { "\($0.run.workflowName ?? "")#\($0.run.number):\($0.reason)" }.prefix(3)) prs=\(s.prs.map(\.pr.number))")
                     }
                     print("UISHOTS unlinked \(self.workstreams.unlinked.count) checkouts \(self.workstreams.checkouts.count)")
-                    // Live write-back test for the items named in OVERSIRE_UISHOTS_WRITEBACK, for example "FRITZ-28".
-                    if let keys = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_WRITEBACK"]?.split(separator: ",").map(String.init) {
-                        let wb = PlaneWriteBack(path: UIShots.tmp + "/wb-live.json", store: self.projectStore, trackers: ENV)
-                        wb.onError = { print("UISHOTS writeback error \($0)") }
-                        wb.sync(keys.compactMap { self.workstreams.streams[$0] })
-                    }
                     self.bus.post(DataChange(.all))
                 }
                 self.bus.post(DataChange(.all))

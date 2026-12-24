@@ -1383,7 +1383,6 @@ let PROJECT_STATE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("plane-
 /// The last answer of the home daemon for the agents and the accounts (OVERSIRE-937).
 let HOME_DEFS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("home-defs.json")
 let QUEUE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("queue.json")
-let WRITEBACK_PATH = (CONFIG_DIR as NSString).appendingPathComponent("writeback.json")
 let STATUS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("session-status.json")
 let SESSIONS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("sessions.json")
 let CI_ASSIST_PATH = (CONFIG_DIR as NSString).appendingPathComponent("ci-assist.json")

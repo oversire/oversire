@@ -304,12 +304,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     private var orderLog: WorkOrderLog?
     lazy var planner = PlannerBook(writes: STORE_WRITES)
     lazy var statusJob = StatusJob(path: STATUS_PATH, agents: agentIndex, queue: queue)
-    lazy var writeBack: PlaneWriteBack = {
-        let w = PlaneWriteBack(path: WRITEBACK_PATH, store: projectStore, trackers: ENV)
-        w.onError = { log.error("\($0)") }
-        w.binding = { [weak self] in self?.bindings.binding($0) }
-        return w
-    }()
     lazy var enhanceAgent = EnhanceAgent(store: projectStore, questions: questions, agents: agentIndex, actions: actions)
     lazy var groomAgent: GroomAgent = {
         let g = GroomAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, queue: queue, enhance: enhanceAgent,
@@ -319,7 +313,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     }()
     lazy var attachments = MainActor.assumeIsolated { AttachmentBook(store: projectStore) }
     let descriptionDrafts = DescriptionDrafts()
-    lazy var sessions = SessionNotes(path: SESSIONS_PATH, agents: agentIndex, store: projectStore, writeBack: writeBack)
+    lazy var sessions = SessionNotes(path: SESSIONS_PATH, agents: agentIndex, store: projectStore)
     let busy = BusyTracker()
     lazy var ciAssist = CIAssist(path: CI_ASSIST_PATH)
     lazy var questions: QuestionHub = {
@@ -1168,8 +1162,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         queue.mayAct = may
         pilot.mayAct = may
         cleaner.mayAct = may
-        writeBack.mayAct = may
-        sessions.mayAct = may
         VERIFY.rank = (may, { [weak self] in
             _ = try? await self?.actions.forward?(MemberCallRequest(action: "finding.rank"))
         })
@@ -1316,8 +1308,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         queue.tick(workstreams: workstreams)
         pilot.tick(workstreams: workstreams)
         statusJob.tick(workstreams: workstreams, store: projectStore)
-        sessions.tick()
-        writeBack.sync(Array(workstreams.streams.values))
         var c = change ?? DataChange([], origin: origin)
         let runs = RunDiff.repos(postedRuns, grouped), prs = RunDiff.repos(postedPRs, prGrouped)
         postedRuns = grouped

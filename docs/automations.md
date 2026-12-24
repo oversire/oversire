@@ -7,7 +7,8 @@ The daemon of the home runs the automatic actions. The apps show the results. Th
 - **Autopilot** of each project (the header switch), and **Pause all** (the Work page). See [autopilot.md](autopilot.md).
 - **Enhance vague items**: the auto start of Enhance on a new intake item. The home daemon does it.
 - **Cleanup**: the automatic removal of done worktrees.
-- **Plane write-back**: the status, the session comment and the PR links that OverSire writes to Plane.
+- **Plane write-back** (Settings › Projects and repos › Linking and write-back): the links to pull requests and runs, the `session:*` label, the OverSire block in the item text, the move to review and the session summary comment. The home daemon does it, also when the app is closed. At the first write for an item, it reads the links, the labels and the block that are there.
+- **Worktree binds**: the home daemon binds a new worktree to its item when the guess is sure.
 - **Parent guard**: a Done parent with open sub-items goes back to its last open state, with one comment (Settings › General). The home daemon does this one time for each close. If you close the parent again, it stays Done. Only a close of the last 7 days counts.
 - **Epic auto-close**: an open epic with all its items done goes to Done (Settings › Project › Epics, on by default). The home daemon does this one time for each change to "all items done". If you reopen the epic, it stays open until an item opens. An epic with no items never closes. The first run closes each epic that is ready to close. The next poll writes `epic.closed` with the actor `epic-auto-close`.
 - **Flaky re-run**: a new failure of a flaky workflow gets one run of its failed jobs (Settings › AI). The home daemon does it, also when the app is closed. The app sends no alert for this failure. The next failure gives the alert.
@@ -29,9 +30,9 @@ The daemon routes are in the README of the CLI (sections "Leases" and "Automatio
 
 ## Memory
 
-Each job of the daemon keeps what it did in a file of `<data>/automation`: `guard.json` (parent guard), `epics.json` (epic auto-close) and `flaky.json` (flaky re-run). A job writes its file before it writes to the tracker. Thus a restart does not make a second write.
+Each job of the daemon keeps what it did in a file of `<data>/automation`: `guard.json` (parent guard), `epics.json` (epic auto-close), `flaky.json` (flaky re-run) and `writeback.json` (write-back and session summary). A job writes its file before it writes to the tracker. Thus a restart does not make a second write.
 
-The first run takes the marks of the files of the app (`parent-guard.json`, `epic-autoclose.json` and `ci-assist.json` in `~/.config/oversire`). The daemon never writes these files. A new home copies the memory of the old home.
+The first run takes the marks of the files of the app (`parent-guard.json`, `epic-autoclose.json`, `ci-assist.json` and `writeback.json` in `~/.config/oversire`). The daemon never writes these files. A new home copies the memory of the old home.
 
 A job uses only the data that the daemon read after its start. Before the first read of the tracker, it writes nothing.
 

@@ -210,7 +210,7 @@ extension AppEnvironment: RepoAccounts {}
 
 // ─── Optional features of the adapters ───────────────────────────────────────
 
-extension PlaneTracker: LabelIdReading, ItemReading {}
+extension PlaneTracker: ItemReading {}
 
 extension BigTimerTracker: ItemReading, OwnerEmail {}
 
@@ -223,10 +223,6 @@ extension PlaneTracker: OwnerEmail {
 
 extension PlaneTracker: IntakePage {
     func intakeURL(_ p: ProjectRef) -> String { "\(workspace.webURL)/\(workspace.slug)/projects/\(p.id)/intake" }
-}
-
-extension PlaneTracker: HTMLBodies {
-    func html(fromMarkdown md: String) -> String { PlaneMarkup.html(fromMarkdown: md) }
 }
 
 extension MachineRuntime: SessionStreaming {}
