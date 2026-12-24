@@ -29,12 +29,7 @@ final class VendorHandover {
     /// The waits of the delayed send, the retries and the limit of `flush`. Tests replace it.
     var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
-    /// True after the daemon took the whole account list on the present connection.
-    private(set) var accepted = false
-    var onAccepted: (() -> Void)?
-
     private let world: World
-    private var connection = 0
     private let delay: Duration
     private var info: DaemonInfo?
     private var readInfo = true
@@ -55,8 +50,6 @@ final class VendorHandover {
 
     /// The link to the local daemon is live. The daemon can be a new one.
     func connected() {
-        connection += 1
-        accepted = false
         readInfo = true
         refused = false
         failures = 0
@@ -131,13 +124,8 @@ final class VendorHandover {
         guard let info else { return failed("no whoami") }
         guard info.has(DaemonInfo.vendorAccounts) else { return }
         let content = content()
-        let connection = connection
         do {
             let result = try await world.send(body(content))
-            if connection == self.connection {
-                accepted = result.refused.isEmpty
-                if accepted { onAccepted?() }
-            }
             sent = content
             failures = 0
             retry?.cancel()

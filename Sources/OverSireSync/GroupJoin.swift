@@ -62,8 +62,6 @@ public enum DaemonFrame: Hashable, Sendable {
     case mirror(MirrorFrame)
     /// A click of a client app for the source app. Only the frame of the group home counts.
     case memberCall(MemberCall)
-    /// The watch list of the home daemon for the source app.
-    case ci(CIFrame)
     /// A link click for this app (link.json). A frame of each linked daemon counts.
     case openRoute(OpenRoute)
     /// A test map changed on the home daemon.
@@ -102,9 +100,6 @@ public enum DaemonFrame: Hashable, Sendable {
         case "memberCall":
             struct Frame: Decodable { let call: MemberCall }
             return (try? DaemonClient.decode(data) as Frame).map { .memberCall($0.call) }
-        case "ci":
-            guard let f = try? DaemonClient.decode(data) as CIFrame, f.event == CIFrame.watches else { return nil }
-            return .ci(f)
         case "mirror": return (try? DaemonClient.decode(data) as MirrorFrame).map(DaemonFrame.mirror)
         case "testMap": return (try? DaemonClient.decode(data) as TestMapFrame).map(DaemonFrame.testMap)
         case "openRoute": return (try? DaemonClient.decode(data) as OpenRouteFrame).map { .openRoute($0.open) }
@@ -118,9 +113,6 @@ public enum DaemonFrame: Hashable, Sendable {
 }
 
 extension DaemonClient {
-    /// The watches of the group (`GET /v1/ci/watches`). An old daemon answers `notFound`.
-    public func ciWatches() async throws -> [CIWatch] { try await get("/v1/ci/watches") }
-
     /// The open join requests on this daemon.
     public func joinRequests() async throws -> [JoinRequestFrame] { try await get("/v1/group/requests") }
 

@@ -88,8 +88,7 @@ final class MemberCallsTests: XCTestCase {
         for releases in [true, false] {
             let rig = VendorReaderTests.Rig()
             rig.daemon.hold = true
-            let reader = rig.reader(kept: true)
-            defer { rig.choice.removePersistentDomain(forName: rig.suite) }
+            let reader = rig.reader()
             let spec = ActionSpec(id: "item.setStatus", title: "Set", help: "", kind: .change) { _ in
                 await MainActor.run { _ = Task { _ = await reader.read(VendorRefresh(repos: ["o/r"])) } }
                 return .ok(summary: "Done.")
@@ -283,7 +282,7 @@ final class MemberCallsTests: XCTestCase {
         let t = AssetFake()
         let summary = try await t.projects()[0]
         let d = await MainActor.run { TestAppData(trackers: AssetTrackers(t)) }
-        await MainActor.run { d.projectStore.track([summary], live: []) }
+        await MainActor.run { d.projectStore.trackByDaemon([summary], trackers: AssetTrackers(t)) }
         let seen = await Wait.until { await MainActor.run { d.projectStore.snapshot("FAKE") != nil } }
         XCTAssertTrue(seen, "timeout: the first snapshot")
         return (d, summary.ref.storeKey)

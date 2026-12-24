@@ -42,7 +42,6 @@ final class AutopilotTestRig {
         over = Self.seed("OVERSIRE", id: "p1", title: "OverSire", in: d)
         sling = Self.seed("SLING", id: "p2", title: "Sling", in: d)
         // The actions find the project in the tracked projects, as the app does.
-        d.projectStore.hold = true
         d.projectStore.track([over, sling], live: [])
         PROJECTS_CFG.setOrcaRoot(over, "/Users/fritz/Projects/oversire-workspace")
         PROJECTS_CFG.setOrcaRoot(sling, "/Users/fritz/Projects/sling-workspace")

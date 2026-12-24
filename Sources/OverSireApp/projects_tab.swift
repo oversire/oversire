@@ -283,7 +283,7 @@ final class ProjectHeader: NSView {
     var onDrag: ((DragPhase, NSEvent) -> Void)? { didSet { grip?.onDrag = onDrag } }
     private var grip: GripView?
 
-    init(snap: ProjectSnapshot, live: Bool, refreshing: Bool, filter: String?, updated: String, w: CGFloat,
+    init(snap: ProjectSnapshot, live: Bool, filter: String?, updated: String, w: CGFloat,
          folded: Bool, canReorder: Bool) {
         self.key = snap.summary.ref.storeKey
         self.folded = folded
@@ -364,20 +364,14 @@ final class ProjectHeader: NSView {
         add.frame = NSRect(x: w - 174, y: rowY, width: 20, height: 20)
         add.toolTip = "New item in \(snap.summary.title)"
         addSubview(add)
-        if refreshing {
-            let sp = NSProgressIndicator(frame: NSRect(x: w - 148, y: rowY + 2, width: 16, height: 16))
-            sp.style = .spinning; sp.controlSize = .small; sp.startAnimation(nil)
-            addSubview(sp)
-        } else {
-            let reload = NSButton(image: NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Refresh \(snap.summary.title)")!,
-                                  target: self, action: #selector(refresh))
-            reload.isBordered = false
-            reload.contentTintColor = .secondaryLabelColor
-            reload.symbolConfiguration = .init(pointSize: 11, weight: .semibold)
-            reload.frame = NSRect(x: w - 150, y: rowY, width: 20, height: 20)
-            reload.toolTip = "Get the latest items from \(ENV.trackerName(snap.summary.ref.account)) · updated \(updated)"
-            addSubview(reload)
-        }
+        let reload = NSButton(image: NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: "Refresh \(snap.summary.title)")!,
+                              target: self, action: #selector(refresh))
+        reload.isBordered = false
+        reload.contentTintColor = .secondaryLabelColor
+        reload.symbolConfiguration = .init(pointSize: 11, weight: .semibold)
+        reload.frame = NSRect(x: w - 150, y: rowY, width: 20, height: 20)
+        reload.toolTip = "Get the latest items from \(ENV.trackerName(snap.summary.ref.account)) · updated \(updated)"
+        addSubview(reload)
         let link = NSTextField(labelWithString: "Open Project")
         link.font = .systemFont(ofSize: 11, weight: .medium); link.textColor = .linkColor
         link.frame = NSRect(x: w - 120, y: rowY + 2, width: 108, height: 16); link.alignment = .right
@@ -842,10 +836,9 @@ extension TabVC {
             // A query opens the projects with matches and folds the rest. The saved fold state stays.
             let folded = query.isEmpty ? PROJECTS_CFG.isFolded(key) : items.isEmpty
             let live = store.showsLive(key)
-            let header = ProjectHeader(snap: snap, live: live, refreshing: store.refreshing.contains(key),
-                                       filter: statusFilter[key], updated: relativeTime(snap.fetchedAt), w: w,
+            let header = ProjectHeader(snap: snap, live: live, filter: statusFilter[key], updated: relativeTime(snap.fetchedAt), w: w,
                                        folded: folded, canReorder: canReorder)
-            header.onRefresh = { [weak store] in store?.refresh([key], force: true, priority: .user) { _ in } }
+            header.onRefresh = { [weak store] in store?.refresh([key]) }
             header.onFilter = { [weak self] id in
                 guard let self = self else { return }
                 if self.statusFilter[key] == id { self.statusFilter[key] = nil }

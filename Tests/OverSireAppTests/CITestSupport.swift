@@ -9,7 +9,6 @@ final class FakeCIReader: CIDetailReading, @unchecked Sendable {
     private var _jobs: [String: [Job]] = [:]
     private var _failures: [String: [Failure]] = [:]
     private var _logs: [String: String] = [:]
-    private var _checks: [String: [CICheck]] = [:]
     private var _runs: [String: Run] = [:]
     private var _counts: [String: Int] = [:]
     private var held = false
@@ -19,7 +18,6 @@ final class FakeCIReader: CIDetailReading, @unchecked Sendable {
     func setJobs(_ repo: String, run: String, _ jobs: [Job]) { lock.withLock { _jobs["\(repo)/\(run)"] = jobs } }
     func setFailures(_ repo: String, run: String, _ f: [Failure]) { lock.withLock { _failures["\(repo)/\(run)"] = f } }
     func setLog(_ job: String, _ text: String) { lock.withLock { _logs[job] = text } }
-    func setChecks(_ repo: String, sha: String, _ c: [CICheck]) { lock.withLock { _checks["\(repo)/\(sha)"] = c } }
     func count(_ name: String) -> Int { lock.withLock { _counts[name] ?? 0 } }
     /// The `jobs` calls wait until `release()`.
     func hold() { lock.withLock { held = true } }
@@ -65,52 +63,6 @@ final class FakeCIReader: CIDetailReading, @unchecked Sendable {
         hit("log")
         return lock.withLock { _logs[jobId] }
     }
-
-    func checks(_ repo: String, sha: String) async -> [CICheck]? {
-        hit("checks")
-        return lock.withLock { _checks["\(repo)/\(sha)"] }
-    }
-
-    struct HistoryCall: Equatable {
-        var repo: String
-        var since: Date
-        var until: Date?
-        var page: Int
-    }
-
-    private var _history: [String: [(runs: [Run], more: Bool)]] = [:]
-    private var _allJobs: [String: [Job]] = [:]
-    private var _historyCalls: [HistoryCall] = []
-
-    /// The pages of `history` for a repo. Page n is element n - 1. A page after the last is empty.
-    func setHistory(_ repo: String, _ pages: [(runs: [Run], more: Bool)]) { lock.withLock { _history[repo] = pages } }
-    func setAllJobs(_ repo: String, run: String, _ jobs: [Job]) { lock.withLock { _allJobs["\(repo)/\(run)"] = jobs } }
-    var historyCalls: [HistoryCall] { lock.withLock { _historyCalls } }
-
-    func history(_ repo: String, since: Date, until: Date?, page: Int) async -> (runs: [Run], more: Bool)? {
-        hit("history")
-        return lock.withLock {
-            _historyCalls.append(HistoryCall(repo: repo, since: since, until: until, page: page))
-            guard let pages = _history[repo] else { return nil }
-            return page <= pages.count ? pages[page - 1] : ([], false)
-        }
-    }
-
-    func allJobs(_ repo: String, runId: String) async -> [Job]? {
-        hit("allJobs")
-        return lock.withLock { _allJobs["\(repo)/\(runId)"] }
-    }
-}
-
-enum CITestQuota {
-    static let now = parseISO("2026-11-21T12:00:00Z")!
-
-    /// A quota with `remaining` of 5000 calls left, or no budget when nil.
-    @MainActor
-    static func make(remaining: Int? = nil, live: @escaping () -> Bool = { false }, meter: RateMeter = RateMeter()) -> CIQuota {
-        if let remaining { meter.record(RateBudget(limit: 5000, remaining: remaining, resetAt: now.addingTimeInterval(3600)), key: "gh") }
-        return CIQuota(meter: meter, monitor: RateLimitMonitor(), live: live, clock: { now })
-    }
 }
 
 extension Job {
@@ -129,10 +81,4 @@ extension Run {
         r.attempt = attempt
         return r
     }
-}
-
-/// Waits until `cond` is true, for at most two seconds.
-@MainActor
-func settle(_ cond: @MainActor () -> Bool) async {
-    _ = await Wait.until(timeout: .seconds(2)) { cond() }
 }

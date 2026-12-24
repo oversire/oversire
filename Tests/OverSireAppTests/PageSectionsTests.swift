@@ -150,7 +150,6 @@ final class PageSectionsTests: XCTestCase {
     @MainActor
     func testProjectPageHasAPlanePart() {
         let d = TestAppData()
-        d.projectStore.hold = true
         let page = ProjectPage(.project("SLING"), data: d, router: Router())
         XCTAssertTrue(page.parts.isEmpty, "an untracked project has no part")
         let ref = ProjectRef(account: AccountID(provider: "plane", id: "ws"), id: "p1", key: "SLING")

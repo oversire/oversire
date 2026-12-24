@@ -103,7 +103,7 @@ Rules for `poll(since:)`:
 - A `ProviderEvent` needs a `kind` and a `subject`, for example `kind: .item` and `subject: .item(ItemRef(...))`. The subject tells the app what to read again.
 - Two polls must not give the same event again. Make each event id stable, for example `"linear-<account>-<item>-<updatedAt>"`.
 - Use an ETag or an `updated_since` filter when the vendor has one. A poll with no change must cost little.
-- Set `busy: true` when a subject is in progress, for example a running build. The app then polls at the active interval.
+- Set `busy: true` when a subject is in progress, for example a running build.
 - Set `retryAfter` and `budget` from the rate headers when the vendor sends them.
 
 `Sources/Providers/RuntimeDaemon/MachinePoll.swift` is a short example. `Sources/Providers/TrackerPlane/PlanePoll.swift` uses `updated_at` filters.
@@ -288,6 +288,6 @@ Polling is enough for a new adapter. For faster updates, the cloud can take the 
 
 A vendor can push its changes over a stream, with no cloud. Conform to `LiveFeeding` and add the `.liveFeed` capability. The protocol gives `liveFeed(lastEventID:)`, a stream of `LiveSignal` values (`alive`, `changed`, `resync`), and `liveFeedTimeout`.
 
-The signals are hints. `LiveFeedSource` in `OverSireSync` keeps the stream open, connects again with a backoff, and pulls `poll(since:)` after each `changed`. A `resync` signal or an expired cursor makes `poll` give a page with `baseline: true`. The app then refreshes all projects of the account.
+The signals are hints. The daemon runs the live feed of the app, not the app itself: see `cli/docs/adding-a-provider.md`.
 
-Give the adapter an `HTTPStreaming` transport through `ProviderEnvironment.streaming`. A 401 stops the feed until the next token edit or "Connect again". Add the vendor to `AppEnvironment.liveFeedProviders`. Test the adapter with `FakeLiveFeed` and the conformance suite.
+Give the adapter an `HTTPStreaming` transport through `ProviderEnvironment.streaming`. A 401 stops the feed until the next token edit. Add the vendor to `AppEnvironment.liveFeedProviders`. Test the adapter with `FakeLiveFeed` and the conformance suite.

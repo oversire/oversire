@@ -1159,7 +1159,7 @@ final class ProjectSettingsPage: Page {
                 self.draft = ProjectSettingsPatch()
                 self.note = (.ok, "\(self.trackerName) saved \(fields.map(\.label).sorted().joined(separator: ", ")).")
                 self.load(p)
-                self.data.projectStore.refresh([ref.storeKey], force: true) { _ in }
+                self.data.projectStore.refresh([ref.storeKey])
             case .failed(let m), .notAllowed(let m):
                 self.note = (.bad, "\(self.trackerName) did not save: \(m)")
             }

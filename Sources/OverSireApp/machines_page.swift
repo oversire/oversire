@@ -1715,14 +1715,12 @@ extension SettingsPage {
 /// The banner of Work and the Session tab when this Mac needs a daemon. It has the install button of Settings › Machines.
 enum DaemonBanner {
     static var shown: () -> Bool = { ENV.machines?.needsDaemon == true }
-    /// The home machine when its daemon is too old to run actions, or nil. The app sets it.
+    /// The text for a home daemon that is too old for this app, or nil. The app sets it.
     static var oldHome: () -> String? = { nil }
 
     static func rows() -> [PageRow] {
-        if let home = oldHome() {
-            return [PageRow("daemonOld", home) {
-                Banner(.warning, title: "The OverSire daemon on \(home) is too old for this app. Run oversire update there.")
-            }]
+        if let text = oldHome() {
+            return [PageRow("daemonOld", text) { Banner(.warning, title: text) }]
         }
         guard shown() else { return [] }
         let busy = DaemonSetup.shared.busy

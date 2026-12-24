@@ -3,6 +3,33 @@ import OverSireCore
 import OverSireSync
 @testable import OverSireApp
 
+extension ProjectStore {
+    /// Tracks the projects with a home daemon: a read takes each project from its tracker and gives one delta, as the mirror does.
+    /// It reads one time, as the first poll does.
+    @MainActor func trackByDaemon(_ projects: [ProjectSummary], trackers: TrackerDirectory) {
+        daemonRead = { [weak self] r in
+            var failed: [VendorFailure] = []
+            for ref in r.projects ?? [] {
+                guard let self, let p = self.tracked.first(where: { $0.ref.storeKey == ref.storeKey }) else { continue }
+                do {
+                    guard let t = trackers.tracker(ref.account.id) else { throw ProviderError.unauthorized }
+                    let snap = try await UIShots.snapshot(t, p)
+                    var d = MirrorDelta()
+                    d.reset = true
+                    d.projects[ref.storeKey] = ProjectStore.withItems(snap, [])
+                    d.items[ref.storeKey] = snap.items
+                    self.received(d)
+                } catch {
+                    failed.append(VendorFailure(place: ref.storeKey, error: (error as? ProviderError)?.message ?? error.localizedDescription))
+                }
+            }
+            return VendorRefreshAnswer(done: true, failed: failed)
+        }
+        track(projects, live: [])
+        refresh(projects.map(\.ref.storeKey))
+    }
+}
+
 /// A manual clock for the bus and the gate. `run()` fires the due calls.
 final class ManualSchedule {
     private var calls: [(at: TimeInterval, f: () -> Void)] = []
@@ -88,7 +115,7 @@ final class TestAppData: AppData {
     lazy var actions = AppActionCatalog(data: self)
     let ciReader = FakeCIReader()
     lazy var ciJobs: CIJobsKeeper = MainActor.assumeIsolated {
-        CIJobsKeeper(reader: ciReader, quota: CITestQuota.make(), store: URL(fileURLWithPath: tmp + "/ci-jobs.json"), touch: { _ in }, saveDelay: 0)
+        CIJobsKeeper(reader: ciReader, store: URL(fileURLWithPath: tmp + "/ci-jobs.json"), saveDelay: 0)
     }
     /// The repos that `ciRefresh` got.
     var ciRefreshed: [String] = []

@@ -75,8 +75,7 @@ final class CIActionsTests: XCTestCase {
     func testLogShortAndCompleteJob() async throws {
         data.ciReader.setJobs("o/r", run: "5", [.sample("78")])
         data.ciReader.setLog("78", "a\nb\nc")
-        data.ciJobs.observe([("o/r", [.ci(5, updated: Self.recent)])])
-        await settle { data.ciJobs.doc(repo: "o/r", run: "5", attempt: 1) != nil }
+        _ = await data.ciJobs.fetchNow(repo: "o/r", run: .ci(5, updated: Self.recent))
         let r = await run("ci.log", ["repo": .string("o/r"), "jobId": .string("78")])
         guard case .ok(_, let body?) = r else { return XCTFail("\(r)") }
         let view = try MirrorCodec.value(CILogView.self, from: body)
@@ -102,8 +101,7 @@ final class CIActionsTests: XCTestCase {
         data.ciReader.setJobs("o/r", run: "9", [.sample("91")])
         let run9 = Run.ci(9, updated: Self.recent)
         data.grouped = [("o/r", [run9])]
-        data.ciJobs.observe(data.grouped)
-        await settle { data.ciJobs.doc(repo: "o/r", run: "9", attempt: 1) != nil }
+        _ = await data.ciJobs.fetchNow(repo: "o/r", run: run9)
         XCTAssertEqual(data.ciReader.count("jobs"), 1)
 
         let held = await run("ci.jobs", ["repo": .string("o/r"), "runId": .string("9")])
@@ -217,8 +215,7 @@ final class CIActionsTests: XCTestCase {
         data.ciReader.setFailures("o/r", run: "33", [Failure(job: "lint", step: "Lint", messages: ["unused import"])])
         data.ciReader.setLog("332", "first\nsecond tail line")
         data.grouped = [("o/r", [.ci(33, conclusion: "failure", updated: Self.recent)])]
-        data.ciJobs.observe(data.grouped)
-        await settle { data.ciJobs.doc(repo: "o/r", run: "33", attempt: 1) != nil }
+        _ = await data.ciJobs.fetchNow(repo: "o/r", run: data.grouped[0].1[0])
         let logs = data.ciReader.count("log")
         let r = await run("ci.explain", ["repo": .string("o/r"), "runId": .string("33")])
         _ = try explained(r)

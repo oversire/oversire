@@ -4,13 +4,12 @@ import OverSireCore
 import OverSireSync
 
 // ─── Event desk ──────────────────────────────────────────────────────────────
-// The event rows of this app (OVERSIRE-382): the provider polls (CI, PRs, tracker) and your actions. The rows go to the
+// The event rows of this app (OVERSIRE-382): your actions. The daemon writes the rows of the polls. The rows go to the
 // local daemon, which sends them home, else to the home daemon. Main thread only.
 
-/// Takes the rows and the item links of the desk. EventSender is the real one.
+/// Takes the rows of the desk. EventSender is the real one.
 protocol EventOutlet: Sendable {
     func append(_ drafts: [EventDraft]) async
-    func link(_ links: [ItemLink]) async
 }
 
 extension EventSender: EventOutlet {}
@@ -22,8 +21,6 @@ final class EventDesk: @unchecked Sendable {
 
     private let outlet: any EventOutlet
     private let sends = Sends()
-    private var ci: [String: CIEvents] = [:]
-    private var prs: [String: ChangeEvents] = [:]
     private var viewed: [String: Date] = [:]
     private var held: [String: String] = [:]
     private var rerunBy: [String: (actor: EventActor, at: Date)] = [:]
@@ -36,16 +33,10 @@ final class EventDesk: @unchecked Sendable {
     var now: () -> Date = Date.init
     /// The item key of a run.
     var runItem: (String, Run) -> String? = { _, _ in nil }
-    /// The item key of a change.
+    /// The item key of a change. PR landing reads it.
     var changeItem: (String, ChangeRequest) -> String? = { _, _ in nil }
     /// The adapter of the CI and the code host of a repo.
     var provider: (String) -> String = { _ in "github" }
-    /// The failed jobs and steps of a run.
-    var failures: (String, String) async -> [Failure] = { _, _ in [] }
-    /// The end state of a change that left the open list.
-    var endState: (String, ChangeRequest) async -> ChangeRequest? = { _, _ in nil }
-    /// Called with the changes of a repo that ended as merged.
-    var landed: (@MainActor ([ChangeRequest], String) async -> Void)?
 
     init(outlet: any EventOutlet) { self.outlet = outlet }
 
@@ -53,82 +44,6 @@ final class EventDesk: @unchecked Sendable {
 
     var actor: String { email() ?? NSUserName() }
     var via: String { "app@\(machine())" }
-
-    // MARK: Provider polls
-
-    func runs(_ res: [(String, [Run])]) {
-        let at = now()
-        var out: [EventDraft] = []
-        for (repo, runs) in res {
-            let p = provider(repo)
-            var m = ci[p] ?? CIEvents(source: CIEvents.source(of: p), provider: p)
-            out += m.drafts(repo: repo, runs: runs, machine: machine(), now: at, actor: { [self] r, attempt in rerunActor(repo, r.id, attempt) },
-                            item: { [runItem] r in runItem(repo, r) })
-            ci[p] = m
-        }
-        // A fresh failure gets its failed steps first. That costs two calls, so an old failure goes without them.
-        let fresh = out.filter { $0.kind == .ciCompleted && $0.payload?["conclusion"] == .string("failure") && at.timeIntervalSince($0.at) < 3600 }
-        let rest = out.filter { d in !fresh.contains { $0.id == d.id } }
-        send(rest)
-        guard !fresh.isEmpty else { return }
-        let failures = failures
-        Task { [self] in
-            var done: [EventDraft] = []
-            for d in fresh {
-                let id = d.id.split(separator: ":").dropFirst().first.map(String.init) ?? ""
-                done.append(CIEvents.withFailures(d, await failures(d.repo ?? "", id)))
-            }
-            let rows = done
-            await MainActor.run { self.send(rows) }
-        }
-    }
-
-    func changes(_ res: [(String, [ChangeRequest])]) {
-        var out: [EventDraft] = []
-        var gone: [(String, ChangeRequest)] = []
-        for (repo, list) in res {
-            let p = provider(repo)
-            var m = prs[p] ?? ChangeEvents(source: ChangeEvents.source(of: p), provider: p)
-            let r = m.drafts(repo: repo, open: list, machine: machine(), now: now()) { [changeItem] c in changeItem(repo, c) }
-            prs[p] = m
-            out += r.drafts
-            gone += r.gone.map { (repo, $0) }
-        }
-        send(out)
-        guard !gone.isEmpty else { return }
-        let endState = endState
-        Task { [self] in
-            var ends: [(String, ChangeRequest)] = []
-            for (repo, c) in gone { if let e = await endState(repo, c) { ends.append((repo, e)) } }
-            let list = ends
-            await MainActor.run {
-                self.send(list.compactMap { repo, c in
-                    let p = self.provider(repo)
-                    return self.prs[p]?.ended(repo: repo, c, machine: self.machine(), now: self.now(), item: self.changeItem(repo, c))
-                })
-            }
-            guard let landed = self.landed else { return }
-            let merged = Dictionary(grouping: list.filter { $0.1.state.uppercased() == "MERGED" }, by: \.0)
-            for (repo, rows) in merged.sorted(by: { $0.key < $1.key }) { await landed(rows.map(\.1), repo) }
-        }
-    }
-
-    /// The changes of one tracker poll, and the parent of each item. skipState: the items whose state you set in OverSire.
-    /// actors: the items that this app changed, and who changed them. An agent in `actors` is the actor of the rows of its item.
-    func tracker(_ changes: [(itemId: String, ItemChange)], old: ProjectSnapshot?, new snap: ProjectSnapshot, skipState: Set<String>,
-                 actors: [String: EventActor] = [:]) {
-        let p = snap.summary.ref.account.provider.rawValue
-        send(TrackerEvents.drafts(changes, old: old, new: snap, provider: p, machine: machine(), skipState: skipState, actors: actors))
-        let links = TrackerEvents.links(snap)
-        guard !links.isEmpty else { return }
-        Task { [outlet] in await outlet.link(links) }
-    }
-
-    /// The epic rows of one tracker poll. actors: the items and epics that this app changed.
-    func epics(old: ProjectSnapshot?, new snap: ProjectSnapshot, actors: [String: EventActor]) {
-        let p = snap.summary.ref.account.provider.rawValue
-        send(EpicEvents.drafts(old: old, new: snap, provider: p, machine: machine(), actors: actors, me: snap.me))
-    }
 
     // MARK: CI writes
 
@@ -138,12 +53,6 @@ final class EventDesk: @unchecked Sendable {
         var a = a
         if a.type == .human, a.name == nil { a.name = actor }
         return a
-    }
-
-    private func rerunActor(_ repo: String, _ run: String, _ attempt: Int) -> EventActor? {
-        let at = now()
-        rerunBy = rerunBy.filter { at.timeIntervalSince($0.value.at) < Self.rerunKept }
-        return rerunBy[rerunKey(repo, run, attempt)]?.actor
     }
 
     /// The run marks of the reruns that the app started on these repos.
@@ -156,7 +65,7 @@ final class EventDesk: @unchecked Sendable {
         }
     }
 
-    /// The app started attempt `attempt` of a run. The next poll names `actor` in the ci.rerun row.
+    /// The app started attempt `attempt` of a run. The next read of the daemon names `actor` in the ci.rerun row.
     func ciRerunBy(repo: String, run: String, attempt: Int, actor: EventActor) {
         rerunBy[rerunKey(repo, run, attempt)] = (named(actor), now())
     }
@@ -365,15 +274,7 @@ extension GHActionsBar {
             let known = Set(self.projectStore.tracked.map { $0.identifier.uppercased() })
             return WorkstreamIndex.key(forPR: c, known: known, checkouts: self.workstreams.checkouts, repo: repo)
         }
-        EVENTS.landed = { [weak self] prs, repo in await self?.prLanding.ended(prs, repo: repo) }
         EVENTS.provider = { repo in REPO_CLIENT.branchHost(repo)?.host.account.provider.rawValue ?? "github" }
-        EVENTS.failures = { repo, id in
-            await REPO_CLIENT.failures(repo, runId: id, jobs: await REPO_CLIENT.jobs(repo, runId: id) ?? [])
-        }
-        EVENTS.endState = { repo, c in
-            guard !c.headRefName.isEmpty, let (h, ref) = REPO_CLIENT.branchHost(repo) else { return nil }
-            return try? await h.changes(ref, head: c.headRefName).first { $0.number == c.number }
-        }
         guard MY_EMAIL == nil else { return }
         let trackers = ENV.trackers()
         Task {

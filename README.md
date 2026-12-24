@@ -56,7 +56,7 @@ OverSire is built on three principles:
 - **Progress bar** — each project header shows a bar of its items by status. A project without items shows an empty bar
 - **macOS notifications** — mentions, comments, status, assignment, closed items, and intake items that are new, changed or closed. "My items" means you are an assignee or the author. Your own comments are skipped. Each notification has buttons: Open, Mark read, Reply, Start work and Groom for items; Open session, Reply, Review changes and the answers of a question for agents; Open logs and Re-run failed for CI; Install now and Later for an update. A stuck Verify queue gives one notification for each machine
 - **Two update sources** — a workspace with a Plane webhook and live updates on is **Live**. A Big Timer account with a live stream is **Live** too. A workspace without a webhook or a stream, or the cloud off, is **Polled**
-- **Poll interval** — Settings › Projects and repos › Projects › "Check trackers every" is 2, 5, 10, 15, or 30 minutes. The default is 5. Live projects use the same interval only while the cloud is disconnected
+- **Poll interval** — Settings › Projects and repos › Projects › "Check trackers every" is 2, 5, 10, 15, or 30 minutes. The default is 5.
 
 To add a workspace:
 
@@ -138,7 +138,6 @@ Old links still work: `oversire://mine` opens Work › Items, `oversire://sessio
 - **Copy URL** — one-click copy of any run or PR URL to clipboard
 - **Direct links** — click to open runs or PRs in GitHub
 - **Multi-repo** — monitor as many repos as you want from a single widget
-- **Adaptive polling** — 30s normally, 10s while the popover is open and a run is in progress (both configurable)
 - **Hot-reload config** — change tracked repos from settings without restarting
 - **Auto-detects `gh` CLI** — finds your GitHub CLI install automatically
 - **Error feedback** — clear messages when gh CLI is missing, auth fails, or API errors occur
@@ -272,8 +271,8 @@ Config lives in `~/.config/oversire/config.json` (managed via the Settings panel
 | Key | Default | Description |
 |-----|---------|-------------|
 | `repos` | `[]` | GitHub repos to monitor (`owner/repo` format) |
-| `pollInterval` | `30` | Seconds between checks when idle |
-| `pollActiveInterval` | `10` | Seconds between checks while the popover is open and a run is in progress |
+| `pollInterval` | `30` | No effect. The daemon reads the services |
+| `pollActiveInterval` | `10` | No effect. The daemon reads the services |
 | `runsPerRepo` | `10` | Number of recent runs to fetch per repo |
 | `filterDefaultBranches` | `false` | Hide workflow runs from branches other than `main` or `develop` |
 | `sortByRecent` | `true` | Show the runs of all repos in one list, newest first. Active runs come first. Each row has a colored chip with the repo name. Set to `false` to show each repo in its own section and to group the workflows of one commit in one row |
@@ -285,7 +284,7 @@ Config lives in `~/.config/oversire/config.json` (managed via the Settings panel
 | `projects.workspaces` | `[]` | Plane workspaces: `slug` and `host`. The tokens are in the Keychain. Add them in Settings › Accounts and sync |
 | `projects.picked` | `[]` | Projects to track, as `slug/project-uuid` |
 | `projects.allOf` | `[]` | Workspace slugs whose projects are all tracked, including ones added later |
-| `projects.pollMinutes` | `5` | How often to poll projects that are not live. One of 2, 5, 10, 15, 30 |
+| `projects.pollMinutes` | `5` | How often the daemon reads projects that are not live. One of 2, 5, 10, 15, 30 |
 | `projects.showTab` | `true` | Show the Projects tab |
 | `projects.hideDoneAfterDays` | `1` | Hide Done items older than this many days. `-1` always hides them. `0` never hides them |
 | `projects.order` | `[]` | The project order, written when you drag a header. Projects not in the list come after, by workspace and title |
@@ -319,17 +318,17 @@ With two or more Macs in the group, only the app on the home Mac runs the automa
 
 ## Cloud (beta, optional)
 
-By default, OverSire polls GitHub and Plane. OverSire cloud adds a push path: GitHub and Plane send webhooks to the cloud, and the cloud tells each Mac about changes in about one second. Polling stays on as a slow fallback (every 10 minutes by default).
+By default, the OverSire daemon polls GitHub and Plane. OverSire cloud adds a push path: GitHub and Plane send webhooks to the cloud, and the cloud tells each Mac about changes in about one second.
 
-Big Timer needs no cloud for live updates. OverSire reads the `/v1/stream` event stream of the Big Timer server directly. Each change makes OverSire pull the new events, and the project shows **Live**. When the stream is down, OverSire polls and connects again. Settings › Accounts and sync › Live updates shows the state of each stream.
+Big Timer needs no cloud for live updates. The daemon reads the `/v1/stream` event stream of the Big Timer server, and the project shows **Live**. Settings › Accounts and sync › Live updates shows the state of each stream.
 
 The cloud runs from the private `oversire/cloud` repo. Its README tells how to deploy it. Each user has an OverSire Cloud account. You log in to the console with a code that comes by mail.
 
-To connect a Mac, get a pairing code in the console. Then open **Settings › Accounts and sync › Live updates**. Enter the cloud URL and the pairing code, then click **Connect**. The cloud gives this Mac a device token for the code, one time only. OverSire keeps the token in the Keychain. A device token from an old single-tenant relay also works in the same field. Then click **Install hooks**. OverSire adds a webhook to each tracked repo. Settings › Projects and repos › Repos shows the webhook state of each repo, with **Fix** for a missing one (`gh` must have admin access to the repo; other repos stay on polling).
+To connect a Mac, get a pairing code in the console. Then open **Settings › Accounts and sync › Live updates**. Enter the cloud URL and the pairing code, then click **Connect**. The cloud gives this Mac a device token for the code, one time only. OverSire keeps the token in the Keychain. A device token from an old single-tenant relay also works in the same field. Then click **Install hooks**. OverSire adds a webhook to each tracked repo. Settings › Projects and repos › Repos shows the webhook state of each repo, with **Fix** for a missing one (`gh` must have admin access to the repo; the daemon still polls the other repos).
 
-Each Plane workspace gets one webhook to `https://<cloud>/plane/<slug>`. **Settings › Accounts and sync › Live updates › Plane webhooks** shows one row per workspace. OverSire adds the webhook when you add a workspace, and deletes it when you remove the workspace. The cloud keeps the secret of each webhook and checks the `X-Plane-Signature` of each delivery. A workspace without a webhook polls every `pollMinutes` (5 by default). Note: Plane sends no webhook event for changes made through its v1 API. OverSire refreshes after its own changes. Plane has no intake webhook events. An intake item is also a work item, so its changes come as work item events. OverSire then reads the intake list again.
+Each Plane workspace gets one webhook to `https://<cloud>/plane/<slug>`. **Settings › Accounts and sync › Live updates › Plane webhooks** shows one row per workspace. OverSire adds the webhook when you add a workspace, and deletes it when you remove the workspace. The cloud keeps the secret of each webhook and checks the `X-Plane-Signature` of each delivery. The daemon polls a workspace without a webhook every `pollMinutes` (5 by default). Note: Plane sends no webhook event for changes made through its v1 API. OverSire refreshes after its own changes. Plane has no intake webhook events. An intake item is also a work item, so its changes come as work item events.
 
-A project page that you open reads its project again when its data is older than a minute. After the Mac wakes, OverSire reads all projects, the project in view first, and a read that gets no answer for 3 minutes stops with a warning in the log.
+A project page that you open asks the daemon to read its project again when its data is older than a minute. After the Mac wakes, OverSire asks for the project in view.
 
 A Cat Eye relay (v3) that you deployed before also works. OverSire moves its URL and token on the first start.
 
@@ -384,11 +383,10 @@ The Markdown renderer uses [markdown-it](https://github.com/markdown-it/markdown
 ## How it works
 
 - Uses the `gh` CLI under the hood — no API tokens to manage, no OAuth flows. If `gh auth status` works, OverSire works.
-- Fetches runs via `gh api repos/OWNER/REPO/actions/runs` and PRs via `gh pr list --search review-requested:@me`, for every configured repo, all concurrently.
-- The 10-second poll runs only while the popover is open. Closed, OverSire falls back to the normal interval — measured on a real machine, that took a long CI run from 1,148 GitHub API calls/hour down to 382.
+- The daemon reads the runs and the pull requests with the `gh` CLI.
 - PR actions (approve, comment, merge, close) call `gh pr review`, `gh pr comment`, `gh pr merge`, and `gh pr close` respectively.
-- With live updates on, a workflow or pull request event refreshes only the repo it is about. A project event refreshes the matching project. The footer dot shows the cloud state (green = live, grey = polling, orange = cloud error). The footer also shows the REST and GraphQL quotas side by side.
-- Project snapshots come from the Plane REST API (`/api/v1`, with the `X-Api-Key` header). The list shows first. Then OverSire reads comments in the background. With live updates, it reads only the items that a comment event names. With polling, it reads your items with new activity, at most 20 for each poll. After more than a day away, the feed shows one line for each project, for example "12 items changed while you were away", and OverSire reads no comments. The first snapshot of a project creates no activity, so launch stays quiet.
+- With live updates on, a workflow or pull request event refreshes only the repo it is about. A project event refreshes the matching project. The footer dot shows the cloud state (green = live, grey = no live link, orange = cloud error). The footer also shows the REST and GraphQL quotas side by side.
+- The daemon reads the project data, and the app shows it. After more than a day away, OverSire sends no notification for the changes. The first read of a project sends no notification.
 - Runs as a macOS accessory app (no Dock icon, no Cmd+Tab entry).
 - Notifications use the native `UserNotifications` framework — respects Do Not Disturb and Focus modes.
 - A passive notification (CI passed or started, a field change, no net change) makes no sound and goes only to Notification Center. A notification that needs you asks for the time-sensitive level. The app has no time-sensitive entitlement, so macOS shows it as a normal notification. When you open or read an item, its notifications go away. The end of a CI run replaces its start.
@@ -419,7 +417,7 @@ A small amber ▲ on the icon means that a background job of OverSire has a prob
 | "No access" or a 404 from `gh` | The token expired or lost a scope. GitHub answers 404, not 401, for a private repo it cannot see — run `gh auth login` |
 | No PRs showing | The PR tab only shows PRs where **your review is requested** — not all open PRs |
 | "Plane does not accept the token" | The token is not for that workspace, or it expired. Make a new token in that workspace |
-| A workspace stays on polling | A Plane webhook needs a workspace admin. Also check that the cloud is up to date |
+| A workspace gets no webhook events | A Plane webhook needs a workspace admin. Also check that the cloud is up to date |
 | Quick capture shortcut does nothing | Another app has the shortcut. Settings › General › Quick capture and snap shows the error. Record a different shortcut |
 | Amber ▲ on the menu bar icon | A background job fails. Open Settings › Logs. The problem has a button to its settings |
 | AI switch is disabled | Click Test in Settings › AI. A change to the format, URL, model or key needs a new test |
@@ -437,7 +435,7 @@ A small amber ▲ on the icon means that a background job of OverSire has a prob
 | **Dependencies** | macOS + `gh` CLI | Node.js, Chromium, npm packages |
 | **Startup** | Instant | 2–5 seconds |
 
-OverSire is native Swift, compiled to one binary. No runtime, no garbage collector, no bundled browser engine. It wakes up on its poll interval, runs a few `gh` CLI commands, updates a menu bar icon, and goes back to sleep.
+OverSire is native Swift, compiled to one binary. No runtime, no garbage collector, no bundled browser engine. It reads the OverSire daemon and updates a menu bar icon.
 
 ## Process info
 

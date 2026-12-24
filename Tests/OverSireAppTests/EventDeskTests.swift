@@ -7,9 +7,7 @@ import XCTest
 final class EventDeskTests: XCTestCase {
     actor Outlet: EventOutlet {
         var rows: [EventDraft] = []
-        var links: [ItemLink] = []
         func append(_ drafts: [EventDraft]) async { rows += drafts }
-        func link(_ l: [ItemLink]) async { links += l }
     }
 
     let start = Date(timeIntervalSince1970: 1_793_000_000)
@@ -29,30 +27,6 @@ final class EventDeskTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 5_000_000)
         }
         return await o.rows
-    }
-
-    // OVERSIRE-617
-    @MainActor
-    func testEndedMergedCallsLanded() async {
-        func change(_ n: Int, _ state: String) -> ChangeRequest {
-            ChangeRequest(number: n, title: "T", state: state, author: .init(login: "me"), headRefName: "K-1/x", baseRefName: "main",
-                          url: "https://github.com/o/r/pull/\(n)", createdAt: "2026-10-01T10:00:00Z", updatedAt: "2026-10-01T10:00:00Z",
-                          reviewDecision: nil, additions: 0, deletions: 0, isDraft: false, labels: [], body: nil, mine: true)
-        }
-        final class Seen { var calls: [(repo: String, numbers: [Int])] = [] }
-        let seen = Seen()
-        let o = Outlet()
-        let d = desk(o) { self.start }
-        d.endState = { _, c in change(c.number, c.number == 3 ? "CLOSED" : "MERGED") }
-        d.landed = { prs, repo in seen.calls.append((repo, prs.map(\.number))) }
-        d.changes([("o/r", [change(1, "OPEN"), change(2, "OPEN"), change(3, "OPEN")])])
-        d.changes([("o/r", [])])
-        for _ in 0..<200 where seen.calls.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
-        XCTAssertEqual(seen.calls.count, 1, "one call for each repo")
-        XCTAssertEqual(seen.calls.first?.repo, "o/r")
-        XCTAssertEqual(seen.calls.first?.numbers.sorted(), [1, 2], "the closed change is not landed")
-        let ended = await rows(o, count: 6).filter { $0.kind == .prMerged || $0.kind == .prClosed }
-        XCTAssertEqual(ended.count, 3)
     }
 
     // OVERSIRE-612
@@ -134,38 +108,7 @@ final class EventDeskTests: XCTestCase {
         XCTAssertEqual(EventCatalog.repo.problems(r[0]), [])
     }
 
-    /// Close in time to the fake runs, so the horizon of the poll keeps them.
     let pollAt = Date(timeIntervalSince1970: 1_790_849_160)
-
-    func ciRuns(attempt: Int) -> [Run] {
-        [FakeCI.run(id: "9", status: "completed", conclusion: "success", attempt: attempt)]
-    }
-
-    func testRerunByAgentNamesAgentOnPoll() async {
-        let o = Outlet()
-        let d = desk(o) { self.pollAt }
-        d.runs([("o/r", ciRuns(attempt: 1))])
-        d.ciRerunBy(repo: "o/r", run: "9", attempt: 2, actor: EventActor(type: .agent, name: "codex", via: "cli@mba"))
-        d.runs([("o/r", ciRuns(attempt: 2))])
-        let r = await rows(o, count: 5).filter { $0.kind == .ciRerun }
-        XCTAssertEqual(r.count, 1)
-        XCTAssertEqual(r.first?.actorType, .agent)
-        XCTAssertEqual(r.first?.actor, "codex")
-        XCTAssertEqual(r.first?.via, "cli@mba")
-    }
-
-    func testRerunActorExpires() async {
-        let o = Outlet()
-        let clock = CIOpsTests.Box(pollAt)
-        let d = desk(o) { clock.get() }
-        d.runs([("o/r", ciRuns(attempt: 1))])
-        d.ciRerunBy(repo: "o/r", run: "9", attempt: 2, actor: EventActor(type: .agent, name: "codex", via: "cli@mba"))
-        clock.set(pollAt.addingTimeInterval(EventDesk.rerunKept + 1))
-        d.runs([("o/r", ciRuns(attempt: 2))])
-        let r = await rows(o, count: 5).filter { $0.kind == .ciRerun }
-        XCTAssertEqual(r.count, 1)
-        XCTAssertNotEqual(r.first?.actorType, .agent)
-    }
 
     func testRerunMarksNameTheActorForOneHourForTheNamedRepos() {
         let clock = CIOpsTests.Box(pollAt)
@@ -228,28 +171,5 @@ final class EventDeskTests: XCTestCase {
         XCTAssertEqual(r.map(\.project), ["oversire", nil])
         XCTAssertEqual(r.map(\.onBehalf), ["fritz@example.com", "fritz@example.com"])
         for x in r { XCTAssertEqual(EventCatalog.repo.problems(x), []) }
-    }
-
-    func testEpicsSendsBackfillOnce() async {
-        let o = Outlet()
-        let d = desk(o) { self.start }
-        let p = ProjectRef(account: AccountID(provider: "plane", id: "ocral"), id: "p1", key: "OVERSIRE")
-        let epic = Epic(id: "m1", title: "Review desk", state: .active, url: "", project: p, createdAt: start)
-        var item = Item(id: "i1", key: "OVERSIRE-382", title: "Capture", url: "", statusOptionId: "s1", fields: [:], assignees: [], labels: [],
-                        author: "fritz", updatedBy: "fritz", updatedAt: start, activityAt: start, commentCount: 0, lastComment: nil,
-                        mentionsMe: false, parentId: nil)
-        item.epicId = "m1"
-        let snap = ProjectSnapshot(summary: ProjectSummary(ref: p, identifier: "OVERSIRE", title: "OverSire", url: "", closed: false),
-                                   statusOptions: [StatusOption(id: "s1", name: "Todo", color: "", group: "unstarted")],
-                                   items: [item], fetchedAt: start, epics: [epic])
-        d.epics(old: nil, new: snap, actors: [:])
-        let first = await rows(o, count: 2)
-        XCTAssertEqual(Set(first.map(\.kind)), [.epicCreated, .epicItemAdded])
-        XCTAssertEqual(first.first { $0.kind == .epicItemAdded }?.parentItem, epic.eventKey)
-        for r in first { XCTAssertEqual(EventCatalog.repo.problems(r), [], r.id) }
-        d.epics(old: snap, new: snap, actors: [:])
-        try? await Task.sleep(nanoseconds: 30_000_000)
-        let all = await o.rows
-        XCTAssertEqual(all.count, 2, "a poll with no change sends no row")
     }
 }

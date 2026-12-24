@@ -48,23 +48,12 @@ protocol RepoAddressing: Provider { func repoRef(_ path: String) -> RepoRef }
 protocol KnownJobFailures: CIProvider { func failures(_ r: RunRef, jobs: [Job]) async throws -> [Failure] }
 protocol RawLogReading: CIProvider { func rawLog(_ j: JobRef) async throws -> String }
 
-/// The CI reads of the keepers. RepoClient conforms.
+/// The CI reads of the jobs keeper and the CI actions. RepoClient conforms.
 protocol CIDetailReading: Sendable {
     func run(_ repo: String, id: String) async -> Run?
     func jobs(_ repo: String, runId: String) async -> [Job]?
     func failures(_ repo: String, runId: String, jobs: [Job]) async -> [Failure]
     func rawLog(_ repo: String, jobId: String) async -> String?
-    func checks(_ repo: String, sha: String) async -> [CICheck]?
-    /// One page (100 runs, newest first) of the runs created from the UTC day of `since` to the UTC day of `until`.
-    /// `more` is true when the page is full. nil on a client, or when the call fails.
-    func history(_ repo: String, since: Date, until: Date?, page: Int) async -> (runs: [Run], more: Bool)?
-    /// The jobs of all attempts of a run. nil on a client, or when the call fails.
-    func allJobs(_ repo: String, runId: String) async -> [Job]?
-}
-
-extension CIDetailReading {
-    func history(_ repo: String, since: Date, until: Date?, page: Int) async -> (runs: [Run], more: Bool)? { nil }
-    func allJobs(_ repo: String, runId: String) async -> [Job]? { nil }
 }
 
 /// CI and pull request calls for repos named "owner/name". A failed list call sets lastFetchError.
@@ -152,24 +141,6 @@ struct RepoClient {
         return try? await Result(awaiting: { let c = try ci(repo); return try await c.jobs(Self.runRef(c, repo, id: runId)) }).get()
     }
 
-    func history(_ repo: String, since: Date, until: Date?, page: Int) async -> (runs: [Run], more: Bool)? {
-        // Only a provider that reads by date and gives all attempts (GitHub Actions) has a history.
-        guard Self.home == nil, let c = try? ci(repo), c is any AllAttemptJobs else { return nil }
-        let size = RunQuery.pageSize
-        let q = RunQuery(repo: Self.repoRef(c, repo), limit: size, since: since, until: until, page: page)
-        guard let runs = try? await c.runs(q) else { return nil }
-        return (runs, runs.count >= size)
-    }
-
-    func allJobs(_ repo: String, runId: String) async -> [Job]? {
-        guard Self.home == nil else { return nil }
-        return try? await Result(awaiting: {
-            let c = try ci(repo)
-            guard let a = c as? any AllAttemptJobs else { return try await c.jobs(Self.runRef(c, repo, id: runId)) }
-            return try await a.allJobs(Self.runRef(c, repo, id: runId))
-        }).get()
-    }
-
     func failures(_ repo: String, runId: String, jobs: [Job]) async -> [Failure] {
         if Self.home != nil {
             guard let list = try? JSONValue.encoded(jobs) else { return [] }
@@ -195,21 +166,9 @@ struct RepoClient {
         }).get()
     }
 
-    /// The status checks of a commit that are not runs of the CI provider. nil on a client, or when the call fails.
-    func checks(_ repo: String, sha: String) async -> [CICheck]? {
-        guard Self.home == nil, let h = (try? host(repo)) as? any CommitChecking, h.capabilities.contains(.commitChecks) else { return nil }
-        return try? await h.checks(Self.repoRef(h, repo), sha: sha)
-    }
-
     func pipelines(_ repo: String) async throws -> [Pipeline] {
         let c = try ci(repo)
         return try await c.pipelines(Self.repoRef(c, repo))
-    }
-
-    /// The display name of the CI provider of the repo, and its capabilities. nil on a client.
-    func ciInfo(_ repo: String) -> (name: String, capabilities: Set<Capability>)? {
-        guard Self.home == nil, let c = try? ci(repo) else { return nil }
-        return (ENV.descriptor(c.account)?.displayName ?? c.account.provider.rawValue, c.capabilities)
     }
 
     /// nil on success, else the error text.

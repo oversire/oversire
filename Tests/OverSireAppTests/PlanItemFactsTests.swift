@@ -43,7 +43,7 @@ struct PlanMapSample {
         let d = TestAppData()
         // No real timer runs in a test: the store gets timers that fire by hand.
         let timers = ManualTimers()
-        d.projectStore.after = timers.after
+        d.projectStore.after = { timers.after($0, false, $1) }
         let epics = [
             Epic(id: EpicID(rawValue: "cs"), title: "Cloud store", state: .active, url: "u", project: Self.ref),
             Epic(id: EpicID(rawValue: "mc"), title: "Mobile client", state: .planned, url: "u", project: Self.ref),

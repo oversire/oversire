@@ -147,7 +147,7 @@ final class ItemCliActionsTests: XCTestCase {
     /// The writes answer when the tracker answers. The view shows them while the refresh hangs (OVERSIRE-565).
     func testWritesAnswerWhileTheRefreshHangs() async throws {
         let rig = try await EpicRig()
-        await MainActor.run { rig.d.projectStore.hold = true }
+        await MainActor.run { rig.d.projectStore.daemonRead = nil }
         let k0 = rig.items[0].key, k1 = rig.items[1].key, k2 = rig.items[2].key
         let steps: [(String, [String: JSONValue])] = [
             ("item.setStatus", ["key": .string(k0), "status": .string("done")]),
@@ -529,7 +529,7 @@ final class ItemCliActionsTests: XCTestCase {
         XCTAssertTrue(data?["markdown"]?.string?.hasSuffix("\n## Links\n- https://example.com/spec\n") == true, data?["markdown"]?.string ?? "")
     }
 
-    // MARK: Agent actor of the poll rows
+    // MARK: Agent actor in the marks of the poll rows
 
     /// The comment read picks only my items, and it matches the display name of the token owner.
     private func mine(_ rig: EpicRig, _ i: ItemRef) async throws {
@@ -542,21 +542,21 @@ final class ItemCliActionsTests: XCTestCase {
         let rig = try await EpicRig()
         try await mine(rig, rig.items[0])
         _ = await run(rig, "item.comment", ["key": .string(rig.items[0].key), "body": .string("Checked.")])
-        let row = await rig.row(.commentCreated)
-        XCTAssertEqual(row?.actorType, .agent)
-        XCTAssertEqual(row?.actor, "codex s1")
-        let left = await MainActor.run { rig.d.projectStore.writeActors }
-        XCTAssertEqual(left, [:], "the mark ends after the refresh")
+        let mark = await rig.mark(rig.items[0].id)
+        XCTAssertEqual(mark?.actorType, .agent)
+        XCTAssertEqual(mark?.actor, "codex s1")
+        let ended = await Wait.until { await MainActor.run { rig.d.projectStore.writeActors.isEmpty } }
+        XCTAssertTrue(ended, "the write mark ends after the refresh")
     }
 
     func testCreateRowNamesAgent() async throws {
         let rig = try await EpicRig()
         let r = await run(rig, "item.create", ["project": .string("FAKE"), "title": .string("Made by an agent")])
         guard case .ok(_, let data) = r, let key = data?["key"]?.string else { return XCTFail("\(r)") }
-        let row = await rig.row(.itemCreated)
-        XCTAssertEqual(row?.item, key)
-        XCTAssertEqual(row?.actorType, .agent)
-        XCTAssertEqual(row?.actor, "codex s1")
+        let made = await MainActor.run { rig.d.projectStore.item(key: key)?.item.id }
+        let mark = await rig.mark(try XCTUnwrap(made))
+        XCTAssertEqual(mark?.actorType, .agent)
+        XCTAssertEqual(mark?.actor, "codex s1")
     }
 
     func testStartRowNamesAgent() async throws {
@@ -573,9 +573,9 @@ final class ItemCliActionsTests: XCTestCase {
     func testUpdateRowNamesAgent() async throws {
         let rig = try await EpicRig()
         _ = await run(rig, "item.assignMe", ["key": .string(rig.items[0].key)])
-        let row = await rig.row(.itemUpdated)
-        XCTAssertEqual(row?.actorType, .agent)
-        XCTAssertEqual(row?.actor, "codex s1")
+        let mark = await rig.mark(rig.items[0].id)
+        XCTAssertEqual(mark?.actorType, .agent)
+        XCTAssertEqual(mark?.actor, "codex s1")
     }
 
     // MARK: Labels, areas, sub-items
@@ -587,7 +587,7 @@ final class ItemCliActionsTests: XCTestCase {
     func testSetLabelsByNameSetAddRemove() async throws {
         let rig = try await EpicRig()
         _ = try await rig.fake.createLabel("ui", color: "#00FF00", in: rig.fake.project)
-        await MainActor.run { rig.d.projectStore.hold = true }
+        await MainActor.run { rig.d.projectStore.daemonRead = nil }
         let key = rig.items[0].key
         let set = await run(rig, "item.setLabels", ["key": .string(key), "labels": .array([.string("BUG")])])
         XCTAssertEqual(set.summary, "\(key) labels: bug.")
@@ -621,7 +621,7 @@ final class ItemCliActionsTests: XCTestCase {
 
     func testSetLabelsByIdStillWorks() async throws {
         let rig = try await EpicRig()
-        await MainActor.run { rig.d.projectStore.hold = true }
+        await MainActor.run { rig.d.projectStore.daemonRead = nil }
         let r = await run(rig, "item.setLabels", ["key": .string(rig.items[0].key), "labels": .array([.string("l-bug")])])
         XCTAssertEqual(r.summary, "\(rig.items[0].key) labels: bug.")
         let labels = await labelNames(rig)
@@ -631,7 +631,7 @@ final class ItemCliActionsTests: XCTestCase {
     /// The tracker activity row of the change takes its actor from this mark.
     func testSetLabelsRowNamesAgent() async throws {
         let rig = try await EpicRig()
-        await MainActor.run { rig.d.projectStore.hold = true }
+        await MainActor.run { rig.d.projectStore.daemonRead = nil }
         _ = await run(rig, "item.setLabels", ["key": .string(rig.items[0].key), "add": .array([.string("bug")])])
         let marks = await MainActor.run { rig.d.projectStore.writeActors }
         XCTAssertEqual(marks[rig.items[0].id], agent)
@@ -679,7 +679,7 @@ final class ItemCliActionsTests: XCTestCase {
 
     func testIntakeCreateMarksTheAgent() async throws {
         let rig = try await EpicRig()
-        await MainActor.run { rig.d.projectStore.hold = true }
+        await MainActor.run { rig.d.projectStore.daemonRead = nil }
         let r = await run(rig, "intake.create", ["project": .string("FAKE"), "title": .string("From an agent")])
         guard case .ok(_, let data) = r, let id = data?["id"]?.string else { return XCTFail("\(r)") }
         let marks = await MainActor.run { rig.d.projectStore.writeActors }
@@ -696,7 +696,7 @@ final class ItemCliActionsTests: XCTestCase {
             }
         }
         XCTAssertTrue(ok)
-        let row = await rig.row(.commentCreated)
-        XCTAssertEqual(row?.actorType, .human)
+        let marks = await MainActor.run { rig.marks }
+        XCTAssertEqual(marks, [], "the daemon gives no agent actor")
     }
 }

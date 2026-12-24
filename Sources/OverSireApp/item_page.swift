@@ -1175,7 +1175,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         descEditor = nil
         lastCurrent = nil
         if let pk = data.projectStore.item(key: key)?.key {
-            data.projectStore.refresh([pk], force: true, priority: .user) { [weak self] _ in self?.reload() }
+            data.projectStore.refresh([pk]) { [weak self] _ in self?.reload() }
         }
         reload()
     }

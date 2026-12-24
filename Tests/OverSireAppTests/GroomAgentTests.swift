@@ -144,7 +144,6 @@ final class GroomAgentTests: XCTestCase {
 
     func testCommentCountsReadOnlyDueItems() async throws {
         let t = ProjectCommentTests.CommentTracker()
-        defer { t.releaseAll() }
         let at = Date(timeIntervalSince1970: 1_790_000_000)
         func item(_ id: String, activity: Date, read: Date, count: Int) -> Item {
             var i = Item(id: id, key: "FAKE-\(id)", title: id, url: "https://x/\(id)", statusOptionId: "s-todo", fields: [:], assignees: [], labels: [],

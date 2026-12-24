@@ -45,13 +45,6 @@ struct LocalWrite {
     var actor = EventActor.user       // `record` sets it
 }
 
-/// A comment event: the project, and the item when the event names it.
-struct CommentHint: Equatable {
-    let workspace: String
-    let project: String
-    let item: String?
-}
-
 /// The tracker accounts. AppEnvironment gives the real ones. Tests give fakes.
 protocol TrackerDirectory: AnyObject {
     /// The tracker account ids, for example the Plane workspace slugs.
@@ -79,8 +72,8 @@ protocol ItemReading: Tracker { func item(_ i: ItemRef) async throws -> Item }
 /// A tracker whose Markdown names uploaded files by id.
 protocol AssetLinking: AssetResolving { func assetIds(in markdown: String) -> Set<String> }
 
-// Last snapshots, the activity feed, and unread state. Fetches run off the main
-// queue. The first snapshot of a project creates no activity, so launch is quiet.
+// Last snapshots, the activity feed, and unread state. The home daemon reads the trackers.
+// The first snapshot of a project gives no notice, so launch is quiet.
 
 final class ProjectStore {
     static let changed = Notification.Name("ProjectStoreChanged")
@@ -90,19 +83,7 @@ final class ProjectStore {
     private var keyIndex: [String: (project: String, at: Int)]?
     /// Upper-case item key → the project and the position in its index stubs. Built on the first lookup.
     private var stubIndex: [String: (project: String, at: Int)]?
-    /// The keys that a refresh holds. A refresh lets each key go when its read ends.
-    var refreshing: Set<String> { Set(owner.keys) }
-    /// Key → the refresh that holds it, and the lane of that refresh.
-    private var owner: [String: Hold] = [:]
-    /// Key → the read in flight.
-    private var reads: [String: Read] = [:]
-    private var lastRefresh = 0
     private(set) var lastError: String?
-    /// The waits before the retries of a failed read after a write.
-    var writeRetryWaits: [TimeInterval] = [5, 15, 45]
-    /// Key → the retry plan of the last write, and the number of retries it started.
-    private var writeRetry: [String: (plan: Int, next: Int, lane: CallPriority)] = [:]
-    private var writeRetryPlans = 0
     /// Item id → a stub of an item that `create` made and no read holds yet. `rebuild` and `absorb` put it in the view.
     private var madeItems: [String: (project: String, item: Item, at: Date)] = [:]
     var madeKeep: TimeInterval = 300
@@ -111,7 +92,6 @@ final class ProjectStore {
     private var localWrites: [LocalWrite] = []
     /// Id → the number of open writes that mark it in `writeActors`.
     private var markCounts: [String: Int] = [:]
-    var localWriteKeep: TimeInterval = 300
     private var expiryAt: Date?
     /// The last fetch error of each project, by store key. A good fetch clears it.
     private(set) var errors: [String: String] = [:]
@@ -146,7 +126,6 @@ final class ProjectStore {
     /// The digest of `snapshots[key]`. A missing entry means not known yet. Drop an entry when its snapshot changes.
     private var digests: [String: Data] = [:]
     private let activityPath: String
-    private var timer: Timer?
     private var readActivity = Set<String>() { didSet { unread = nil } }
     private var readItems = Set<String>() { didSet { unread = nil } }
     private var activityCache: [ActivityEntry] = [] { didSet { unread = nil } }   // newest first
@@ -161,7 +140,7 @@ final class ProjectStore {
     private var membersAsked: Set<String> = []
     private var timelineWaiters: [String: [(Result<[ActivityEntry], ProviderError>) -> Void]] = [:]
     private var suppressNotify = Set<String>()
-    /// The item ids and epic ids that this app changed, and who changed them. The next poll names that actor in the rows of the change.
+    /// The item ids and epic ids that this app changed, and who changed them. The daemon names that actor in the rows of the change.
     private(set) var writeActors: [String: EventActor] = [:]
     /// Item id → the agent that posted a comment, until the comment read names it in the comment row.
     private var commentActors: [String: (actor: EventActor, until: Date)] = [:]
@@ -178,57 +157,18 @@ final class ProjectStore {
         disk: RelationDisk(folder: URL(fileURLWithPath: (statePath as NSString).deletingLastPathComponent).appendingPathComponent("relations")),
         project: { [weak self] in self?.item(key: $0)?.key },
         updatedAt: { [weak self] in self?.item(key: $0)?.item.updatedAt })
-    var relayIsLive: () -> Bool = { false }
     /// True while the live feed of the account is up (Big Timer).
     var feedIsLive: (AccountID) -> Bool = { _ in false }
-    /// True on the Mac that leads the automations. The other Mac refreshes later on cloud events.
-    var leads: () -> Bool = { true }
     var now: () -> Date = Date.init
-    /// Runs the block on the main queue after `seconds`. `wall` counts the time of a sleep. Tests replace it.
-    var after: (TimeInterval, Bool, @escaping () -> Void) -> Void = { seconds, wall, block in
-        if wall {
-            DispatchQueue.main.asyncAfter(wallDeadline: .now() + seconds, execute: block)
-        } else {
-            DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: block)
-        }
+    /// Runs the block on the main queue after `seconds`. Tests replace it.
+    var after: (TimeInterval, @escaping () -> Void) -> Void = { seconds, block in
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: block)
     }
-    /// A forced refresh of a key during its refresh runs once more after it. The callers wait for that run.
-    private var again: [String: [(Bool) -> Void]] = [:]
-    private var againUser: Set<String> = []
-    /// Workspace → the end of the pause after a rate limit.
-    private(set) var cooldown: [String: Date] = [:]
-    /// Keys that wait for a pause or a delay, by the time of their refresh.
-    private var waiting: [Date: Set<String>] = [:]
-    /// The shortest pause after a rate limit, and the wait of the Mac that does not lead.
-    var cooldownMin: TimeInterval = 60
-    /// A live project polls when its snapshot is older than this, also while the relay is live.
-    var liveMaxAge: TimeInterval = 1800
     /// A page view reads a project whose snapshot is older than this.
     var viewMaxAge: TimeInterval = 60
-    /// A read that runs longer than this lets its key go.
-    var maxRead: TimeInterval = 180
-    /// The snapshot limit of the last refresh. A new limit forces a refresh.
-    private var limitUsed: Int?
-    var otherMacDelay: TimeInterval = 60
     var onChange: ((DataChange) -> Void)?
-    var busy: BusyTracker?
-    var hold = false   // `--uishots` loading mode: fetches never end
-    /// The most items that one comment read takes.
-    var commentCap = 20
-    /// After a break longer than this, a read writes one feed line for the project and reads no comments.
+    /// After a break longer than this, a read tells no change.
     var awayAfter: TimeInterval = 86400
-    /// Store key → the item ids that comment events name.
-    private var commentWant: [String: Set<String>] = [:]
-    /// Store key → the time of the oldest comment event that names no item.
-    private var commentAny: [String: Date] = [:]
-    /// Store key → the item ids that wait for a comment read, and the order of the keys.
-    private var commentQueue: [String: Set<String>] = [:]
-    private var commentOrder: [String] = []
-    /// The comment read that runs now. `releaseStuckReads` stops it after `maxRead`.
-    private var commentRun: (id: Int, key: String, started: Date, task: Task<Void, Never>)?
-    private var commentRuns = 0
-
-    static let noToken = "Add a token for this account in Settings › Accounts and sync."
 
     /// `saveDelay`: close saves merge into one background write. `schedule` runs the merged write.
     init(trackers: TrackerDirectory, notifier: ProjectNotifier, statePath: String, activityPath: String,
@@ -248,12 +188,7 @@ final class ProjectStore {
         liveKeys = live
         PROJECT_ICONS.track(projects)
         var pruned = false
-        if !client {
-            restartTimer()
-            let keys = projects.map { $0.ref.storeKey }
-            pruned = prune(keeping: Set(keys))
-            refresh(keys, force: limitUsed != nil && limitUsed != snapshotLimit) { _ in }
-        }
+        if !client { pruned = prune(keeping: Set(projects.map { $0.ref.storeKey })) }
         if changed || pruned { publish(DataChange(.projects, origin: .event)) }
     }
 
@@ -267,11 +202,6 @@ final class ProjectStore {
             polled[key] = nil
             digests[key] = nil
             errors[key] = nil
-            writeRetry[key] = nil
-            commentWant[key] = nil
-            commentAny[key] = nil
-            commentQueue[key] = nil
-            commentOrder.removeAll { $0 == key }
             drop(localWrites.filter { $0.project == key }, rebuild: false)
         }
         madeItems = madeItems.filter { !stale.contains($0.value.project) }
@@ -283,35 +213,7 @@ final class ProjectStore {
         return true
     }
 
-    func restartTimer() {
-        timer?.invalidate()
-        timer = nil
-        // The daemon has its own times.
-        guard daemonRead == nil else { return }
-        let minutes = min(30, max(2, PROJECTS_CFG.pollMinutes))
-        let interval = TimeInterval(minutes * 60)
-        let t = Timer(timeInterval: interval, repeats: true) { [weak self] _ in self?.poll() }
-        t.tolerance = interval * 0.1
-        RunLoop.main.add(t, forMode: .common)
-        timer = t
-    }
-
-    func poll() {
-        guard !client else { return }
-        releaseStuckReads()
-        expireLocalWrites()
-        let keys = tracked.map(\.ref.storeKey).filter { key in
-            // A live project waits for its events, unless its last refresh failed or is old.
-            if isLive(key) {
-                guard errors[key] == nil, let at = snapshots[key]?.fetchedAt else { return true }
-                return now().timeIntervalSince(at) > liveMaxAge
-            }
-            return true
-        }
-        refresh(keys, force: false) { _ in }
-    }
-
-    /// The tracker read of the keys, for the toolbar menu and the page notes. A tracker polls on its own timer: no retry plan.
+    /// The tracker read of the keys, for the toolbar menu and the page notes. The daemon retries: no retry plan.
     func part(_ keys: [String]) -> PagePart {
         let named = keys.count == 1 ? tracked.first { $0.ref.storeKey == keys[0] }?.identifier ?? keys[0] : nil
         let name = keys.count == 1 ? tracked.first { $0.ref.storeKey == keys[0] }.map { ENV.trackerName($0.ref.account) } ?? ENV.trackerNames() : ENV.trackerNames()
@@ -319,113 +221,18 @@ final class ProjectStore {
         let at = keys.compactMap { snapshots[$0]?.fetchedAt }.min()
         let state: ReadState
         let why = keys.compactMap { errors[$0] }.first
-        // With no data, the failure stays while Plane polls again, so the page does not say "no items".
-        if at == nil, let why {
-            state = .failed(why)
-        } else if keys.contains(where: refreshing.contains) {
-            state = .busy(shows: at)
-        } else if let why {
+        // With no data, the state is the failure, so the page does not say "no items".
+        if let why {
             state = at.map { .stale($0, error: why) } ?? .failed(why)
         } else {
             state = at.map(ReadState.fresh) ?? .idle
         }
         return PagePart(id: "plane", title: title, state: state, retry: nil,
-                        refresh: { [weak self] in self?.refresh(keys, force: true, priority: .user) { _ in } }, auto: false)
+                        refresh: { [weak self] in self?.refresh(keys) }, auto: false)
     }
 
     /// The Plane read of all tracked projects.
     var plane: PagePart { part(tracked.map(\.ref.storeKey)) }
-
-    /// One refresh of a project at a time. A forced refresh of a running project runs once more after it.
-    /// A forced user refresh takes a key that a running refresh did not read yet, so a write does not wait for the other projects.
-    /// A workspace in its rate limit pause refreshes after the pause.
-    /// A refresh that joins a running refresh keeps the lane of the running one. Its rerun uses the lane of the last caller.
-    func refresh(_ keys: [String], force: Bool, priority: CallPriority = .background, done: @escaping (Bool) -> Void) {
-        // A client has no tracker. The mirror pull gives the data.
-        guard !client else { done(true); return }
-        if daemonRead != nil {
-            // With no force, the call is a poll: the daemon polls by itself.
-            if force { refreshByDaemon(keys, done: done) } else { done(true) }
-            return
-        }
-        let takes = force && priority == .user
-        let running = keys.filter { owner[$0] != nil && (!takes || reads[$0]?.lane == .user) }
-        var todo = keys.filter { !running.contains($0) }
-        var done = done
-        // The new refresh reads a taken key after their call, so the callers that wait for a rerun of it wait for this refresh.
-        // A background read of a taken key stops.
-        let taken = todo.filter { owner[$0] != nil }
-        for k in taken where reads[k] != nil { abandon(k, .taken) }
-        let moved = taken.flatMap { again.removeValue(forKey: $0) ?? [] }
-        againUser.subtract(taken)
-        if !moved.isEmpty {
-            let first = done
-            done = { ok in first(ok); moved.forEach { $0(ok) } }
-        }
-        if force, let first = running.first {
-            for k in running where again[k] == nil { again[k] = [] }
-            if priority == .user { againUser.formUnion(running) }
-            again[first]?.append(done)
-            done = { _ in }
-        }
-        let paused = todo.filter { k in workspace(of: k).flatMap { cooldown[$0] }.map { $0 > now() } ?? false }
-        if !paused.isEmpty {
-            todo.removeAll { paused.contains($0) }
-            for k in paused { later(k, at: cooldown[workspace(of: k)!]!) }
-        }
-        guard !todo.isEmpty else { done(paused.isEmpty); return }
-        lastRefresh += 1
-        let id = lastRefresh
-        for k in todo { owner[k] = Hold(run: id, lane: priority) }
-        for at in waiting.keys { waiting[at]?.subtract(todo) }
-        publish(force ? DataChange(.projects, projects: Set(todo), origin: .user) : nil)
-        let jobs = ProjectStore.oldestFirst(tracked.filter { todo.contains($0.ref.storeKey) }, snapshots: snapshots).map { p in
-            (p, trackers.tracker(p.ref.workspace), snapshots[p.ref.storeKey].map(ProjectStore.withoutPending))
-        }
-        let limit = snapshotLimit, minPause = cooldownMin
-        limitUsed = limit
-        let label = { (n: Int) in jobs.count == 1 ? "Loading \(jobs[0].0.identifier)" : "Loading projects: \(n) of \(jobs.count)" }
-        let token = busy?.begin(label(0))
-        if hold { return }
-        CallPriority.task(priority) { [weak self] in
-            guard let self = self else { return }
-            var error: String?
-            var limited: [String: TimeInterval] = [:]   // workspace → the pause
-            for (n, (p, client, previous)) in jobs.enumerated() {
-                let key = p.ref.storeKey
-                guard await MainActor.run(body: { self.owner[key]?.run == id }) else { continue }
-                if n > 0, let token { await MainActor.run { self.busy?.update(token, label(n)) } }
-                guard limited[p.ref.workspace] == nil else {
-                    await MainActor.run { self.endRead(key, .skipped, by: id, force: force, started: nil) }
-                    continue
-                }
-                let r: ProjectRead? = await withCheckedContinuation { (c: CheckedContinuation<ProjectRead?, Never>) in
-                    DispatchQueue.main.async {
-                        let noClient = client == nil
-                            ? self.trackers.trackerError(p.ref.workspace).map { "\(ProjectStore.noToken) (\($0))" } ?? ProjectStore.noToken : ""
-                        let started = self.startRead(key, by: id, lane: priority, force: force, resume: { c.resume(returning: $0) }) {
-                            await ProjectStore.read(client, p, previous: previous, limit: limit, minPause: minPause, noClient: noClient)
-                        }
-                        if !started { c.resume(returning: nil) }
-                    }
-                }
-                switch r {
-                case .failed(let why):
-                    error = "\(p.ref.workspace): " + why
-                case .limited(let why, let pause):
-                    limited[p.ref.workspace] = pause
-                    error = "\(p.ref.workspace): " + why
-                case nil, .taken, .timedOut, .fresh, .skipped:
-                    break
-                }
-            }
-            DispatchQueue.main.async {
-                if let token { self.busy?.end(token) }
-                self.lastError = error
-                done(error == nil)
-            }
-        }
-    }
 
     /// The refs of the tracked projects in `keys`, for a request to the daemon.
     func refs(_ keys: [String]) -> [ProjectRef] {
@@ -436,8 +243,8 @@ final class ProjectStore {
         }
     }
 
-    /// One forced read by the daemon. The data comes later, in a delta of the mirror.
-    private func refreshByDaemon(_ keys: [String], done: @escaping (Bool) -> Void) {
+    /// One read by the daemon. The data comes later, in a delta of the mirror.
+    func refresh(_ keys: [String], done: @escaping (Bool) -> Void = { _ in }) {
         let projects = refs(keys)
         guard let daemonRead, !projects.isEmpty else { done(true); return }
         let request = VendorRefresh(projects: projects, wait: 20, marks: projects.flatMap { writeMarks($0.storeKey) })
@@ -462,9 +269,6 @@ final class ProjectStore {
         publish(DataChange(.projects, projects: Set(changed), origin: .poll))
     }
 
-    /// True while a list read or a comment read runs.
-    var reading: Bool { !owner.isEmpty || commentRun != nil }
-
     /// The actors of the open writes and agent comments of a project. The daemon puts them in its event rows.
     func writeMarks(_ key: String) -> [VendorMark] {
         var out: [String: VendorMark] = [:]
@@ -485,167 +289,11 @@ final class ProjectStore {
         return out.values.sorted { $0.id < $1.id }
     }
 
-    /// Forced refresh after a write. A failed read runs again after each wait of `writeRetryWaits`.
-    /// A new write of the key starts a new plan. `done` gets the result of the first read only.
-    func refreshAfterWrite(_ key: String, priority: CallPriority = .user, done: @escaping (Bool) -> Void = { _ in }) {
-        // The daemon does the retries.
-        if daemonRead != nil { refresh([key], force: true, priority: priority, done: done); return }
-        writeRetryPlans += 1
-        let plan = writeRetryPlans
-        writeRetry[key] = (plan, 0, priority)
-        refresh([key], force: true, priority: priority) { [weak self] ok in
-            done(ok)
-            self?.retryWriteRefresh(key, plan: plan)
-        }
-    }
-
-    private func retryWriteRefresh(_ key: String, plan: Int) {
-        guard let state = writeRetry[key], state.plan == plan else { return }
-        let ws = workspace(of: key)
-        let paused = ws.flatMap { cooldown[$0] }.map { $0 > now() } ?? false
-        guard errors[key] != nil, !paused, let ws, !client, trackers.tracker(ws) != nil, state.next < writeRetryWaits.count else {
-            writeRetry[key] = nil
-            return
-        }
-        let wait = writeRetryWaits[state.next]
-        writeRetry[key] = (plan, state.next + 1, state.lane)
-        let p = tracked.first { $0.ref.storeKey == key }
-        let name = p.map { ENV.trackerName($0.ref.account) } ?? "the tracker"
-        APP_LOG.write(LogEntry(level: .warn, area: .sync, job: "\(name) poll", subject: p?.identifier ?? key, host: ws,
-                               message: "The read after a write failed. Try \(state.next + 1) of \(writeRetryWaits.count) in \(Int(wait)) s."))
-        after(wait, true) { [weak self] in
-            guard let self, self.writeRetry[key]?.plan == plan, self.errors[key] != nil else { return }
-            self.refresh([key], force: true, priority: state.lane) { [weak self] _ in self?.retryWriteRefresh(key, plan: plan) }
-        }
-    }
-
-    private struct Hold { let run: Int; let lane: CallPriority }
-
-    private struct Read {
-        let run: Int
-        let lane: CallPriority
-        let force: Bool
-        let started: Date
-        let task: Task<Void, Never>
-        /// Lets the loop of the refresh go on.
-        let resume: (ProjectRead?) -> Void
-    }
-
-    /// The end of the read of one project in a refresh.
-    private enum ProjectRead {
-        case fresh(ProjectSnapshot, gone: Set<String>)
-        case failed(String)
-        case limited(String, pause: TimeInterval)
-        /// The read did not run: an other project of the workspace hit the rate limit.
-        case skipped
-        /// A user refresh took the key during the read.
-        case taken
-        /// The watchdog let the key go.
-        case timedOut
-    }
-
-    /// One read of a project: the snapshot, the gone items and the log line. A cancelled read writes no line.
-    private static func read(_ client: (any Tracker)?, _ p: ProjectSummary, previous: ProjectSnapshot?, limit: Int,
-                             minPause: TimeInterval, noClient: String) async -> ProjectRead {
-        let started = Date()
-        let line = { (level: LogLevel, msg: String) in
-            guard !Task.isCancelled else { return }
-            var e = LogEntry(level: level, area: .sync, job: "\(ENV.trackerName(p.ref.account)) poll", subject: p.identifier, host: p.ref.workspace,
-                             message: msg, ms: Int(Date().timeIntervalSince(started) * 1000))
-            e.verbose = level == .ok ? true : nil
-            APP_LOG.write(e)
-        }
-        guard let client else {
-            line(.error, noClient)
-            return .failed(noClient)
-        }
-        switch await Result(awaiting: { try await ProjectStore.snapshot(client, p, limit: limit, previous: previous) }) {
-        case .success(let s):
-            line(.ok, "\(s.items.count) items")
-            return .fresh(s, gone: await ProjectStore.gone(client, previous, s))
-        case .failure(let e):
-            line(.error, e.message)
-            if case .rateLimited(let after) = e {
-                return .limited(e.message, pause: max(minPause, after.map { Double($0.components.seconds) } ?? 0))
-            }
-            return .failed(e.message)
-        }
-    }
-
-    /// Starts the read of a key in its own task. False when a forced refresh took the key.
-    private func startRead(_ key: String, by id: Int, lane: CallPriority, force: Bool, resume: @escaping (ProjectRead?) -> Void,
-                           read: @escaping @Sendable () async -> ProjectRead) -> Bool {
-        guard owner[key]?.run == id else { return false }
-        let task = CallPriority.task(lane) { [self] in
-            let r = await read()
-            await MainActor.run { self.finishRead(key, by: id, r) }
-        }
-        reads[key] = Read(run: id, lane: lane, force: force, started: now(), task: task, resume: resume)
-        after(maxRead + 1, true) { [weak self] in self?.releaseStuckReads() }
-        return true
-    }
-
-    /// Ends the read, then lets the loop go on. The answer of a read that was taken or timed out is stale: ignore it.
-    private func finishRead(_ key: String, by id: Int, _ r: ProjectRead) {
-        guard let read = reads[key], read.run == id else { return }
-        reads[key] = nil
-        endRead(key, r, by: id, force: read.force, started: read.started)
-        read.resume(r)
-    }
-
-    /// Cancels the read of a key and lets the loop go on at once. The cancelled task may end later: `finishRead` ignores it.
-    private func abandon(_ key: String, _ why: ProjectRead) {
-        guard let read = reads.removeValue(forKey: key) else { return }
-        read.task.cancel()
-        read.resume(why)
-    }
-
-    /// Lets go of each key whose read runs longer than `maxRead`.
-    func releaseStuckReads() {
-        expireLocalWrites()
-        let stuck = reads.filter { now().timeIntervalSince($0.value.started) > maxRead }
-        for (key, read) in stuck {
-            let seconds = Int(now().timeIntervalSince(read.started))
-            abandon(key, .timedOut)
-            owner[key] = nil
-            let p = tracked.first { $0.ref.storeKey == key }
-            let name = p.map { ENV.trackerName($0.ref.account) } ?? "the tracker"
-            let message = "No answer from \(name) after \(seconds) s. OverSire stopped the read and reads the project again later."
-            APP_LOG.write(LogEntry(level: .warn, area: .sync, job: p == nil ? "Tracker poll" : "\(name) poll", subject: p?.identifier ?? key, host: p?.ref.workspace,
-                                   message: message, ms: seconds * 1000))
-            errors[key] = "No answer from \(name) after \(seconds) s."
-            publish(DataChange(.projects, projects: [key]))
-            runAgain([key])
-        }
-        if let run = commentRun, now().timeIntervalSince(run.started) > maxRead {
-            let seconds = Int(now().timeIntervalSince(run.started))
-            run.task.cancel()
-            commentRun = nil
-            let p = tracked.first { $0.ref.storeKey == run.key }
-            let name = p.map { "\(ENV.trackerName($0.ref.account)) comments" } ?? "Tracker comments"
-            APP_LOG.write(LogEntry(level: .warn, area: .sync, job: name, subject: p?.identifier ?? run.key, host: p?.ref.workspace,
-                                   message: "No answer from \(p.map { ENV.trackerName($0.ref.account) } ?? "the tracker") after \(seconds) s. OverSire stopped the comment read.", ms: seconds * 1000))
-        }
-        pumpComments()
-    }
-
-    /// A page shows this project. A snapshot older than `viewMaxAge` is read again as a user call.
+    /// A page shows this project. A snapshot older than `viewMaxAge` is read again.
     func viewed(_ key: String) {
-        releaseStuckReads()
         guard tracked.contains(where: { $0.ref.storeKey == key }) else { return }
-        if owner[key]?.lane == .user || againUser.contains(key) { return }
         let age = snapshots[key].map { now().timeIntervalSince($0.fetchedAt) } ?? .infinity
-        guard age > viewMaxAge else { return }
-        refresh([key], force: true, priority: .user) { _ in }
-    }
-
-    /// The Mac woke and the network is up. The project in view reads first as a user call, then all the others in the background.
-    func wake(first: String?) {
-        releaseStuckReads()
-        if let first, tracked.contains(where: { $0.ref.storeKey == first }) {
-            refresh([first], force: true, priority: .user) { _ in }
-        }
-        refresh(tracked.map(\.ref.storeKey), force: false) { _ in }
+        if age > viewMaxAge { refresh([key]) }
     }
 
     /// The store key of the tracked project with this identifier.
@@ -662,56 +310,10 @@ final class ProjectStore {
             .max { ($0.value.fetchedAt, $0.key) < ($1.value.fetchedAt, $1.key) }?.value
     }
 
-    /// The projects by the age of their snapshot, the oldest first. A project with no snapshot goes first. Ties keep the order.
-    static func oldestFirst(_ projects: [ProjectSummary], snapshots: [String: ProjectSnapshot]) -> [ProjectSummary] {
-        projects.enumerated().sorted { a, b in
-            let x = snapshots[a.element.ref.storeKey]?.fetchedAt ?? .distantPast
-            let y = snapshots[b.element.ref.storeKey]?.fetchedAt ?? .distantPast
-            return x == y ? a.offset < b.offset : x < y
-        }.map(\.element)
-    }
-
-    /// Keeps the read, lets the key go and runs the forced refreshes that came during the read.
-    private func endRead(_ key: String, _ read: ProjectRead, by id: Int, force: Bool, started: Date?) {
-        guard owner[key]?.run == id else { return }
-        owner[key] = nil
-        reads[key] = nil
-        var projects: Set<String> = force ? [key] : []
-        var changed = Set<String>(), changedIds = Set<String>()
-        switch read {
-        case .fresh(var snap, let gone):
-            // A prune can come while the read runs.
-            guard tracked.contains(where: { $0.ref.storeKey == key }) else { break }
-            let prior = snapshots[key]
-            snap = ProjectStore.carried(snap, from: prior)
-            let covered = started.map { s in localWrites.filter { $0.project == key && $0.at <= s } } ?? []
-            let kept = keep(key, snap, after: prior, gone: gone, covered: covered, rows: true)
-            changed = kept.keys
-            changedIds = kept.ids
-            if kept.drew { projects.insert(key) }
-            let away = kept.away
-            queueComments(key, prior: away ? nil : prior, started: started)
-        case .failed(let why):
-            errors[key] = why
-        case .limited(let why, let pause):
-            errors[key] = why
-            if let ws = workspace(of: key) { cooldown[ws] = now().addingTimeInterval(pause) }
-            fallthrough
-        case .skipped:
-            if let end = workspace(of: key).flatMap({ cooldown[$0] }) { later(key, at: end) }
-        case .taken, .timedOut:
-            break
-        }
-        relations.refresh(changed: changed, ids: changedIds)
-        publish(projects.isEmpty ? nil : DataChange([.projects, .intake], projects: projects, origin: force ? .user : .poll))
-        runAgain([key])
-        pumpComments()
-    }
-
-    /// Keeps a new read of a tracked project, from the tracker or from the daemon. `base` is the read before it, and `covered`
-    /// are the writes that this read shows. `keys` and `ids` name the items that moved. `drew`: the view changed.
-    private func keep(_ key: String, _ snap: ProjectSnapshot, after base: ProjectSnapshot?, gone: Set<String>, covered: [LocalWrite],
-                      rows: Bool) -> (drew: Bool, keys: Set<String>, ids: Set<String>, away: Bool) {
+    /// Keeps a new read of a tracked project. `base` is the read before it, and `covered` are the writes that this read shows.
+    /// `keys` and `ids` name the items that moved. `drew`: the view changed.
+    private func keep(_ key: String, _ snap: ProjectSnapshot, after base: ProjectSnapshot?, gone: Set<String>,
+                      covered: [LocalWrite]) -> (drew: Bool, keys: Set<String>, ids: Set<String>) {
         errors[key] = nil
         let old = Dictionary((base?.items ?? []).map { ($0.id, $0.activityAt) }, uniquingKeysWith: { a, _ in a })
         let moved = snap.items.filter { old[$0.id] != $0.activityAt }
@@ -719,122 +321,14 @@ final class ProjectStore {
         let away = base.map { now().timeIntervalSince($0.fetchedAt) > awayAfter } ?? false
         let snap = away ? ProjectStore.settled(snap) : snap
         let before = digest(of: key)
-        absorb(snap, gone: gone, away: away ? ids : nil, rows: rows)
+        absorb(snap, gone: gone, away: away)
         drop(covered)
         relations.forget(project: key, keeping: Set(snap.items.map { $0.key.uppercased() } + (snap.index ?? []).compactMap { $0.key?.uppercased() }))
         save()
-        return (before != digest(of: key), Set(moved.map(\.key)), ids, away)
+        return (before != digest(of: key), Set(moved.map(\.key)), ids)
     }
-
-    /// True while comment reads wait or run.
-    var commentsPending: Bool { commentRun != nil || !commentOrder.isEmpty }
-
-    /// Picks the items for the comment read after a list read. A first read and a read after a long break pick none.
-    private func queueComments(_ key: String, prior: ProjectSnapshot?, started: Date?) {
-        guard let prior, let snap = snapshots[key] else {
-            commentWant[key] = nil
-            commentAny[key] = nil
-            commentQueue[key] = nil
-            return
-        }
-        let live = isLive(key)
-        let named = commentWant.removeValue(forKey: key) ?? []
-        var anyComment = false
-        if let at = commentAny[key], let started, at <= started {
-            anyComment = true
-            commentAny[key] = nil
-        }
-        let t = ProjectStore.commentTargets(old: prior, new: snap, live: live, named: named, anyComment: anyComment, cap: commentCap)
-        if !t.read.isEmpty {
-            commentQueue[key, default: []].formUnion(t.read)
-            if !commentOrder.contains(key) { commentOrder.append(key) }
-        }
-        if live && !t.rest.isEmpty { commentWant[key] = Set(t.rest) }
-    }
-
-    /// Reads the comments of the queued items, one project at a time, when no list read holds a key.
-    private func pumpComments() {
-        guard commentRun == nil, owner.isEmpty, !hold, daemonRead == nil else { return }
-        while !commentOrder.isEmpty {
-            let key = commentOrder.removeFirst()
-            guard let ids = commentQueue.removeValue(forKey: key), let snap = snapshots[key],
-                  tracked.contains(where: { $0.ref.storeKey == key }),
-                  let client = trackers.tracker(snap.summary.ref.workspace) else { continue }
-            let live = isLive(key)
-            let targets = snap.items.filter { ids.contains($0.id) && (live || $0.commentsDue) }
-                .sorted { $0.activityAt > $1.activityAt }.prefix(commentCap)
-                .compactMap { i in i.ref(in: snap.summary.ref).map { (id: i.id, at: i.activityAt, ref: $0) } }
-            if targets.isEmpty { continue }
-            let summary = snap.summary
-            commentRuns += 1
-            let id = commentRuns
-            let task = CallPriority.task(.background) { [weak self] in
-                guard let self = self else { return }
-                let r = await ProjectStore.readComments(client, summary, targets)
-                await MainActor.run {
-                    guard self.commentRun?.id == id else { return }
-                    self.commentRun = nil
-                    self.mergeComments(key, r)
-                    self.pumpComments()
-                }
-            }
-            commentRun = (id, key, now(), task)
-            after(maxRead + 1, true) { [weak self] in self?.releaseStuckReads() }
-            return
-        }
-    }
-
-    /// One comment call for each item. A failed call leaves its item due. A rate limit stops the read.
-    private static func readComments(_ t: any Tracker, _ p: ProjectSummary,
-                                     _ targets: [(id: String, at: Date, ref: ItemRef)]) async -> [String: (at: Date, comments: [Comment])] {
-        let started = Date()
-        var out: [String: (at: Date, comments: [Comment])] = [:]
-        var limited = false
-        for target in targets {
-            guard !Task.isCancelled else { break }
-            do { out[target.id] = (target.at, try await t.comments(target.ref)) } catch ProviderError.rateLimited {
-                limited = true
-                break
-            } catch {}
-        }
-        var e = LogEntry(level: limited ? .warn : .ok, area: .sync, job: "\(ENV.trackerName(p.ref.account)) comments", subject: p.identifier, host: p.ref.workspace,
-                         message: limited ? "\(ENV.trackerName(p.ref.account)) limits the rate. Read \(out.count) of \(targets.count) items."
-                                          : "\(out.count) of \(targets.count) items",
-                         ms: Int(Date().timeIntervalSince(started) * 1000))
-        e.verbose = limited ? nil : true
-        APP_LOG.write(e)
-        return out
-    }
-
-    /// Applies a comment read to the current snapshot. The change goes through `absorb`: feed lines, notifications and event rows.
-    private func mergeComments(_ key: String, _ read: [String: (at: Date, comments: [Comment])]) {
-        guard tracked.contains(where: { $0.ref.storeKey == key }), let cur = polled[key] ?? snapshots[key],
-              let merged = ProjectStore.merged(cur, read) else { return }
-        let before = digest(of: key)
-        absorb(merged)
-        read.keys.forEach { commentActors[$0] = nil }
-        save()
-        if before != digest(of: key) { publish(DataChange(.projects, projects: [key], origin: .poll)) }
-    }
-
-    /// The forced refreshes that came during the refresh of `keys`: one more run for all of them.
-    private func runAgain(_ keys: [String]) {
-        let next = keys.filter { again[$0] != nil }
-        guard !next.isEmpty else { return }
-        let waiters = next.flatMap { again.removeValue(forKey: $0) ?? [] }
-        let lane: CallPriority = next.contains { againUser.contains($0) } ? .user : .background
-        againUser.subtract(next)
-        refresh(next, force: true, priority: lane) { ok in waiters.forEach { $0(ok) } }
-    }
-
-    private func workspace(of key: String) -> String? { tracked.first { $0.ref.storeKey == key }?.ref.workspace }
 
     private func account(of key: String) -> AccountID? { tracked.first { $0.ref.storeKey == key }?.ref.account }
-
-    /// Events reach the project: the cloud pushes its webhooks, or its account has a live feed. Then it does not poll.
-    func isLive(_ key: String) -> Bool {
-        (liveKeys.contains(key) && relayIsLive()) || account(of: key).map(feedIsLive) == true
-    }
 
     /// For the header chip. It keeps the Plane chip as it is.
     func showsLive(_ key: String) -> Bool {
@@ -844,47 +338,17 @@ final class ProjectStore {
     /// A feed went up or down: the headers draw again.
     func feedLiveChanged() { publish(DataChange(.projects, origin: .event)) }
 
-    /// Refreshes the key at `at`. Keys with the same time share one refresh.
-    private func later(_ key: String, at: Date) {
-        if waiting.values.contains(where: { $0.contains(key) }) { return }
-        if waiting[at] != nil { waiting[at]?.insert(key); return }
-        waiting[at] = [key]
-        after(max(0, at.timeIntervalSince(now())), true) { [weak self] in
-            guard let self, let keys = self.waiting.removeValue(forKey: at) else { return }
-            self.refresh(Array(keys), force: false) { _ in }
-        }
-    }
-
     // A nil project means all tracked projects of the workspace. No events means all.
-    func refreshForEvents(_ events: [(workspace: String, project: String?)], comments: [CommentHint] = [],
-                          done: @escaping (Bool) -> Void) {
+    func refreshForEvents(_ events: [(workspace: String, project: String?)], done: @escaping (Bool) -> Void) {
         let keys = tracked.map(\.ref).filter { ref in
             events.isEmpty || events.contains { $0.workspace == ref.workspace && ($0.project == nil || $0.project == ref.id) }
         }.map(\.storeKey)
-        if keys.isEmpty { done(true); return }
-        if let daemonRead {
-            let request = VendorRefresh(projects: refs(keys), hint: true)
-            Task { @MainActor in
-                _ = await daemonRead(request)
-                DispatchQueue.main.async { done(true) }
-            }
-            return
+        guard let daemonRead, !keys.isEmpty else { done(true); return }
+        let request = VendorRefresh(projects: refs(keys), hint: true)
+        Task { @MainActor in
+            _ = await daemonRead(request)
+            DispatchQueue.main.async { done(true) }
         }
-        for hint in comments {
-            for ref in tracked.map(\.ref) where ref.workspace == hint.workspace && ref.id == hint.project {
-                if let item = hint.item { commentWant[ref.storeKey, default: []].insert(item) } else if commentAny[ref.storeKey] == nil {
-                    commentAny[ref.storeKey] = now()
-                }
-            }
-        }
-        // Both Macs get the same cloud events. The Mac that does not lead waits, so the two do not load at once.
-        guard leads() else {
-            let at = now().addingTimeInterval(otherMacDelay)
-            for k in keys { later(k, at: at) }
-            done(true)
-            return
-        }
-        refresh(keys, force: true, done: done)
     }
 
     /// The comments of an item from its tracker, on the main thread.
@@ -1340,7 +804,7 @@ final class ProjectStore {
                     self.lastError = e.message
                 }
                 done(result)
-                self.refreshAfterWrite(key)
+                self.refresh([key])
             }
         }
     }
@@ -1408,7 +872,7 @@ final class ProjectStore {
                 if failed > 0 { self.lastError = "Could not close \(failed) of \(refs.count) sub-items" }
                 self.record(LocalWrite(project: found.key, at: self.now(), marks: [], items: Dictionary(uniqueKeysWithValues: closed.map { ($0, [.status(state.id)]) }), epics: []))
                 done(failed == 0)
-                self.refreshAfterWrite(found.key)
+                self.refresh([found.key])
             }
         }
     }
@@ -1442,7 +906,7 @@ final class ProjectStore {
                 else if row { self.events.stateSet(found.item, in: snap, to: optionId, actor: actor) }
                 self.record(LocalWrite(project: found.key, at: self.now(), marks: [], items: Dictionary(uniqueKeysWithValues: changed.map { ($0, [.status(optionId)]) }), epics: []), by: actor)
                 done(failed == 0)
-                self.refreshAfterWrite(found.key)
+                self.refresh([found.key])
             }
         }
     }
@@ -1518,7 +982,7 @@ final class ProjectStore {
                     self.publish(DataChange(.projects, projects: [new.projectKey], origin: .user))
                     self.scheduleExpiry()
                     done(.success(made))
-                    self.refreshAfterWrite(new.projectKey)
+                    self.refresh([new.projectKey])
                 }
             }
         }
@@ -1553,7 +1017,7 @@ final class ProjectStore {
         "\(key) has \(n) open sub-item\(n == 1 ? "" : "s"). Close \(n == 1 ? "it" : "them") first."
     }
 
-    /// Answers when the tracker call ends, then starts the refresh. `actor`: an agent or the system is named in the poll rows
+    /// Answers when the tracker call ends, then starts the refresh. `actor`: an agent or the system is named in the rows
     /// of the write. `markHuman` names a human too. The mark ends with the first read that started after the write.
     /// `patch`: what the view shows until that read.
     private func write(_ itemId: String, by actor: EventActor = .user, markHuman: Bool = false, failure: String?,
@@ -1580,7 +1044,7 @@ final class ProjectStore {
                     self.record(LocalWrite(project: found.key, at: self.now(), marks: marked ? [itemId] : [], items: items, epics: []), by: actor)
                 }
                 done(result.isOk)
-                self.refreshAfterWrite(found.key)
+                self.refresh([found.key])
             }
         }
     }
@@ -1598,7 +1062,6 @@ final class ProjectStore {
             rebuild(w.project)
             publish(DataChange(.projects, projects: [w.project], origin: .user))
         }
-        scheduleExpiry()
     }
 
     private func mark(_ id: String, _ actor: EventActor) {
@@ -1635,18 +1098,12 @@ final class ProjectStore {
         if show { Set(ws.map(\.project)).forEach(rebuild) }
     }
 
-    private func expireLocalWrites() {
-        let cutoff = now().addingTimeInterval(-localWriteKeep)
-        // With a daemon read, a write ends only when the copy covers it: a blocked daemon must not undo a click.
-        let old = daemonRead == nil ? localWrites.filter { $0.at <= cutoff } : []
+    /// A stub that no read holds leaves after `madeKeep`. A write ends only when a read covers it.
+    private func expireStubs() {
         let stale = madeItems.filter { now().timeIntervalSince($0.value.at) >= madeKeep }
-        var keys = Set(old.map(\.project))
-        if !old.isEmpty { drop(old, rebuild: false) }
         if !stale.isEmpty {
             stale.keys.forEach { madeItems[$0] = nil }
-            keys.formUnion(stale.values.map(\.project))
-        }
-        if !keys.isEmpty {
+            let keys = Set(stale.values.map(\.project))
             keys.forEach(rebuild)
             publish(DataChange(.projects, projects: keys, origin: .event))
         }
@@ -1654,15 +1111,13 @@ final class ProjectStore {
     }
 
     private func scheduleExpiry() {
-        let writes = daemonRead == nil ? localWrites : []
-        let due = writes.map { $0.at.addingTimeInterval(localWriteKeep) } + madeItems.values.map { $0.at.addingTimeInterval(madeKeep) }
-        guard let first = due.min() else { return }
+        guard let first = madeItems.values.map({ $0.at.addingTimeInterval(madeKeep) }).min() else { return }
         if let at = expiryAt, at <= first { return }
         expiryAt = first
-        after(max(0.01, first.timeIntervalSince(now())), false) { [weak self] in
+        after(max(0.01, first.timeIntervalSince(now()))) { [weak self] in
             guard let self, self.expiryAt == first else { return }
             self.expiryAt = nil
-            self.expireLocalWrites()
+            self.expireStubs()
         }
     }
 
@@ -1811,7 +1266,7 @@ final class ProjectStore {
                 } else {
                     self.triaged(item, action, key: key, project: snap.summary.identifier, commented: text != nil, by: actor)
                 }
-                self.refreshAfterWrite(projectKey) { done($0 && r.isOk) }
+                self.refresh([projectKey]) { done($0 && r.isOk) }
             }
         }
     }
@@ -2015,11 +1470,6 @@ final class ProjectStore {
     /// The open blocker keys of an item, from the relation cache.
     func blockers(of key: String) -> [String] { relations.blockers(of: key) { isDone(key: $0) } }
 
-    /// The window of items by newest activity. Closed items outside it do not load. Open items always load.
-    var snapshotLimit: Int { Self.snapshotLimit(itemsPerProject: PROJECTS_CFG.itemsPerProject) }
-
-    static func snapshotLimit(itemsPerProject n: Int) -> Int { min(300, max(100, n == 0 ? 200 : n)) }
-
     // MARK: Diff
 
     static func diff(_ old: ProjectSnapshot?, _ new: ProjectSnapshot) -> [(itemId: String, ItemChange)] {
@@ -2081,28 +1531,9 @@ final class ProjectStore {
         publish(DataChange(.projects, origin: .user))
     }
 
-    /// The items that left the snapshot and that the tracker does not find. Other items only fell out of the item limit.
-    /// A tracker with an index: an item that is not in the index is gone, with no call. With no index, nothing is gone.
-    /// Else only a "not found" reply counts as removed; at most 20 checks for each poll.
-    static func gone(_ client: Tracker, _ old: ProjectSnapshot?, _ new: ProjectSnapshot) async -> Set<String> {
-        guard let old else { return [] }
-        let ids = Set(new.items.map(\.id))
-        if client is any ItemIndexing {
-            guard let index = new.index else { return [] }
-            let all = Set(index.map(\.id))
-            return Set(old.items.filter { !ids.contains($0.id) && !all.contains($0.id) }.map(\.id))
-        }
-        var out = Set<String>()
-        for item in old.items.filter({ !ids.contains($0.id) }).prefix(20) {
-            guard let ref = item.ref(in: new.summary.ref) else { continue }
-            do { _ = try await client.detail(ref) } catch ProviderError.notFound { out.insert(item.id) } catch {}
-        }
-        return out
-    }
-
-    /// `away`: the ids of the items that changed during a long break. They get one feed line in place of one line each.
-    /// `rows`: false for a read of the daemon. The daemon writes the event rows, the item links and the feed lines.
-    func absorb(_ snap: ProjectSnapshot, gone: Set<String> = [], away: Set<String>? = nil, rows: Bool = true) {
+    /// Takes a new read of a project into the view and tells the changes. The daemon writes the event rows and the feed lines.
+    /// `away`: a read after a long break tells no change.
+    func absorb(_ snap: ProjectSnapshot, gone: Set<String> = [], away: Bool = false) {
         let key = snap.summary.ref.storeKey
         let old = polled[key] ?? snapshots[key]
         let all = ProjectStore.diff(old, snap)
@@ -2126,16 +1557,7 @@ final class ProjectStore {
         digests[key] = nil
         notifyIntake(old: old, new: snap)
         commentActors = commentActors.filter { $0.value.until > now() }
-        if rows {
-            events.tracker(changes, old: old, new: snap, skipState: suppressNotify, actors: writeActors.merging(commentActors.mapValues(\.actor)) { a, _ in a })
-            events.epics(old: old, new: snap, actors: writeActors)
-        }
-        if let away, old != nil {
-            let n = away.subtracting(back).count
-            if n > 0, rows {
-                append([ActivityEntry.make(projectKey: key, itemId: "", change: .away(items: n), actor: nil, url: snap.summary.url,
-                                           at: snap.fetchedAt, itemKey: nil, title: snap.summary.title)])
-            }
+        if away, old != nil {
             suppressNotify.subtract(changes.map(\.itemId))
             return
         }
@@ -2158,7 +1580,6 @@ final class ProjectStore {
             if suppressNotify.contains(pair.itemId) || (me != nil && actor?.lowercased() == me) { own.insert(e.id) }
             return e
         }
-        if rows { append(entries) }
         readActivity.formUnion(own)
         let filtered = zip(changes, entries).filter { !own.contains($1.id) }.map(\.0)
         suppressNotify.subtract(changes.map(\.itemId))
@@ -2288,53 +1709,6 @@ final class ProjectStore {
 }
 
 extension ProjectStore {
-    /// The list of a project. It makes no comment calls: the comment fields come from `previous`, and the stamp tells which items are due.
-    static func snapshot(_ t: any Tracker, _ summary: ProjectSummary, limit: Int,
-                         previous: ProjectSnapshot?) async throws -> ProjectSnapshot {
-        var ref = summary.ref
-        ref.key = summary.identifier
-        let me = try await t.probe().person
-        let states = try await t.statuses(ref)
-        // Before the items: the tracker then knows the pending intake items and does not load them as parents.
-        let intake = try? await (t as? any IntakeTriaging)?.intake(ref)
-        // Before the items too: the adapter then has a fresh member cache. A failure hides the epics and keeps the snapshot.
-        let epics = t.capabilities.contains(.epics) ? try? await (t as? any EpicTracking)?.epics(in: ref) : nil
-        let prevById = Dictionary((previous?.items ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        // An item that only joins the snapshot has no news, as in a first snapshot.
-        let indexed = Set(previous?.index?.map(\.id) ?? [])
-        var items: [Item] = []
-        for var item in try await t.items(ref, since: nil, limit: limit) {
-            if let prev = prevById[item.id] {
-                item.commentCount = prev.commentCount
-                item.lastComment = prev.lastComment
-                item.mentionsMe = prev.mentionsMe
-                item.commentsAt = prev.commentsAt ?? prev.activityAt
-            } else if let previous, !indexed.contains(item.id) {
-                // A new item: its comments are news from the last read. The body is in the list.
-                item.commentsAt = previous.fetchedAt
-                item.mentionsMe = (item.body ?? "").localizedCaseInsensitiveContains("@" + me.name)
-            } else {
-                item.commentsAt = item.activityAt
-            }
-            items.append(item)
-        }
-        var fields = [ProjectField(id: ProjectSnapshot.statusFieldId, name: "Status", options: states)]
-        if t.capabilities.contains(.priority) {
-            fields.append(ProjectField(id: ProjectSnapshot.priorityFieldId, name: "Priority",
-                                       options: StatusOption.priorities.filter { $0.id != "none" }))
-        }
-        let index = try? await (t as? any ItemIndexing)?.index(ref)
-        // With no index, the list holds only the newest items and no epic members. It must not replace a full list.
-        if t is any ItemIndexing, previous?.index != nil, index == nil {
-            throw ProviderError.transport("The item index did not load. OverSire keeps the last list.")
-        }
-        return ProjectSnapshot(summary: summary, statusOptions: states, items: items, fetchedAt: Date(),
-                               fields: fields, me: me.name, meId: me.id, index: index,
-                               intake: intake, epics: epics)
-    }
-}
-
-extension ProjectStore {
     /// The base with the stubs and the writes of its project applied in order. An item that the base does not hold is skipped.
     /// A base item wins over a stub with the same id.
     static func patched(_ base: ProjectSnapshot, _ writes: [LocalWrite], made: [Item] = []) -> ProjectSnapshot {
@@ -2422,21 +1796,6 @@ extension ProjectStore {
                         fields: s.fields, me: s.me, meId: s.meId, index: s.index, intake: s.intake, epics: s.epics)
     }
 
-    /// Copies the comment fields of `cur` to the items that both snapshots have. A merge that landed during a list read stays.
-    static func carried(_ snap: ProjectSnapshot, from cur: ProjectSnapshot?) -> ProjectSnapshot {
-        guard let cur else { return snap }
-        let byId = Dictionary(cur.items.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return withItems(snap, snap.items.map { i in
-            guard let c = byId[i.id], c.pending != true else { return i }
-            var i = i
-            i.commentCount = c.commentCount
-            i.lastComment = c.lastComment
-            i.mentionsMe = c.mentionsMe
-            i.commentsAt = c.commentsAt ?? c.activityAt
-            return i
-        })
-    }
-
     /// Marks the due items as read, with no news. For a read after a long break.
     static func settled(_ snap: ProjectSnapshot) -> ProjectSnapshot {
         withItems(snap, snap.items.map { i in
@@ -2448,37 +1807,6 @@ extension ProjectStore {
         })
     }
 
-    /// Applies a comment read to the items whose activity is still the one that was read. Nil when no item applies.
-    static func merged(_ cur: ProjectSnapshot, _ read: [String: (at: Date, comments: [Comment])]) -> ProjectSnapshot? {
-        var applied = false
-        let name = cur.me ?? ""
-        let items = cur.items.map { i -> Item in
-            guard let r = read[i.id], r.at == i.activityAt else { return i }
-            applied = true
-            var i = i
-            let since = i.commentsAt ?? cur.fetchedAt
-            i.commentCount = r.comments.count
-            i.lastComment = r.comments.last
-            i.mentionsMe = !name.isEmpty && r.comments.contains {
-                $0.createdAt > since && ($0.body ?? "").localizedCaseInsensitiveContains("@" + name)
-            }
-            i.commentsAt = i.activityAt
-            return i
-        }
-        return applied ? withItems(cur, items) : nil
-    }
-
-    /// The items for the next comment read, newest activity first. `rest` holds the items beyond `cap`.
-    /// Live: the items that comment events name, and all changed items when an event names none. Polling: my due items.
-    static func commentTargets(old: ProjectSnapshot, new: ProjectSnapshot, live: Bool, named: Set<String>, anyComment: Bool,
-                               cap: Int) -> (read: [String], rest: [String]) {
-        let before = Dictionary(old.items.map { ($0.id, $0.activityAt) }, uniquingKeysWith: { a, _ in a })
-        let picked = new.items.filter { i in
-            if live { return named.contains(i.id) || (anyComment && before[i.id] != i.activityAt) }
-            return i.commentsDue && i.isMine(new.me)
-        }.sorted { $0.activityAt > $1.activityAt }.map(\.id)
-        return (Array(picked.prefix(cap)), Array(picked.dropFirst(cap)))
-    }
 }
 
 extension ProjectStore {
@@ -2573,7 +1901,7 @@ extension ProjectStore {
             let gone = index.map { all in Set((base?.items ?? []).map(\.id)).subtracting(all) } ?? []
             let covered = localWrites.filter { $0.project == key && $0.at <= doc.fetchedAt }
             let failed = errors[key] != nil
-            let kept = keep(key, ProjectStore.withItems(doc, items), after: base, gone: gone, covered: covered, rows: false)
+            let kept = keep(key, ProjectStore.withItems(doc, items), after: base, gone: gone, covered: covered)
             relations.refresh(changed: kept.keys, ids: kept.ids)
             if kept.drew || failed { touched.insert(key) }
         }

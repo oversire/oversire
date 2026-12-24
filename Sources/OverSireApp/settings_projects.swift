@@ -312,7 +312,6 @@ extension SettingsPage {
                              label: "Check trackers every") { [weak self] i in
             PROJECTS_CFG.pollMinutes = Self.trackerPoll[i]
             saveConfig()
-            self?.app?.projectStore.restartTimer()
         }
         b.addFull(section(.refresh, [
             FieldRow("Check trackers every", note: "For workspaces without a webhook or a live stream, and when the cloud is off.", poll),

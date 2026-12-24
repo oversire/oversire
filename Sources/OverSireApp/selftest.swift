@@ -189,26 +189,6 @@ private func selfTestRunMerge() {
                     ("o/new", [runAt("2026-03-01T00:00:00Z")]),
                     ("o/busy", [runAt("2025-01-01T00:00:00Z", "in_progress")])]
     check(sortedByRecent(unsorted).map { $0.0 } == ["o/busy", "o/new", "o/old", "o/none"], "recent sort order")
-
-    // Live updates: partial refresh merge keeps the other repos and the REPOS order.
-    let oldG = [("o/a", [runAt("2026-01-01T00:00:00Z")]), ("o/b", [runAt("2026-01-02T00:00:00Z")])]
-    let merged = mergeGrouped(oldG, [("o/b", [])], order: ["o/a", "o/b", "o/c"])
-    check(merged.map { $0.0 } == ["o/a", "o/b", "o/c"], "merge order")
-    check(merged[0].1.count == 1 && merged[1].1.isEmpty && merged[2].1.isEmpty, "merge replaces only refreshed repos")
-
-    // detectTransitions(partial:) keeps the statuses of repos it did not refresh.
-    func runURL(_ url: String, _ status: String) -> Run {
-        Run(id: "1", name: "ci", displayTitle: "t", status: status, conclusion: "success",
-            headBranch: "main", headSha: "s", event: "push", url: url,
-            updatedAt: "", createdAt: "", startedAt: nil, number: 1, workflowName: "ci", actorLogin: nil)
-    }
-    let bar = GHActionsBar()
-    bar.grouped = [("o/a", [runURL("a1", "completed")]), ("o/b", [runURL("b1", "completed")])]
-    bar.detectTransitions(bar.grouped)
-    bar.firstLoad = false
-    bar.detectTransitions([("o/a", [runURL("a2", "completed")])], partial: true)
-    check(bar.prevStatuses["b1"] == "completed", "partial transitions keep other repos")
-    check(bar.prevStatuses["a2"] == "completed" && bar.prevStatuses["a1"] == nil, "partial transitions replace refreshed repo")
 }
 
 private func selfTestCloudMisc() {
@@ -224,17 +204,12 @@ private func selfTestCloudMisc() {
     let q = WriteQuota(rowsToday: 40_000, now: noon)
     check(q.projected == 80_000 && q.warn, "quota projection \(q.projected)")
     check(!WriteQuota(rowsToday: 1_000, now: noon).warn, "quota no warning")
-    let repos = ["O/Hooked", "O/Bare", "O/Denied", "O/Waiting"]
-    let sts: [String: HookStatus] = ["O/Denied": .pollingOnly("x"), "O/Waiting": .waiting]
-    check(CloudSetup.unhooked(repos, hooked: nil, statuses: sts).isEmpty, "unhooked unknown before health")
     let rl = try? JSONDecoder().decode(RateLimit.self, from: Data("""
         {"resources":{"core":{"limit":5000,"used":3600,"remaining":1400,"reset":1},
         "graphql":{"limit":5000,"used":100,"reset":1},"search":{"limit":30,"used":30,"reset":1}}}
         """.utf8))
     check(rl?.percent == 72 && rl?.color == C_QUEUED, "rate limit uses the fullest of REST and GraphQL")
     check(rl?.footerLabel == "REST 72% · GQL 2%", "footer shows REST and GraphQL \(rl?.footerLabel ?? "")")
-    check(CloudSetup.unhooked(repos, hooked: ["o/hooked", "o/denied"], statuses: sts) == ["O/Bare", "O/Denied"],
-          "unhooked repos")
     REPO_COLORS = ["o/a": 3, "o/b": 0]
     check(repoColor("o/a") == REPO_PALETTE[3], "repo color keeps its slot")
 }
@@ -375,15 +350,7 @@ private func selfTestRelayPlan() {
     ].compactMap { $0 }
     let plan = RefreshPlan(signals.compactMap { if case .event(let e) = $0 { return e }; return nil },
                            resyncs: signals.compactMap { if case .resync(let a) = $0 { return a }; return nil }, knownRepos: ["O/Kept"])
-    check(plan.repos == ["O/Kept"] && plan.completedRuns.count == 1
-            && plan.completedRuns[0].0 == "O/Kept" && plan.completedRuns[0].1 == "9", "relay plan keeps known repos")
-    check(plan.includePRs, "pull request events refresh PRs")
-    let jobPlan = RefreshPlan(signals.compactMap { if case .event(let e) = $0 { return e }; return nil } + [
-        relayEvent(#"{"seq":9,"deliveryId":"i","repo":"o/kept","kind":"workflow_job","action":"completed","runId":9,"jobId":5}"#),
-        relayEvent(#"{"seq":10,"deliveryId":"j","repo":"o/kept","kind":"workflow_job","action":"in_progress","runId":10,"jobId":6}"#),
-    ].compactMap { if case .event(let e) = $0 { return e }; return nil }, knownRepos: ["O/Kept"])
-    check(jobPlan.jobRuns.count == 1 && jobPlan.jobRuns[0].0 == "O/Kept" && jobPlan.jobRuns[0].1 == "9", "relay plan keeps the run of a completed job")
-    check(jobPlan.startedJobRuns.count == 1 && jobPlan.startedJobRuns[0].0 == "O/Kept" && jobPlan.startedJobRuns[0].1 == "10", "relay plan keeps the run of a started job")
+    check(plan.repos == ["O/Kept"], "relay plan keeps known repos")
     let planned = plan.projects.map { "\($0.workspace)/\($0.project ?? "*")" }
     check(Set(planned) == ["acme/P1", "beta/*"] && planned.count == 2, "relay plan groups plane events \(planned)")
 

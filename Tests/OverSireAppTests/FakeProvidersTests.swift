@@ -13,24 +13,16 @@ final class FakeProvidersTests: XCTestCase {
         return (t, try await t.projects()[0])
     }
 
-    func testSnapshotHasTheFakeItems() async throws {
-        let (t, summary) = try await seeded()
-        let snap = try await ProjectStore.snapshot(t, summary, limit: 50, previous: nil)
-        XCTAssertEqual(Set(snap.items.map(\.title)), ["First fake item", "Second fake item"])
-        XCTAssertEqual(snap.statusOptions.count, 4)
-        XCTAssertNil(snap.intake, "a tracker with no intake has no intake list")
-    }
-
     @MainActor
     func testProjectsTabShowsTheFakeItems() async throws {
         let (t, summary) = try await seeded()
-        let snap = try await ProjectStore.snapshot(t, summary, limit: 50, previous: nil)
+        let snap = try await UIShots.snapshot(t, summary)
         let rows = snap.items.map { ProjectItemRow(item: $0, snap: snap, unread: false, last: nil, w: 600, expanded: false) }
         let text = rows.flatMap { texts($0) }.joined(separator: "\n")
         XCTAssertTrue(text.contains("First fake item"), text)
         XCTAssertTrue(text.contains("Second fake item"), text)
 
-        let header = ProjectHeader(snap: snap, live: false, refreshing: false, filter: nil, updated: "now", w: 600,
+        let header = ProjectHeader(snap: snap, live: false, filter: nil, updated: "now", w: 600,
                                    folded: false, canReorder: false)
         let tip = header.subviews.compactMap { ($0 as? Badge)?.toolTip }.first { $0.contains("ntake") }
         XCTAssertEqual(tip, "Intake is off for this project, or OverSire cannot read it")
@@ -128,66 +120,10 @@ final class LiveSyncTests: XCTestCase {
             ev("2", .run, "in_progress", .run(RunRef(account: host, repo: repo, id: "10"))),
             ev("3", .change, "updated", .change(ChangeRef(repo: other, number: 3, url: other.url))),
             ev("4", .item, "updated", .item(item)),
+            ev("5", .job, "completed", .job(JobRef(run: RunRef(account: host, repo: repo, id: "11"), id: "j1"))),
         ], resyncs: [AccountID(provider: "fake-tracker", id: "ws2")], knownRepos: ["O/Kept"])
         XCTAssertEqual(plan.repos, ["O/Kept"], "unknown repos drop")
-        XCTAssertEqual(plan.completedRuns.map(\.1), ["9"])
-        XCTAssertTrue(plan.includePRs)
         XCTAssertEqual(plan.projects.map { "\($0.workspace)/\($0.project ?? "*")" }, ["ws2/*", "ws/p1"])
-    }
-
-    func testPlanCollectsCompletedJobRuns() {
-        let host = AccountID(provider: "fake-host", id: "o")
-        let repo = RepoRef(account: host, path: "o/kept", url: URL(string: "https://host.fake/o/kept")!)
-        let other = RepoRef(account: host, path: "o/other", url: URL(string: "https://host.fake/o/other")!)
-        func job(_ id: String, _ run: String, _ r: RepoRef, _ action: String) -> ProviderEvent {
-            ev(id, .job, action, .job(JobRef(run: RunRef(account: host, repo: r, id: run), id: "j\(id)")))
-        }
-        let plan = RefreshPlan([
-            job("1", "9", repo, "completed"),
-            job("2", "10", repo, "in_progress"),
-            job("3", "11", other, "completed"),
-            job("4", "9", repo, "completed"),
-        ], knownRepos: ["O/Kept"])
-        XCTAssertEqual(plan.jobRuns.map(\.1), ["9"])
-        XCTAssertEqual(plan.startedJobRuns.map(\.1), ["10"])
-        XCTAssertEqual(plan.repos, ["O/Kept"])
-    }
-
-    func testCIFrameFromHomeSetsWatches() async throws {
-        let ci = FakeCI()
-        let poller = InterestPoller(providers: { _ in ci }, clock: ManualClock(), degraded: { false })
-        _ = poller.events()
-        var leads = true
-        let feed = CIWatchFeed(poller: poller, tracked: { ["Acme/App"] }, leads: { leads })
-        let frame = CIFrame(watches: [CIWatch(repo: "acme/app", ref: "abc", ttl: 600, sha: "abc"),
-                                      CIWatch(repo: "other/repo", ref: "def", ttl: 600, sha: "def")])
-
-        feed.received(frame, fromHome: false)
-        leads = false
-        feed.received(frame, fromHome: true)
-        try await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertTrue(ci.commitPolls.isEmpty, "a member link, or an app that does not lead, sets no watches")
-
-        leads = true
-        feed.received(frame, fromHome: true)
-        await until("one interest poll") { ci.commitPolls.count == 1 }
-        XCTAssertEqual(ci.commitPolls.first?.interest, CIInterest(repo: "Acme/App", sha: "abc"), "only tracked repos, in the spelling of the app")
-        await poller.stop()
-    }
-
-    func testCommentEventsGiveHints() {
-        let tracker = FakeTracker(account: "ws")
-        let item = ItemRef(project: tracker.project, id: "i1", key: "FAKE-1", url: URL(string: "https://tracker.fake/FAKE-1")!)
-        let plan = RefreshPlan([
-            ev("1", .comment, "workitem.comment.created", .item(item)),
-            ev("2", .item, "updated", .item(ItemRef(project: tracker.project, id: "i2", key: "FAKE-2", url: URL(string: "https://tracker.fake/FAKE-2")!))),
-            ev("3", .item, "workitem.comment.updated", .project(tracker.project)),
-        ], knownRepos: [])
-        XCTAssertEqual(plan.comments, [CommentHint(workspace: "ws", project: "p1", item: "i1"),
-                                       CommentHint(workspace: "ws", project: "p1", item: nil)])
-        XCTAssertEqual(plan.projects.map { "\($0.workspace)/\($0.project ?? "*")" }, ["ws/p1"], "the projects are as before")
-        let none = RefreshPlan([ev("4", .item, "updated", .item(item))], knownRepos: [])
-        XCTAssertTrue(none.comments.isEmpty)
     }
 
     func testBigTimerEventsRefreshTheirProject() {
@@ -199,17 +135,13 @@ final class LiveSyncTests: XCTestCase {
         }
         let plan = RefreshPlan([event("1", .item, "updated"), event("2", .comment, "created")], knownRepos: [])
         XCTAssertEqual(plan.projects.map { "\($0.workspace)/\($0.project ?? "*")" }, ["bt.example.com/\(project.id)"])
-        XCTAssertEqual(plan.comments, [CommentHint(workspace: "bt.example.com", project: project.id, item: "i1")])
     }
 
     // OVERSIRE-524: a client reads only the daemons.
     func testClientHasOnlyDaemons() {
-        XCTAssertEqual(LiveSync.sourceKinds(mode: .client, cloud: true, fallback: true, daemonReads: false), [.daemons])
-        XCTAssertEqual(LiveSync.sourceKinds(mode: .full, cloud: false, fallback: false, daemonReads: false), [.polling, .daemons, .feeds])
-        XCTAssertEqual(LiveSync.sourceKinds(mode: .full, cloud: true, fallback: true, daemonReads: false), [.polling, .daemons, .feeds, .cloud, .fallback])
-        XCTAssertEqual(LiveSync.sourceKinds(mode: .full, cloud: true, fallback: true, daemonReads: true), [.daemons, .cloud])
-        XCTAssertEqual(LiveSync.sourceKinds(mode: .full, cloud: false, fallback: false, daemonReads: true), [.daemons])
-        XCTAssertEqual(LiveSync.sourceKinds(mode: .client, cloud: true, fallback: true, daemonReads: true), [.daemons])
+        XCTAssertEqual(LiveSync.sourceKinds(mode: .client, cloud: true), [.daemons])
+        XCTAssertEqual(LiveSync.sourceKinds(mode: .full, cloud: false), [.daemons])
+        XCTAssertEqual(LiveSync.sourceKinds(mode: .full, cloud: true), [.daemons, .cloud])
     }
 
     func testTheOldCloudCursorMoves() throws {

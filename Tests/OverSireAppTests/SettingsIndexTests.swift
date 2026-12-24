@@ -91,7 +91,7 @@ final class SettingsIndexTests: XCTestCase {
     }
 
     func testCommonSearches() {
-        for (q, a) in [("webhook", SettingsAnchor.live), ("theme", .appearance), ("poll", .live), ("quiet", .queue)] {
+        for (q, a) in [("webhook", SettingsAnchor.live), ("theme", .appearance), ("poll", .refresh), ("quiet", .queue)] {
             XCTAssertEqual(SettingsIndex.search(q).first?.anchor, a, q)
         }
     }

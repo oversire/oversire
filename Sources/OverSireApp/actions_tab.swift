@@ -482,7 +482,7 @@ class RepoHeader: NSView {
     @objc func refreshRepo(_ sender: NSButton) {
         guard let app = NSApp.delegate as? GHActionsBar else { return }
         sender.isEnabled = false
-        app.refreshRepos([repo], includePRs: true, completedRuns: []) { _ in }
+        app.readByDaemon([repo]) { _ in }
     }
 }
 

@@ -2,9 +2,7 @@ import Foundation
 import OverSireCore
 
 /// Joins the sources into one stream and drops repeats by id.
-/// While the cloud is live, polling slows to its safety interval.
 public actor EventMerger: EventSource {
-    private let polling: PollingSource?
     private let cloud: CloudSource?
     private let sources: [any EventSource]
     private var seen: RecentIDs
@@ -14,12 +12,11 @@ public actor EventMerger: EventSource {
     private let onCloudHealth: @Sendable (SourceHealth) -> Void
 
     /// onCloudHealth gets each health change of the cloud source.
-    public init(polling: PollingSource?, cloud: CloudSource? = nil, others: [any EventSource] = [], capacity: Int = 2000,
+    public init(cloud: CloudSource? = nil, others: [any EventSource] = [], capacity: Int = 2000,
                 onCloudHealth: @escaping @Sendable (SourceHealth) -> Void = { _ in }) {
-        self.polling = polling
         self.cloud = cloud
         self.onCloudHealth = onCloudHealth
-        sources = [polling as (any EventSource)?, cloud].compactMap { $0 } + others
+        sources = [cloud as (any EventSource)?].compactMap { $0 } + others
         seen = RecentIDs(capacity: capacity)
     }
 
@@ -29,11 +26,7 @@ public actor EventMerger: EventSource {
         return stream
     }
 
-    public func health() async -> SourceHealth {
-        if let cloud, await cloud.health() == .live { return .live }
-        if let polling { return await polling.health() }
-        return await cloud?.health() ?? .off
-    }
+    public func health() async -> SourceHealth { await cloud?.health() ?? .off }
 
     public func stop() {
         tasks.forEach { $0.cancel() }
@@ -54,11 +47,8 @@ public actor EventMerger: EventSource {
         }
         if let cloud {
             let health = await cloud.healthUpdates()
-            tasks.append(Task { [polling, onCloudHealth] in
-                for await h in health {
-                    onCloudHealth(h)
-                    await polling?.setCloudLive(h == .live)
-                }
+            tasks.append(Task { [onCloudHealth] in
+                for await h in health { onCloudHealth(h) }
             })
         }
     }

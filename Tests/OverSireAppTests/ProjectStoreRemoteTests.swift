@@ -139,7 +139,7 @@ final class ProjectStoreRemoteTests: XCTestCase {
             store = ProjectStore(trackers: Trackers(fake), notifier: ProjectNotifier(post: { self.posted.append($0.id) }),
                                  statePath: dir.path + "/state.json", activityPath: dir.path + "/activity.jsonl")
             store.events = EventDesk(outlet: outlet)
-            store.after = timers.after
+            store.after = { [timers] in timers.after($0, false, $1) }
             store.now = { self.clock }
             store.daemonRead = { r in
                 await MainActor.run { self.asked.append(r); return self.answer }
@@ -212,8 +212,13 @@ final class ProjectStoreRemoteTests: XCTestCase {
             ("a click does not end by time", { h in
                 await h.click()
                 h.clock += 3600
-                h.store.poll()
+                h.timers.fireAll()
                 XCTAssertEqual(h.status(), h.done)
+            }),
+            ("after a long break, a change tells nothing", { h in
+                h.clock += 2 * 86400
+                h.store.received(h.copy([h.item(3)], after: 1))
+                XCTAssertEqual(h.posted, [])
             }),
             ("a reset with no doc for a project keeps its snapshot", { h in
                 var d = MirrorDelta()
@@ -272,8 +277,10 @@ final class ProjectStoreRemoteTests: XCTestCase {
                 XCTAssertEqual(count(), [false])
                 XCTAssertEqual(h.posted, [])
             } else {
+                h.store.received(h.copy(after: 1))
+                XCTAssertEqual(count(), [true], "a read without the item keeps the stub")
                 h.clock += h.store.madeKeep
-                h.store.poll()
+                h.timers.fireAll()
                 XCTAssertEqual(count(), [])
             }
         }
@@ -326,35 +333,24 @@ final class ProjectStoreRemoteTests: XCTestCase {
         let h = try await Home()
         h.seed()
         let place = h.key
-        func refresh(force: Bool) async -> Bool {
-            await withCheckedContinuation { c in h.store.refresh([place], force: force) { c.resume(returning: $0) } }
+        func refresh() async -> Bool {
+            await withCheckedContinuation { c in h.store.refresh([place]) { c.resume(returning: $0) } }
         }
-        let polled = await refresh(force: false)
-        XCTAssertTrue(polled)
-        XCTAssertTrue(h.asked.isEmpty, "a poll asks for nothing")
-
-        let good = await refresh(force: true)
+        let good = await refresh()
         XCTAssertTrue(good)
         XCTAssertEqual(h.asked.last?.projects?.map(\.storeKey), [place])
         XCTAssertEqual(h.asked.last?.wait, 20)
         XCTAssertNil(h.store.errors[place])
 
         h.answer = VendorRefreshAnswer(done: true, failed: [VendorFailure(place: place, error: "no token")])
-        let bad = await refresh(force: true)
+        let bad = await refresh()
         XCTAssertFalse(bad)
         XCTAssertEqual(h.store.errors[place], "no token")
 
         h.answer = VendorRefreshAnswer(done: false)
-        let late = await refresh(force: true)
+        let late = await refresh()
         XCTAssertFalse(late, "the wait ended first")
         XCTAssertNil(h.store.errors[place])
-
-        h.answer = VendorRefreshAnswer(done: true, failed: [VendorFailure(place: place, error: "no token")])
-        let asked = h.asked.count, timers = h.timers.pending
-        let written = await withCheckedContinuation { c in h.store.refreshAfterWrite(place) { c.resume(returning: $0) } }
-        XCTAssertFalse(written)
-        XCTAssertEqual(h.asked.count, asked + 1)
-        XCTAssertEqual(h.timers.pending, timers, "no retry plan")
 
         _ = await withCheckedContinuation { c in
             h.store.refreshForEvents([(h.summary.ref.account.id, h.summary.ref.id)]) { c.resume(returning: $0) }

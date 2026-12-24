@@ -9,7 +9,6 @@ final class VendorReaderTests: XCTestCase {
     final class Daemon: HTTPTransport, @unchecked Sendable {
         /// The status of the next refresh calls. 0: no answer. An empty list: a good answer.
         var statuses: [Int] = []
-        var ready = true
         var sent: [VendorRefresh] = []
         var hold = false
         private var held: [CheckedContinuation<Void, Never>] = []
@@ -22,7 +21,7 @@ final class VendorReaderTests: XCTestCase {
 
         @MainActor private func answer(_ r: URLRequest) async throws -> (Int, Data) {
             if r.url!.path == "/v1/vendor-data" {
-                return (200, try JSONEncoder().encode(VendorDataState(ready: ready, polling: false, reader: .app, missing: [], accounts: [])))
+                return (200, try JSONEncoder().encode(VendorDataState(ready: true, polling: false, reader: .app, missing: [], accounts: [])))
             }
             sent.append(try JSONDecoder().decode(VendorRefresh.self, from: r.httpBody ?? Data()))
             if hold { await withCheckedContinuation { held.append($0) } }
@@ -40,140 +39,40 @@ final class VendorReaderTests: XCTestCase {
     @MainActor final class Rig {
         let daemon = Daemon()
         let timers = ManualTimers()
-        let suite = "oversire-vendor-reader-\(UUID().uuidString)"
-        lazy var choice = UserDefaults(suiteName: suite)!
         var isHome = true
-        var accepted = true
         var pulls = 0
-        var changes: [VendorReader.Reader] = []
 
-        func reader(kept: Bool = false) -> VendorReader {
-            if kept { choice.set(true, forKey: VendorReader.choiceKey) }
+        func reader() -> VendorReader {
             let client = DaemonClient(base: URL(string: "http://127.0.0.1:7690")!, token: nil, http: daemon)
-            let r = VendorReader(client: { client }, choice: choice, isHome: { self.isHome },
-                                 pull: { await MainActor.run { self.pulls += 1 }; return true }, accepted: { self.accepted })
+            let r = VendorReader(client: { client }, isHome: { self.isHome }, pull: { await MainActor.run { self.pulls += 1 }; return true })
             let timers = timers
             r.pause = { d in await withCheckedContinuation { c in timers.after(Double(d.components.seconds), false) { c.resume() } } }
-            r.onChange = { self.changes.append($0) }
             return r
         }
     }
 
-    private let both = [DaemonInfo.vendorAccounts, DaemonInfo.vendorData]
-    private var rigs: [Rig] = []
+    private func rig() -> Rig { Rig() }
 
-    private func rig() -> Rig {
-        let r = Rig()
-        rigs.append(r)
-        return r
-    }
-
-    override func tearDown() async throws {
-        for r in rigs { r.choice.removePersistentDomain(forName: r.suite) }
-        rigs = []
-    }
-
-    func testTakeOver() async {
-        struct Row {
-            var name: String
-            var features: [String]
-            var accepted = true
-            var ready = true
-            var isHome = true
-            var takes: Bool
-        }
-        let rows = [
-            Row(name: "ready daemon", features: both, takes: true),
-            Row(name: "old daemon", features: [DaemonInfo.vendorAccounts], takes: false),
-            Row(name: "not ready", features: both, ready: false, takes: false),
-            Row(name: "no accepted list", features: both, accepted: false, takes: false),
-            Row(name: "not the home", features: both, isHome: false, takes: false),
-        ]
-        for row in rows {
-            let rig = rig()
-            rig.accepted = row.accepted
-            rig.daemon.ready = row.ready
-            rig.isHome = row.isHome
-            let r = rig.reader()
-            r.featuresChanged(row.features)
-            await flush()
-            XCTAssertEqual(r.reader, row.takes ? .daemon : .app, row.name)
-            XCTAssertEqual(r.keepsChoice, row.takes, row.name)
-        }
-    }
-
-    func testAsksAgainUntilReady() async {
-        let rig = rig()
-        rig.daemon.ready = false
-        let r = rig.reader()
-        r.featuresChanged(both)
-        await flush()
-        rig.daemon.ready = true
-        rig.timers.fire(through: 30)
-        await until { r.reader == .daemon }
-    }
-
-    func testAcceptedListTakesOverAtOnce() async {
-        let rig = rig()
-        rig.accepted = false
-        let r = rig.reader()
-        r.featuresChanged(both)
-        await flush()
-        rig.accepted = true
-        r.accountsAccepted()
-        await until { r.reader == .daemon }
-    }
-
-    func testStart() async {
-        let fresh = rig().reader()
-        fresh.start()
-        XCTAssertEqual(fresh.reader, .app)
-
-        let rig = rig()
-        rig.daemon.ready = false
-        rig.accepted = false
-        let client: DaemonClient? = nil
-        let r = VendorReader(client: { client }, choice: { rig.choice.set(true, forKey: VendorReader.choiceKey); return rig.choice }(),
-                             isHome: { true }, pull: { true }, accepted: { false })
-        let timers = rig.timers
-        r.pause = { d in await withCheckedContinuation { c in timers.after(Double(d.components.seconds), false) { c.resume() } } }
-        XCTAssertEqual(r.reader, .daemon)
-        r.start()
-        await flush()
-        rig.timers.fire(through: 60)
-        await until { r.reader == .app }
-        XCTAssertTrue(r.keepsChoice)
-        r.featuresChanged(both)
-        XCTAssertEqual(r.reader, .daemon, "no other check")
-    }
-
-    func testKeptChoiceEnds() async {
-        struct Row {
-            var name: String
-            var features: [String]
-            var isHome = true
-        }
-        // The first row is a roll back of the daemon: a later connect has no vendor-data.
-        for row in [Row(name: "old daemon", features: [DaemonInfo.vendorAccounts]), Row(name: "home moved", features: both, isHome: false)] {
-            let rig = rig()
-            let r = rig.reader(kept: true)
-            r.featuresChanged(both)
-            XCTAssertEqual(r.reader, .daemon, row.name)
-            rig.isHome = row.isHome
-            r.featuresChanged(row.features)
-            XCTAssertEqual(r.reader, .app, row.name)
-            XCTAssertFalse(r.keepsChoice, row.name)
-        }
+    func testTooOldDaemon() {
+        XCTAssertEqual(VendorReader.tooOld([DaemonInfo.actions], machine: "mbp"),
+                       "The OverSire daemon on mbp is too old for this app. Run oversire update there.")
+        XCTAssertNil(VendorReader.tooOld([DaemonInfo.actions, DaemonInfo.vendorData], machine: "mbp"))
     }
 
     func testReadPullsAfterTheAnswerAndAHintDoesNot() async {
         let rig = rig()
-        let r = rig.reader(kept: true)
+        let r = rig.reader()
         _ = await r.read(VendorRefresh(repos: ["o/r"], hint: true))
         XCTAssertEqual(rig.pulls, 0)
         let a = await r.read(VendorRefresh(repos: ["o/r"], wait: 20))
         XCTAssertTrue(a.done)
         XCTAssertEqual(rig.pulls, 1)
+
+        rig.isHome = false
+        let b = await r.read(VendorRefresh(repos: ["o/r"], wait: 20))
+        XCTAssertTrue(b.done)
+        XCTAssertEqual(rig.pulls, 2)
+        XCTAssertEqual(rig.daemon.sent.count, 2, "an other Mac does not ask its daemon to read")
     }
 
     func testRefusedReadGoesAgainWithItsMarks() async {
@@ -181,7 +80,7 @@ final class VendorReaderTests: XCTestCase {
         for status in [409, 0] {
             let rig = rig()
             rig.daemon.statuses = [status, status]
-            let r = rig.reader(kept: true)
+            let r = rig.reader()
             let read = Task { await r.read(VendorRefresh(repos: ["o/r"], wait: 600, marks: [mark])) }
             await until { rig.timers.pending == 2 }
             rig.timers.fire(through: 2)
@@ -197,7 +96,7 @@ final class VendorReaderTests: XCTestCase {
         for (status, failed) in [(409, []), (0, [VendorFailure(place: "o/r", error: "refused")])] {
             let rig = rig()
             rig.daemon.statuses = [status]
-            let r = rig.reader(kept: true)
+            let r = rig.reader()
             let read = Task { await r.read(VendorRefresh(repos: ["o/r"], wait: 1)) }
             await until { rig.timers.pending == 2 }
             rig.timers.fire(through: 1)
@@ -208,27 +107,25 @@ final class VendorReaderTests: XCTestCase {
         }
     }
 
-    func testRequestsJoinAndAChangeToTheAppEndsTheTries() async {
+    func testRequestsJoin() async {
         let rig = rig()
         rig.daemon.statuses = [409, 409]
-        let r = rig.reader(kept: true)
+        let r = rig.reader()
         let first = Task { await r.read(VendorRefresh(repos: ["o/a"], wait: 600)) }
         await until { rig.timers.pending == 2 }
         let second = Task { await r.read(VendorRefresh(repos: ["o/b"], wait: 600)) }
         await until { rig.timers.pending == 3 }
-        rig.daemon.statuses = [409]
         rig.timers.fire(through: 2)
         await until { rig.daemon.sent.count == 3 }
         XCTAssertEqual(rig.daemon.sent.last?.repos, ["o/a", "o/b"])
-        r.featuresChanged([])
         let (a, b) = (await first.value, await second.value)
-        XCTAssertFalse(a.done || b.done)
+        XCTAssertTrue(a.done && b.done)
     }
 
     func testSettleWaitsForAReadOfTheSameTurn() async {
         let rig = rig()
         rig.daemon.hold = true
-        let r = rig.reader(kept: true)
+        let r = rig.reader()
         var settled = 0
         Task { _ = await r.read(VendorRefresh(repos: ["o/r"])) }
         Task { await r.settle(limit: .seconds(15)); settled += 1 }

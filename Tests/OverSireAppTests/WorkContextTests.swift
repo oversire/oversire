@@ -139,7 +139,6 @@ final class WorkContextTests: XCTestCase {
 
     func testItemGetReadsTheComments() async {
         let t = ProjectCommentTests.CommentTracker(workspace: "ocral")
-        defer { t.releaseAll() }
         t.setComments("i1", (1...3).map { Comment(id: "c\($0)", author: "ada", createdAt: t0 + Double($0), url: "https://plane/c\($0)", body: "Hi \($0)") })
         let d = seeded(trackers: ProjectCommentTests.Directory(t))
         let (_, o) = await call(d, "item.get", ["key": .string("SLING-1")])
@@ -163,7 +162,6 @@ final class WorkContextTests: XCTestCase {
 
     func testItemMarkdownHasComments() async {
         let t = ProjectCommentTests.CommentTracker(workspace: "ocral")
-        defer { t.releaseAll() }
         t.setComments("i1", [Comment(id: "c2", author: "bob", createdAt: t0 + 2, url: "https://plane/c2", body: "Second"),
                              Comment(id: "c1", author: "ada", createdAt: t0 + 1, url: "https://plane/c1", body: "First")])
         let d = seeded(trackers: ProjectCommentTests.Directory(t))
@@ -181,7 +179,6 @@ final class WorkContextTests: XCTestCase {
 
     func testItemMarkdownCommentFailure() async {
         let t = ProjectCommentTests.CommentTracker(workspace: "ocral")
-        defer { t.releaseAll() }
         t.limited = true
         let d = seeded(trackers: ProjectCommentTests.Directory(t))
         let (o, _) = await markdown(d)
@@ -191,7 +188,6 @@ final class WorkContextTests: XCTestCase {
 
     func testItemMarkdownClipsForCaller() async {
         let t = ProjectCommentTests.CommentTracker(workspace: "ocral")
-        defer { t.releaseAll() }
         let d = seeded(trackers: ProjectCommentTests.Directory(t))
         var big = item(1, title: "Fix the sync")
         big.body = (0..<1_100).map { "Line \($0) of a long body text." }.joined(separator: "\n")

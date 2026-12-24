@@ -240,7 +240,6 @@ struct LiveLineModel: Equatable {
 
     var state: LiveSync.State
     var lastBurst: Date?
-    var pollEvery: TimeInterval = POLL_NORMAL
     /// The live feeds that are up (Big Timer).
     var liveFeeds = 0
     /// A client shows the link to its home, not the cloud.
@@ -280,8 +279,7 @@ struct LiveLineModel: Equatable {
     var detail: String? {
         if let client { return client.detail }
         switch state {
-        case .connecting: return "polling meanwhile"
-        case .error: return "polling every \(Int(pollEvery)) s"
+        case .connecting, .error: return "polling meanwhile"
         default: return nil
         }
     }
