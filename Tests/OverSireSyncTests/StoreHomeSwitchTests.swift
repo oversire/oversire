@@ -132,6 +132,31 @@ final class StoreHomeSwitchTests: XCTestCase {
         XCTAssertEqual(sent.filter { $0.op == .put }.count, 3)
     }
 
+    /// The one-time move (OVERSIRE-1256): a folder with the home "cloud" goes to the home member.
+    func testTheMoveFromTheCloudKeepsTheNewestWrite() async throws {
+        let hub = FakeStoreHub(), home = FakeStoreHub()
+        let t = Date(timeIntervalSince1970: 1_790_000_000)
+        let s = client(replica(SyncedStore.cloudReplica, hub), now: { t })
+        try await s.put(note("mac, newer than home"))
+        try await s.put(note("mac, older than home", id: "n2"))
+        await s.sync()
+        for (id, text, at) in [("n1", "home, older", t - 60), ("n2", "home, newer", t + 60)] {
+            let hlc = HybridClock(device: "home", now: { at }).next()
+            _ = try await home.replication().push([StoreOp(collection: "notes", id: id, op: .put, record: try JSONValue(note(text, id: id)),
+                                                           hlc: hlc, device: "home")])
+        }
+        await s.use(replica("member:g/mbp", home))
+        await s.sync()
+
+        let want = ["mac, newer than home", "home, newer"]
+        let here = try await s.all(Note.self).sorted { $0.id < $1.id }.map(\.text)
+        XCTAssertEqual(here, want)
+        let there = try await home.ops().sorted { $0.id < $1.id }.map {
+            try LocalStore.decoder.decode(Note.self, from: JSONEncoder().encode(XCTUnwrap($0.record))).text
+        }
+        XCTAssertEqual(there, want)
+    }
+
     func testAnotherAppReadsTheNewHome() async throws {
         let mba = FakeStoreHub()
         let a = client(replica("member:g/mba", mba))

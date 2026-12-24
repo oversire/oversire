@@ -7,7 +7,8 @@ import OverSireSync
 let STORE_DIR = CommandLine.arguments.contains("--selftest")
     ? NSTemporaryDirectory() + "oversire-selftest-\(ProcessInfo.processInfo.processIdentifier)/store"
     : (CONFIG_DIR as NSString).appendingPathComponent("store")
-let STORE_WRITES = StoreWrites(store: LocalStore(dir: URL(fileURLWithPath: STORE_DIR)))
+let STORE_WRITES = StoreWrites(store: LocalStore(dir: URL(fileURLWithPath: STORE_DIR)),
+                               sync: URL(fileURLWithPath: STORE_DIR).deletingLastPathComponent().appendingPathComponent("sync"))
 
 /// A store that can read its records without waiting, at start.
 protocol StartReading { func stored<R: StoreRecord>(_ type: R.Type) -> [R] }
@@ -26,11 +27,17 @@ final class StoreWrites: @unchecked Sendable {
     private let lock = NSLock()
     private var current: any Store
     private let local: LocalStore?
+    /// The folder of the sync state, with one folder for each identity.
+    private let sync: URL?
+    private let http: any HTTPTransport
+    /// The sync identity of the home store. `open` sets it.
+    private(set) var device = AppEnvironment.appDevice
     private var home: StoreHome?           // main thread only
     private var watch: Task<Void, Never>?   // main thread only
     private var health: Task<Void, Never>?  // main thread only
     private let syncReport = StoreSyncReport()
     private var last: Task<Void, Never>?   // main thread only
+    private var switching: Task<Void, Never>?   // main thread only
     /// The replica after a 409 of the old home. nil: none now. GroupSync sets it.
     var rehome: @Sendable (StoreNotHome) async -> StoreReplica? = { _ in nil }
     /// The id of the group, for the replica id of its home.
@@ -41,29 +48,47 @@ final class StoreWrites: @unchecked Sendable {
     /// The files on disk under each store. Records of the hub-only collections go here.
     var files: (any Store)? { local }
 
-    init(store: any Store) {
+    init(store: any Store, sync: URL? = nil, http: any HTTPTransport = URLSessionTransport()) {
         current = store
         local = store as? LocalStore
+        self.sync = sync ?? local?.dir.appendingPathComponent("sync")
+        self.http = http
     }
 
-    /// Free mode (`.local` with no SyncedStore yet) keeps the LocalStore. A replica of the same identity changes in place,
-    /// and the SyncedStore keeps its outbox. A new identity (another cloud device) gets a new SyncedStore. Main thread only.
+    /// Chooses the sync identity one time and saves it: the folder of another identity has old clocks and leaves its outbox
+    /// behind. Then makes the SyncedStore, so each write from the start gets a clock. Main thread only.
+    func open(mode: AppMode, relay: RelayConfig) {
+        guard let sync else { return }
+        let file = sync.appendingPathComponent("identity")
+        if let saved = try? String(contentsOf: file, encoding: .utf8), !saved.isEmpty {
+            device = saved
+        } else {
+            // A Mac with a cloud sign-in has its clocks in the folder of its cloud device.
+            device = mode == .full && relay.enabled && !relay.deviceID.isEmpty ? relay.deviceID : AppEnvironment.appDevice
+            try? FileManager.default.createDirectory(at: sync, withIntermediateDirectories: true)
+            try? device.write(to: file, atomically: true, encoding: .utf8)
+        }
+        use(.local(device: device))
+    }
+
+    /// The first call makes the SyncedStore, also with no replica. A replica of the same identity changes in place.
+    /// Another identity (another cloud device) gets a new SyncedStore. Main thread only.
     func use(_ next: StoreHome) {
-        guard let local, next != home else { return }
+        guard let local, let sync, next != home else { return }
         home = next
-        let replica = next.replica(http: URLSessionTransport(), group: group())
+        let replica = next.replica(http: http, group: group())
         let synced = store as? SyncedStore
-        if let synced, next.identity == nil || next.identity == synced.device {
-            Task { await synced.use(replica) }
+        // With no home the SyncedStore stays: its outbox holds the ops.
+        if let synced, replica == nil || next.identity == synced.device {
+            switching = Task { await synced.use(replica) }
             changed(AIOutput.collection)
             return
         }
-        guard let identity = next.identity else { return }
         watch?.cancel()
         health?.cancel()
         if let synced { Task { await synced.stop() } }
-        let rehome = self.rehome
-        let made = ENV.store(local: local, identity: identity, replica: replica, rehome: { await rehome($0) })
+        let made = ENV.store(local: local, sync: sync, identity: next.identity, replica: replica,
+                             rehome: { [weak self] e in await self?.rehome(e) })
         lock.withLock { current = made }
         changed(AIOutput.collection)
         health = Task { [syncReport] in
@@ -79,6 +104,22 @@ final class StoreWrites: @unchecked Sendable {
             }
         }
         syncNow()
+    }
+
+    /// True when each record of this app is on the store home: a sync ends with an empty outbox within `limit`.
+    @MainActor
+    func settled(within limit: Duration) async -> Bool {
+        guard let synced = store as? SyncedStore else { return false }
+        let end = ContinuousClock.now + limit
+        await last?.value
+        await switching?.value
+        while true {
+            let start = Date()
+            await synced.sync()
+            if await synced.pending == 0, let at = await synced.lastSync, at >= start { return true }
+            if ContinuousClock.now >= end { return false }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
     }
 
     /// Tells the pages that a record of the collection changed outside the UI, for example by a runner frame.

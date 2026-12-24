@@ -21,9 +21,15 @@ public protocol LeaseClient: Sendable {
     func release(_ name: String, holder: String) async throws
     /// The lease now, or nil when nobody holds it. Throws StoreNotHome when the daemon is not home.
     func current(_ name: String) async throws -> Lease?
+    /// Tells the daemon that the state of the app is there (OVERSIRE-1252). A second call changes nothing.
+    func handOver() async throws
 }
 
 extension DaemonClient: LeaseClient {
+    public func handOver() async throws {
+        _ = try await send(json("POST", "/v1/state-owner", [String: String]()))
+    }
+
     public func current(_ name: String) async throws -> Lease? {
         let (data, resp) = try await exchange(request("/v1/leases/\(Self.escape(name))"))
         if resp.statusCode == 404 { return nil }
@@ -147,6 +153,13 @@ public final class AutomationOwner: @unchecked Sendable {
             }
             if case .member(let m, _, _) = target { self.unknown(m) }
         }
+    }
+
+    /// Tells the home daemon that the state is there. It then takes the lease and starts the automations.
+    /// Only the app on the home Mac does this.
+    public func handOver() async throws {
+        guard case .member(_, let c, here: true) = home(nil) else { return }
+        try await c.handOver()
     }
 
     /// Gives the lease back, on sleep and on quit. The automations pause until the app on the home asks again.

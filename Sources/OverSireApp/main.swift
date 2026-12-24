@@ -609,6 +609,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         loadConfig()
         LegacyMigration.removeItemSummaryCache()
         UILog.watchMenus()
+        STORE_WRITES.open(mode: MODE, relay: RELAY)
         // The loads of the store owners must see the moved records.
         Task { @MainActor in
             await StoreMigration.runForApp(STORE_WRITES)

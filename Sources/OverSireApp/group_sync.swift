@@ -30,6 +30,12 @@ final class GroupSync {
     // True when the group came after the first read of the daemons. Before it, nil does not mean solo.
     private var loaded = false
     private(set) var runtimes: [String: [ProviderID]] = [:]
+    /// The features of each live daemon.
+    private var features: [String: [String]] = [:]
+    /// The longest wait of one hand-over for the store, and the wait before the next try.
+    var stateLimit: Duration = .seconds(60)
+    var statePause: @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(60)) }
+    private var handOver: Task<Void, Never>?
     /// The base of the /go/ links of each daemon with the feature links.
     private var webs: [String: URL] = [:]
     private var reading: Set<String> = []
@@ -140,9 +146,41 @@ final class GroupSync {
             localHome.toggle()
             onHomeChanged?()
         }
-        writes.use(storeHome(group: group, cloud: cloud, links: live))
+        let up = live
+        // A daemon that comes back can be a new version: read it again.
+        features = features.filter { f in up.contains { $0.machine == f.key } }
+        let home = storeHome(group: group, cloud: cloud, links: up, features: group.flatMap { features[$0.home.rawValue] },
+                             device: writes.device)
+        writes.use(home)
+        handOverState(home)
         desk.update(choice)
-        readRuntimes()
+        readDaemons()
+    }
+
+    // The daemon starts its automations with the mark of the hand-over. Thus the records of this app go there first.
+    // Only the app on the home Mac does this, one time for each link.
+    private func handOverState(_ home: StoreHome) {
+        guard case .member(let l, _) = home, l.local, features[l.machine]?.contains(DaemonInfo.actions) == true else {
+            handOver?.cancel()
+            handOver = nil
+            return
+        }
+        guard handOver == nil else { return }
+        handOver = Task { @MainActor [weak self] in
+            while !Task.isCancelled, let self {
+                if await self.writes.settled(within: self.stateLimit) {
+                    do {
+                        try await self.owner.handOver()
+                        return
+                    } catch {
+                        log.info("State hand-over: \(error.localizedDescription, privacy: .public)")
+                    }
+                } else {
+                    log.info("State hand-over: the records are not on the home yet")
+                }
+                await self.statePause()
+            }
+        }
     }
 
     var choice: RunnerChoice {
@@ -160,17 +198,19 @@ final class GroupSync {
         desk.received(text, from: machine)
     }
 
-    /// The old home answered 409. The named home, when it is live. The group is read again in all cases.
+    /// The old home answered 409. The store home of the named home. The group is read again in all cases.
     func rehome(_ e: StoreNotHome) -> StoreReplica? {
         log.info("Store: \(e.message, privacy: .public)")
         reread()
-        guard let home = e.home, let link = live.first(where: { $0.machine == home }), cloud == nil else { return nil }
-        return StoreHome.member(link).replica(http: http, group: group?.id)
+        guard let home = e.home, var group else { return nil }
+        group.home = MachineName(rawValue: home)
+        return storeHome(group: group, cloud: cloud, links: live, features: features[home], device: writes.device)
+            .replica(http: http, group: group.id)
     }
 
-    // The runtimes of a live daemon come from its whoami, once for each link.
-    private func readRuntimes() {
-        for l in live where runtimes[l.machine] == nil && !reading.contains(l.machine) {
+    // The runtimes and the features of a live daemon come from its whoami, once for each link.
+    private func readDaemons() {
+        for l in live where features[l.machine] == nil && !reading.contains(l.machine) {
             reading.insert(l.machine)
             let client = l.client(http: http)
             Task { [weak self] in
@@ -180,8 +220,9 @@ final class GroupSync {
                     self.reading.remove(l.machine)
                     guard let info else { return }
                     self.runtimes[l.machine] = info.runtimes
+                    self.features[l.machine] = info.features ?? []
                     self.webs[l.machine] = info.has(DaemonInfo.links) ? info.listen.web.flatMap(URL.init(string:)) : nil
-                    self.desk.update(self.choice)
+                    self.apply()
                 }
             }
         }

@@ -459,7 +459,7 @@ final class LiveSync {
     }
 
     private func useCloud(_ link: CloudLink?) {
-        if let group { group.cloud = link } else { STORE_WRITES.use(link.map { .cloud($0) } ?? .local) }
+        if let group { group.cloud = link } else { STORE_WRITES.use(link.map { .cloud($0) } ?? .local(device: STORE_WRITES.device)) }
     }
 
     /// The network path came back: the polls and the store run now, and a source that is down starts again.
