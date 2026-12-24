@@ -1260,7 +1260,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         VERIFY.rank = (may, { [weak self] in
             _ = try? await self?.actions.forward?(MemberCallRequest(action: "finding.rank"))
         })
-        statusJob.mayAct = may
+        statusJob.daemon = { [weak self] req in try await self?.actions.forward?(req) }
         _ = agentCatalog
         watchAgentDefs()
         MainActor.assumeIsolated {
