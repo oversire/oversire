@@ -1229,19 +1229,6 @@ final class ProjectStore {
         return Int(parts[1])
     }
 
-    /// The bodies and labels of intake items. Work item id → detail. Items that the tracker cannot read are left out.
-    func intakeDetails(projectKey: String, items: [IntakeItem], done: @escaping ([String: IntakeDetail]) -> Void) {
-        guard let snap = snapshots[projectKey], let client = trackers.tracker(snap.summary.ref.workspace) as? any IntakeTriaging else { done([:]); return }
-        let project = snap.summary.ref
-        CallPriority.task(.user) {
-            var out = (try? await (client as? any IntakeListing)?.intakeDetails(project)) ?? [:]
-            for i in items.filter({ out[$0.workItemId] == nil }).prefix(50) {
-                if let d = try? await client.intakeDetail(i, in: project) { out[i.workItemId] = d }
-            }
-            DispatchQueue.main.async { done(out) }
-        }
-    }
-
     /// A comment goes first. When it fails, the item stays as it is.
     /// The refresh then moves an accepted item into the list. A row names the actor.
     func triage(projectKey: String, item: IntakeItem, action: IntakeAction, comment: String? = nil, by actor: EventActor = .user,

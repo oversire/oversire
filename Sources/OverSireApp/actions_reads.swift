@@ -3,12 +3,12 @@ import OverSireCore
 import OverSireAI
 
 // The read actions. They read what the app holds and make no tracker or code host calls,
-// except the jobs of one run and the comment read of item.get. Each result has a short summary and JSON data of at most `JSONValue.readLimit` bytes.
+// except the jobs of one run. Each result has a short summary and JSON data of at most `JSONValue.readLimit` bytes.
 struct ReadActions {
     let link: ActionLink
 
     var specs: [ActionSpec] {
-        [workContext, itemGet, itemMarkdown, itemHistory, itemList, prList, prGet, runList, runGet, sessionList, questionList, queueList, activityList, insightsSummary]
+        [workContext, prList, prGet, runList, runGet, sessionList, questionList, queueList, insightsSummary]
     }
 
     private var workContext: ActionSpec {
@@ -21,143 +21,6 @@ struct ReadActions {
             let f = await WorkContext(d).load(key: k)
             guard f.item != nil || !f.prs.isEmpty || !f.sessions.isEmpty else { return .notAllowed("OverSire has no loaded item \(k.uppercased()).") }
             return Self.ok(f.summary, JSONValue(encoding: f))
-        }
-    }
-
-    private var itemGet: ActionSpec {
-        let link = link
-        return ActionSpec(id: "item.get", title: "Item", help: "Reads one item: title, status, group, priority, assignees, labels, parent, Markdown body, "
-                   + "sub-items, comment count and the last comment.", kind: .read, input: ActionSpec.args(["key": ItemActions.key], required: ["key"])) { a in
-            await link.item(a) { d, f, done in
-                var o = JSONValue(encoding: WorkContext.itemFacts(f.item, snap: f.snap, maxBody: nil))?.object ?? [:]
-                o["subItems"] = JSONValue(encoding: f.snap.children(of: f.item.id).map {
-                    WorkFacts.SubItem(key: $0.key, title: $0.title, status: f.snap.statusName($0.statusOptionId), done: f.snap.isFinished($0))
-                })
-                // The list holds no current comment data, so read the comments now. The store keeps nothing of this read.
-                d.projectStore.comments(key: f.item.key) { r in
-                    var count = f.item.commentCount, last = f.item.lastComment
-                    switch r {
-                    case .success(let list):
-                        count = list.count
-                        last = list.last
-                    case .failure:
-                        o["commentsNote"] = .string("\(ENV.trackerName(f.snap.summary.ref.account)) did not answer. The count is from the last read.")
-                    }
-                    o["commentCount"] = .int(count)
-                    if let last { o["lastComment"] = JSONValue(encoding: last) }
-                    done(Self.ok("\(f.item.key): \(f.item.title)", .object(o)))
-                }
-            }
-        }
-    }
-
-    /// The byte limit of the Markdown for a caller. A CLI caller gets a larger limit.
-    static func markdownLimit(_ caller: ActionCaller) -> Int {
-        switch caller {
-        case .cli, .remoteCLI: return 256_000
-        default: return JSONValue.readLimit
-        }
-    }
-
-    private var itemMarkdown: ActionSpec {
-        let link = link
-        return ActionSpec(id: "item.markdown", title: "Item as Markdown", help: "Reads one item as Markdown for an agent: title, facts, link, description and all comments, oldest first.",
-                   kind: .read, input: ActionSpec.args(["key": ItemActions.key], required: ["key"])) { a in
-            let limit = Self.markdownLimit(a.caller)
-            return await link.item(a) { d, f, done in
-                d.projectStore.comments(key: f.item.key) { r in
-                    var o: [String: JSONValue] = ["key": .string(f.item.key)]
-                    var text: String
-                    switch r {
-                    case .success(let list): text = f.item.agentMarkdown(snap: f.snap, comments: list)
-                    case .failure:
-                        text = f.item.agentMarkdown(snap: f.snap, comments: [])
-                        o["commentsNote"] = .string("\(ENV.trackerName(f.snap.summary.ref.account)) did not answer. The comments are missing.")
-                    }
-                    d.projectStore.links(itemId: f.item.id) { urls in
-                        let links = urls.isEmpty ? "" : "\n## Links\n" + urls.map { "- \($0.absoluteString)\n" }.joined()
-                        o["markdown"] = .string(Self.cut(text, to: limit - links.utf8.count) + links)
-                        done(.ok(summary: "\(f.item.key): \(f.item.title)", data: .object(o)))
-                    }
-                }
-            }
-        }
-    }
-
-    /// Cuts the text at the last line end before `limit` bytes and adds a note line.
-    private static func cut(_ text: String, to limit: Int) -> String {
-        guard text.utf8.count > limit else { return text }
-        var bytes = Array(text.utf8.prefix(limit))
-        if let nl = bytes.lastIndex(of: 10) { bytes.removeSubrange(nl...) }
-        let head = String(decoding: bytes, as: UTF8.self)
-        return head + "\n\n_The text is cut at \(limit) bytes._\n"
-    }
-
-    private var itemHistory: ActionSpec {
-        let link = link
-        return ActionSpec(id: "item.history", title: "Item history", help: "The timeline of an item: status changes, field changes and comments, oldest first.",
-                          kind: .read, input: ActionSpec.args(["key": ItemActions.key, "limit": ("integer", "At most this many entries, the newest.")], required: ["key"]),
-                          capability: .timeline) { a in
-            await link.item(a) { d, f, done in
-                guard d.projectStore.has(.timeline, in: f.snap) else { done(ActionLink.unsupported(f.snap, "timeline")); return }
-                d.projectStore.timelineRead(itemId: f.item.id) { r in
-                    switch r {
-                    case .failure(let e): done(.failed(e.message))
-                    case .success(let all):
-                        guard !all.isEmpty else { done(Self.ok("No history.", .object(["entries": .array([])]))); return }
-                        let list = all.sorted { $0.at < $1.at }.suffix(Self.limit(a, 50))
-                        let rows: [JSONValue] = list.map { e in
-                            .object(["at": JSONValue(encoding: e.at) ?? .null, "actor": e.actor.map(JSONValue.string) ?? .null, "kind": .string(e.change.kind),
-                                     "text": .string(e.text), "itemKey": .string(f.item.key)])
-                        }
-                        done(Self.ok("\(rows.count) entr\(rows.count == 1 ? "y" : "ies") for \(f.item.key).", .object(["entries": .array(rows)])))
-                    }
-                }
-            }
-        }
-    }
-
-    private var itemList: ActionSpec {
-        let link = link
-        return ActionSpec(id: "item.list", title: "Items", help: "Lists the loaded items, active first. Filters: `project`, `group` (a list of todo, progress, review, blocked, done), "
-                   + "`assignee` (a name, or me), `label`, `text`, `createdSince` (a day as YYYY-MM-DD). "
-                   + "It lists loaded items only. Returns {items, total}.", kind: .read,
-                   input: ActionSpec.args(["project": ItemActions.project, "group": ("string", "One or more of todo, progress, review, blocked, done. Separate with commas."),
-                                           "assignee": ("string", "An assignee name or id, or me."), "label": ("string", "A label name."),
-                                           "text": ("string", "Words in the key, title or body."),
-                                           "createdSince": ("string", "Only items made on this day or later, as YYYY-MM-DD. An item with no creation time is left out."),
-                                           "limit": ("integer", "At most this many items. Default 50, at most 200.")])) { a in
-            await link.run { d, done in
-                var snaps = Array(d.projectStore.snapshots.values).sorted { $0.summary.identifier < $1.summary.identifier }
-                if let p = a.string("project"), !p.isEmpty {
-                    guard let s = d.projectStore.snapshot(p) else { done(.notAllowed("OverSire has no loaded project \(p).")); return }
-                    snaps = [s]
-                }
-                var since: Date?
-                if let text = a.string("createdSince"), !text.isEmpty {
-                    guard ItemActions.day(text) != nil, let day = EpicActions.parseDay(text) else {
-                        done(.notAllowed("createdSince must be a date as YYYY-MM-DD.")); return
-                    }
-                    since = day
-                }
-                let groups = Set(a.list("group").map { $0.lowercased() })
-                let who = a.string("assignee")?.lowercased(), label = a.string("label")?.lowercased()
-                let all = snaps.flatMap { snap in
-                    snap.sorted(snap.items).filter { i in
-                        if !groups.isEmpty, !groups.contains((snap.option(i.statusOptionId)?.category ?? .todo).rawValue) { return false }
-                        if let who, !who.isEmpty {
-                            let me = [snap.me, snap.meId].compactMap { $0?.lowercased() }
-                            guard i.assignees.contains(where: { who == "me" ? me.contains($0.lowercased()) : $0.lowercased() == who }) else { return false }
-                        }
-                        if let label, !label.isEmpty, !i.labels.contains(where: { $0.lowercased() == label }) { return false }
-                        if let since, !(i.createdAt.map { $0 >= since } ?? false) { return false }
-                        return i.matches(a.string("text") ?? "")
-                    }.map { WorkContext.itemFacts($0, snap: snap, maxBody: 0) }
-                }
-                let shown = Array(all.prefix(Self.limit(a, 50)))
-                done(Self.ok("\(all.count) item\(all.count == 1 ? "" : "s").", .object(["items": JSONValue(encoding: shown) ?? .array([]), "total": .int(all.count)]),
-                             limit: Self.markdownLimit(a.caller)))
-            }
         }
     }
 
@@ -357,27 +220,6 @@ struct ReadActions {
         }
     }
 
-    private var activityList: ActionSpec {
-        let link = link
-        return ActionSpec(id: "activity.list", title: "Activity", help: "Lists the tracker activity, newest first: status changes, comments, assignments. Returns {entries}.", kind: .read,
-                   input: ActionSpec.args(["project": ItemActions.project, "unread": ("boolean", "Only unread entries."),
-                                           "limit": ("integer", "Default 30, at most 200.")])) { a in
-            await link.run { d, done in
-                var pk: String?
-                if let p = a.string("project"), !p.isEmpty {
-                    guard let s = d.projectStore.snapshot(p) else { done(.notAllowed("OverSire has no loaded project \(p).")); return }
-                    pk = s.summary.ref.storeKey
-                }
-                let list = d.projectStore.activity(limit: 500, project: pk).filter { a.bool("unread") != true || $0.unread }.prefix(Self.limit(a, 30))
-                let rows: [JSONValue] = list.map { e in
-                    .object(["at": JSONValue(encoding: e.at) ?? .null, "key": d.projectStore.item(e.itemId).map { .string($0.item.key) } ?? .null,
-                             "text": .string(e.text), "actor": e.actor.map(JSONValue.string) ?? .null, "unread": .bool(e.unread), "url": .string(e.url)])
-                }
-                done(Self.ok("\(rows.count) entr\(rows.count == 1 ? "y" : "ies").", .object(["entries": .array(rows)])))
-            }
-        }
-    }
-
     private var insightsSummary: ActionSpec {
         let link = link
         return ActionSpec(id: "insights.summary", title: "Insights", help: "Reads the counters of Home and Insights: failing and running runs, the CI pass rate of 7 days, open PRs and reviews, "
@@ -414,8 +256,8 @@ struct ReadActions {
 
     // MARK: Rows
 
-    static func ok(_ summary: String, _ data: JSONValue?, limit: Int = JSONValue.readLimit) -> ActionResult {
-        .ok(summary: summary, data: data.map { $0.clipped(to: limit) })
+    static func ok(_ summary: String, _ data: JSONValue?) -> ActionResult {
+        .ok(summary: summary, data: data.map { $0.clipped() })
     }
 
     static func limit(_ a: ActionArgs, _ fallback: Int) -> Int { min(200, max(1, a.int("limit") ?? fallback)) }
@@ -439,23 +281,5 @@ struct ReadActions {
         if let k = d.workstreams.link(runId: r.id)?.key { o["key"] = .string(k) }
         if IGNORED.contains(r) { o["ignored"] = .bool(true) }
         return .object(o)
-    }
-}
-
-private extension ItemChange {
-    var kind: String {
-        switch self {
-        case .added: return "added"
-        case .removed: return "removed"
-        case .closed: return "closed"
-        case .reopened: return "reopened"
-        case .mention: return "mention"
-        case .status: return "status"
-        case .field: return "field"
-        case .assigned: return "assigned"
-        case .unassigned: return "unassigned"
-        case .comments: return "comment"
-        case .away: return "away"
-        }
     }
 }

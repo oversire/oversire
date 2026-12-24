@@ -54,14 +54,9 @@ final class WorkContextTests: XCTestCase {
     }
 
     /// SLING-1 with a sub-item, 2 PRs, a failed run on a PR head, a local session, a session on "studio" and an open question.
-    private func seeded(items extra: Int = 0, trackers: TrackerDirectory? = nil) -> TestAppData {
+    private func seeded() -> TestAppData {
         let d = TestAppData()
-        if let trackers {
-            d.projectStore = ProjectStore(trackers: trackers, notifier: ProjectNotifier(),
-                                          statePath: d.tmp + "/state.json", activityPath: d.tmp + "/activity.jsonl")
-        }
-        var items = [item(1, title: "Fix the sync"), item(2, parent: "i1", status: "s2"), item(3)]
-        items += (0..<extra).map { item(100 + $0, title: String(repeating: "Long title ", count: 8)) }
+        let items = [item(1, title: "Fix the sync"), item(2, parent: "i1", status: "s2"), item(3)]
         d.projectStore.seed(ProjectSnapshot(summary: ProjectSummary(ref: ref, identifier: "SLING", title: "Sling", url: "", closed: false),
                                             statusOptions: [StatusOption(id: "s1", name: "Todo", color: "#000", group: "unstarted"),
                                                             StatusOption(id: "s2", name: "Done", color: "#000", group: "completed")],
@@ -137,78 +132,10 @@ final class WorkContextTests: XCTestCase {
 
     // MARK: Read tools
 
-    func testItemGetReadsTheComments() async {
-        let t = ProjectCommentTests.CommentTracker(workspace: "ocral")
-        t.setComments("i1", (1...3).map { Comment(id: "c\($0)", author: "ada", createdAt: t0 + Double($0), url: "https://plane/c\($0)", body: "Hi \($0)") })
-        let d = seeded(trackers: ProjectCommentTests.Directory(t))
-        let (_, o) = await call(d, "item.get", ["key": .string("SLING-1")])
-        XCTAssertEqual(o["commentCount"] as? Int, 3, "the seeded count is 2")
-        XCTAssertEqual((o["lastComment"] as? [String: Any])?["id"] as? String, "c3")
-        XCTAssertNil(o["commentsNote"])
-        XCTAssertEqual(d.projectStore.item(key: "SLING-1")?.item.commentCount, 2, "the read does not go into the store")
-        XCTAssertEqual(t.lanes, [.user])
-
-        t.limited = true
-        let (_, cached) = await call(d, "item.get", ["key": .string("SLING-1")])
-        XCTAssertEqual(cached["commentCount"] as? Int, 2, "the cached count")
-        XCTAssertEqual(cached["commentsNote"] as? String, "Plane did not answer. The count is from the last read.")
-    }
-
-    private func markdown(_ d: TestAppData, _ caller: ActionCaller = .user) async -> (data: [String: JSONValue], summary: String) {
-        let r = await d.actions.run("item.markdown", ActionArgs(.object(["key": .string("SLING-1")]), caller: caller))
-        guard case .ok(let summary, let data) = r, let o = data?.object else { XCTFail("\(r)"); return ([:], "") }
-        return (o, summary)
-    }
-
-    func testItemMarkdownHasComments() async {
-        let t = ProjectCommentTests.CommentTracker(workspace: "ocral")
-        t.setComments("i1", [Comment(id: "c2", author: "bob", createdAt: t0 + 2, url: "https://plane/c2", body: "Second"),
-                             Comment(id: "c1", author: "ada", createdAt: t0 + 1, url: "https://plane/c1", body: "First")])
-        let d = seeded(trackers: ProjectCommentTests.Directory(t))
-        let (o, summary) = await markdown(d)
-        XCTAssertEqual(summary, "SLING-1: Fix the sync")
-        XCTAssertEqual(o["key"]?.string, "SLING-1")
-        XCTAssertNil(o["commentsNote"])
-        let text = o["markdown"]?.string ?? ""
-        XCTAssertTrue(text.hasPrefix("# Fix the sync"), text)
-        XCTAssertTrue(text.contains("## Comments"), text)
-        let first = text.range(of: "@ada"), second = text.range(of: "@bob")
-        XCTAssertNotNil(first)
-        XCTAssertTrue(first != nil && second != nil && first!.lowerBound < second!.lowerBound, "oldest first")
-    }
-
-    func testItemMarkdownCommentFailure() async {
-        let t = ProjectCommentTests.CommentTracker(workspace: "ocral")
-        t.limited = true
-        let d = seeded(trackers: ProjectCommentTests.Directory(t))
-        let (o, _) = await markdown(d)
-        XCTAssertTrue(o["markdown"]?.string?.hasSuffix("## Comments\n_None_\n") == true, o["markdown"]?.string ?? "")
-        XCTAssertEqual(o["commentsNote"]?.string, "Plane did not answer. The comments are missing.")
-    }
-
-    func testItemMarkdownClipsForCaller() async {
-        let t = ProjectCommentTests.CommentTracker(workspace: "ocral")
-        let d = seeded(trackers: ProjectCommentTests.Directory(t))
-        var big = item(1, title: "Fix the sync")
-        big.body = (0..<1_100).map { "Line \($0) of a long body text." }.joined(separator: "\n")
-        XCTAssertGreaterThan(big.body!.utf8.count, 30_000)
-        d.projectStore.seed(ProjectSnapshot(summary: ProjectSummary(ref: ref, identifier: "SLING", title: "Sling", url: "", closed: false),
-                                            statusOptions: [StatusOption(id: "s1", name: "Todo", color: "#000", group: "unstarted")],
-                                            items: [big], fetchedAt: t0))
-        let whole = await markdown(d, .cli(agent: nil)).data["markdown"]?.string ?? ""
-        XCTAssertFalse(whole.contains("_The text is cut"))
-        XCTAssertTrue(whole.contains("Line 1099 of"))
-        let cut = await markdown(d, .user).data["markdown"]?.string ?? ""
-        XCTAssertTrue(cut.hasSuffix("\n_The text is cut at \(JSONValue.readLimit) bytes._\n"), String(cut.suffix(80)))
-        XCTAssertLessThanOrEqual(cut.utf8.count, JSONValue.readLimit + 64)
-        XCTAssertFalse(cut.contains("Line 1099 of"))
-        XCTAssertEqual(ReadActions.markdownLimit(.cli(agent: "codex")), 256_000)
-    }
-
     func testReadToolsAreReadKind() {
         let kind = Dictionary(uniqueKeysWithValues: TestAppData().actions.all.map { ($0.id, $0.kind) })
-        for id in ["work.context", "item.get", "item.markdown", "item.list", "pr.list", "pr.get", "run.list", "run.get", "session.list", "question.list",
-                   "queue.list", "activity.list", "insights.summary", "cloud.status"] {
+        for id in ["work.context", "pr.list", "pr.get", "run.list", "run.get", "session.list", "question.list",
+                   "queue.list", "insights.summary", "cloud.status"] {
             XCTAssertEqual(kind[id], .read, id)
         }
     }
@@ -223,15 +150,6 @@ final class WorkContextTests: XCTestCase {
         XCTAssertEqual((o["prs"] as? [Any])?.count, 2)
         XCTAssertEqual((o["sessions"] as? [Any])?.count, 2)
         XCTAssertNotNil(o["notes"])
-
-        (s, o) = await call(d, "item.get", ["key": .string("SLING-1")])
-        XCTAssertEqual(o["body"] as? String, "The sync drops rows.")
-        XCTAssertEqual(o["commentCount"] as? Int, 2)
-        XCTAssertEqual((o["subItems"] as? [[String: Any]])?.first?["key"] as? String, "SLING-2")
-
-        (s, o) = await call(d, "item.list", ["group": .string("todo"), "assignee": .string("ada")])
-        XCTAssertEqual(o["total"] as? Int, 2)
-        XCTAssertEqual((o["items"] as? [[String: Any]])?.compactMap { $0["key"] as? String }.sorted(), ["SLING-1", "SLING-3"])
 
         (s, o) = await call(d, "pr.list", ["mine": .bool(true)])
         XCTAssertEqual(o["total"] as? Int, 2)
@@ -270,22 +188,9 @@ final class WorkContextTests: XCTestCase {
         (_, o) = await call(d, "queue.list", ["project": .string("OTHER")])
         XCTAssertEqual((o["lanes"] as? [Any])?.count, 0)
 
-        (s, o) = await call(d, "activity.list", ["limit": .int(5)])
-        XCTAssertNotNil(o["entries"] as? [Any])
-
         (s, o) = await call(d, "insights.summary")
         for k in ["runs", "prs", "items", "merged", "sessions"] { XCTAssertNotNil(o[k], k) }
         XCTAssertEqual((o["runs"] as? [String: Any])?["failing"] as? Int, 1)
-    }
-
-    func testListOverTheByteLimitIsCutWithANote() async {
-        let d = seeded(items: 220)
-        let (_, o) = await call(d, "item.list", ["limit": .int(200)])
-        let shown = (o["items"] as? [Any])?.count ?? 0
-        XCTAssertGreaterThan(shown, 0)
-        XCTAssertLessThan(shown, 200)
-        XCTAssertEqual(o["total"] as? Int, 223)
-        XCTAssertEqual(o["cut"] as? String, "items: showing \(shown) of 200")
     }
 
     // MARK: Byte limit

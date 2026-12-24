@@ -223,17 +223,15 @@ final class AppCallsTests: XCTestCase {
         }
     }
 
-    func testRunsPeopleAndActivityLists() async throws {
+    func testRunsPeopleList() async throws {
         let rig = try await EpicRig()
         let posted = Posted()
         let calls = AppCalls(catalog: rig.d.actions) { await posted.add($0) }
         await calls.handle(AppCall(id: "p", action: "people.list", args: .object(["project": .string("FAKE")])))
-        await calls.handle(AppCall(id: "a", action: "activity.list", args: .object(["limit": .int(5)])))
         await calls.handle(AppCall(id: "n", action: "people.list", args: .object(["project": .string("NOPE")])))
         let r = await posted.results
-        XCTAssertEqual(r.map(\.status), [.ok, .ok, .notAllowed])
+        XCTAssertEqual(r.map(\.status), [.ok, .notAllowed])
         XCTAssertNotNil(r[0].data?.array)
-        XCTAssertNotNil(r[1].data?["entries"]?.array)
     }
 
     func testCIReadsAllowed() async {
@@ -353,18 +351,6 @@ final class AppCallsTests: XCTestCase {
         XCTAssertEqual(r.first?.status, .ok, r.first?.summary ?? "")
         let comments = try await rig.fake.comments(item)
         XCTAssertEqual(comments.map(\.body), ["Done in the CLI."])
-    }
-
-    func testRunsItemMarkdown() async throws {
-        let rig = try await EpicRig()
-        let key = rig.items[0].key
-        let posted = Posted()
-        let calls = AppCalls(catalog: rig.d.actions) { await posted.add($0) }
-        await calls.handle(AppCall(id: "c4", action: "item.markdown", args: .object(["key": .string(key)])))
-        let r = await posted.results
-        XCTAssertEqual(r.first?.status, .ok, r.first?.summary ?? "")
-        XCTAssertEqual(r.first?.data?["key"]?.string, key)
-        XCTAssertEqual(r.first?.data?["markdown"]?.string?.hasPrefix("# "), true)
     }
 
     func testMemberActorVia() {

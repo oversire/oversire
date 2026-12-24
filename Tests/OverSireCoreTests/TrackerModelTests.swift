@@ -209,45 +209,6 @@ final class TrackerModelTests: XCTestCase {
         XCTAssertTrue(item("2", status: nil, assignees: ["Ada"], author: nil).isMine("ada"))
     }
 
-    func testAgentMarkdown() {
-        let s = snap([], [todo, doing], workspace: "ocral", title: "Fritz")
-        let draft = Item(id: "u-1", key: "FRITZ-7", title: "Add quick capture", url: "https://app.plane.so/ocral/browse/FRITZ-7/",
-                         statusOptionId: "s1", fields: ["Priority": "High", "Title": "Add quick capture"], assignees: [],
-                         labels: ["ui"], author: nil, updatedBy: nil, updatedAt: Date(), activityAt: Date(),
-                         commentCount: 0, lastComment: nil, mentionsMe: false, body: "Use ⌃⌥N.\n")
-        XCTAssertEqual(draft.agentMarkdown(snap: s, comments: []), """
-        # Add quick capture
-
-        Project: ocral/Fritz · Work item: FRITZ-7 · Status: Todo · Priority: High · Labels: ui
-        https://app.plane.so/ocral/browse/FRITZ-7/
-
-        Use ⌃⌥N.
-
-        ## Comments
-        _None_
-
-        """)
-        let issue = Item(id: "u-2", key: "FRITZ-5", title: "Fix login", url: "https://app.plane.so/ocral/browse/FRITZ-5/",
-                         statusOptionId: "s2", fields: [:], assignees: ["ada"], labels: [], author: "bea", updatedBy: "bea",
-                         updatedAt: Date(), activityAt: Date(), commentCount: 2, lastComment: nil, mentionsMe: false)
-        let c1 = Comment(id: "c1", author: "bea", createdAt: Date(timeIntervalSince1970: 1_700_000_000), url: "", body: "First\nline two")
-        let c2 = Comment(id: "c2", author: "ada", createdAt: Date(timeIntervalSince1970: 1_700_100_000), url: "", body: "Done?")
-        XCTAssertEqual(issue.agentMarkdown(snap: s, comments: [c2, c1]), """
-        # Fix login
-
-        Project: ocral/Fritz · Work item: FRITZ-5 · Status: In progress · Assignees: @ada
-        https://app.plane.so/ocral/browse/FRITZ-5/
-
-        _No description_
-
-        ## Comments
-        - @bea (2023-11-14): First
-          line two
-        - @ada (2023-11-16): Done?
-
-        """)
-    }
-
     func testItemChangeText() {
         let c = Comment(id: "c", author: "grace", createdAt: Date(), url: "")
         XCTAssertEqual(ItemChange.status(from: "Todo", to: "Done").text, "Status: Todo → Done")

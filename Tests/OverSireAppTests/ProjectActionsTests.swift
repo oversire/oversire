@@ -23,9 +23,6 @@ final class ProjectActionsTests: XCTestCase {
         XCTAssertEqual(rows.first?.actorType, .human)
         XCTAssertEqual(rows.first?.payload?["length"], .int(text.count))
         XCTAssertEqual(rows.first?.project, "fake")
-
-        let read = await call(rig, "project.northStar", ["project": .string("FAKE")])
-        XCTAssertEqual(read, .ok(summary: text, data: .object(["text": .string(text)])))
     }
 
     func testSetNorthStarTooLong() async throws {

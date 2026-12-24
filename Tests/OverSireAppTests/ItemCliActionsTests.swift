@@ -87,38 +87,7 @@ final class ItemCliActionsTests: XCTestCase {
         assertNotAllowed(r, "has no attachments.")
     }
 
-    // MARK: Project reads
-
-    func testProjectStatuses() async throws {
-        let rig = try await EpicRig()
-        let r = await run(rig, "project.statuses", ["project": .string("FAKE")])
-        guard case .ok(_, let data) = r, let rows = data?.array else { return XCTFail("\(r)") }
-        XCTAssertEqual(rows.count, 4)
-        XCTAssertEqual(rows[0]["id"]?.string, "s-todo")
-        XCTAssertEqual(rows[0]["group"]?.string, "unstarted")
-        XCTAssertEqual(rows[0]["category"]?.string, "todo")
-        XCTAssertEqual(rows[3]["category"]?.string, "done")
-        assertNotAllowed(await run(rig, "project.statuses", ["project": .string("NOPE")]), "OverSire has no loaded project NOPE.")
-    }
-
-    func testProjectLabels() async throws {
-        let rig = try await EpicRig()
-        let r = await run(rig, "project.labels", ["project": .string("FAKE")])
-        guard case .ok(_, let data) = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(data?.array?.first?["name"]?.string, "bug")
-        XCTAssertEqual(data?.array?.first?["id"]?.string, "l-bug")
-        let none = try await EpicRig(capabilities: [.epics])
-        assertNotAllowed(await run(none, "project.labels", ["project": .string("FAKE")]), "has no labels.")
-    }
-
-    func testProjectPeople() async throws {
-        let rig = try await EpicRig()
-        let r = await run(rig, "project.people", ["project": .string("FAKE")])
-        guard case .ok(_, let data) = r, let rows = data?.array else { return XCTFail("\(r)") }
-        XCTAssertEqual(rows.compactMap { $0["id"]?.string }, ["bob", "me"])
-        XCTAssertEqual(rows.first { $0["id"]?.string == "me" }?["me"]?.bool, true)
-        XCTAssertEqual(rows.first { $0["id"]?.string == "bob" }?["me"]?.bool, false)
-    }
+    // MARK: Options
 
     func testOptionsCallsDoneWithoutProject() async throws {
         let rig = try await EpicRig()
@@ -163,15 +132,13 @@ final class ItemCliActionsTests: XCTestCase {
             let r = await run(rig, id, args)
             guard case .ok = r else { return XCTFail("\(id): \(r)") }
         }
-        let a = await run(rig, "item.get", ["key": .string(k0)])
-        guard case .ok(_, let first?) = a else { return XCTFail("\(a)") }
-        XCTAssertEqual(first["title"]?.string, "Renamed")
-        XCTAssertEqual(first["status"]?.string, "Done")
-        XCTAssertEqual(first["body"]?.string, "New body")
-        let b = await run(rig, "item.get", ["key": .string(k1)])
-        guard case .ok(_, let second?) = b else { return XCTFail("\(b)") }
-        XCTAssertEqual(second["status"]?.string, "In Progress")
-        XCTAssertEqual(second["priority"]?.string, "High")
+        let first = await item(rig)
+        XCTAssertEqual(first?.title, "Renamed")
+        XCTAssertEqual(first?.statusOptionId, "s-done")
+        XCTAssertEqual(first?.body, "New body")
+        let second = await item(rig, 1)
+        XCTAssertEqual(second?.statusOptionId, "s-doing")
+        XCTAssertEqual(second?.fields["Priority"], "High")
         let c = await item(rig, 2)
         XCTAssertEqual(c?.parentId, rig.items[0].id)
     }
@@ -372,55 +339,7 @@ final class ItemCliActionsTests: XCTestCase {
         assertNotAllowed(r, "OverSire has no loaded item LIB-1.")
     }
 
-    // MARK: Reads
-
-    func testItemListGroupListAndCliLimit() async throws {
-        let rig = try await EpicRig(items: 1, tracking: false)
-        for n in 0..<99 { _ = try await rig.fake.create(ItemDraft(title: String(repeating: "Long title \(n) ", count: 6)), in: rig.fake.project) }
-        try await rig.track()
-        let key = rig.items[0].key
-        let set = await run(rig, "item.setStatus", ["key": .string(key), "status": .string("In Review")])
-        XCTAssertEqual(set.summary, "\(key) is In Review.")
-        let two = await run(rig, "item.list", ["project": .string("FAKE"), "group": .string("progress,review"), "limit": .int(200)])
-        guard case .ok(_, let d1) = two else { return XCTFail("\(two)") }
-        XCTAssertEqual(d1?["total"]?.int, 1)
-        let todo = await run(rig, "item.list", ["project": .string("FAKE"), "group": .string("todo,review"), "limit": .int(200)])
-        guard case .ok(_, let d2) = todo else { return XCTFail("\(todo)") }
-        XCTAssertEqual(d2?["total"]?.int, 100)
-        XCTAssertNil(d2?["cut"], "a CLI caller gets the larger limit")
-        XCTAssertGreaterThan(d2?.text.utf8.count ?? 0, JSONValue.readLimit)
-        let ui = await rig.d.actions.run("item.list", ActionArgs(.object(["project": .string("FAKE"), "limit": .int(200)])))
-        guard case .ok(_, let d3) = ui else { return XCTFail("\(ui)") }
-        XCTAssertNotNil(d3?["cut"], "another caller gets the 24,000 bytes limit")
-    }
-
-    // MARK: History, dates and created-since
-
-    func testHistoryReturnsRows() async throws {
-        let rig = try await EpicRig()
-        let key = rig.items[0].key
-        _ = await run(rig, "item.update", ["key": .string(key), "title": .string("Renamed")])
-        let r = await run(rig, "item.history", ["key": .string(key)])
-        guard case .ok(_, let data) = r else { return XCTFail("\(r)") }
-        let rows = data?["entries"]?.array ?? []
-        XCTAssertFalse(rows.isEmpty)
-        XCTAssertEqual(rows.last?["kind"]?.string, "field")
-        XCTAssertTrue(rows.last?["text"]?.string?.contains("Renamed") ?? false)
-        XCTAssertEqual(rows.last?["itemKey"]?.string, key)
-        XCTAssertNotNil(rows.last?["at"]?.string)
-    }
-
-    func testHistoryUnsupported() async throws {
-        let rig = try await EpicRig(capabilities: [.epics])
-        let r = await run(rig, "item.history", ["key": .string(rig.items[0].key)])
-        assertNotAllowed(r, "has no timeline.")
-    }
-
-    func testHistoryItemNotLoaded() async throws {
-        let rig = try await EpicRig()
-        let r = await run(rig, "item.history", ["key": .string("FAKE-99")])
-        assertNotAllowed(r, "OverSire has no loaded item FAKE-99.")
-    }
+    // MARK: Dates
 
     func testUpdateDueDateLocalChange() async throws {
         let rig = try await EpicRig()
@@ -454,18 +373,6 @@ final class ItemCliActionsTests: XCTestCase {
         let made = all.first { $0.title == "T" }
         XCTAssertEqual(made?.startDate, "2026-12-01")
         XCTAssertEqual(made?.estimate, "L")
-    }
-
-    func testListCreatedSince() async throws {
-        let rig = try await EpicRig()
-        let old = await run(rig, "item.list", ["project": .string("FAKE"), "createdSince": .string("2000-01-01")])
-        guard case .ok(_, let d1) = old else { return XCTFail("\(old)") }
-        XCTAssertEqual(d1?["total"]?.int, 3)
-        let future = await run(rig, "item.list", ["project": .string("FAKE"), "createdSince": .string("2999-01-01")])
-        guard case .ok(_, let d2) = future else { return XCTFail("\(future)") }
-        XCTAssertEqual(d2?["total"]?.int, 0)
-        let bad = await run(rig, "item.list", ["project": .string("FAKE"), "createdSince": .string("soon")])
-        assertNotAllowed(bad, "createdSince must be a date as YYYY-MM-DD.")
     }
 
     func testEditBodyAndDueOneCall() async throws {
@@ -519,14 +426,6 @@ final class ItemCliActionsTests: XCTestCase {
         XCTAssertEqual(keys.count, 3)
         XCTAssertTrue(keys.allSatisfy { $0.hasPrefix("FAKE-") })
         assertNotAllowed(await run(rig, "search.all", ["query": .string("Item"), "project": .string("NOPE")]), "OverSire has no loaded project NOPE.")
-    }
-
-    func testMarkdownHasLinks() async throws {
-        let rig = try await EpicRig()
-        _ = await run(rig, "item.link", ["key": .string(rig.items[0].key), "url": .string("https://example.com/spec")])
-        let r = await run(rig, "item.markdown", ["key": .string(rig.items[0].key)])
-        guard case .ok(_, let data) = r else { return XCTFail("\(r)") }
-        XCTAssertTrue(data?["markdown"]?.string?.hasSuffix("\n## Links\n- https://example.com/spec\n") == true, data?["markdown"]?.string ?? "")
     }
 
     // MARK: Agent actor in the marks of the poll rows

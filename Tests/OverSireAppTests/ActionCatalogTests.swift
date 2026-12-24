@@ -806,7 +806,7 @@ final class ActionCatalogTests: XCTestCase {
         let d = seeded()
         let seen = Seen()
         d.actions.forward = { _ in seen.n += 1; return AppCallResult(id: "m", status: .ok, summary: "") }
-        for id in ["page.current", "machine.list", "item.get"] {
+        for id in ["page.current", "machine.list", "pr.list"] {
             _ = await d.actions.run(id, ActionArgs(.object(["key": .string("SLING-1")])))
             XCTAssertNil(d.actions.sentText(id), id)
         }
@@ -960,7 +960,7 @@ final class ActionCatalogTests: XCTestCase {
         for id in MemberCalls.local where d.actions.spec(id) != nil {
             XCTAssertTrue(d.actions.available(id), id)
         }
-        XCTAssertTrue(d.actions.available("item.get"), "a read stays on")
+        XCTAssertTrue(d.actions.available("pr.list"), "a read stays on")
         XCTAssertTrue(d.actions.available("machine.mode"), "a client can switch back to Full")
     }
 
