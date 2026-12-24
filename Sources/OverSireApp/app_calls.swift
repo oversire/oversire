@@ -84,7 +84,6 @@ final class AppCalls: @unchecked Sendable {
         // existing
         "app.refresh": "member only: a client app asks the home app for a mirror",
         "mirror.read": "member only: a client app reads the mirror of the home app",
-        "settings.patch": "member only: a client app sends its settings to the home app",
         "machine.mode": "UI only: it restarts the app and refuses all callers but the user",
         "project.catalogRefresh": "UI only: it fills the project pickers of a client",
         "repo.catalogRefresh": "UI only: it fills the repo pickers of a client",

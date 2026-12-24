@@ -1517,13 +1517,11 @@ func adoptAll(_ c: AppConfig) -> Bool {
 /// Gives the parts that need a restart: the mode, the relay and the machine switch.
 func adoptLive(_ new: AppConfig, mode: AppMode) -> Set<ConfigPart> {
     var c = new
-    if mode == .client { ClientSettings.shared.overlay(&c) }
+    keepShared(&c)
     var restart: Set<ConfigPart> = []
     if (c.mode ?? .full) != mode { restart.insert(.mode) }
     if let r = c.relay, !sameJSON(r, RELAY) { restart.insert(.relay) }
     if let m = c.machines, m.enabled != MACHINES.enabled { restart.insert(.machines) }
-    adoptShared(c)
-    REPOS = PICKED_REPOS
     POLL_NORMAL = max(5, c.pollInterval ?? 30)
     POLL_ACTIVE = max(5, c.pollActiveInterval ?? 10)
     AUTO_UPDATE = c.autoUpdate ?? true
@@ -1550,6 +1548,14 @@ func adoptLive(_ new: AppConfig, mode: AppMode) -> Set<ConfigPart> {
         KEPT_ACCOUNTS = c.accounts ?? []
     }
     return restart
+}
+
+/// A changed file changes only the app part. The shared keys keep their values: the home daemon owns them.
+func keepShared(_ c: inout AppConfig) {
+    c.projects = c.projects ?? PROJECTS_CFG
+    c.ai = c.ai ?? AI_CFG
+    c.machines = c.machines ?? MACHINES
+    apply(homeSettings(from: currentConfig()), to: &c)
 }
 
 func sameJSON<T: Encodable>(_ a: T, _ b: T) -> Bool {
@@ -1591,13 +1597,11 @@ func adoptShared(_ c: AppConfig) {
     MACHINES.sessions = c.machines?.sessions
 }
 
-/// Called after each save. The source app sends the settings doc to the mirror then.
-nonisolated(unsafe) var onConfigSaved: () -> Void = {}
-
 /// Called when a save took keys of another process from the file. It adopts them in the running app.
 nonisolated(unsafe) var onConfigMerged: (AppConfig) -> Void = { _ = adoptLive($0, mode: MODE) }
 
-func saveConfig() {
+/// `send`: the changed shared sections go to the home daemon.
+func saveConfig(send: Bool = true) {
     guard CONFIG_GATE.canSave else { return }
     try? FileManager.default.createDirectory(atPath: CONFIG_DIR, withIntermediateDirectories: true)
     if MODE == .full {
@@ -1611,8 +1615,9 @@ func saveConfig() {
         // The shared sections go to home. This Mac keeps its own sections and the other keys of the file.
         let file = FileManager.default.contents(atPath: CONFIG_PATH).flatMap { try? JSONDecoder().decode(AppConfig.self, from: $0) }
         c = c.clientMerge(file: file ?? c)
-        ClientSettings.shared.sync()
     }
+    // Before the write: the file still holds the old values.
+    if send { ClientSettings.shared.sync() }
     if let data = try? JSONEncoder().encode(c),
        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
        let pretty = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
@@ -1626,5 +1631,4 @@ func saveConfig() {
             log.error("OverSire did not save config.json. The file has an error or cannot be written.")
         }
     }
-    if MODE == .full { onConfigSaved() }
 }

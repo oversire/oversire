@@ -45,9 +45,7 @@ struct MemberCalls {
         let out: AppCallResult
         switch r {
         case .ok(let summary, let data): out = AppCallResult(id: c.id, status: .ok, summary: summary, data: data)
-        case .failed(let m):
-            let conflict = c.action == "settings.patch" && m.hasPrefix("Changed on ")
-            out = AppCallResult(id: c.id, status: .failed, summary: m, data: conflict ? .object(["conflict": .bool(true)]) : nil)
+        case .failed(let m): out = AppCallResult(id: c.id, status: .failed, summary: m)
         case .notAllowed(let m): out = AppCallResult(id: c.id, status: .notAllowed, summary: m)
         }
         if out.status == .notAllowed { log.info("member call refused id=\(c.id, privacy: .public) from=\(c.from.machine, privacy: .public)") }

@@ -18,7 +18,6 @@ protocol MirrorDocSource {
     /// The entries that are not older than `since`.
     func activityDocs(since: Date?) -> [MirrorDoc]
     func catalogDoc() -> MirrorDoc
-    func settingsDoc() -> MirrorDoc
     /// The `ciJobs` docs of the repos. nil: all repos.
     func ciJobDocs(_ repos: [String]?) -> [MirrorDoc]
     func ciCheckDocs(_ repos: [String]?) -> [MirrorDoc]
@@ -60,14 +59,13 @@ final class MirrorPublisher {
         var prs = Set<String>(), allPRs = false
         var activity = false
         var catalog = false
-        var settings = false
         var ciJobs = Set<String>(), allCIJobs = false
         var ciChecks = Set<String>(), allCIChecks = false
         var ciState = false
         var ciHistory = Set<String>(), allCIHistory = false
 
         var isEmpty: Bool {
-            !allProjects && projects.isEmpty && !allRuns && runs.isEmpty && !allPRs && prs.isEmpty && !activity && !catalog && !settings
+            !allProjects && projects.isEmpty && !allRuns && runs.isEmpty && !allPRs && prs.isEmpty && !activity && !catalog
                 && !allCIJobs && ciJobs.isEmpty && !allCIChecks && ciChecks.isEmpty && !ciState && !allCIHistory && ciHistory.isEmpty
         }
 
@@ -77,7 +75,6 @@ final class MirrorPublisher {
             prs.formUnion(o.prs); allPRs = allPRs || o.allPRs
             activity = activity || o.activity
             catalog = catalog || o.catalog
-            settings = settings || o.settings
             ciJobs.formUnion(o.ciJobs); allCIJobs = allCIJobs || o.allCIJobs
             ciChecks.formUnion(o.ciChecks); allCIChecks = allCIChecks || o.allCIChecks
             ciState = ciState || o.ciState
@@ -176,10 +173,8 @@ final class MirrorPublisher {
         case .prs:
             if let ids { pending.prs.formUnion(ids) } else { pending.allPRs = true }
         case .activity: pending.activity = true
-        case .catalog:
-            pending.catalog = true
-            pending.settings = true   // the account summaries follow the accounts
-        case .settings: pending.settings = true
+        case .catalog: pending.catalog = true
+        case .settings: return   // the daemon writes it
         case .ciJobs:
             if let ids { pending.ciJobs.formUnion(ids) } else { pending.allCIJobs = true }
         case .ciChecks:
@@ -276,7 +271,7 @@ final class MirrorPublisher {
         wanted += docs.runDocs(nil)
         wanted += docs.prDocs(nil)
         wanted += docs.activityDocs(since: cutoff())
-        wanted += [docs.catalogDoc(), docs.settingsDoc()]
+        wanted.append(docs.catalogDoc())
         if ci {
             wanted += docs.ciJobDocs(nil)
             wanted += docs.ciCheckDocs(nil)
@@ -323,10 +318,6 @@ final class MirrorPublisher {
             if p.catalog {
                 wanted.append(docs.catalogDoc())
                 scopes.append { $0.kind == .catalog }
-            }
-            if p.settings {
-                wanted.append(docs.settingsDoc())
-                scopes.append { $0.kind == .settings }
             }
             if withCI() {
                 if p.allCIJobs || !p.ciJobs.isEmpty {

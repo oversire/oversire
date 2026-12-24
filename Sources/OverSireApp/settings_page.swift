@@ -191,7 +191,7 @@ final class SettingsPage: Page, NSTextFieldDelegate {
 
     /// The conflict or the failure of the last change to a shared section.
     private func clientBanner() -> NSView? {
-        guard MODE == .client, Self.sharedPages.contains(page) else { return nil }
+        guard Self.sharedPages.contains(page) else { return nil }
         let name = data.clientName
         if let l = offlineLink, let b = l.settingsBanner { return b }
         switch ClientSettings.shared.state {

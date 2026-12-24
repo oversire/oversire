@@ -189,11 +189,12 @@ final class ConfigAdoptTests: XCTestCase {
         l.github = ["trebi-ai"]
         p.setLocal("TREBI", l)
         c.projects = p
+        let repos = PICKED_REPOS, links = PROJECTS_CFG.local("TREBI").github
         let restart = adoptLive(c, mode: .full)
         XCTAssertEqual(restart, [])
-        XCTAssertEqual(PICKED_REPOS, ["a/b"])
         XCTAssertEqual(POLL_NORMAL, 5, "the clamp of loadConfig applies")
-        XCTAssertEqual(PROJECTS_CFG.local("TREBI").github, ["trebi-ai"])
+        XCTAssertEqual(PICKED_REPOS, repos, "the daemon owns the shared keys")
+        XCTAssertEqual(PROJECTS_CFG.local("TREBI").github, links)
     }
 
     func testAdoptLiveNamesTheRestartParts() {

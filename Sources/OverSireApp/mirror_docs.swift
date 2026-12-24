@@ -11,7 +11,6 @@ final class AppMirrorDocs: MirrorDocSource {
     private let projects: () -> [ProjectSummary]
     private let layers: (Layer) -> Set<Capability>
     private let trackers: () -> [String]
-    private let settings: () -> HomeSettings
     private let workspaces: () -> [CatalogWorkspace]
     private let repos: () -> CatalogRepos?
     private let ciJobs: ([String]?) -> [MirrorDoc]
@@ -24,7 +23,6 @@ final class AppMirrorDocs: MirrorDocSource {
 
     init(store: ProjectStore, runs: @escaping () -> [(String, [Run])], prs: @escaping () -> [(String, [ChangeRequest])],
          projects: @escaping () -> [ProjectSummary], layers: @escaping (Layer) -> Set<Capability>, trackers: @escaping () -> [String],
-         settings: @escaping () -> HomeSettings = { homeSettings(from: currentConfig(), accounts: AccountSummary.list(ENV)) },
          workspaces: @escaping () -> [CatalogWorkspace] = { [] }, repos: @escaping () -> CatalogRepos? = { nil },
          ciJobs: @escaping ([String]?) -> [MirrorDoc] = { _ in [] }, ciChecks: @escaping ([String]?) -> [MirrorDoc] = { _ in [] },
          ciState: @escaping () -> MirrorDoc = { MirrorDoc(kind: .ciState, id: MirrorCodec.ciStateID, v: MirrorCodec.version, at: Date(), body: .object([:])) },
@@ -35,7 +33,6 @@ final class AppMirrorDocs: MirrorDocSource {
         self.projects = projects
         self.layers = layers
         self.trackers = trackers
-        self.settings = settings
         self.workspaces = workspaces
         self.repos = repos
         self.ciJobs = ciJobs
@@ -108,11 +105,6 @@ final class AppMirrorDocs: MirrorDocSource {
         let catalog = ClientCatalog(projects: list, capabilities: caps, trackers: trackers(), workspaces: workspaces(), repos: repos())
         return MirrorDoc.make(.catalog, id: MirrorCodec.catalogID, catalog)
             ?? MirrorDoc(kind: .catalog, id: MirrorCodec.catalogID, v: MirrorCodec.version, at: Date(), body: .object([:]))
-    }
-
-    func settingsDoc() -> MirrorDoc {
-        MirrorDoc.make(.settings, id: MirrorCodec.settingsID, settings())
-            ?? MirrorDoc(kind: .settings, id: MirrorCodec.settingsID, v: MirrorCodec.version, at: Date(), body: .object([:]))
     }
 
     func ciJobDocs(_ repos: [String]?) -> [MirrorDoc] { ciJobs(repos) }

@@ -120,10 +120,6 @@ final class ConfigDiffTests: XCTestCase {
     }
 
     func testParts() {
-        var repos = base()
-        repos.repos = ["a/b"]
-        XCTAssertTrue(ConfigDiff(old: base(), new: repos).parts.contains(.shared(.repos)))
-
         var links = base()
         var p = ProjectsConfig()
         var l = p.local("X")
@@ -132,7 +128,6 @@ final class ConfigDiffTests: XCTestCase {
         links.projects = p
         let d = ConfigDiff(old: base(), new: links)
         XCTAssertTrue(d.parts.contains(.shared(.projects)))
-        XCTAssertEqual(d.projects, ["X"])
 
         var mode = base()
         mode.mode = .client
@@ -159,13 +154,10 @@ final class ConfigDiffTests: XCTestCase {
 final class ConfigReloadTests: XCTestCase {
     private final class App: ConfigApplying {
         var calls: [String] = []
-        func applyRepoSelection() { calls.append("repos") }
         func applyProjectSelection() { calls.append("projects") }
-        func refresh(force: Bool, completion: (() -> Void)?) { calls.append("refresh") }
         func updatePolling() { calls.append("polling") }
         func applyShowIn() { calls.append("showIn") }
         func applyWindowHotKey() -> Bool { calls.append("windowKey"); return true }
-        func applyCaptureHotKey() -> Bool { calls.append("captureKey"); return true }
         func showRestartNotice(_ text: String) { calls.append("notice: \(text)") }
     }
 
@@ -226,18 +218,19 @@ final class ConfigReloadTests: XCTestCase {
         let c = edited {
             $0.pollInterval = 77
             var p = $0.projects ?? ProjectsConfig()
+            p.showTab.toggle()
             var l = p.local("TREBI")
             l.github = ["trebi-ai"]
             p.setLocal("TREBI", l)
             $0.projects = p
         }
+        let links = PROJECTS_CFG.local("TREBI").github
         var got = 0
         let o = bus.observe { _ in got += 1 }
         let diff = ConfigReload.apply(c, app: app, desk: desk, mode: .full, bus: bus)
-        XCTAssertEqual(diff.projects, ["TREBI"])
-        XCTAssertEqual(PROJECTS_CFG.local("TREBI").github, ["trebi-ai"])
+        XCTAssertEqual(PROJECTS_CFG.local("TREBI").github, links, "the daemon owns the shared keys")
         XCTAssertEqual(POLL_NORMAL, 77)
-        XCTAssertEqual(app.calls, ["polling", "projects", "captureKey"])
+        XCTAssertEqual(app.calls, ["polling", "projects"])
         clock.advance(1)
         XCTAssertEqual(got, 1)
         await desk.settled()
@@ -246,7 +239,6 @@ final class ConfigReloadTests: XCTestCase {
         XCTAssertEqual(rows[0].kind, .settingsReloaded)
         XCTAssertEqual(rows[0].actorType, .system)
         XCTAssertEqual(rows[0].payload?["parts"], .array([.string("polling"), .string("projects")]))
-        XCTAssertEqual(rows[0].payload?["projects"], .array([.string("TREBI")]))
         XCTAssertNil(rows[0].payload?["restart"])
         withExtendedLifetime(o) {}
     }

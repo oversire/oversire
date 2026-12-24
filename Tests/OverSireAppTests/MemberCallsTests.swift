@@ -198,13 +198,6 @@ final class MemberCallsTests: XCTestCase {
         XCTAssertEqual(b.summary, "No PR.")
     }
 
-    func testSettingsConflictCarriesAFlag() async {
-        let spec = ActionSpec(id: "settings.patch", title: "Patch", help: "", kind: .settings) { _ in .failed("Changed on mbp. Look again.") }
-        let r = await MemberCalls().handle(call("settings.patch"), actions: ActionList([spec])) {}
-        XCTAssertEqual(r.status, .failed)
-        XCTAssertEqual(r.data, .object(["conflict": .bool(true)]))
-    }
-
     func testUnknownActionIsRefused() async {
         let r = await MemberCalls().handle(call("nope.nothing"), actions: ActionList([])) {}
         XCTAssertEqual(r.status, .notAllowed)
