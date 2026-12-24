@@ -10,7 +10,7 @@ CLI parity: The app catalog gets no new `ActionSpec`. Each `ActionSpec` has one 
 
 ## Build and test
 
-- Use `swift test --filter <TestTarget>` while you work, for example `OverSireAppTests` or `TrackerPlaneTests`. A test class name is faster.
+- Use `swift test --filter <TestTarget>` while you work, for example `OverSireAppTests` or `ContractTests`. A test class name is faster.
 - Run the full `swift test` one time, before the handoff.
 - Do not run `swift build` before `swift test`. `swift test` builds the code that it needs.
 - Do not use `swift test --parallel`.

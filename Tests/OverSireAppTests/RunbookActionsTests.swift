@@ -4,7 +4,7 @@ import XCTest
 
 final class RunbookActionsTests: XCTestCase {
     func testTheRunActionsNeedRunbooks() {
-        let run = Set(["runbook.start", "runbook.status", "runbook.approve", "runbook.pause", "runbook.resume", "runbook.stop",
+        let run = Set(["runbook.start", "runbook.approve", "runbook.pause", "runbook.resume", "runbook.stop",
                        "runbook.retry", "runbook.skip", "runbook.markDone"])
         let specs = RunbookActions().specs
         for s in specs { XCTAssertEqual(s.capability, run.contains(s.id) ? .runbooks : nil, s.id) }
@@ -20,6 +20,5 @@ final class RunbookActionsTests: XCTestCase {
         let ids = d.actions.palette(.item("SLING-1", .runbook), data: d).map(\.0.id)
         XCTAssertTrue(ids.contains("runbook.start"))
         XCTAssertTrue(ids.contains("runbook.approve"))
-        XCTAssertFalse(ids.contains("runbook.status"), "a read is not a palette entry")
     }
 }

@@ -3,7 +3,6 @@ import OverSireCore
 import QuartzCore
 import UserNotifications
 import os
-import GitHubKit
 import OverSireSync
 
 let POP_W: CGFloat = 660
@@ -109,7 +108,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             self?.relay.update()
             self?.startQuestions()
             self?.agentIndex.poll()
-            self?.syncPublisher()
         }
         h.onSessions = { [weak self] account in
             self?.agentIndex.hint(account: account)
@@ -133,30 +131,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     lazy var pilot = QueuePilot(writes: STORE_WRITES, store: projectStore, agents: agentIndex)
     lazy var queueLog = QueueLogBook()
     lazy var actions = AppActionCatalog(data: self)
-    /// One instance, so the per-account gate holds across calls.
-    private var madePublisher: MirrorPublisher?
-    /// Sends the settings and the catalog to the mirror of home. It runs only on the app that holds the automations lease.
-    /// Made at the first start, when the group and the machine name are known.
-    var publisher: MirrorPublisher {
-        if let p = madePublisher { return p }
-        let p = makePublisher()
-        madePublisher = p
-        return p
-    }
-
-    private func makePublisher() -> MirrorPublisher {
-        MainActor.assumeIsolated {
-            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-            let name = relay.group?.selfName ?? ProcessInfo.processInfo.hostName.components(separatedBy: ".").first ?? "Mac"
-            return MirrorPublisher(home: { [weak self] in
-                let group = await MainActor.run { self?.relay.group }
-                return await group?.mirrorHome()
-            }, rehome: { [weak self] in
-                let group = await MainActor.run { self?.relay.group }
-                await group?.rereadAndWait()
-            }, appVersion: version, source: AppEnvironment.appDevice, sourceName: name)
-        }
-    }
     /// Reads the mirror of the home daemon. Nil in Full mode.
     lazy var clientMirror: ClientMirror? = {
         guard MODE == .client else { return nil }
@@ -225,8 +199,10 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     /// A delta of the shared copy on the home. The daemon owns the settings and the catalog.
     @MainActor private func applyHome(_ d: MirrorDelta) {
         if let c = d.catalog {
+            projectStore.catalog = c
             projectCatalog.mirrored = c
             catalog.mirrored = c.repos
+            ENV.mirrored = c
         }
         if let s = d.settings {
             let before = homeSettings(from: currentConfig())
@@ -439,11 +415,9 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
         c.onLocalLive = { [weak self] _ in
             Task { @MainActor in await AIHome.shared.connected() }
-            self?.syncPublisher()
         }
         c.group?.onHomeChanged = { [weak self] in
             Task { @MainActor in await AIHome.shared.connected() }
-            self?.syncPublisher()
         }
         return c
     }()
@@ -468,7 +442,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     }
 
     private func launch() {
-        WorkstreamIndex.formats = ENV.keyFormats
         startLogs()
         installMainMenu()
         applyShowIn()
@@ -624,7 +597,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
         NotificationCenter.default.addObserver(forName: AppEnvironment.changed, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            WorkstreamIndex.formats = ENV.keyFormats
             self.applyRepoSelection()
             self.relay.update()
             self.startQuestions()
@@ -669,12 +641,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             self?.agentIndex.didWake()
             self?.questions.didWake()
             self?.machineHub.refresh()
-            if let o = self?.automations { Task { await o.refresh() } }
             self?.whenOnline { if let k = self?.viewedProjectKey() { self?.projectStore.refresh([k]) } }
-        }
-        // A Mac that sleeps gives the lease back. The automations pause until it wakes and asks again.
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            if let o = self?.automations { Task { await o.release() } }
         }
         NotificationCenter.default.addObserver(forName: QuestionHub.changed, object: questions, queue: .main) { [weak self] _ in
             self?.reloadList(DataChange(.questions, origin: .event))
@@ -1126,14 +1093,9 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
     }
 
-    /// The app that runs the automatic actions. Each gate asks it first.
-    var automations: AutomationOwner? { relay.group?.owner }
-
     private func startAutomations() {
-        // A client runs no automation, also with no group.
-        let mode = MODE
-        let may: () -> Bool = { [weak self] in ClientMode.mayAct(mode, owner: self?.automations?.mayAct) }
-        VERIFY.rank = (may, { [weak self] in
+        // "Rank again" shows only on the home Mac.
+        VERIFY.rank = ({ [weak self] in MainActor.assumeIsolated { MODE == .full && self?.thisMacIsHome == true } }, { [weak self] in
             _ = try? await self?.actions.forward?(MemberCallRequest(action: "finding.rank"))
         })
         statusJob.daemon = { [weak self] req in try await self?.actions.forward?(req) }
@@ -1148,15 +1110,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         statusJob.outputs = aiOutputs
         enhanceAgent.outputs = aiOutputs
         groomAgent.outputs = aiOutputs
-        ENV.automationOwner = automations
-        guard let o = automations else { return }
-        NotificationCenter.default.addObserver(forName: AutomationOwner.changed, object: o, queue: .main) { [weak self] _ in
-            log.info("Automations: \(String(describing: o.role), privacy: .public)")
-            self?.reloadList(DataChange(.connection, origin: .event))
-            self?.syncPublisher()
-        }
-        o.daemonReads = MODE == .full
-        o.start()
     }
 
     /// The home daemon runs each action with no body. A client also sends it each click that is not local.
@@ -1246,29 +1199,9 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
     }
 
-    /// The app that holds the lease registers as the source of the home mirror. Home must have the mirror feed.
-    func syncPublisher() {
-        guard MODE == .full, case .owner? = automations?.role else { MainActor.assumeIsolated { madePublisher?.stop() }; return }
-        Task { [weak self] in
-            let client = await MainActor.run { self?.machineHub.local }
-            guard let info = try? await client?.whoami(), info.has(DaemonInfo.mirror) else { return }
-            await MainActor.run {
-                guard let self, case .owner? = self.automations?.role else { return }
-                if self.publisher.isRunning { self.publisher.check() } else { self.publisher.start() }
-            }
-        }
-    }
-
     func applicationWillTerminate(_ note: Notification) {
         MainActor.assumeIsolated { presence.stop() }
         projectStore.flush()
-        guard let o = automations else { return }
-        let done = DispatchSemaphore(value: 0)
-        Task.detached {
-            await o.release()
-            done.signal()
-        }
-        _ = done.wait(timeout: .now() + 1)
     }
 
     // The popover PRs tab lists review requests only.

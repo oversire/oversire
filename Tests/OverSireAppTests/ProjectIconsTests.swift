@@ -1,7 +1,5 @@
 import AppKit
-import GitHubKit
 import OverSireCore
-import OverSireTestKit
 import XCTest
 @testable import OverSireApp
 
@@ -17,17 +15,27 @@ private final class StubHTTP: HTTPTransport, @unchecked Sendable {
     }
 }
 
+/// The answers of `gh api`, by path.
+private final class StubGH: @unchecked Sendable {
+    var bodies: [String: Data] = [:]
+    var calls: [String] = []
+
+    func api(_ path: String) -> Data? {
+        calls.append(path)
+        return bodies[path]
+    }
+}
+
 @MainActor
 final class ProjectIconsTests: XCTestCase {
     private var dir: URL!
-    private var gh: ReplayGH!
+    private var gh: StubGH!
     private var http: StubHTTP!
     private var local: [String: ProjectLocalSettings] = [:]
-    private let notFound = answer("404 Not Found", #"{"message":"Not Found"}"#)
 
     override func setUp() {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("oversire-icons-\(UUID().uuidString)")
-        gh = ReplayGH()
+        gh = StubGH()
         http = StubHTTP()
         local = [:]
     }
@@ -35,7 +43,7 @@ final class ProjectIconsTests: XCTestCase {
     override func tearDown() { try? FileManager.default.removeItem(at: dir) }
 
     private func make(logo: ProjectLogo? = nil) -> ProjectIconStore {
-        let s = ProjectIconStore(github: GitHubClient(commands: gh, http: NoHTTP(), gh: "/bin/sh"), http: http,
+        let s = ProjectIconStore(api: { [gh = gh!] in gh.api($0) }, http: http,
                                  cacheDir: dir.appendingPathComponent("cache"), uploadDir: dir.appendingPathComponent("icons"))
         s.autoSync = false
         s.settings = { [unowned self] in self.local[$0.uppercased()] ?? ProjectLocalSettings() }
@@ -57,17 +65,12 @@ final class ProjectIconsTests: XCTestCase {
     }
 
     private func repoFiles(_ r: String, found: String? = nil) {
-        for p in ProjectIconStore.repoFiles {
-            if p == found {
-                gh.on("GET", "repos/\(r)/contents/\(p)", answer("200 OK", #"{"content":"\#(pngData().base64EncodedString())"}"#))
-            } else {
-                gh.on("GET", "repos/\(r)/contents/\(p)", notFound)
-            }
-        }
+        guard let found else { return }
+        gh.bodies["repos/\(r)/contents/\(found)"] = Data(#"{"content":"\#(pngData().base64EncodedString())"}"#.utf8)
     }
 
     private func avatar(_ o: String) {
-        gh.on("GET", "users/\(o)", answer("200 OK", #"{"avatar_url":"https://avatars.example/u/1?v=4"}"#))
+        gh.bodies["users/\(o)"] = Data(#"{"avatar_url":"https://avatars.example/u/1?v=4"}"#.utf8)
         http.bodies["https://avatars.example/u/1?v=4&s=128"] = pngData(.systemOrange)
     }
 

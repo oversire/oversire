@@ -231,17 +231,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     static let clientScenes = ["client-waiting", "client-live", "client-needs-update", "client-glance-waiting", "client-glance-live", "machines-client", "machines-client-waiting",
                                "client-offline", "client-app-closed", "client-no-source", "client-moving", "client-glance-offline", "machines-client-offline"]
 
-    // OVERSIRE_UISHOTS_AUTO=away, away-closed or paused: the Queue page tells that autopilot runs on mbp, the home,
-    // waits for OverSire on mbp, or waits for the home daemon.
-    static let autoRole: AutomationRole? = {
-        switch ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_AUTO"] {
-        case "away": return .away(home: "mbp", holder: "mbp")
-        case "away-closed": return .away(home: "mbp", holder: nil)
-        case "paused": return .paused("devbox")
-        default: return nil
-        }
-    }()
-
     /// The `cloud.hooks` of the shots: rows only with OVERSIRE_UISHOTS_LIVE.
     static func sampleHooks() -> [HookStatus]? {
         guard live != nil else { return nil }
@@ -1058,21 +1047,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         private func wait() async { try? await Task.sleep(nanoseconds: 3_600_000_000_000) }
     }
 
-    // OVERSIRE_UISHOTS_RUNNING=1: the newest run of the first three repos shows as running, to check the live clock.
-    static func running(_ g: [(String, [Run])]) -> [(String, [Run])] {
-        var g = g
-        var n = 0
-        for i in g.indices where n < 3 {
-            guard let r = g[i].1.first else { continue }
-            let started = isoFmt.string(from: Date().addingTimeInterval(-[70, 900, 30][n]))
-            g[i].1[0] = Run(id: r.id, name: r.name, displayTitle: r.displayTitle, status: "in_progress", conclusion: nil, headBranch: r.headBranch,
-                            headSha: r.headSha, event: r.event, url: r.url, updatedAt: started, createdAt: started, startedAt: started,
-                            number: r.number, workflowName: r.workflowName, actorLogin: r.actorLogin)
-            n += 1
-        }
-        return g
-    }
-
     // OVERSIRE_UISHOTS_STUCK=1: the repo trebi-ai/trebi-ui (else the first repo by name) gets two runs that a newer run replaced, queued for 15 h.
     static func stuck(_ g: [(String, [Run])]) -> [(String, [Run])] {
         var g = g
@@ -1090,25 +1064,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
                      run("46930263764", 134, "queued", nil, created: at(15.5), updated: at(15.5))]
         g[i].1 = stuck + g[i].1.filter { $0.workflowName != "release" }
         return g
-    }
-
-    /// The runs and pull requests of the adapters, in repo order.
-    private static func fetch(_ repos: [String]) async -> ([(String, [Run])], [(String, [ChangeRequest])]) {
-        var runs: [(String, [Run])] = [], prs: [(String, [ChangeRequest])] = []
-        for repo in repos {
-            runs.append((repo, await REPO_CLIENT.runs(repo) ?? []))
-            prs.append((repo, await REPO_CLIENT.changes(repo)))
-        }
-        return (runs, prs)
-    }
-
-    /// One read of each tracked project. The app reads no tracker (the home daemon does), so the shots read it here.
-    @MainActor private func seedProjects() async {
-        guard !UIShots.loading else { return }
-        for p in projectStore.tracked {
-            guard let t = ENV.tracker(p.ref.workspace) else { print("UISHOTS \(p.identifier): no tracker"); continue }
-            do { projectStore.seed(try await Self.snapshot(t, p)) } catch { print("UISHOTS \(p.identifier): \(error)") }
-        }
     }
 
     /// The states, items, intake and epics of one project. The tests read their fake tracker with it.
@@ -1137,31 +1092,28 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             completion?()
             return
         }
-        let repos = REPOS
-        Task {
-            let (found, prs) = await Self.fetch(repos)
-            var runs = found
-            if ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_RUNNING"] == "1" { runs = UIShots.running(runs) }
-            if ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_STUCK"] == "1" { runs = UIShots.stuck(runs) }
-            DispatchQueue.main.async {
-                self.grouped = runs; self.prGrouped = prs
-                if let fx = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_FIXTURES"], let d = FileManager.default.contents(atPath: fx + "/prs.json"),
-                   let list = try? JSONDecoder().decode([UIShots.FixturePR].self, from: d) {
-                    self.prGrouped = Dictionary(grouping: list, by: \.repo).map { r, ps in (r, ps.map { var p = $0.pr; p.mine = $0.mine; return p }) }
-                }
-                self.firstLoad = false; self.lastUpdate = Date()
-                self.workstreams.scan(cards: self.agentIndex.cards, roots: Array(PROJECTS_CFG.orca.roots.values),
-                                      known: Set(self.projectStore.tracked.map { $0.identifier.uppercased() })) {
-                    self.workstreams.rebuild(store: self.projectStore, agents: self.agentIndex, runs: self.grouped, prs: self.prGrouped)
-                    for s in self.workstreams.streams.values.sorted(by: { $0.key < $1.key }) {
-                        print("UISHOTS stream \(s.key) item=\(s.item != nil) agent=\(s.agent.map { "\($0.phase)" } ?? "-") checkouts=\(s.checkouts.map(\.branch)) runs=\(s.runs.map { "\($0.run.workflowName ?? "")#\($0.run.number):\($0.reason)" }.prefix(3)) prs=\(s.prs.map(\.pr.number))")
-                    }
-                    print("UISHOTS unlinked \(self.workstreams.unlinked.count) checkouts \(self.workstreams.checkouts.count)")
-                    self.bus.post(DataChange(.all))
-                }
-                self.bus.post(DataChange(.all))
-                completion?()
+        // The app reads no vendor. The runs and pull requests come from the fixtures and the sample scenes.
+        var runs: [(String, [Run])] = REPOS.map { ($0, []) }
+        if ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_STUCK"] == "1" { runs = UIShots.stuck(runs) }
+        let prs: [(String, [ChangeRequest])] = REPOS.map { ($0, []) }
+        DispatchQueue.main.async {
+            self.grouped = runs; self.prGrouped = prs
+            if let fx = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_FIXTURES"], let d = FileManager.default.contents(atPath: fx + "/prs.json"),
+               let list = try? JSONDecoder().decode([UIShots.FixturePR].self, from: d) {
+                self.prGrouped = Dictionary(grouping: list, by: \.repo).map { r, ps in (r, ps.map { var p = $0.pr; p.mine = $0.mine; return p }) }
             }
+            self.firstLoad = false; self.lastUpdate = Date()
+            self.workstreams.scan(cards: self.agentIndex.cards, roots: Array(PROJECTS_CFG.orca.roots.values),
+                                  known: Set(self.projectStore.tracked.map { $0.identifier.uppercased() })) {
+                self.workstreams.rebuild(store: self.projectStore, agents: self.agentIndex, runs: self.grouped, prs: self.prGrouped)
+                for s in self.workstreams.streams.values.sorted(by: { $0.key < $1.key }) {
+                    print("UISHOTS stream \(s.key) item=\(s.item != nil) agent=\(s.agent.map { "\($0.phase)" } ?? "-") checkouts=\(s.checkouts.map(\.branch)) runs=\(s.runs.map { "\($0.run.workflowName ?? "")#\($0.run.number):\($0.reason)" }.prefix(3)) prs=\(s.prs.map(\.pr.number))")
+                }
+                print("UISHOTS unlinked \(self.workstreams.unlinked.count) checkouts \(self.workstreams.checkouts.count)")
+                self.bus.post(DataChange(.all))
+            }
+            self.bus.post(DataChange(.all))
+            completion?()
         }
     }
 
@@ -1197,7 +1149,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         agentIndex.poll()
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         Task { @MainActor in
-            await self.seedProjects()
             self.refresh(force: true) { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.shoot() } }
         }
     }
@@ -1217,9 +1168,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
 
     private func seedBigTimer(_ state: String) {
         let a = AccountID(provider: .bigtimer, id: "bt.example.com")
-        ACCOUNTS.removeAll { $0.account.provider == .bigtimer }
-        ACCOUNTS.append(AccountConfig(account: a, values: ["server": "https://bt.example.com"]))
-        ENV.load(ACCOUNTS)
         SettingsPage.providersForm.rows.append(VendorAccountRow(
             id: "bigtimer:bt.example.com", provider: "bigtimer", displayName: "Big Timer", layer: "tracker",
             values: ["server": "https://bt.example.com"], auth: ["token"], secret: "set", state: "ok", user: "Ada Lovelace", projects: []))

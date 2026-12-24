@@ -292,20 +292,3 @@ extension AppConfig {
         return out
     }
 }
-
-extension AccountSummary {
-    /// One summary for each provider of the accounts: the service cards of Settings › Accounts and sync.
-    static func list(_ env: AppEnvironment) -> [AccountSummary] {
-        [Layer.tracker, .codeHost, .ci].flatMap { layer in
-            env.registry.descriptors(layer).compactMap { d -> AccountSummary? in
-                let list = env.accounts(layer).filter { $0.account.provider == d.id }
-                guard !list.isEmpty else { return nil }
-                let errors = list.compactMap { a in env.error(a.account).map { "\(a.account.id): \($0)" } }
-                let caps = list.compactMap { env.provider($0.account)?.capabilities }.reduce(into: Set<Capability>()) { $0.formUnion($1) }
-                return AccountSummary(kind: layer.rawValue, provider: d.id.rawValue, displayName: d.displayName,
-                                      detail: list.map(\.account.id).joined(separator: ", "), status: errors.isEmpty ? "ok" : errors.joined(separator: " · "),
-                                      features: caps.map(\.rawValue).sorted())
-            }
-        }
-    }
-}

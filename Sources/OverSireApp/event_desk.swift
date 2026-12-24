@@ -1,5 +1,4 @@
 import Foundation
-import GitHubKit
 import OverSireCore
 import OverSireSync
 
@@ -123,17 +122,11 @@ let EVENTS: EventDesk = {
 
 // ─── Your email ──────────────────────────────────────────────────────────────
 
-/// A tracker that knows the email of the token owner.
-protocol OwnerEmail: Tracker { func ownerEmail() async -> String? }
-
 enum MyEmail {
-    /// The email of the tracker member, else of the gh user, else of git config. nil when none answers.
-    static func find(trackers: [any Tracker], gh: GitHubClient, run: any CommandRunner) async -> String? {
-        for t in trackers {
-            if let e = await (t as? any OwnerEmail)?.ownerEmail(), e.contains("@") { return e }
-        }
-        if let d = try? await gh.cli(["api", "user", "--jq", ".email"]), let e = clean(d) { return e }
-        if let o = try? await run.run("/usr/bin/git", ["config", "--global", "user.email"], stdin: nil, timeout: .seconds(5)),
+    /// The email of the gh user, else of git config. nil when none answers.
+    static func find() async -> String? {
+        if let o = try? ghRun(["api", "user", "--jq", ".email"], timeout: 30), o.ok, let e = clean(o.stdout) { return e }
+        if let o = try? await ProcessRunner().run("/usr/bin/git", ["config", "--global", "user.email"], stdin: nil, timeout: .seconds(5)),
            o.status == 0, let e = clean(o.stdout) { return e }
         return nil
     }
@@ -149,9 +142,8 @@ extension GHActionsBar {
     func startEvents() {
         EVENTS.machine = { [weak self] in self?.machineHub.links.first(where: \.local)?.machine ?? EventDesk.hostName }
         guard MY_EMAIL == nil else { return }
-        let trackers = ENV.trackers()
-        Task {
-            guard let e = await MyEmail.find(trackers: trackers, gh: GITHUB, run: ProcessRunner()) else { return }
+        Task.detached {
+            guard let e = await MyEmail.find() else { return }
             await MainActor.run {
                 MY_EMAIL = e
                 saveConfig()

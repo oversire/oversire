@@ -2,7 +2,6 @@ import Foundation
 import OverSireCore
 import OverSireAI
 import OverSireSync
-import TrackerPlane
 import CryptoKit
 import os
 
@@ -43,9 +42,6 @@ enum AppMode: String, Codable {
 enum ClientMode {
     /// True when this build has the client reader (OVERSIRE-527). Tests and shots turn it off.
     static var supported = true
-
-    /// The gate of each automation. A client never acts, also when it has no group (owner is nil).
-    static func mayAct(_ mode: AppMode, owner: Bool?) -> Bool { mode == .full && (owner ?? true) }
 }
 
 extension AppConfig {
@@ -286,6 +282,25 @@ struct NotificationOverride: Equatable {
 }
 
 enum ProjectView: String, Codable { case board, activity }
+
+/// One Plane workspace of the old `projects.workspaces` key.
+struct PlaneWorkspace: Codable, Hashable, Sendable {
+    static let cloudHost = "https://api.plane.so"
+
+    var slug: String
+    var host = cloudHost
+
+    init(slug: String, host: String = PlaneWorkspace.cloudHost) {
+        self.slug = slug
+        self.host = host
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        slug = try c.decode(String.self, forKey: .slug)
+        host = try c.decodeIfPresent(String.self, forKey: .host) ?? Self.cloudHost
+    }
+}
 
 /// The fields of ProjectsConfig that the home Mac shares with its clients (OVERSIRE-529). The view fields stay on each Mac.
 struct ProjectsShared: Codable, Equatable {
@@ -1505,7 +1520,6 @@ func adoptAll(_ c: AppConfig) -> Bool {
         if moved { KEPT_ACCOUNTS?.removeAll { $0.account.provider == LegacyMigration.orca } }
         AppEnvironment.applyLegacyFields(ACCOUNTS, to: &PROJECTS_CFG)
     }
-    ENV.load(ACCOUNTS)
     if moved {
         log.notice("Removed the Orca runtime account. The daemon runs Orca now. Sessions run on \(MACHINES.sessions ?? "this Mac", privacy: .public).")
     }
@@ -1541,7 +1555,6 @@ func adoptLive(_ new: AppConfig, mode: AppMode) -> Set<ConfigPart> {
         if accounts != ACCOUNTS {
             ACCOUNTS = accounts
             AppEnvironment.applyLegacyFields(ACCOUNTS, to: &PROJECTS_CFG)
-            ENV.load(ACCOUNTS)
             NotificationCenter.default.post(name: AppEnvironment.changed, object: nil)
         }
     }
@@ -1606,7 +1619,6 @@ func saveConfig(send: Bool = true) {
         ACCOUNTS = ACCOUNTS.filter { !AppEnvironment.repoProviders.contains($0.account.provider) }
             + AppEnvironment.repoAccounts(repos: PICKED_REPOS.filter(isValidRepo), orgs: PICKED_ORGS)
         AppEnvironment.applyLegacyFields(ACCOUNTS, to: &PROJECTS_CFG)
-        ENV.load(ACCOUNTS)
     }
     var c = currentConfig()
     if MODE == .client {

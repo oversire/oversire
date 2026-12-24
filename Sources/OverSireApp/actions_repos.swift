@@ -19,8 +19,6 @@ struct RepoActions {
                        capability: .rerunJob),
             ActionSpec(id: "run.ignore", title: "Ignore run", help: "Hides a failed or stuck run from the status light, or shows it again.", kind: .change,
                        input: ActionSpec.args(["repo": Self.repo, "runId": Self.runId, "on": ("boolean", "False shows the run again. Default true.")], required: ["repo", "runId"])),
-            ActionSpec(id: "run.log", title: "Job log", help: "Reads the log of a job. Long logs give their last part.", kind: .read,
-                       input: ActionSpec.args(["repo": Self.repo, "jobId": ("string", "The job id.")], required: ["repo", "jobId"]), capability: .logs),
             ActionSpec(id: "repo.catalogRefresh", title: "Refresh the repo list",
                        help: "Fetches the repos of a GitHub owner again. A client app uses it for the repo picker.", kind: .change,
                        input: ActionSpec.args(["owner": ("string", "The owner login. Leave out to fetch the owner list and all repos.")])),
@@ -38,8 +36,6 @@ struct RepoActions {
                        capability: .changeActions),
             ActionSpec(id: "pr.close", title: "Close PR", help: "Closes a pull request without a merge.", kind: .outward,
                        input: ActionSpec.args(["repo": Self.repo, "number": Self.number], required: ["repo", "number"]), capability: .changeActions),
-            ActionSpec(id: "pr.deleteBranch", title: "Delete branch", help: "Deletes the head branch of a merged or closed pull request on the code host.", kind: .outward,
-                       input: ActionSpec.args(["repo": Self.repo, "number": Self.number], required: ["repo", "number"]), capability: .deleteBranch),
         ]
     }
 }

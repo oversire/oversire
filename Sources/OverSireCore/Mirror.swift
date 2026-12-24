@@ -362,17 +362,6 @@ extension DaemonClient {
         return try await mirrorCall(r)
     }
 
-    /// Member route, apps only. Only the holder of the automations lease can put.
-    /// 409 with an epoch: the feed changed, send all docs again (vendor code "409"). 413: the batch is too large.
-    public func mirrorPut(_ p: MirrorPut) async throws -> MirrorPutResult {
-        var r = try json("PUT", "/v1/mirror/docs", Optional<MirrorPut>.none)
-        let enc = MirrorCodec.encoder()
-        enc.dateEncodingStrategy = .iso8601
-        r.httpBody = try enc.encode(p)
-        r.timeoutInterval = 30
-        return try await mirrorCall(r)
-    }
-
     private struct NotHomeBody: Decodable { let error: String?; let home: String? }
 
     package func mirrorCall<T: Decodable>(_ r: URLRequest) async throws -> T {

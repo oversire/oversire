@@ -141,12 +141,11 @@ final class QuestionHub {
             return QuestionPlace(runtime: "OverSire runner", host: runner ?? "runner", local: false, offline: state.map { !$0.online } ?? false)
         }
         if account.provider == .daemon {
-            let local = ENV.provider(account) is any Revealing
+            let local = ENV.machines?.runtime(account.id) is any Revealing
             return local ? QuestionPlace(runtime: "OverSire daemon", host: "this Mac", app: "Orca")
                          : QuestionPlace(runtime: "OverSire daemon", host: "remote: \(account.id)", local: false)
         }
-        let name = ENV.registry.descriptors(.runtime).first { $0.id == account.provider }?.displayName ?? account.provider.rawValue.capitalized
-        return QuestionPlace(runtime: name, host: "this Mac")
+        return QuestionPlace(runtime: account.provider.rawValue.capitalized, host: "this Mac")
     }
 
     // MARK: Cards and actions
@@ -247,7 +246,7 @@ final class QuestionHub {
 
     private func channel(_ q: SessionQuestion) -> (any AgentRuntime)? {
         let account = q.session.workspace.account
-        return account.provider == RunnerQuestions.provider ? nil : ENV.provider(account) as? any AgentRuntime
+        return account.provider == .daemon ? ENV.machines?.runtime(account.id) : nil
     }
 
     // MARK: Sessions

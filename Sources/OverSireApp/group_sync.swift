@@ -45,8 +45,6 @@ final class GroupSync {
     let hub: MachineHub
     let writes: StoreWrites
     let desk: RunnerDesk
-    /// The app that runs the automatic actions (OVERSIRE-319).
-    let owner: AutomationOwner
     private let leases: LeaseDirectory
     private let http: any HTTPTransport
     private var group: Group?
@@ -84,9 +82,6 @@ final class GroupSync {
         self.http = http
         let leases = LeaseDirectory(http: http)
         self.leases = leases
-        owner = AutomationOwner(home: { leases.home($0) }, device: AppEnvironment.appDevice, name: { leases.selfName },
-                                // The daemon holds the lease (OVERSIRE-1252). The app only reads the holder.
-                                client: true)
         writes.group = { [weak self] in self?.group?.id }
         writes.rehome = { [weak self] e in await MainActor.run { self?.rehome(e) } }
         observer = NotificationCenter.default.addObserver(forName: MachineHub.changed, object: hub, queue: .main) { [weak self] _ in
@@ -104,9 +99,9 @@ final class GroupSync {
 
     /// The daemon that keeps the agent secrets: the home of the group, else the daemon of this Mac (OVERSIRE-399).
     func secretsHome() -> Result<(machine: String, client: DaemonClient), AgentSecrets.Failure> {
-        switch leases.home(nil) {
-        case .member(let m, let c as DaemonClient, _): return .success((m, c))
-        case .member(let m, _, _), .unreachable(let m): return .failure(.homeOffline(m.isEmpty ? "home" : m))
+        switch leases.home() {
+        case .member(let m, let c): return .success((m, c))
+        case .unreachable(let m): return .failure(.homeOffline(m.isEmpty ? "home" : m))
         case .none:
             guard let l = hub.links.first(where: \.local) else { return .failure(.noHome) }
             return .success((l.machine, l.client(http: http)))
@@ -170,9 +165,7 @@ final class GroupSync {
     var live: [MachineLink] { hub.links.filter { hub.isLive($0.machine) } }
 
     func apply() {
-        if leases.update(read: loaded, group: group, links: hub.links, live: live.map(\.machine)) {
-            Task { [owner] in await owner.refresh() }
-        }
+        leases.update(read: loaded, group: group, links: hub.links)
         if let l = hub.links.first(where: \.local), isHome(machine: l.machine, local: true) != localHome {
             localHome.toggle()
             onHomeChanged?()
@@ -207,7 +200,8 @@ final class GroupSync {
                 if await self.writes.settled(within: self.stateLimit) {
                     await self.handOverCloud(l)
                     do {
-                        try await self.owner.handOver()
+                        // The daemon then starts its actions and automations (OVERSIRE-1252). A second call changes nothing.
+                        try await l.client(http: self.http).handOver()
                         return
                     } catch {
                         log.info("State hand-over: \(error.localizedDescription, privacy: .public)")
@@ -243,10 +237,6 @@ final class GroupSync {
 
     /// A text frame of the WebSocket of a machine: the ack, result and session frames of the direct orders.
     func frame(_ text: String, from machine: String) {
-        if case .lease? = DaemonFrame.parse(text) {
-            Task { [owner] in await owner.refresh() }
-            return
-        }
         desk.received(text, from: machine)
     }
 
@@ -281,30 +271,29 @@ final class GroupSync {
     }
 }
 
-/// The home of the automations lease: the home member of the group, also when the group has a cloud. Any thread.
+/// The home member of the group and its link, also when the group has a cloud. Any thread.
 final class LeaseDirectory: @unchecked Sendable {
+    enum Home {
+        case none                            // no group
+        case member(String, DaemonClient)
+        case unreachable(String)             // no link to the home; "" before the first read of the group
+    }
+
     private let lock = NSLock()
     private let http: any HTTPTransport
     private var read = false
     private var group: Group?
     private var links: [MachineLink] = []
-    private var live: Set<String> = []
 
     init(http: any HTTPTransport) { self.http = http }
 
-    /// True when the home or its link changed, or it went live.
-    func update(read: Bool, group: Group?, links: [MachineLink], live: [String]) -> Bool {
+    func update(read: Bool, group: Group?, links: [MachineLink]) {
         lock.withLock {
-            let before = (self.read, self.group?.home, self.homeLink, self.live.contains(self.group?.home.rawValue ?? ""))
             self.read = read
             self.group = group
             self.links = links
-            self.live = Set(live)
-            return before != (read, group?.home, homeLink, self.live.contains(group?.home.rawValue ?? ""))
         }
     }
-
-    private var homeLink: MachineLink? { links.first { $0.machine == group?.home.rawValue } }
 
     /// The machine name of this Mac: its daemon, else the host name, as a join of the app sends it.
     var selfName: String {
@@ -317,19 +306,17 @@ final class LeaseDirectory: @unchecked Sendable {
 
     /// The client of the home daemon: loopback on the home Mac, else its link with the app credential.
     func homeClient() -> DaemonClient? {
-        if case .member(_, let c as DaemonClient, _) = home(nil) { return c }
+        if case .member(_, let c) = home() { return c }
         return nil
     }
 
-    /// Before the first read of the group, the automations wait. hint: the home that a 409 named.
-    /// `here` is true when the link to the home is the local link: only that app asks for the lease.
-    func home(_ hint: String?) -> LeaseHome {
+    func home() -> Home {
         lock.withLock {
             guard read else { return .unreachable("") }
             guard let group else { return .none }
-            let m = hint ?? group.home.rawValue
+            let m = group.home.rawValue
             guard let l = links.first(where: { $0.machine == m }) else { return .unreachable(m) }
-            return .member(m, l.client(http: http), here: l.local)
+            return .member(m, l.client(http: http))
         }
     }
 }

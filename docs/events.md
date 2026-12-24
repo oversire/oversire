@@ -10,7 +10,7 @@ When you add or change a feature, add its events in the same change.
 - Each row has `item`, `actorType` and `actor`. Set `parentItem` when you know it.
 - The id is `<source>:<native id>`. A poll and a webhook of the same change give the same id.
 - Prompt text and `payload` are private. Only `summary` leaves the home daemon.
-- A new provider adapter maps its activity to rows. See `docs/adding-a-provider.md`.
+- A new provider adapter maps its activity to rows. See `docs/adding-a-provider.md` in the `oversire/cli` repo.
 - A new runtime driver gives session, turn and wait rows. See `docs/adding-a-runtime.md` in the `oversire/cli` repo.
 - Fold tool calls into `turn.ended`. Do not write one row for each tool call.
 - A kind that is not in the catalog fails `ContractTests`, the conformance suites and `scripts/event-kinds-check.sh` in the cli repo.

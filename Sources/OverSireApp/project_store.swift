@@ -35,10 +35,6 @@ extension TrackerDirectory {
     func trackerError(_ id: String) -> String? { nil }
 }
 
-/// Optional tracker features that the store uses when a tracker has them.
-/// One item without comments and links, for a read that needs only the fields.
-protocol ItemReading: Tracker { func item(_ i: ItemRef) async throws -> Item }
-
 // Last snapshots, the activity feed, and unread state. The home daemon reads the trackers.
 // The first snapshot of a project gives no notice, so launch is quiet.
 
@@ -458,13 +454,9 @@ final class ProjectStore {
 
     func tracker(of p: ProjectRef) -> (any Tracker)? { trackers.tracker(p.workspace) }
 
-    /// The web page of the intake of a project. A client reads it from the catalog. The page of the project is the fallback.
+    /// The web page of the intake of a project, from the catalog. The page of the project is the fallback.
     func intakeURL(of snap: ProjectSnapshot) -> String {
-        let ref = snap.summary.ref
-        if let catalog {
-            return catalog.projects.first { $0.summary.ref.storeKey == ref.storeKey }?.intakeURL ?? snap.summary.url
-        }
-        return (tracker(of: ref) as? any IntakePage)?.intakeURL(ref) ?? snap.summary.url
+        catalog?.projects.first { $0.summary.ref.storeKey == snap.summary.ref.storeKey }?.intakeURL ?? snap.summary.url
     }
 
     func update(itemId: String, _ patch: ItemPatch, failure: String, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
@@ -1128,15 +1120,6 @@ extension ProjectStore {
             i.mentionsMe = false
             return i
         })
-    }
-
-}
-
-extension ProjectStore {
-    /// The fields of one item. A tracker with ItemReading loads no comments and no links.
-    static func item(_ t: any Tracker, _ i: ItemRef) async throws -> Item {
-        if let r = t as? any ItemReading { return try await r.item(i) }
-        return try await t.detail(i).item
     }
 
 }

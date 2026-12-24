@@ -23,8 +23,6 @@ final class FakeSettingsTests: XCTestCase {
     func testFieldThatIsNotEditableFails() async {
         let t = FakeTracker()
         t.editableSettings = [.name]
-        let r = await TrackerConformance.settings(t, project: t.project)
-        XCTAssertTrue(r.passed, r.description)
         do { try await t.update(t.project, ProjectSettingsPatch(description: "x")); XCTFail("no error") }
         catch { XCTAssertEqual(error as? ProviderError, .unsupported(.projectSettingsEdit)) }
         XCTAssertTrue(t.patches.isEmpty)

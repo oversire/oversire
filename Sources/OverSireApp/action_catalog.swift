@@ -16,8 +16,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
             + RepoActions().specs + IntakeActions().specs + MachineActions(link: link).specs
             + EpicActions.specs + ProjectActions(link: link).specs
             + CIActions.specs + FindingActions().specs
-            + MemberActions().specs + AppStartupActions(link: link).specs + ReadActions().specs + AlertActions().specs
-            + LimitActions.specs + PriceActions.specs + AgentActions.specs + TimeActions.specs
+            + MemberActions().specs + AppStartupActions(link: link).specs + AlertActions().specs
             + AutopilotActions.specs + ConductActions(link: link).specs
             + VendorAccountActions().specs + CloudActions().specs + extra
         byId = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })

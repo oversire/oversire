@@ -18,14 +18,7 @@ struct RunbookActions {
     // MARK: Runbooks
 
     private var definitions: [ActionSpec] {
-        [ActionSpec(id: "runbook.list", title: "Runbooks", help: "Lists the runbooks: id, name, step names, and the projects that use each one as default.",
-                    kind: .read),
-         ActionSpec(id: "runbook.get", title: "Runbook", help: "Reads one runbook as JSON, and `agents`: the agent names that a step can use.",
-                    kind: .read, input: ActionSpec.args(["id": Self.id], required: ["id"])),
-         ActionSpec(id: "runbook.validate", title: "Check runbook", help: "Checks a runbook (JSON) or a saved runbook (id) and lists its problems. "
-                        + "`valid` is false only for an error: a warning does not block the start, and each warning names its `fixes` (runbook.fix). " + Self.rules,
-                    kind: .read, input: ActionSpec.args(["id": Self.id, "runbook": Self.runbook])),
-         ActionSpec(id: "runbook.create", title: "New runbook", help: "Makes a runbook. It refuses a runbook with an error and saves nothing. "
+        [ActionSpec(id: "runbook.create", title: "New runbook", help: "Makes a runbook. It refuses a runbook with an error and saves nothing. "
                         + "A runbook with a warning is saved, and the summary names the warnings. " + Self.rules,
                     kind: .change, input: ActionSpec.args(["runbook": Self.runbook], required: ["runbook"])),
          ActionSpec(id: "runbook.update", title: "Change runbook",
@@ -37,8 +30,6 @@ struct RunbookActions {
          ActionSpec(id: "runbook.delete", title: "Delete runbook", help: "Deletes a runbook. The projects that use it go back to Ship. "
                         + "It refuses the last runbook, and a runbook of an open run. runbook.undo brings it back.",
                     kind: .outward, input: ActionSpec.args(["id": Self.id], required: ["id"])),
-         ActionSpec(id: "runbook.setDefault", title: "Set default runbook", help: "Sets the runbook that a project ships with. `project.setRunbooks` sets the Plan runbook too.",
-                    kind: .change, input: ActionSpec.args(["project": ItemActions.project, "id": Self.id], required: ["project", "id"])),
          ActionSpec(id: "runbook.undo", title: "Undo runbook change", help: "Reverts the last runbook change.", kind: .change),
          ActionSpec(id: "runbook.fix", title: "Fix runbook problem",
                     help: "Fixes a problem of a saved runbook in one step. With `step`: fix `pick` (default 0) of the problem of that step, "
@@ -63,7 +54,6 @@ struct RunbookActions {
             run("start", "Run runbook", "Starts a runbook run on the item, on the sessions machine. "
                     + "`id`: the runbook (default: the default of the project). `at`: the first step; the steps before are skipped.",
                 .outward, ["id": Self.id, "at": ("string", "A step id."), "in": ("string", "tab or workspace. Empty: the project setting.")]),
-            run("status", "Runbook run", "Reads the last runbook run of an item: its state, the current step, and each step with its rounds, verdict and note.", .read),
             run("approve", "Approve step", "Approves the gate of the run of the item: the step that waits starts.", .change),
             run("pause", "Pause runbook", "Pauses the run of the item. The live step goes on; the next step does not start.", .change),
             run("resume", "Resume runbook", "Resumes a paused run. After the round limit it runs one more fix and review round.", .change),

@@ -1,6 +1,6 @@
 import Foundation
 
-/// One vendor: its form fields, its auth and the factory for its adapter.
+/// One vendor: its form fields and its auth.
 public struct ProviderDescriptor: Sendable {
     public let id: ProviderID
     public let layer: Layer
@@ -13,11 +13,9 @@ public struct ProviderDescriptor: Sendable {
     public let epicFields: Set<EpicField>
     /// What the vendor calls an epic, for example "module".
     public let epicNoun: String?
-    public let make: @Sendable (AccountConfig, ProviderEnvironment) throws -> any Provider
 
     public init(id: ProviderID, layer: Layer, displayName: String, symbol: String, fields: [ConfigField], auth: [AuthKind],
-                docsURL: URL? = nil, epicFields: Set<EpicField> = [], epicNoun: String? = nil,
-                make: @escaping @Sendable (AccountConfig, ProviderEnvironment) throws -> any Provider) {
+                docsURL: URL? = nil, epicFields: Set<EpicField> = [], epicNoun: String? = nil) {
         self.id = id
         self.layer = layer
         self.displayName = displayName
@@ -27,7 +25,6 @@ public struct ProviderDescriptor: Sendable {
         self.docsURL = docsURL
         self.epicFields = epicFields
         self.epicNoun = epicNoun
-        self.make = make
     }
 }
 
@@ -72,34 +69,7 @@ public struct AccountConfig: Hashable, Codable, Sendable {
     }
 }
 
-/// The I/O that the app gives to each adapter.
-public struct ProviderEnvironment: Sendable {
-    public let http: any HTTPTransport
-    public let streaming: (any HTTPStreaming)?
-    public let commands: any CommandRunner
-    public let secrets: any SecretReader
-    public let clock: any Clock<Duration>
-    public let log: any LogSink
-    /// The adapters record the rate budget of their answers here.
-    public let meter: RateMeter
-
-    public init(http: any HTTPTransport, streaming: (any HTTPStreaming)? = nil, commands: any CommandRunner, secrets: any SecretReader,
-                clock: any Clock<Duration> = ContinuousClock(), log: any LogSink = NoLog(), meter: RateMeter = RateMeter()) {
-        self.http = http
-        self.streaming = streaming
-        self.commands = commands
-        self.secrets = secrets
-        self.clock = clock
-        self.log = log
-        self.meter = meter
-    }
-}
-
 public final class ProviderRegistry: @unchecked Sendable {
-    public enum RegistryError: Error, Hashable, Sendable {
-        case unknownProvider(ProviderID)
-    }
-
     private let lock = NSLock()
     private var byID: [ProviderID: ProviderDescriptor] = [:]
     private var order: [ProviderID] = []
@@ -127,8 +97,4 @@ public final class ProviderRegistry: @unchecked Sendable {
         return order.compactMap { byID[$0] }.filter { $0.layer == layer }
     }
 
-    public func make(_ c: AccountConfig, environment: ProviderEnvironment) throws -> any Provider {
-        guard let d = descriptor(c.account.provider) else { throw RegistryError.unknownProvider(c.account.provider) }
-        return try d.make(c, environment)
-    }
 }

@@ -12,9 +12,6 @@ import OverSireAI
 /// The calls of a runtime that runs an Enhance session.
 typealias EnhanceHost = SessionIO & SessionHistoryReading
 
-/// A tracker with a web page for the intake of a project.
-protocol IntakePage: Tracker { func intakeURL(_ p: ProjectRef) -> String }
-
 /// What Enhance improves: a new intake item, or a ticket of the project.
 enum EnhanceTarget: Hashable {
     case intake(IntakeItem)

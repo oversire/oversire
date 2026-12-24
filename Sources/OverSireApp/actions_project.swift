@@ -31,21 +31,6 @@ struct ProjectActions {
                                                "merge": ("string", "squash, merge or rebase."), "shipMerges": ("boolean", "True: an agent merges the pull request when CI passes."),
                                                "landMerges": ("boolean", "The old name of shipMerges. Read for one release."),
                                                "cleanup": ("boolean", "True: remove the worktree group after the merge.")], required: ["project"])),
-            ActionSpec(id: "project.artifacts", title: "Artifact target",
-                       help: "Gives where the new artifacts of a project go. Returns {project, target, label}: the raw target (mac or claude:<name>; null is This Mac) and its title.",
-                       kind: .read,
-                       input: ActionSpec.args(["project": EpicActions.project], required: ["project"])),
-            ActionSpec(id: "project.setArtifacts", title: "Set the artifact target",
-                       help: "Changes where the new artifacts of a project go: mac, claude:<name> (a defined account of Claude of home); none goes back to This Mac. "
-                           + "The old artifacts stay: run oversire artifact move to move them. Returns {project, target, label}, as project.artifacts does.",
-                       kind: .change,
-                       input: ActionSpec.args(["project": EpicActions.project, "to": ("string", "mac, claude:<name> or none.")], required: ["project", "to"])),
-            ActionSpec(id: "project.links", title: "Project links",
-                       help: "Gives the Links card of a project: the GitHub links, the workspace folder and the branch template. Give `project`, or `key` and `dirs` (folders) to find the project. "
-                           + "Returns {project, github, root, branchTemplate, missing}. missing lists the repos of the workspace folder that no link covers.",
-                       kind: .read,
-                       input: ActionSpec.args(["project": ("string", "The project identifier. Optional."), "key": ("string", "An item key, for example OVERSIRE-12."),
-                                               "dirs": ("array", "Folders of the caller. The workspace folder that holds one of them picks the project.")])),
             ActionSpec(id: "project.setLinks", title: "Set the project links",
                        help: "Changes the Links card of a project. A missing arg stays as it is. Returns the new links, as project.links does.",
                        kind: .change,
@@ -54,14 +39,6 @@ struct ProjectActions {
                                                "root": ("string", "The workspace folder, an absolute path. An empty string clears it."),
                                                "branchTemplate": ("string", "The branch name template. An empty string clears it.")], required: ["project"])),
             // OVERSIRE-1073, OVERSIRE-1077
-            ActionSpec(id: "project.sessions", title: "Sessions open in",
-                        help: "Gives where the sessions of a project open, and with which agent and model. `openIn` tab: each session is a pane of the tab of its epic, "
-                            + "else of its parent item, else of the item, in the main workspace `root`; the code goes to the group `group`. workspace: an own Orca workspace for each item. "
-                            + "`agent` is the agent of the sessions, or null for the default agent of the app; `model` is its model, or null for the default of the agent. "
-                            + "Give `project`, or `key` and `dirs` (folders) to find the project. Returns {project, openIn, root, group, agent, model}.",
-                        kind: .read,
-                        input: ActionSpec.args(["project": ("string", "The project identifier. Optional."), "key": ("string", "An item key, for example OVERSIRE-12."),
-                                                "dirs": ("array", "Folders of the caller. The workspace folder that holds one of them picks the project.")])),
             ActionSpec(id: "project.setSessions", title: "Set where sessions open",
                         help: "Changes the sessions of a project: `openIn` tab (a pane of a tab of the main workspace) or workspace (an own Orca workspace for each item); "
                             + "`agent` (an agent name, or `orca:<id>` for an agent kind of Orca; empty: the default agent of the app); "
@@ -71,13 +48,6 @@ struct ProjectActions {
                                                 "agent": ("string", "The agent of the sessions: an agent name, or orca:<id> for an agent kind of Orca. Empty: the default agent of the app."),
                                                 "model": ("string", "The model of that agent. Empty: the default of the agent.")], required: ["project"])),
             // OVERSIRE-1079
-            ActionSpec(id: "project.runbooks", title: "Project runbooks",
-                        help: "Gives the runbooks of a project: `plan` and `ship` (the runbooks that plan and ship an item), `noSpec` (plan: an item with no spec is planned "
-                            + "first; hold: it waits) and `agent` (the agent of one session). Give `project`, or `dirs` (folders) to find the project. "
-                            + "Returns {project, plan, ship, noSpec, agent}. No plan, ship or agent is the default of the app.",
-                        kind: .read,
-                        input: ActionSpec.args(["project": ("string", "The project identifier. Optional."),
-                                                "dirs": ("array", "Folders of the caller. The workspace folder that holds one of them picks the project.")])),
             ActionSpec(id: "project.setRunbooks", title: "Set the project runbooks",
                         help: "Changes the runbooks of a project. A missing arg stays. `plan` and `ship`: a runbook id, or \"\" for the default of the app. "
                             + "`noSpec`: plan or hold. `agent`: an agent name, or \"\" for the default agent of the app. Returns the new runbooks, as project.runbooks does.",

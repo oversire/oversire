@@ -250,17 +250,14 @@ final class ReviewBook {
             return d
         }
         let src = source(s.machine)
-        // A merged pull request reads from GitHub, so any Mac shows it with no daemon.
+        // A merged pull request reads its files from the home, so it needs no daemon of its machine.
         guard src != nil || ReviewDesk.isMergedPR(s) else { return nil }
         let d = ReviewDesk(summary: s, source: src, tracker: tracker, bus: bus)
         d.reviewFold = fold()
         d.local = src is LocalMachineRuntime
         d.arborHost = src as? ArborHosting
         if ReviewDesk.isMergedPR(s) {
-            d.prFiles = { pr in
-                guard let h = REPO_CLIENT.changeFiles(pr.repo), let url = URL(string: pr.url) else { throw ProviderError.unauthorized }
-                return try await h.host.files(ChangeRef(repo: h.ref, number: pr.number, url: url))
-            }
+            d.prFiles = { pr in try await REPO_CLIENT.files(pr.repo, number: pr.number) }
         }
         d.agent = { key in
             let rt = PROJECTS_CFG.runtime

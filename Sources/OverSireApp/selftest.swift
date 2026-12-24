@@ -1,9 +1,7 @@
 import Cocoa
 import OverSireCore
 import OverSireAI
-import TrackerPlane
 import OverSireSync
-import GitHubKit
 
 
 private func check(_ cond: Bool, _ msg: String) {
