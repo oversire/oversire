@@ -153,10 +153,17 @@ final class QueuePageTests: XCTestCase {
         let skip = try XCTUnwrap(card.descendant { ($0 as? NSButton)?.accessibilityLabel() == "Skip item ENG-2" } as? ActionButton)
         XCTAssertNotNil(card.descendant { ($0 as? NSButton)?.title == "Open item" }, "the card opens the item")
         XCTAssertTrue(opened.view.descendant { ($0 as? NSTextField)?.stringValue == "The slot is free while it waits." } != nil, "the text under the question card")
-        XCTAssertEqual(d.pilot.items(key).first { $0.key == "ENG-2" }?.state, .stopped)
+        final class Sent: @unchecked Sendable { var calls: [MemberCallRequest] = [] }
+        let sent = Sent()
+        d.actions.forward = { r in
+            sent.calls.append(r)
+            return AppCallResult(id: "m", status: .ok, summary: "")
+        }
         skip.onClick?()
-        let skipped = await Wait.until(timeout: .seconds(2)) { d.pilot.items(key).first { $0.key == "ENG-2" }?.state == .skipped }
-        XCTAssertTrue(skipped, "Skip item runs autopilot.skip")
+        let skipped = await Wait.until(timeout: .seconds(2)) { !sent.calls.isEmpty }
+        XCTAssertTrue(skipped, "Skip item sends to the daemon")
+        XCTAssertEqual(sent.calls.map(\.action), ["autopilot.skip"])
+        XCTAssertEqual(sent.calls.first?.args["key"]?.string, "ENG-2")
     }
 
     func testLimitedAgentLine() {

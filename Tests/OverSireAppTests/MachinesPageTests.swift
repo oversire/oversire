@@ -690,7 +690,7 @@ final class MachinesModelTests: XCTestCase {
         let paused = row
         XCTAssertEqual(paused?.status, "Paused · home offline")
         XCTAssertEqual(paused?.action, "Retry")
-        XCTAssertEqual(paused?.detail, "Paused, so that two Macs do not do the same work. They start again when devbox, the home, is online.")
+        XCTAssertEqual(paused?.detail.hasPrefix("Paused, so that two Macs do not do the same work. They start again when devbox, the home, is online."), true, "testPausedRowNamesTheRecoverCommand has the second line")
         s.health = ["devbox": .live]
         XCTAssertEqual(row?.status, "Run on devbox, the home")
 
