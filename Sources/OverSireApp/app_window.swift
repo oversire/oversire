@@ -1,6 +1,5 @@
 import Cocoa
 import OverSireCore
-import OverSireAssistant
 
 // What the window pages read and do. The app delegate implements it.
 protocol AppData: AnyObject {
@@ -19,10 +18,8 @@ protocol AppData: AnyObject {
     /// The event rows of today of each project, for the Queue page.
     var queueLog: QueueLogBook { get }
     var memory: ProjectMemory { get }
-    var prLanding: PRLanding { get }
     var areas: ItemAreaBook { get }
     var bindings: WorktreeBindingBook { get }
-    var binder: WorktreeBinder { get }
     var worktreeScan: WorktreeScanBook { get }
     var suggestions: SuggestionBook { get }
     var planner: PlannerBook { get }
@@ -35,14 +32,10 @@ protocol AppData: AnyObject {
     var sessions: SessionNotes { get }
     var questions: QuestionHub { get }
     var ciAssist: CIAssist { get }
-    var epicAutoClose: EpicAutoClose { get }
     var ciJobs: CIJobsKeeper { get }
-    /// Fetches the runs and the PRs of one repo once. `done` gets false when the fetch failed.
-    func ciRefresh(_ repo: String, done: @escaping (Bool) -> Void)
     var stats: WorkStats { get }
     var busy: BusyTracker { get }
     var updater: Updater { get }
-    var cloudSetup: CloudSetup { get }
     var repoCatalog: RepoCatalog { get }
     var projectCatalog: ProjectCatalog { get }
     var agentCatalog: AgentCatalog { get }
@@ -57,10 +50,8 @@ protocol AppData: AnyObject {
     var actions: AppActionCatalog { get }
     /// The main window. Nil in tests.
     var pages: AppWindow? { get }
-    /// Nil: the assistant is not set up. The panel then links to Settings › AI.
-    var assistant: AssistantController? { get }
     func rerun(repo: String, runs: [Run], failedOnly: Bool)
-    func setIgnored(_ runs: [Run], ignored: Bool)
+    func setIgnored(repo: String, runs: [Run], ignored: Bool)
     func refresh(force: Bool, completion: (() -> Void)?)
     /// True when an account has the feature. Pages hide what no account has.
     func has(_ c: Capability) -> Bool
@@ -255,23 +246,6 @@ class Page: NSViewController {
         pendingFocus = reveal(id) ? nil : id
     }
 
-    /// What the page shows: the assistant sends it with each message.
-    var context: PageContext {
-        var rows: [PageContext.Row] = []
-        func inView(_ v: NSView) -> Bool {
-            guard let s = v.enclosingScrollView, let doc = s.documentView else { return true }
-            return v.convert(v.bounds, to: doc).intersects(s.documentVisibleRect)
-        }
-        for (id, v) in scroll.rows where rows.count < 40 && !v.isHiddenOrHasHiddenAncestor && inView(v) {
-            let line = v.oneLine
-            if !line.isEmpty { rows.append(PageContext.Row(id: id, text: line)) }
-        }
-        return PageContext(route: route.path, title: route.title, rows: rows, selection: selection)
-    }
-
-    /// The row ids that the user picked. Most pages have no selection.
-    var selection: [String] { [] }
-
     /// Shows the row with this id, or a row id after its section. False when the page has no such row.
     @discardableResult
     func reveal(_ id: String) -> Bool {
@@ -371,9 +345,6 @@ final class AppWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, 
     private var holdCheck: Timer?
     private var popovers = Set<ObjectIdentifier>()
     private let makePage: (Route, AppData, Router) -> Page
-    private var assistantItem: NSSplitViewItem?
-    private(set) var assistantPanel: AssistantPanel?
-    private var askButton: NSButton?
 
     init(data: AppData, makePage: @escaping (Route, AppData, Router) -> Page = PageFactory.make) {
         self.data = data
@@ -705,7 +676,6 @@ final class AppWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, 
     private let copyId = NSToolbarItem.Identifier("copy")
     private let newSessionId = NSToolbarItem.Identifier("newSession")
     private let updateId = NSToolbarItem.Identifier("update")
-    private let askId = NSToolbarItem.Identifier("ask")
     private var newSessionButton: NSButton?
 
     // apple.terminal with a small plus at the bottom right. SF Symbols has no such symbol.
@@ -726,7 +696,7 @@ final class AppWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, 
     }()
 
     func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] {
-        [.toggleSidebar, .flexibleSpace, navId, newSessionId, .sidebarTrackingSeparator, .flexibleSpace, paletteId, askId, copyId, refreshId, settingsId]
+        [.toggleSidebar, .flexibleSpace, navId, newSessionId, .sidebarTrackingSeparator, .flexibleSpace, paletteId, copyId, refreshId, settingsId]
     }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) + [updateId] }
 
@@ -773,21 +743,6 @@ final class AppWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, 
             b.setAccessibilityLabel("Search or jump to, Command K")
             i.view = b
             i.label = "Search"
-            return i
-        case askId:
-            let i = NSToolbarItem(itemIdentifier: id)
-            let b = NSButton(title: "Ask  ⌘J", target: self, action: #selector(toggleAssistant(_:)))
-            b.bezelStyle = .texturedRounded
-            b.setButtonType(.pushOnPushOff)
-            b.image = NSImage(systemSymbolName: "sparkles", accessibilityDescription: nil)
-            b.imagePosition = .imageLeading
-            b.contentTintColor = AI_COLOR
-            b.toolTip = "Ask the assistant (⌘J)"
-            b.setAccessibilityLabel("Ask the assistant, Command J")
-            b.state = assistantShown ? .on : .off
-            askButton = b
-            i.view = b
-            i.label = "Ask"
             return i
         case refreshId:
             let i = NSToolbarItem(itemIdentifier: id)
@@ -893,7 +848,7 @@ final class AppWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, 
     @objc func refreshEverything() {
         data.refresh(force: true, completion: nil)
         page?.refresh(nil)
-        data.projectStore.refresh(data.projectStore.tracked.map(\.ref.storeKey), force: true, priority: .user) { _ in }
+        data.projectStore.refresh(data.projectStore.tracked.map(\.ref.storeKey))
         Task { await REVIEWS.refresh() }
         ENV.machines?.refresh(probe: true)
         AgentModelBook.shared.reloadFailed()
@@ -913,81 +868,6 @@ final class AppWindow: NSWindowController, NSWindowDelegate, NSToolbarDelegate, 
     func setSidebarWidth(_ w: CGFloat) { split.splitView.setPosition(w, ofDividerAt: 0) }
     @objc func openPalette() { CommandPalette.show(over: self) }
 
-    // MARK: Assistant
-
-    static let assistantWidth: CGFloat = 404
-
-    var assistantShown: Bool { assistantItem?.isCollapsed == false }
-
-    /// ⌘J and the Ask button.
-    @objc func toggleAssistant(_ sender: Any?) {
-        if assistantShown { hideAssistant() } else { showAssistant() }
-    }
-
-    func showAssistant() {
-        if assistantItem == nil {
-            let p = AssistantPanel(controller: data.assistant, owner: self)
-            p.onClose = { [weak self] in self?.hideAssistant() }
-            let item = NSSplitViewItem(viewController: p)
-            item.minimumThickness = 320
-            item.maximumThickness = 560
-            item.canCollapse = true
-            item.isCollapsed = true
-            // The page gives way first when the window gets smaller.
-            item.holdingPriority = .init(260)
-            split.addSplitViewItem(item)
-            assistantItem = item
-            assistantPanel = p
-        }
-        guard let item = assistantItem, let win = window else { return }
-        if item.isCollapsed {
-            // The window grows when the page would get too narrow.
-            let side = split.splitViewItems.first?.isCollapsed == false ? sidebar.view.frame.width : 0
-            let need = side + 520 + Self.assistantWidth + 2
-            if win.frame.width < need, let screen = win.screen?.visibleFrame {
-                var f = win.frame
-                f.size.width = min(need, screen.width)
-                f.origin.x = max(screen.minX, min(f.origin.x, screen.maxX - f.width))
-                win.setFrame(f, display: true)
-            }
-            item.isCollapsed = false
-            split.splitView.layoutSubtreeIfNeeded()
-            let w = item.viewController.view.frame.width
-            if w < item.minimumThickness || w > item.maximumThickness || abs(w - Self.assistantWidth) > 1 && !assistantSized {
-                split.splitView.setPosition(split.splitView.bounds.width - Self.assistantWidth - split.splitView.dividerThickness,
-                                            ofDividerAt: split.splitViewItems.count - 2)
-            }
-            assistantSized = true
-        }
-        askButton?.state = .on
-        assistantPanel?.render()
-        assistantPanel?.focusComposer()
-    }
-
-    private var assistantSized = false
-
-    /// Removes the panel. The next show makes it again from data.assistant, for example after a change in Settings › AI.
-    func resetAssistant() {
-        guard let item = assistantItem else { return }
-        let shown = assistantShown
-        split.removeSplitViewItem(item)
-        assistantItem = nil
-        assistantPanel = nil
-        assistantSized = false
-        askButton?.state = .off
-        if shown { showAssistant() }
-    }
-
-    func hideAssistant() {
-        assistantItem?.isCollapsed = true
-        askButton?.state = .off
-        window?.makeFirstResponder(page?.view)
-    }
-
-    /// What the assistant sees: the route, the title and the rows in view.
-    var pageContext: PageContext {
-        page?.context ?? PageContext(route: router.current.path, title: router.current.title)
-    }
     @objc func openNewSession(_ sender: NSButton) {
         guard let s = (NSApp.delegate as? GHActionsBar)?.newSession else { return }
         if s.isOpen { s.panel?.cancelOperation(nil) } else { s.show(near: sender) }

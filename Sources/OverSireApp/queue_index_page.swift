@@ -24,24 +24,6 @@ final class QueueIndexPage: Page {
 
     override var watches: DataDomains { [.queue, .agents, .projects, .relations, .questions, .runbooks, .config, .planner, .connection] }
 
-    /// Why autopilot does not run on this Mac (OVERSIRE-412). nil: it runs here.
-    /// device: the id of this app. Only the app on the home Mac holds the lease (OVERSIRE-1023), so the note does not read it.
-    static func autopilotNote(_ r: AutomationRole?, device: String) -> (title: String, body: String, action: String?)? {
-        switch r {
-        case .away(let h, .some)?:
-            return ("Autopilot runs on \(h), the home.", "The app on the home runs the automations. This Mac shows the results.", nil)
-        case .away(let h, nil)?:
-            // Before the first read, the home has no name.
-            return ("Autopilot waits for OverSire on \(h.isEmpty ? "the home Mac" : h).",
-                    "OverSire is closed on \(h.isEmpty ? "the home Mac" : h), the home. The automations run again when it is open there.", nil)
-        case .paused(let h)?:
-            return ("Autopilot waits for \(h.isEmpty ? "the home Mac" : h).",
-                    "The home Mac gives the automations to one Mac. It is offline now.", "Retry")
-        default:
-            return nil
-        }
-    }
-
     /// The projects with a lane, by identifier. A lane with no entry stays only for a pin or a state.
     static func queues(_ data: AppData, controls: PlanControls) -> [ProjectQueue] {
         data.queue.lanes.map { lane in
@@ -61,22 +43,17 @@ final class QueueIndexPage: Page {
     override func sections() -> [PageSection]? {
         let queues = Self.queues(data, controls: plan)
         // The note shows when a project has autopilot on.
-        let on = data.pilot.overview(here: nil).projects.contains { $0.state != .off }
+        let on = data.pilot.overview().projects.contains { $0.state != .off }
         var top = [PageRow("header", queues.count, on) { [weak self] in
             let settings = ActionButton("Queue settings") { self?.go(.settings(.agents, tab: .queue)) }
             settings.toolTip = "AI checks and how items join the queue. Autopilot is a switch of each project."
             return PageHeader("Queues", caption: "One queue for each project. The map gives the order. A row opens Plan › Queue.", actions: [settings])
         }] + DaemonBanner.rows()
-        // Why autopilot does not run on this Mac.
-        let owner = MachinesController.shared.owner()
-        if on, let note = Self.autopilotNote(UIShots.autoRole ?? owner?.role, device: owner?.device ?? AppEnvironment.appDevice) {
-            top.append(PageRow("auto", note.title, note.action) {
-                guard let verb = note.action else { return Banner(.info, title: note.title, body: note.body, actions: []) }
-                let c = MachinesController.shared
-                // The only action is "Retry": it asks the home daemon again.
-                let b = ActionButton(verb) { if verb == "Retry" { c.retryAutomations() } }
-                b.setAccessibilityLabel("Retry the automations")
-                return Banner(.info, title: note.title, body: note.body, actions: [b])
+        // Autopilot runs on the home. Another Mac says so.
+        let places = (NSApp?.delegate as? GHActionsBar)?.agentPlaces
+        if on, let home = places?.home, home != places?.this {
+            top.append(PageRow("auto", home) {
+                Banner(.info, title: "Autopilot runs on \(home), the home.", body: "The home runs the automations. This Mac shows the results.", actions: [])
             })
         }
         var rows = queues.map { q in

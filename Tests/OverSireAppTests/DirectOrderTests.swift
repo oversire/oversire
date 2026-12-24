@@ -54,4 +54,15 @@ final class DirectOrderTests: XCTestCase {
         XCTAssertEqual(b.all[0].state, .failed)
         XCTAssertEqual(b.all[0].error, "mbp is offline")
     }
+
+    func testAnAnswerForACloudOnlySessionRunsCloudAnswer() async throws {
+        let cloud = CloudAnswers { req in
+            XCTAssertEqual(req.action, "cloud.answer")
+            XCTAssertEqual(req.args["session"]?.string, "s-cloud")
+            return AppCallResult(id: "c", status: .ok, summary: "", data: .object(["result": .string("gone")]))
+        }
+        let desk = RunnerDesk(store: MemoryStore(), hub: cloud, http: RecordedHTTP())
+        let r = try await desk.send(session: "s-cloud", answer: RunnerAnswer(id: "q1", items: []))
+        XCTAssertEqual(r, .gone)
+    }
 }

@@ -1,5 +1,4 @@
 import Cocoa
-import GitHubKit
 import OverSireCore
 
 // ─── Project icons ───────────────────────────────────────────────────────────
@@ -7,7 +6,7 @@ import OverSireCore
 // Remote images are PNG files in the cache. A sync gets each source at most once a day.
 
 let PROJECT_ICONS = ProjectIconStore(
-    github: GITHUB, http: URLSessionTransport(),
+    api: { path in (try? ghRun(["api", path], timeout: 60)).flatMap { $0.ok ? $0.stdout : nil } }, http: URLSessionTransport(),
     cacheDir: URL(fileURLWithPath: CONFIG_DIR).appendingPathComponent("cache/icons"),
     uploadDir: URL(fileURLWithPath: CONFIG_DIR).appendingPathComponent("icons"))
 
@@ -37,7 +36,8 @@ final class ProjectIconStore {
     static let side: CGFloat = 128
     static let maxAge: TimeInterval = 86_400
 
-    private let github: GitHubClient
+    /// The answer of `gh api <path>`, or nil.
+    private let api: @Sendable (String) async -> Data?
     private let http: any HTTPTransport
     let cacheDir: URL
     let uploadDir: URL
@@ -49,8 +49,8 @@ final class ProjectIconStore {
     private var tried: [String: Date] = [:]                      // cache key → last fetch
     private var syncing = Set<String>()
 
-    init(github: GitHubClient, http: any HTTPTransport, cacheDir: URL, uploadDir: URL) {
-        self.github = github
+    init(api: @escaping @Sendable (String) async -> Data?, http: any HTTPTransport, cacheDir: URL, uploadDir: URL) {
+        self.api = api
         self.http = http
         self.cacheDir = cacheDir
         self.uploadDir = uploadDir
@@ -271,13 +271,11 @@ final class ProjectIconStore {
         switch s {
         case .image(let u): return await download(u)
         case .org(let o):
-            guard let o = try? await github.json("GET", "users/\(o)") as? [String: Any],
-                  let url = o["avatar_url"] as? String else { return nil }
+            guard let url = await object("users/\(o)")?["avatar_url"] as? String else { return nil }
             return await download(url + (url.contains("?") ? "&" : "?") + "s=\(Int(Self.side))")
         case .repo(let r):
             for path in Self.repoFiles {
-                guard let o = try? await github.json("GET", "repos/\(r)/contents/\(path)") as? [String: Any],
-                      let b64 = o["content"] as? String,
+                guard let b64 = await object("repos/\(r)/contents/\(path)")?["content"] as? String,
                       let raw = Data(base64Encoded: b64, options: .ignoreUnknownCharacters),
                       let img = NSImage(data: raw), let png = Self.png(img) else { continue }
                 return png
@@ -285,6 +283,10 @@ final class ProjectIconStore {
             return nil
         default: return nil
         }
+    }
+
+    private func object(_ path: String) async -> [String: Any]? {
+        await api(path).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
     }
 
     private func download(_ url: String) async -> Data? {

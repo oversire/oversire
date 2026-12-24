@@ -11,7 +11,7 @@ private final class Keys: CredentialKeeping, @unchecked Sendable {
     func set(_ key: String, _ value: String) {}
 }
 
-/// The Start dialog on the window (OVERSIRE-1083): its keys, and its start through SessionStartMenu to a daemon with runbooks.
+/// The Start dialog on the window (OVERSIRE-1083): its keys, and its start through SessionStartMenu to the daemon.
 @MainActor
 final class StartDialogTests: XCTestCase {
     private let car = ProjectSummary(ref: ProjectRef(account: AccountID(provider: "plane", id: "ocral"), id: "p1", key: "CAR"),
@@ -21,6 +21,8 @@ final class StartDialogTests: XCTestCase {
     private var hub: MachineHub!
     private var d: TestAppData!
     private var daemon: FakeDaemon!
+    private final class Sent: @unchecked Sendable { var calls: [MemberCallRequest] = [] }
+    private var sent: Sent!
 
     override func setUp() async throws {
         saved = PROJECTS_CFG
@@ -32,6 +34,11 @@ final class StartDialogTests: XCTestCase {
         PROJECTS_CFG = cfg
         d = TestAppData()
         d.caps = [.runbooks, .sessionInput]
+        sent = Sent()
+        d.actions.forward = { [sent = sent!] r in
+            sent.calls.append(r)
+            return AppCallResult(id: "m", status: .ok, summary: "")
+        }
         let backlog = StatusOption(id: "backlog", name: "Backlog", color: "#000000", group: "backlog")
         let item = Item(id: "i165", key: "CAR-165", title: "Add a Start dialog", url: "https://app.plane.so/ocral/browse/CAR-165/",
                         statusOptionId: "backlog", fields: [:], assignees: [], labels: [], author: nil, updatedBy: nil, updatedAt: Date(),
@@ -80,7 +87,6 @@ final class StartDialogTests: XCTestCase {
     }
 
     func testReturnRunsTheRunbookStart() async throws {
-        let fake = try XCTUnwrap(daemon)
         let s = try dialog()
         XCTAssertEqual(s.model.run, .plan, "an item in Backlog plans first")
         XCTAssertEqual(s.sheet.title, "Start CAR-165")
@@ -89,25 +95,21 @@ final class StartDialogTests: XCTestCase {
         XCTAssertEqual(s.sheet.cancelButton?.keyEquivalent, "\u{1b}")
         XCTAssertTrue(s.sheet.performKeyEquivalent(with: key(36, "\r")), "Return presses Run Plan")
         XCTAssertNil(StartDialog.open, "the dialog closes")
-        let started = await Wait.until { fake.runbooks.all.count == 1 }
+        let sent = try XCTUnwrap(sent)
+        let started = await Wait.until { !sent.calls.isEmpty }
         XCTAssertTrue(started, "the daemon got the start")
-        let run = try XCTUnwrap(fake.runbooks.all.first)
-        XCTAssertEqual(run.runbook.id, "plan")
-        XCTAssertEqual(run.item.key, "CAR-165")
-        XCTAssertEqual(run.place, .tab, "tab is the default of the project")
-        XCTAssertEqual(run.tab?.key, "item:CAR-165", "the item has no epic and no parent")
-        XCTAssertEqual(run.repo, "/src/car")
-        XCTAssertEqual(fake.requests.filter { $0.httpMethod == "POST" && $0.url?.path == "/v1/runbook-runs" }.count, 1)
+        XCTAssertEqual(sent.calls.map(\.action), ["runbook.start"])
+        XCTAssertEqual(sent.calls.first?.args, .object(["key": .string("CAR-165"), "id": .string("plan")]),
+                       "the daemon takes the saved folder and the place of the project")
     }
 
     func testEscapeClosesAndStartsNothing() throws {
-        let fake = try XCTUnwrap(daemon)
         let s = try dialog()
         XCTAssertEqual(texts(try XCTUnwrap(s.sheet.contentView)).filter { $0.contains("not planned") },
                        ["CAR-165 is in Backlog, not planned. Project default: Plan, then Ship."])
         s.sheet.cancelOperation(nil)
         XCTAssertNil(StartDialog.open)
-        XCTAssertTrue(fake.runbooks.all.isEmpty)
+        XCTAssertTrue(sent.calls.isEmpty)
     }
 
     func testTabReachesEachControl() throws {
@@ -142,6 +144,6 @@ final class StartDialogTests: XCTestCase {
         XCTAssertTrue(texts(try XCTUnwrap(s.sheet.contentView)).contains("Choose an Orca workspace folder for CAR first."))
         _ = s.sheet.performKeyEquivalent(with: key(36, "\r"))
         XCTAssertNotNil(StartDialog.open, "the dialog stays open")
-        XCTAssertTrue(daemon.runbooks.all.isEmpty)
+        XCTAssertTrue(sent.calls.isEmpty)
     }
 }

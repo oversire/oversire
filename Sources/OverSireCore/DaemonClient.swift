@@ -21,9 +21,9 @@ public final class DaemonClient: Sendable {
 
     public func whoami() async throws -> DaemonInfo { try await get("/v1/whoami") }
 
-    /// Loopback only. 409: this daemon is not home.
-    public func sync(_ s: VendorAccountsSync) async throws -> VendorAccountsSyncResult {
-        try await call("PUT", "/v1/vendor-accounts", s)
+    /// Loopback only. The sign-in of the app to the cloud. 409: this daemon is not home.
+    public func handOver(_ s: CloudHandover) async throws -> CloudHandoverAnswer {
+        try await call("PUT", "/v1/cloud/account", s)
     }
 
     public func sessions() async throws -> DaemonSessionsPage { try await get("/v1/sessions?schema=\(Self.sessionSchema)") }
@@ -43,21 +43,6 @@ public final class DaemonClient: Sendable {
     /// Member route. The state of a direct work order. 404: the daemon does not know the order.
     public func order(id: String) async throws -> DaemonOrderState { try await get("/v1/orders/\(Self.escape(id))") }
 
-    /// Member route. The daemon sends the text to the session and waits for the end of its turn.
-    /// The daemon accepts 1 to 600 s. The HTTP request waits 30 s more than the ask.
-    /// Throws SessionAskError for 409 (busy, unsupported) and 504 (timeout), and ProviderError.notFound for 404.
-    public func ask(session id: String, text: String, timeout: TimeInterval = 180, readOnly: Bool = true) async throws -> SessionAskReply {
-        let sec = min(max(Int(timeout.rounded(.up)), 1), 600)
-        var r = try json("POST", "/v1/sessions/\(Self.escape(id))/ask", SessionAsk(text: text, timeoutSec: sec, readOnly: readOnly))
-        r.timeoutInterval = TimeInterval(sec + 30)
-        let (data, resp) = try await exchange(r)
-        if resp.statusCode >= 300, ![401, 403, 404].contains(resp.statusCode),
-           let reply = try? Self.decode(data) as SessionAskReply, let code = reply.error {
-            throw SessionAskError(status: resp.statusCode, code: code, message: reply.message ?? "", screenTail: reply.screenTail)
-        }
-        return try Self.decode(try Self.check(data, resp))
-    }
-
     /// Member route. The daemon moves the session to the view at the end of the current turn.
     /// 409: the session ended, has no harness session yet, or moves now. 501: the runtime cannot move it.
     public func handover(session id: String, to view: DaemonSession.View) async throws {
@@ -66,10 +51,6 @@ public final class DaemonClient: Sendable {
 
     /// The group with all devices. An old daemon ignores the query.
     public func group() async throws -> Group { try await get("/v1/group?devices=all") }
-
-    /// Member route. The home daemon pairs with the hub as the reporter of the cloud alerts.
-    /// Errors: `vendor` with code "409" (this daemon is not the home) or "502" (the hub refused the code).
-    public func linkAlerts(_ l: AlertsLink) async throws -> DaemonAlerts { try await post("/v1/alerts/link", l) }
 
     /// Member route. The daemon installs a newer CLI and then restarts. A download can take minutes.
     public func update() async throws -> DaemonUpdate {
@@ -276,47 +257,14 @@ public final class DaemonClient: Sendable {
         return r
     }
 
-    // MARK: Leases (member routes on the home daemon)
+    // MARK: State hand-over (a member route on the home daemon)
 
-    /// 409 with a Lease: another holder has it. 409 with error and home: throws StoreNotHome.
-    /// 403 with a home: the app is not on the home Mac. Throws LeaseRefused with that home.
-    /// `reads` goes in the query: an old daemon has a strict decode of the body.
-    public func acquire(_ name: String, _ r: LeaseRequest, reads: String?) async throws -> LeaseResult {
-        let path = "/v1/leases/\(Self.escape(name))" + (reads.map { "?reads=\($0)" } ?? "")
-        let (data, resp) = try await exchange(try json("POST", path, r))
-        if resp.statusCode == 409 {
-            if let l = try? Self.decode(data) as Lease { return .other(l) }
-            struct Body: Decodable { let error: String?; let home: String? }
-            let b = try? JSONDecoder().decode(Body.self, from: data)
-            throw StoreNotHome(home: b?.home, message: b?.error ?? "This machine is not home")
-        }
-        if resp.statusCode == 403 {
-            struct Body: Decodable { let home: String? }
-            if let home = (try? JSONDecoder().decode(Body.self, from: data))?.home { throw LeaseRefused(home: home) }
-        }
-        return .held(try Self.decode(try Self.check(data, resp)))
-    }
-
-    public func release(_ name: String, holder: String) async throws {
-        var c = URLComponents()
-        c.queryItems = [URLQueryItem(name: "holder", value: holder)]
-        _ = try await send(try json("DELETE", "/v1/leases/\(Self.escape(name))\(c.percentEncodedQuery.map { "?" + $0 } ?? "")", Optional<[String: String]>.none))
+    /// Tells the daemon that the state of the app is there (OVERSIRE-1252). A second call changes nothing.
+    public func handOver() async throws {
+        _ = try await send(json("POST", "/v1/state-owner", [String: String]()))
     }
 
     // MARK: Runbook runs (member routes)
-
-    /// 400 throws RunbookRefusal with the problems of the runbook. 409: the item has an open run.
-    public func startRunbook(_ s: RunbookStart) async throws -> RunbookRun {
-        var r = try json("POST", "/v1/runbook-runs", s)
-        r.timeoutInterval = 30
-        let (data, resp) = try await exchange(r)
-        if resp.statusCode == 400 {
-            struct Body: Decodable { let error: String?; let problems: [RunbookProblem]? }
-            let b = try? JSONDecoder().decode(Body.self, from: data)
-            throw RunbookRefusal(message: b?.error ?? "The daemon refused the runbook.", problems: b?.problems ?? [])
-        }
-        return try Self.decode(try Self.check(data, resp))
-    }
 
     public func runbookRuns(item: String?, open: Bool) async throws -> [RunbookRun] {
         var c = URLComponents()
@@ -368,10 +316,11 @@ public final class DaemonClient: Sendable {
         try await post("/v1/verify/findings/\(Self.escape(id))/state?by=\(by == .agent ? "agent" : "human")", change)
     }
 
-    /// Writes the result of the weekly AI job. Gives the number of findings that changed.
-    public func putFindingsAI(_ a: VerifyFindingsAI) async throws -> Int {
-        let r: VerifyFindingsAIResult = try await post("/v1/verify/findings/ai", a)
-        return r.updated
+    /// The cause of a failed run. The daemon asks its AI engine on a miss, so the call can take a minute.
+    public func explainRun(_ id: String, _ r: CIExplainRequest) async throws -> CIExplanation {
+        var req = try json("POST", "/v1/ci/runs/\(Self.escape(id))/explain", r)
+        req.timeoutInterval = 65
+        return try Self.decode(try await send(req))
     }
 
     /// The newest What changed note. Nil: the home has none, or it is an old daemon.
@@ -432,11 +381,6 @@ public final class DaemonClient: Sendable {
         _ = try await send(try json("DELETE", path, Optional<[String: String]>.none))
     }
 
-    /// Gives the daemon the bindings of the store. A daemon that is not the home finds the review groups through them.
-    public func putBindings(_ bindings: [WorktreeBinding]) async throws {
-        _ = try await send(try json("PUT", "/v1/worktree-bindings", WorktreeBindingsPage(bindings: bindings)))
-    }
-
     public func markViewed(_ key: String, _ m: ViewedMark) async throws {
         _ = try await send(try json("PUT", Self.reviewPath(key, "/viewed"), m))
     }
@@ -454,12 +398,6 @@ public final class DaemonClient: Sendable {
     public func merge(_ key: String, _ m: MergeRequest) async throws -> MergeResult {
         var r = try json("POST", Self.reviewPath(key, "/merge"), m)
         r.timeoutInterval = 120
-        return try Self.decode(try await send(r))
-    }
-
-    public func updatePR(_ key: String, _ u: PRUpdate) async throws -> PRUpdateResult {
-        var r = try json("PUT", Self.reviewPath(key, "/prs"), u)
-        r.timeoutInterval = 60
         return try Self.decode(try await send(r))
     }
 
@@ -604,12 +542,6 @@ public final class DaemonClient: Sendable {
     /// The project targets that this daemon has. Member route. Errors: `ProviderError.notFound` from an old daemon.
     public func artifactTargets() async throws -> ArtifactTargets { try await get("/v1/artifact-targets") }
 
-    /// Pushes the project targets of the app to this daemon, and gives the new value. An app may
-    /// call it; a daemon or a paired CLI gets 403.
-    public func putArtifactTargets(_ t: ArtifactTargets) async throws -> ArtifactTargets {
-        try await call("PUT", "/v1/artifact-targets", t)
-    }
-
     /// Who reads the vendor data on the home daemon.
     public func vendorData() async throws -> VendorDataState { try await get("/v1/vendor-data") }
 
@@ -700,30 +632,4 @@ public final class DaemonClient: Sendable {
     package static func decode<T: Decodable>(_ data: Data) throws -> T {
         do { return try decoder.decode(T.self, from: data) } catch { throw ProviderError.decoding(String(describing: error)) }
     }
-}
-
-/// The daemon did not give a reply to an ask. The status is 409 (busy, unsupported), 504 (timeout), 410 (gone) or 502 (sendFailed).
-public struct SessionAskError: Error, Hashable, Sendable, LocalizedError {
-    /// A turn is active and the session takes no steering.
-    public static let busy = "busy"
-    /// OverSire cannot type into the session.
-    public static let unsupported = "unsupported"
-    /// The turn did not end in time.
-    public static let timeout = "timeout"
-
-    public let status: Int
-    /// Open set: busy, unsupported, timeout, gone, sendFailed.
-    public let code: String
-    public let message: String
-    /// The last lines of the screen, when the runtime has a screen.
-    public let screenTail: String?
-
-    public init(status: Int, code: String, message: String, screenTail: String? = nil) {
-        self.status = status
-        self.code = code
-        self.message = message
-        self.screenTail = screenTail
-    }
-
-    public var errorDescription: String? { message.isEmpty ? "The ask failed: \(code)" : message }
 }

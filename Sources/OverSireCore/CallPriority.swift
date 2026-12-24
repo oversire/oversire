@@ -26,16 +26,3 @@ public enum CallPriority: Int, Comparable, Sendable {
         try await run(.user, op)
     }
 }
-
-/// The wait of one request at the rate gate. `GatedTransport` sets it, and the HTTP log reads it.
-public struct GateWait: Sendable, Equatable {
-    public var ms: Int
-    public var priority: CallPriority
-
-    public init(ms: Int, priority: CallPriority) {
-        self.ms = ms
-        self.priority = priority
-    }
-
-    @TaskLocal public static var current: GateWait? = nil
-}

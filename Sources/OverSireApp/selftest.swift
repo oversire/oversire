@@ -1,9 +1,7 @@
 import Cocoa
 import OverSireCore
 import OverSireAI
-import TrackerPlane
 import OverSireSync
-import GitHubKit
 
 
 private func check(_ cond: Bool, _ msg: String) {
@@ -92,11 +90,11 @@ private func selfTestRunsIcon() {
     check(MenuIconState(runs: [], waitingAgents: 0, unread: 0, unreadDot: false, verifyStalls: 1).label.contains("1 test stalled"), "icon: label tells the Verify stalls")
     check(statusBadgedIcon(NSImage(size: NSSize(width: 18, height: 18)), color: C_SUCCESS, badge: nil, wait: true).tiffRepresentation != statusBadgedIcon(NSImage(size: NSSize(width: 18, height: 18)), color: C_SUCCESS, badge: nil).tiffRepresentation,
           "icon: the wait mark changes the icon")
-    IGNORED.set([bad], ignored: true)
+    IGNORED.keys[IgnoredFailures.key(bad)] = Date()
     check(overallStatus([("o/r", [bad])]).color == C_SUCCESS, "ignored failure does not turn the icon red")
     var again = bad; again.attempt = 2
     check(!IGNORED.contains(again), "a new attempt is not ignored")
-    IGNORED.set([bad], ignored: false)
+    IGNORED.keys = [:]
     func passed(_ wf: String) -> Run {
         Run(id: "5", name: wf, displayTitle: "t", status: "completed", conclusion: "success", headBranch: "main",
             headSha: "s", event: "push", url: "u/selftest-\(wf)", updatedAt: "", createdAt: "", startedAt: nil,
@@ -110,9 +108,9 @@ private func selfTestRunsIcon() {
                        number: 4, workflowName: "ci", actorLogin: nil)
     check(failingRuns([("o/r", [onBranch, bad])]).isEmpty, "a newer pass on any branch clears the failure")
     check(Tone(bad).word == "Failed", "a failed run shows as failed")
-    IGNORED.set([bad], ignored: true)
+    IGNORED.keys[IgnoredFailures.key(bad)] = Date()
     check(Tone(bad).word == "Ignored" && failingRuns([("o/r", [bad])]).isEmpty, "an ignored failure shows as ignored and does not count")
-    IGNORED.set([bad], ignored: false)
+    IGNORED.keys = [:]
     check(Badge("main", maxChars: 15).subviews.compactMap { $0 as? NSTextField }.first?.stringValue == "main", "short branch is not cut")
 }
 
@@ -189,52 +187,19 @@ private func selfTestRunMerge() {
                     ("o/new", [runAt("2026-03-01T00:00:00Z")]),
                     ("o/busy", [runAt("2025-01-01T00:00:00Z", "in_progress")])]
     check(sortedByRecent(unsorted).map { $0.0 } == ["o/busy", "o/new", "o/old", "o/none"], "recent sort order")
-
-    // Live updates: partial refresh merge keeps the other repos and the REPOS order.
-    let oldG = [("o/a", [runAt("2026-01-01T00:00:00Z")]), ("o/b", [runAt("2026-01-02T00:00:00Z")])]
-    let merged = mergeGrouped(oldG, [("o/b", [])], order: ["o/a", "o/b", "o/c"])
-    check(merged.map { $0.0 } == ["o/a", "o/b", "o/c"], "merge order")
-    check(merged[0].1.count == 1 && merged[1].1.isEmpty && merged[2].1.isEmpty, "merge replaces only refreshed repos")
-
-    // detectTransitions(partial:) keeps the statuses of repos it did not refresh.
-    func runURL(_ url: String, _ status: String) -> Run {
-        Run(id: "1", name: "ci", displayTitle: "t", status: status, conclusion: "success",
-            headBranch: "main", headSha: "s", event: "push", url: url,
-            updatedAt: "", createdAt: "", startedAt: nil, number: 1, workflowName: "ci", actorLogin: nil)
-    }
-    let bar = GHActionsBar()
-    bar.grouped = [("o/a", [runURL("a1", "completed")]), ("o/b", [runURL("b1", "completed")])]
-    bar.detectTransitions(bar.grouped)
-    bar.firstLoad = false
-    bar.detectTransitions([("o/a", [runURL("a2", "completed")])], partial: true)
-    check(bar.prevStatuses["b1"] == "completed", "partial transitions keep other repos")
-    check(bar.prevStatuses["a2"] == "completed" && bar.prevStatuses["a1"] == nil, "partial transitions replace refreshed repo")
 }
 
 private func selfTestCloudMisc() {
-    check(CloudSetup.normalize("cloud.example.dev/") == "https://cloud.example.dev", "cloud URL gets https")
-    check(CloudSetup.normalize("http://x.dev") == nil, "cloud URL must be https")
-    check(CloudSetup.normalize("  ") == nil, "empty cloud URL")
-
-    let token = String(repeating: "ab12", count: 16)
-    check(maskSecrets("put \(token) done") == "put •••• done", "secret masking")
-    check(maskSecrets("deploy abc123") == "deploy abc123", "masking leaves short hex")
-
     let noon = Date(timeIntervalSince1970: 86400 * 100 + 43200)
     let q = WriteQuota(rowsToday: 40_000, now: noon)
     check(q.projected == 80_000 && q.warn, "quota projection \(q.projected)")
     check(!WriteQuota(rowsToday: 1_000, now: noon).warn, "quota no warning")
-    let repos = ["O/Hooked", "O/Bare", "O/Denied", "O/Waiting"]
-    let sts: [String: HookStatus] = ["O/Denied": .pollingOnly("x"), "O/Waiting": .waiting]
-    check(CloudSetup.unhooked(repos, hooked: nil, statuses: sts).isEmpty, "unhooked unknown before health")
     let rl = try? JSONDecoder().decode(RateLimit.self, from: Data("""
         {"resources":{"core":{"limit":5000,"used":3600,"remaining":1400,"reset":1},
         "graphql":{"limit":5000,"used":100,"reset":1},"search":{"limit":30,"used":30,"reset":1}}}
         """.utf8))
     check(rl?.percent == 72 && rl?.color == C_QUEUED, "rate limit uses the fullest of REST and GraphQL")
     check(rl?.footerLabel == "REST 72% · GQL 2%", "footer shows REST and GraphQL \(rl?.footerLabel ?? "")")
-    check(CloudSetup.unhooked(repos, hooked: ["o/hooked", "o/denied"], statuses: sts) == ["O/Bare", "O/Denied"],
-          "unhooked repos")
     REPO_COLORS = ["o/a": 3, "o/b": 0]
     check(repoColor("o/a") == REPO_PALETTE[3], "repo color keeps its slot")
 }
@@ -375,15 +340,7 @@ private func selfTestRelayPlan() {
     ].compactMap { $0 }
     let plan = RefreshPlan(signals.compactMap { if case .event(let e) = $0 { return e }; return nil },
                            resyncs: signals.compactMap { if case .resync(let a) = $0 { return a }; return nil }, knownRepos: ["O/Kept"])
-    check(plan.repos == ["O/Kept"] && plan.completedRuns.count == 1
-            && plan.completedRuns[0].0 == "O/Kept" && plan.completedRuns[0].1 == "9", "relay plan keeps known repos")
-    check(plan.includePRs, "pull request events refresh PRs")
-    let jobPlan = RefreshPlan(signals.compactMap { if case .event(let e) = $0 { return e }; return nil } + [
-        relayEvent(#"{"seq":9,"deliveryId":"i","repo":"o/kept","kind":"workflow_job","action":"completed","runId":9,"jobId":5}"#),
-        relayEvent(#"{"seq":10,"deliveryId":"j","repo":"o/kept","kind":"workflow_job","action":"in_progress","runId":10,"jobId":6}"#),
-    ].compactMap { if case .event(let e) = $0 { return e }; return nil }, knownRepos: ["O/Kept"])
-    check(jobPlan.jobRuns.count == 1 && jobPlan.jobRuns[0].0 == "O/Kept" && jobPlan.jobRuns[0].1 == "9", "relay plan keeps the run of a completed job")
-    check(jobPlan.startedJobRuns.count == 1 && jobPlan.startedJobRuns[0].0 == "O/Kept" && jobPlan.startedJobRuns[0].1 == "10", "relay plan keeps the run of a started job")
+    check(plan.repos == ["O/Kept"], "relay plan keeps known repos")
     let planned = plan.projects.map { "\($0.workspace)/\($0.project ?? "*")" }
     check(Set(planned) == ["acme/P1", "beta/*"] && planned.count == 2, "relay plan groups plane events \(planned)")
 
@@ -397,11 +354,6 @@ private func selfTestProjectsConfig() {
     let oldProjects = try? JSONDecoder().decode(ProjectsConfig.self, from: Data(#"{"picked":["a/1"],"pollMinutes":5}"#.utf8))
     check(oldProjects?.order == [] && oldProjects?.folded == [] && oldProjects?.capture == CaptureConfig()
             && oldProjects?.picked == [] && oldProjects?.hideDoneAfterDays == 1, "old GitHub picks are dropped")
-    var planeCfg = try? JSONDecoder().decode(ProjectsConfig.self, from: Data("""
-    {"workspaces":[{"slug":"acme"}],"picked":["acme/\(wsUUID)","gone/\(wsUUID)"],"allOf":["acme","gone"]}
-    """.utf8))
-    planeCfg?.dropStale(trackers: ["acme"])
-    check(planeCfg?.picked == ["acme/\(wsUUID)"] && planeCfg?.allOf == ["acme"], "picks of unknown workspaces are dropped")
     var orderCfg = ProjectsConfig()
     orderCfg.order = ["zed/9", "ACME/2", "gone/7"]
     let ordered = orderCfg.sorted([summary("acme", "1", "Beta"), summary("acme", "2", "Alpha"), summary("zed", "9", "Zed"),
@@ -813,25 +765,8 @@ private func selfTestSessionStatus() {
 }
 
 private func selfTestCIAssist() {
-    // CI assist: flaky runs, explanation parse, digest facts.
+    // CI assist: old configs.
     do {
-        func run(_ id: Int, _ sha: String, _ c: String, _ at: String, wf: String = "ci") -> Run {
-            Run(id: String(id), name: wf, displayTitle: "t", status: "completed", conclusion: c, headBranch: "main", headSha: sha, event: "push",
-                url: "u/ci-\(id)", updatedAt: at, createdAt: at, startedAt: nil, number: id, workflowName: wf, actorLogin: nil)
-        }
-        let hist = [run(1, "a", "failure", "2026-10-01T10:00:00Z"), run(2, "a", "success", "2026-10-01T10:10:00Z"),
-                    run(3, "b", "success", "2026-10-01T11:00:00Z"), run(4, "b", "failure", "2026-10-01T11:10:00Z"),
-                    run(5, "c", "failure", "2026-10-01T12:00:00Z"), run(6, "c", "success", "2026-10-01T12:05:00Z", wf: "lint")]
-        check(CIAssist.flakyRuns(hist) == ["2"], "flaky: fail then pass on one commit and workflow \(CIAssist.flakyRuns(hist))")
-        var retry = run(7, "d", "success", "2026-10-01T13:00:00Z"); retry.attempt = 2
-        check(CIAssist.passedOnRetry(old: (1, true), new: retry), "flaky: attempt 2 passed after attempt 1 failed")
-        check(!CIAssist.passedOnRetry(old: (2, true), new: retry), "flaky: same attempt is not a retry")
-        check(!CIAssist.passedOnRetry(old: nil, new: retry), "flaky: no history, no mark")
-        let e = CIAssist.parseExplanation("```json\n{\"cause\":\"The test needs Postgres 16.\",\"fix\":\"Pin the image.\",\"confidence\":\"sure\"}\n```")
-        check(e?.cause == "The test needs Postgres 16." && e?.fix == "Pin the image." && e?.confidence == "low", "explain: parse \(String(describing: e))")
-        check(CIAssist.parseExplanation("{\"cause\":\"\"}") == nil, "explain: empty cause is nil")
-        let now = parseISO("2026-10-01T20:00:00Z")!
-        let facts = CIAssist.digestFacts(runs: [("o/r", hist), ("o/old", [run(9, "z", "failure", "2026-09-01T10:00:00Z")])], agents: [], queued: 2, intake: 0, now: now)
         let oldAI = try? JSONDecoder().decode(AIConfig.self, from: Data(#"{"enabled":true,"model":"m","tidy":false}"#.utf8))
         check(oldAI?.enabled == true && oldAI?.tidy == false && oldAI?.flaky == true && oldAI?.digest == false && oldAI?.digestHour == 8, "old AI config decodes with the new defaults")
         // An old config still has the key of the global auto start (OVERSIRE-1101). It decodes, and the key does not come back.
@@ -840,7 +775,6 @@ private func selfTestCIAssist() {
         check(oldAgents != nil && oldAgents?.writeBack.enabled == true && oldAgents?.aiMode == .ask && oldAgents?.slots == ["p": 2]
               && !agentsAgain.contains("autoStart"), "old agents config decodes, and autoStart is not written again")
         check((try? JSONDecoder().decode(GeneralConfig.self, from: Data("{}".utf8)))?.theme == .dark, "empty general config is dark")
-        check(facts == ["6 runs in the last 24 h: 3 passed, 3 failed.", "Failures: r 3.", "2 items wait in the queue."], "digest facts \(facts)")
     }
 
     // Enhance: the last JSON with a verdict, and the original note stays.
@@ -852,20 +786,8 @@ private func selfTestCIAssist() {
     }
 }
 
-private func selfTestBlock() {
-    // OverSire block: replace between the markers, keep the text around it.
+private func selfTestEvents() {
     do {
-        let body = "<p>Author text</p><ul><li>a</li></ul>"
-        let once = OverSireBlock.merge(body, block: "<p>v1</p>")
-        check(once == body + "<p>\(OverSireBlock.start)</p><p>v1</p><p>\(OverSireBlock.end)</p>", "block: added at the end")
-        let twice = OverSireBlock.merge(once + "<p>Later note</p>", block: "<p>v2</p>")
-        check(twice == body + "<p>\(OverSireBlock.start)</p><p>v2</p><p>\(OverSireBlock.end)</p><p>Later note</p>", "block: replaced in place")
-        check(OverSireBlock.current(twice) == "</p><p>v2</p><p>", "block: read back")
-        let plane = "<p>x</p><p class=\"editor-paragraph-block\">\(OverSireBlock.start)</p><p>old</p><p class=\"editor-paragraph-block\">\(OverSireBlock.end)</p>"
-        check(OverSireBlock.merge(plane, block: "<p>new</p>") == "<p>x</p>" + OverSireBlock.wrap("<p>new</p>"), "block: Plane classes on the marker lines")
-        let legacy = "<p>x</p><p>Cat Eye block ▾ (Cat Eye updates this part)</p><p>old</p><p>Cat Eye block ▴</p>"
-        check(OverSireBlock.current(legacy) == "</p><p>old</p><p>", "block: reads the Cat Eye markers")
-        check(OverSireBlock.merge(legacy, block: "<p>new</p>") == "<p>x</p>" + OverSireBlock.wrap("<p>new</p>"), "block: replaces the Cat Eye block")
         // A relay event that changes a run names its repo; the same poll result names none.
         func fr(_ status: String, _ c: String?) -> Run {
             Run(id: "9", name: "ci", displayTitle: "t", status: status, conclusion: c, headBranch: "fritz-1/x", headSha: "s", event: "push",
@@ -920,13 +842,6 @@ private func selfTestBlock() {
         }
         let daily = InsightsPage.daily([dr("success", ago: 60), dr("failure", ago: 120), dr("success", ago: 86_400 * 2)], days: 3, now: noon)
         check(daily.count == 3 && daily[2].rate == 0.5 && daily[1].rate == nil && daily[0].rate == 1, "insights: daily pass rate with a gap")
-        var ws = Workstream(key: "FRITZ-1")
-        ws.agent = AgentSession(phase: .working, since: Date().addingTimeInterval(-3_000))
-        let md = PlaneWriteBack.blockMarkdown(ws)
-        check(md.contains("Working since") && !md.contains("50m"), "block: no running time, so it does not change each minute")
-        let bound = PlaneWriteBack.blockMarkdown(ws, binding: WorktreeBinding(key: "FRITZ-1", machine: "mbp", root: "/w", group: ".wt/fritz-1",
-                                                                              branch: "fritz-1", parent: "FRITZ-0"))
-        check(bound.contains("- Worktree: `.wt/fritz-1` on mbp") && bound.contains("- Review in: FRITZ-0"), "block: binding lines")
     }
 }
 
@@ -1020,7 +935,7 @@ func runSelfTest() {
     selfTestQueue()
     selfTestSessionStatus()
     selfTestCIAssist()
-    selfTestBlock()
+    selfTestEvents()
     selfTestSnapStatus()
     selfTestSessionPrompts()
     print("SELFTEST OK — \(report.insights) insights, report \(report.chars) chars")

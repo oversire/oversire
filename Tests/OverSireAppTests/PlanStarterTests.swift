@@ -39,7 +39,8 @@ final class PlanStarterTests: XCTestCase {
     /// Tracks the project in the home store, so that the store reads the fake tracker.
     private func track(_ summary: ProjectSummary) async {
         let store = data.projectStore
-        await MainActor.run { store.track([summary], live: []) }
+        let fake = fake!
+        await MainActor.run { store.trackByDaemon([summary], trackers: Trackers(fake)) }
         let seen = await Wait.until { await MainActor.run { store.snapshot(summary.identifier) != nil } }
         XCTAssertTrue(seen, "timeout: the first snapshot")
     }
@@ -180,11 +181,13 @@ final class PlanStarterTests: XCTestCase {
     func testDetailPageWritesBodyAndPriorityAsIntakeEdits() async throws {
         let i = try await intake("Labels drop", body: "old")
         let summary = try await fake.projects()[0]
+        let calls = ForwardCalls()
         let d = await MainActor.run { () -> TestAppData in
             let d = TestAppData()
             d.projectStore = ProjectStore(trackers: Trackers(fake), notifier: ProjectNotifier(),
                                           statePath: d.tmp + "/s.json", activityPath: d.tmp + "/a.jsonl")
             d.projectStore.seed(ProjectSnapshot(summary: summary, statusOptions: [], items: [], fetchedAt: Date(), intake: [i]))
+            d.actions.forward = calls.forward
             return d
         }
         let page = await MainActor.run { IntakeDetailPage(.intakeItem("FAKE", i.id), data: d, router: Router()) }
@@ -193,9 +196,9 @@ final class PlanStarterTests: XCTestCase {
             await MainActor.run { page.update(i, patch, what: what) { _ in saved.fulfill() } }
             await fulfillment(of: [saved], timeout: 5)
         }
-        XCTAssertEqual(fake.intakeEdits.map(\.patch), [ItemPatch(bodyMarkdown: "## New body"), ItemPatch(priority: "high")])
-        let still = try await fake.intake(fake.project)
-        XCTAssertEqual(still.map(\.id), [i.id], "an edit keeps the item in the intake")
+        XCTAssertEqual(calls.actions, ["intake.edit", "intake.edit"])
+        XCTAssertEqual(calls.args.map { $0["body"] }, [.string("## New body"), nil])
+        XCTAssertEqual(calls.args.map { $0["priority"] }, [nil, .string("high")])
     }
 
     // OVERSIRE-535

@@ -154,12 +154,12 @@ Autopilot refuses to turn on for a project in pull request mode, because it merg
 
 The steps of an agent:
 
-1. `oversire review ready` pushes the branch. The app opens the pull request with `review.openPR`, or it updates the open one. It adds the link to the item and sets the item to In review. The repo must be in Project settings › Links › GitHub, or add it with `oversire project links --add OWNER/REPO`.
+1. `oversire review ready` pushes the branch. The daemon opens the pull request with `review.openPR`, or it updates the open one. It adds the link to the item and sets the item to In review. The repo must be in Project settings › Links › GitHub, or add it with `oversire project links --add OWNER/REPO`.
 2. CI runs on GitHub. Work › Review shows "Pull request #N" for each PR and opens it on GitHub. The Merge button does not show for a review in pull request mode. A merge from Work › Review fails with a message that tells you to merge on GitHub or with ship.
 3. `ship` calls `review.mergePR` when "Ship merges the PR when CI passes" is on. The call checks that the head commit is the one that the review checked. A refusal of GitHub (for example a missing approval) returns `Refused: <reason>`. When the setting is off, an agent cannot merge: a person merges on GitHub.
-4. A PR that merges, on GitHub or with `review.mergePR`, makes the owner app set the item to Done. A review with many PRs waits until all are merged. The app then tells the daemon of the review, and the daemon removes the worktree group when "Remove the worktree after the merge" is on. The group stays when a file in it is not a link. A restart of the app does not lose a merge: the poll reads each open PR again.
+4. A PR that merges, on GitHub or with `review.mergePR`, makes the daemon of home set the item to Done. A review with many PRs waits until all are merged. When one machine of the group does not answer, the daemon tries again each 5 minutes. The daemon then tells the daemon of the review, which removes the worktree group when "Remove the worktree after the merge" is on. The group stays when a session works in it, when it has changes that are not committed, or when a branch is not at the pull request head. A restart of the daemon does not lose a merge: it reads each open PR again.
 
-Only the owner app does these steps. Another app does nothing.
+The daemon of home sees a merge on GitHub only while it owns the automations. No app is necessary.
 
 `oversire ticket skill` prints one line "Review: ..." in the section "This session". The line follows the setting:
 
@@ -167,9 +167,9 @@ Only the owner app does these steps. Another app does nothing.
 - `- Review: in OverSire. Ship merges locally. No push.`
 - `- Review: unknown. Set the workspace folder in Project settings › Links, or run: oversire project links --root DIR.`
 
-On a client, Project settings › Review shows the folder, the repos and the mode of the source app. A chip "On <source>" tells which Mac answered. A change on the page goes to the source app. When the source app is offline, the page shows a note and a Retry button. The page reads the source app again when you open the section, after a change and on Retry.
+Project settings › Review shows the folder, the repos and the mode that the home daemon gives. On a client, a chip "On <source>" tells which Mac answered. A change on the page goes to the daemon. When the daemon does not answer, the page shows a note and a Retry button. The page reads the daemon again when you open the section, after a change and on Retry.
 
-The app call `project.review` gives the same line. The app call `project.setReview` changes the setting. The calls `project.links` and `project.setLinks` show and change the Links card: the GitHub links, the workspace folder and the branch template.
+`oversire project review` gives the same line and changes the setting. `oversire project links` shows and changes the Links card: the GitHub links, the workspace folder and the branch template.
 
 ## Two Macs
 

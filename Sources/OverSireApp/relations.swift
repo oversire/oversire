@@ -6,7 +6,11 @@ import OverSireCore
 final class RelationCache {
     static let changed = Notification.Name("RelationCacheChanged")
 
-    private let tracker: (ItemRef) -> (any RelationManaging)?
+    private let fetch: (_ key: String, _ fresh: Bool) async throws -> [ItemRelation]
+    private let supported: (ItemRef) -> Bool
+    private let writer: (ItemRef) -> (any RelationManaging)?
+    /// Keys whose next read must not use the record of the daemon.
+    private var fresh: Set<String> = []
     private let ref: (String) -> ItemRef?
     private let now: () -> Date
     private let schedule: (TimeInterval, @escaping () -> Void) -> Void
@@ -40,14 +44,19 @@ final class RelationCache {
         }
     }
 
-    /// `ref`: the ItemRef of a key, from the snapshots. `project`: the project store key of a key, for the disk file.
-    /// `updatedAt`: the `updatedAt` of the item, kept with each disk entry.
-    init(tracker: @escaping (ItemRef) -> (any RelationManaging)?, ref: @escaping (String) -> ItemRef?,
+    /// `read`: the relations of a key, from the daemon. `supports`: the project of the item has relations.
+    /// `writer`: the tracker that writes them. `ref`: the ItemRef of a key, from the snapshots.
+    /// `project`: the project store key of a key, for the disk file. `updatedAt`: the `updatedAt` of the item,
+    /// kept with each disk entry.
+    init(read: @escaping (String, Bool) async throws -> [ItemRelation], supports: @escaping (ItemRef) -> Bool,
+         writer: @escaping (ItemRef) -> (any RelationManaging)? = { _ in nil }, ref: @escaping (String) -> ItemRef?,
          now: @escaping () -> Date = Date.init,
          schedule: @escaping (TimeInterval, @escaping () -> Void) -> Void = ChangeBus.mainAfter,
          disk: RelationDisk? = nil, project: @escaping (String) -> String? = { _ in nil },
          updatedAt: @escaping (String) -> Date? = { _ in nil }) {
-        self.tracker = tracker
+        self.fetch = read
+        self.supported = supports
+        self.writer = writer
         self.ref = ref
         self.now = now
         self.schedule = schedule
@@ -69,13 +78,13 @@ final class RelationCache {
         let r = PartReader<[ItemRelation]>(
             fetch: { [weak self] in
                 guard let self else { throw ProviderError.transport("The relation cache is gone.") }
-                let found = await MainActor.run { () -> (ItemRef, any RelationManaging)? in
-                    guard let r = self.ref(k), let t = self.tracker(r) else { return nil }
+                let fresh = await MainActor.run { () -> Bool? in
+                    guard self.ref(k) != nil else { return nil }
                     self.readFrom[k] = self.updatedAt(k)
-                    return (r, t)
+                    return self.fresh.contains(k)
                 }
-                guard let (r, t) = found else { throw ProviderError.transport("OverSire does not know \(k).") }
-                return try await t.relations(of: r)
+                guard let fresh else { throw ProviderError.transport("OverSire does not know \(k).") }
+                return try await self.fetch(k, fresh)
             },
             onRead: { [weak self] in self?.remember(k, $0) },
             now: now, schedule: schedule,
@@ -92,10 +101,7 @@ final class RelationCache {
     /// Nil until the first load ends.
     func relations(_ key: String) -> [ItemRelation]? { byKey[key.uppercased()] }
 
-    func supports(_ key: String) -> Bool {
-        guard let r = ref(key), let t = tracker(r) else { return false }
-        return t.capabilities.contains(.relations)
-    }
+    func supports(_ key: String) -> Bool { ref(key).map(supported) ?? false }
 
     /// The keys of the open blockers, in relation order. A blocker that `done` does not know stays open.
     func blockers(of key: String, done: (String) -> Bool) -> [String] {
@@ -106,7 +112,8 @@ final class RelationCache {
     /// A key with a failed read waits for its retry plan.
     func load(_ keys: [String], force: Bool = false, priority: CallPriority = .user) {
         for k in Set(keys.map { $0.uppercased() }) where !seeded.contains(k) {
-            guard let r = ref(k), let t = tracker(r), t.capabilities.contains(.relations) else { continue }
+            guard supports(k) else { continue }
+            if force { fresh.insert(k) }
             let f = primed.remove(k) != nil || force
             CallPriority.$current.withValue(priority) { reader(k).start(force: f) }
         }
@@ -128,7 +135,7 @@ final class RelationCache {
         for (i, key) in keys.enumerated() {
             let k = key.uppercased()
             guard seen.insert(k).inserted, !seeded.contains(k) else { continue }
-            guard let r = ref(k), let t = tracker(r), t.capabilities.contains(.relations) else { continue }
+            guard supports(k) else { continue }
             let e = entry(k)
             if let e, reads[k] == nil { prime(k, e.relations, at: e.at) }
             let force: Bool
@@ -138,6 +145,7 @@ final class RelationCache {
                 // A failed read that waits for its retry plan does not start again.
                 if let last = reads[k]?.last, last.retry(now: now()) != nil { continue }
                 force = true
+                fresh.insert(k)
             } else {
                 force = false
             }
@@ -202,6 +210,7 @@ final class RelationCache {
 
     private func remember(_ k: String, _ rels: [ItemRelation]) {
         primed.remove(k)
+        fresh.remove(k)
         let from = readFrom.removeValue(forKey: k)
         guard disk != nil, let p = project(k) else { return }
         var f = stored(p)
@@ -257,18 +266,9 @@ final class RelationCache {
         schedule(1) { [weak self] in self?.flush() }
     }
 
-    /// Reads the relations of a key that has none yet, and waits for the read to end. Main thread.
-    @MainActor
-    func loaded(_ key: String) async {
-        let k = key.uppercased()
-        guard relations(k) == nil, supports(k) else { return }
-        load([k])
-        await reads[k]?.settled()
-    }
-
     /// Writes the patch, then loads the item and the other items again.
     func apply(_ patch: RelationPatch, to key: String, done: @escaping (String?) -> Void) {
-        guard let r = ref(key), let t = tracker(r) else { done("OverSire does not know \(key)."); return }
+        guard let r = ref(key), let t = writer(r) else { done("OverSire does not know \(key)."); return }
         if let text = patch.refusal(for: r) { done(text); return }
         CallPriority.task(.user) { [weak self] in
             let result = await Result(awaiting: { try await t.apply(patch, to: r) })

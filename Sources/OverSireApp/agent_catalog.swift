@@ -149,6 +149,8 @@ final class AgentCatalog {
     private var triedAt: Date?
     private var busy = false
     private var again = false
+    /// A move of the local agents runs.
+    var moving = false
 
     var config: () -> RuntimeConfig = { PROJECTS_CFG.runtime }
     var setConfig: (RuntimeConfig) -> Void = { PROJECTS_CFG.runtime = $0; saveConfig() }
@@ -456,7 +458,7 @@ final class AgentCatalog {
 
     private func localNames(_ cfg: RuntimeConfig) -> [String] {
         Set(cfg.commands.keys).union(cfg.profiles.keys).union(cfg.env.keys).union(cfg.runsOn.keys)
-            .subtracting([RuntimeConfig.intakeKey]).sorted()
+            .subtracting([RuntimeConfig.intakeKey] + cfg.localAgentsMoved).sorted()
     }
 
     /// A built-in CLI at its defaults. The share offer skips it.

@@ -12,25 +12,23 @@ final class LiveFeedRowTests: XCTestCase {
     func testFeedRowTexts() {
         let polls = "Projects poll every 5 min."
         XCTAssertEqual(row(.live), Row(pill: "Live", tone: "ok", symbol: Tone.ok.symbol,
-            tip: "Big Timer sends each change to this Mac. A project polls only when its data is older than 30 min.", action: nil))
+            tip: "Big Timer sends each change to the home daemon."))
         XCTAssertEqual(row(.connecting), Row(pill: "Connecting", tone: "running", symbol: Tone.running.symbol,
-            tip: "OverSire opens the stream. Projects poll every 5 min meanwhile.", action: nil))
+            tip: "OverSire opens the stream. Projects poll every 5 min meanwhile."))
         XCTAssertEqual(row(.retrying(.transport("The connection dropped"))), Row(pill: "Polls · reconnects", tone: "warning", symbol: Tone.warning.symbol,
-            tip: "The stream stopped: The connection dropped. \(polls) OverSire connects again soon.", action: "Connect again"))
+            tip: "The stream stopped: The connection dropped. \(polls) OverSire connects again soon."))
         XCTAssertEqual(row(.stopped(.unauthorized)), Row(pill: "Token refused", tone: "bad", symbol: Tone.bad.symbol,
-            tip: "Big Timer refused the token. \(polls) Edit the token on the Big Timer card.", action: "Connect again"))
+            tip: "Big Timer refused the token. \(polls) Edit the token on the Big Timer card."))
         XCTAssertEqual(row(.stopped(.forbidden)), Row(pill: "No access", tone: "bad", symbol: Tone.bad.symbol,
-            tip: "The token cannot read the stream. \(polls)", action: "Connect again"))
+            tip: "The token cannot read the stream. \(polls)"))
         XCTAssertEqual(row(.stopped(.notFound)), Row(pill: "Polls · no stream", tone: "idle", symbol: Tone.idle.symbol,
-            tip: "This Big Timer server has no live stream. Update the server to get live updates. \(polls)", action: nil))
+            tip: "This Big Timer server has no live stream. Update the server to get live updates. \(polls)"))
         XCTAssertEqual(row(.off), Row(pill: "Off", tone: "queued", symbol: Tone.queued.symbol,
-            tip: "Add a token for this account to get live updates.", action: nil))
+            tip: "Add a token for this account to get live updates."))
     }
 
     func testOtherStopsGiveFailed() {
-        let m = row(.stopped(.transport("boom")))
-        XCTAssertEqual(m.pill, "Failed")
-        XCTAssertEqual(m.action, "Connect again")
+        XCTAssertEqual(row(.stopped(.transport("boom"))).pill, "Failed")
     }
 
     func testCardFeedWord() {

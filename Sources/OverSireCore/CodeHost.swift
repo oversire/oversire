@@ -74,7 +74,7 @@ public enum ChangeAction: Hashable, Sendable, CustomStringConvertible {
     case approve(String?)
     case requestChanges(String)
     case comment(String)
-    case merge(MergeMethod)
+    case merge(MergeMethod, headSha: String? = nil)
     case close
 
     public var description: String {
@@ -82,7 +82,7 @@ public enum ChangeAction: Hashable, Sendable, CustomStringConvertible {
         case .approve: return "approve"
         case .requestChanges: return "request-changes"
         case .comment: return "comment"
-        case .merge(let m): return "merge(\(m.rawValue))"
+        case .merge(let m, _): return "merge(\(m.rawValue))"
         case .close: return "close"
         }
     }
@@ -90,7 +90,7 @@ public enum ChangeAction: Hashable, Sendable, CustomStringConvertible {
 
 // JSON: {"type": "merge", "method": "squash"}, {"type": "approve", "body": "LGTM"}.
 extension ChangeAction: Codable {
-    private enum CodingKeys: String, CodingKey { case type, body, method }
+    private enum CodingKeys: String, CodingKey { case type, body, method, headSha }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -98,7 +98,7 @@ extension ChangeAction: Codable {
         case "approve": self = .approve(try c.decodeIfPresent(String.self, forKey: .body))
         case "request-changes": self = .requestChanges(try c.decode(String.self, forKey: .body))
         case "comment": self = .comment(try c.decode(String.self, forKey: .body))
-        case "merge": self = .merge(try c.decode(MergeMethod.self, forKey: .method))
+        case "merge": self = .merge(try c.decode(MergeMethod.self, forKey: .method), headSha: try c.decodeIfPresent(String.self, forKey: .headSha))
         case "close": self = .close
         case let t: throw DecodingError.dataCorruptedError(forKey: .type, in: c, debugDescription: "Unknown change action \(t)")
         }
@@ -116,9 +116,10 @@ extension ChangeAction: Codable {
         case .comment(let b):
             try c.encode("comment", forKey: .type)
             try c.encode(b, forKey: .body)
-        case .merge(let m):
+        case .merge(let m, let sha):
             try c.encode("merge", forKey: .type)
             try c.encode(m, forKey: .method)
+            try c.encodeIfPresent(sha, forKey: .headSha)
         case .close:
             try c.encode("close", forKey: .type)
         }

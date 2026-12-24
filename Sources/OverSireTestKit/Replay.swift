@@ -3,13 +3,8 @@ import Foundation
 import OverSireCore
 
 // ─── Replay I/O ──────────────────────────────────────────────────────────────
-// Recorded vendor answers in Fixtures/<adapter>/. A test with no fixture for a call fails.
-// With OVERSIRE_RECORD=1 and an upstream, a call goes to the vendor and the answer goes to a fixture without tokens.
-
-/// The folder Fixtures/<adapter> next to the test file.
-public func fixtureDir(_ adapter: String, file: String = #filePath) -> URL {
-    URL(fileURLWithPath: file).deletingLastPathComponent().appendingPathComponent("Fixtures/\(adapter)")
-}
+// Recorded HTTP answers in a folder. A test with no fixture for a call fails.
+// With OVERSIRE_RECORD=1 and an upstream, a call goes to the server and the answer goes to a fixture without tokens.
 
 /// True when OVERSIRE_RECORD=1.
 public var recordMode: Bool { ProcessInfo.processInfo.environment["OVERSIRE_RECORD"] == "1" }
@@ -67,16 +62,13 @@ public final class ReplayTransport: HTTPTransport, @unchecked Sendable {
     public let dir: URL
     let upstream: (any HTTPTransport)?
     let record: Bool
-    /// The seed of the chunk sizes of a replayed stream.
-    let chunkSeed: UInt64
     private let lock = NSLock()
     private var misses: [String] = []
 
-    public init(dir: URL, upstream: (any HTTPTransport)? = nil, record: Bool = recordMode, chunkSeed: UInt64 = 1) {
+    public init(dir: URL, upstream: (any HTTPTransport)? = nil, record: Bool = recordMode) {
         self.dir = dir
         self.upstream = upstream
         self.record = record && upstream != nil
-        self.chunkSeed = chunkSeed
     }
 
     /// The calls with no fixture.
@@ -106,94 +98,6 @@ public final class ReplayTransport: HTTPTransport, @unchecked Sendable {
             throw ProviderError.transport("no fixture \(miss)")
         }
         return (Data(f.body.utf8), HTTPURLResponse(url: url, statusCode: f.status, httpVersion: "HTTP/1.1", headerFields: f.headers)!)
-    }
-}
-
-/// A replayed stream plays the recorded body in chunks of random size, to find parser bugs at chunk edges.
-/// A record collects the whole body from the upstream.
-extension ReplayTransport: HTTPStreaming {
-    public func stream(_ request: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, Error>) {
-        let (data, resp) = try await send(request)
-        let parts = Self.chunks(data, seed: chunkSeed)
-        return (resp, AsyncThrowingStream { cont in
-            for p in parts { cont.yield(p) }
-            cont.finish()
-        })
-    }
-
-    /// The same seed gives the same cuts. Chunks are 1 to 16 bytes.
-    public static func chunks(_ data: Data, seed: UInt64, max: Int = 16) -> [Data] {
-        var rng = SplitMix64(seed: seed)
-        var out: [Data] = []
-        var i = data.startIndex
-        while i < data.endIndex {
-            let n = Int(rng.next() % UInt64(max)) + 1
-            let end = data.index(i, offsetBy: n, limitedBy: data.endIndex) ?? data.endIndex
-            out.append(data[i..<end])
-            i = end
-        }
-        return out
-    }
-}
-
-struct SplitMix64: RandomNumberGenerator {
-    var state: UInt64
-
-    init(seed: UInt64) { state = seed }
-
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return z ^ (z >> 31)
-    }
-}
-
-public final class ReplayCommandRunner: CommandRunner, @unchecked Sendable {
-    struct Fixture: Codable {
-        var command: [String]
-        var status: Int32
-        var stdout: String
-        var stderr: String
-    }
-
-    public let dir: URL
-    let upstream: (any CommandRunner)?
-    let record: Bool
-    private let lock = NSLock()
-    private var misses: [String] = []
-
-    public init(dir: URL, upstream: (any CommandRunner)? = nil, record: Bool = recordMode) {
-        self.dir = dir
-        self.upstream = upstream
-        self.record = record && upstream != nil
-    }
-
-    public var missing: [String] { lock.withLock { misses } }
-
-    /// "cmd-<hash of the program name, the arguments and stdin>". The program folder does not count.
-    public static func name(_ exe: String, _ args: [String], stdin: Data?) -> String {
-        "cmd-" + fixtureHash([Data((exe as NSString).lastPathComponent.utf8)] + args.map { Data($0.utf8) } + [stdin ?? Data()])
-    }
-
-    public func run(_ exe: String, _ args: [String], stdin: Data?, timeout: Duration) async throws -> CommandOutput {
-        let name = Self.name(exe, args, stdin: stdin)
-        let file = dir.appendingPathComponent(name + ".json")
-        let command = [(exe as NSString).lastPathComponent] + args
-        if record, let upstream {
-            let out = try await upstream.run(exe, args, stdin: stdin, timeout: timeout)
-            let f = Fixture(command: command.map(FixtureRedactor.plain), status: out.status,
-                            stdout: FixtureRedactor.text(String(decoding: out.stdout, as: UTF8.self)), stderr: FixtureRedactor.plain(out.stderr))
-            try writeFixture(f, to: file)
-            return out
-        }
-        guard let d = try? Data(contentsOf: file), let f = try? JSONDecoder().decode(Fixture.self, from: d) else {
-            let miss = "\(name) for \(command.joined(separator: " "))"
-            lock.withLock { misses.append(miss) }
-            throw ProviderError.transport("no fixture \(miss)")
-        }
-        return CommandOutput(status: f.status, stdout: Data(f.stdout.utf8), stderr: f.stderr)
     }
 }
 

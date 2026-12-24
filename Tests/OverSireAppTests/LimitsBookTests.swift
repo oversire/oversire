@@ -1,4 +1,3 @@
-import OverSireAssistant
 import OverSireCore
 import OverSireTestKit
 import XCTest
@@ -285,39 +284,5 @@ final class LimitsBookTests: XCTestCase {
     func testStepsKeepACustomValue() {
         XCTAssertEqual(LimitsBook.steps([60, 70, 80], keeping: 75), [60, 70, 75, 80])
         XCTAssertEqual(LimitsBook.steps([60, 70, 80], keeping: 70), [60, 70, 80])
-    }
-}
-
-@MainActor
-final class LimitActionsTests: XCTestCase {
-    private func spec(_ f: LimitsFixture, _ id: String) -> ActionSpec {
-        let book = f.book
-        return LimitActions(link: ActionLink(TestAppData()), limits: { withExtendedLifetime(f) { book } }).specs.first { $0.id == id }!
-    }
-
-    func testShowGivesThePage() async throws {
-        let f = try LimitsFixture()
-        let r = await spec(f, "limits.show").perform(ActionArgs())
-        guard case .ok(let summary, let data?, _) = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(data["accounts"]?.array?.count, 4)
-        XCTAssertEqual(data["worstOpen"], .string("reached"))
-        XCTAssertEqual(summary, "4 accounts. 3 are at Warn or higher, 2 are not acknowledged.")
-    }
-
-    func testAckWithNoAccountAcknowledgesAll() async throws {
-        let f = try LimitsFixture()
-        let r = await spec(f, "limits.ack").perform(ActionArgs())
-        XCTAssertEqual(r, .ok(summary: "All accounts acknowledged."))
-        XCTAssertEqual(f.daemon.agentAckRequests.count, 1)
-        XCTAssertNil(f.daemon.agentAckRequests.last?.account)
-        let undo = await spec(f, "limits.ack").perform(ActionArgs(.object(["undo": .bool(true)])))
-        XCTAssertEqual(undo, .notAllowed("Give the account to undo."))
-    }
-
-    func testSetLevelsRefusesABadPair() async throws {
-        let f = try LimitsFixture()
-        let r = await spec(f, "limits.setLevels").perform(ActionArgs(.object(["warnAt": .int(90), "highAt": .int(85)])))
-        XCTAssertEqual(r, .notAllowed("Warn must be below High."))
-        XCTAssertTrue(f.daemon.requests.isEmpty)
     }
 }

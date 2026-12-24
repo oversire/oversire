@@ -1,4 +1,5 @@
 import OverSireCore
+import OverSireSync
 import XCTest
 import OverSireTestKit
 @testable import OverSireApp
@@ -91,14 +92,21 @@ final class ActivityTests: XCTestCase {
                         statusOptions: [], items: items, fetchedAt: Date())
     }
 
+    /// A feed entry of the home daemon.
+    @MainActor
+    private func receive(_ d: TestAppData, _ e: ActivityEntry) {
+        var delta = MirrorDelta()
+        delta.activity = [e]
+        d.projectStore.received(delta)
+    }
+
     @MainActor
     func testAwayEntryOpensTheProject() {
         let d = TestAppData()
         let before = ProjectSnapshot(summary: ProjectSummary(ref: ref, identifier: "ENG", title: "Engine", url: "https://plane/eng", closed: false),
                                      statusOptions: [], items: [plane("u1", key: "ENG-1")], fetchedAt: Date() - 300)
-        let after = ProjectSnapshot(summary: before.summary, statusOptions: [], items: [plane("u1", key: "ENG-1")], fetchedAt: Date())
         d.projectStore.absorb(before)
-        d.projectStore.absorb(after, away: ["u1"])
+        receive(d, ActivityEntry.make(projectKey: ref.storeKey, itemId: "", change: .away(items: 1), actor: nil, url: "https://plane/eng", at: Date(), title: "Engine"))
         let e = ActivityFeed.entries(d).first { $0.title == "1 item changed while you were away" }
         XCTAssertEqual(e?.route, .project("ENG"))
         XCTAssertEqual(e?.body, "Engine")
@@ -122,11 +130,8 @@ final class ActivityTests: XCTestCase {
     @MainActor
     func testARemovedItemKeepsItsTitle() throws {
         let d = TestAppData()
-        d.projectStore.absorb(snap([plane("u-1", key: "OVERSIRE-1"), plane("u-2", key: "OVERSIRE-2")]))
-        d.projectStore.absorb(snap([plane("u-1", key: "OVERSIRE-1")]), gone: ["u-2"])
-        let saved = try XCTUnwrap(d.projectStore.activity(limit: 10, project: nil).first)
-        XCTAssertEqual(saved.itemKey, "OVERSIRE-2")
-        XCTAssertEqual(saved.title, "Title of OVERSIRE-2")
+        receive(d, ActivityEntry.make(projectKey: ref.storeKey, itemId: "u-2", change: .removed, actor: nil, url: "", at: Date(),
+                                      itemKey: "OVERSIRE-2", title: "Title of OVERSIRE-2"))
         let e = try XCTUnwrap(ActivityFeed.entries(d).first)
         XCTAssertEqual(e.title, "Title of OVERSIRE-2")
         XCTAssertEqual(e.itemKey, "OVERSIRE-2")
@@ -135,34 +140,17 @@ final class ActivityTests: XCTestCase {
     }
 
     @MainActor
-    func testNoRemovedEntryWhenTheItemStillExists() async throws {
-        let fake = FakeTracker()
-        let there = try await fake.create(ItemDraft(title: "Still there"), in: fake.project)
-        let kept = Item(id: there.id, key: "FAKE-1", title: "Still there", url: "https://tracker.fake/FAKE-1", statusOptionId: nil, fields: [:], assignees: [], labels: [],
-                        author: nil, updatedBy: nil, updatedAt: Date(), activityAt: Date(), commentCount: 0, lastComment: nil, mentionsMe: false)
-        let gone = Item(id: "no-such-id", key: "FAKE-99", title: "Gone", url: "https://tracker.fake/FAKE-99", statusOptionId: nil, fields: [:], assignees: [], labels: [],
-                        author: nil, updatedBy: nil, updatedAt: Date(), activityAt: Date(), commentCount: 0, lastComment: nil, mentionsMe: false)
-        let summary = ProjectSummary(ref: fake.project, identifier: "FAKE", title: "Fake", url: "", closed: false)
-        let before = ProjectSnapshot(summary: summary, statusOptions: [], items: [kept, gone], fetchedAt: Date())
-        let after = ProjectSnapshot(summary: summary, statusOptions: [], items: [], fetchedAt: Date())
-        let found = await ProjectStore.gone(fake, before, after)
-        XCTAssertEqual(found, ["no-such-id"], "only the item that Plane does not find counts as removed")
-
+    func testARemovedWorktreeTellsWhoRemovedIt() {
         let d = TestAppData()
-        d.projectStore.absorb(before)
-        d.projectStore.absorb(after, gone: found)
-        XCTAssertEqual(d.projectStore.activity(limit: 10, project: nil).map(\.itemKey), ["FAKE-99"])
-    }
-
-    @MainActor
-    func testAnItemThatComesBackIsNotAdded() {
-        let d = TestAppData()
-        let one = plane("u-1", key: "OVERSIRE-1"), two = plane("u-2", key: "OVERSIRE-2")
-        d.projectStore.absorb(snap([one, two]))
-        d.projectStore.absorb(snap([one]))
-        d.projectStore.absorb(snap([one, two, plane("u-3", key: "OVERSIRE-3")]))
-        XCTAssertEqual(d.projectStore.activity(limit: 10, project: nil).map(\.itemKey), ["OVERSIRE-3"],
-                       "the item limit dropped OVERSIRE-2 for one poll; only OVERSIRE-3 is new")
+        let row = { (id: String, age: Double, type: ActorType, actor: String) in
+            let at = Date().addingTimeInterval(-age)
+            return OverSireCore.Event(seq: 1, seenAt: at, draft: EventDraft(id: id, at: at, kind: .worktreeRemoved, item: "ENG-1",
+                                                                           actorType: type, actor: actor, via: "git", summary: "Removed worktree"))
+        }
+        d.cleaner.load([:], removed: [row("a", 1, .system, "cleanup"), row("b", 2, .human, "Ada")])
+        let entries = ActivityFeed.entries(d)
+        XCTAssertEqual(entries.map(\.body), ["Automatic cleanup · the tracker does not change", "Cleanup by Ada · the tracker does not change"])
+        XCTAssertEqual(entries.first?.route, .item("ENG-1", .overview))
     }
 
     func testChurnRowsAreDropped() {
@@ -177,14 +165,46 @@ final class ActivityTests: XCTestCase {
     }
 
     @MainActor
-    func testUnreadCountFollowsTheReadMarks() {
+    func testAMarkOfTheOtherMacMakesTheItemRead() async throws {
         let d = TestAppData()
-        d.projectStore.absorb(snap([plane("u-1", key: "OVERSIRE-1")]))
-        d.projectStore.absorb(snap([plane("u-1", key: "OVERSIRE-1"), plane("u-2", key: "OVERSIRE-2")]))
-        XCTAssertEqual(d.projectStore.unreadCount(), 1)
-        XCTAssertTrue(d.projectStore.isUnread(itemId: "u-2"))
-        d.projectStore.markRead(itemId: "u-2")
-        XCTAssertEqual(d.projectStore.unreadCount(), 0)
-        XCTAssertFalse(d.projectStore.isUnread(itemId: "u-2"))
+        let marks = ReadMarks(writes: d.writes)
+        let store = ProjectStore(trackers: ENV, notifier: ProjectNotifier(), statePath: d.tmp + "/state.json",
+                                 activityPath: d.tmp + "/activity.jsonl", marks: marks)
+        var delta = MirrorDelta()
+        delta.activity = [ActivityEntry.make(projectKey: ref.storeKey, itemId: "u-2", change: .added, actor: nil, url: "", at: Date(), itemKey: "OVERSIRE-2")]
+        store.received(delta)
+        XCTAssertEqual(store.unreadCount(), 1)
+
+        try await d.writes.store.put(ReadMark(id: "OVERSIRE-2", readAt: Date(timeIntervalSince1970: 0)))
+        d.writes.changed(ReadMark.collection)
+        _ = await Wait.until(timeout: .seconds(1)) { store.unreadCount() == 0 }
+        XCTAssertEqual(store.unreadCount(), 0)
+    }
+
+    /// The one-time move of the marks of an older app.
+    @MainActor
+    func testTheOldMarksMoveOneTime() throws {
+        let d = TestAppData()
+        let state = d.tmp + "/old-state.json", looks = d.tmp + "/looks.json"
+        let old = ProjectStore(trackers: ENV, notifier: ProjectNotifier(), statePath: state, activityPath: d.tmp + "/old.jsonl")
+        old.absorb(snap([plane("u-1", key: "OVERSIRE-1")]))
+        old.markActivityRead("x")   // makes the save due
+        old.flush()
+        var disk = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: state))) as? [String: Any])
+        disk["readItems"] = ["u-1", "u-gone"]
+        try JSONSerialization.data(withJSONObject: disk).write(to: URL(fileURLWithPath: state))
+        let at = Date(timeIntervalSince1970: 1000)
+        ["OVERSIRE-7": at].write(atPath: looks)
+
+        let marks = ReadMarks(writes: d.writes, looksPath: looks)
+        _ = ProjectStore(trackers: ENV, notifier: ProjectNotifier(), statePath: state, activityPath: d.tmp + "/old.jsonl", marks: marks)
+        XCTAssertTrue(marks.isRead("OVERSIRE-1"))
+        XCTAssertEqual(marks.lastLook("oversire-7"), at)
+        XCTAssertFalse(marks.isRead("OVERSIRE-7"), "a look is not a read")
+
+        // With a mark in the store, nothing moves again.
+        ["OVERSIRE-8": at].write(atPath: looks)
+        marks.move(read: [], at: at)
+        XCTAssertNil(marks.lastLook("OVERSIRE-8"))
     }
 }

@@ -1,9 +1,8 @@
-import OverSireAssistant
 import OverSireCore
 import XCTest
 @testable import OverSireApp
 
-/// The price lines of the Agents and Accounts tabs, and the price actions (OVERSIRE-902).
+/// The price lines of the Agents and Accounts tabs (OVERSIRE-902).
 @MainActor
 final class PricesAgentsTests: XCTestCase {
     private let me = AgentAccountDef(id: "claude:personal", harness: "claude", provider: .anthropic, login: .subscription)
@@ -43,51 +42,5 @@ final class PricesAgentsTests: XCTestCase {
         XCTAssertNil(without.cards[0].lines.first { $0.key == "Price" })
         let keys = m.cards[0].lines.map(\.key)
         XCTAssertEqual(keys.firstIndex(of: "Price"), keys.firstIndex(of: "Agents")! + 1, "the Price line comes after Agents")
-    }
-
-    // MARK: Actions
-
-    private func spec(_ id: String, _ f: PricesFixture) -> ActionSpec {
-        PriceActions(link: ActionLink(TestAppData()), book: { withExtendedLifetime(f) { f.book } }).specs.first { $0.id == id }!
-    }
-
-    func testActionsListAndCard() async throws {
-        let f = try PricesFixture()
-        let list = await spec("prices.list", f).perform(ActionArgs())
-        guard case .ok(let s, let data, _) = list else { return XCTFail("\(list)") }
-        XCTAssertTrue(s.hasPrefix("2 rate cards, 7 accounts"), s)
-        XCTAssertNotNil(data?["accounts"])
-        let card = await spec("prices.card", f).perform(ActionArgs(.object(["card": .string("zai")])))
-        guard case .ok(_, let d, _) = card else { return XCTFail("\(card)") }
-        XCTAssertEqual(d?["card"]?["id"]?.string, "zai")
-    }
-
-    func testActionSetAccountKeepsAndChecks() async throws {
-        let f = try PricesFixture()
-        let set = spec("prices.setAccount", f)
-        let ok = await set.perform(ActionArgs(.object(["account": .string("codex:personal"), "kind": .string("subscription"), "fee": .int(30)])))
-        guard case .ok = ok else { return XCTFail("\(ok)") }
-        XCTAssertEqual(f.book.accountPrice("codex:personal")?.pricing.fee, 30)
-        XCTAssertEqual(f.book.accountPrice("codex:personal")?.pricing.renewDay, 3, "a field that is left out keeps its value")
-        let bad = await set.perform(ActionArgs(.object(["account": .string("codex:personal"), "kind": .string("subscription"), "fee": .int(-5)])))
-        guard case .notAllowed = bad else { return XCTFail("\(bad)") }
-        let kind = await set.perform(ActionArgs(.object(["account": .string("codex:personal"), "kind": .string("free")])))
-        guard case .notAllowed = kind else { return XCTFail("\(kind)") }
-    }
-
-    func testActionSaveCardAndRemoveOnlyByAPerson() async throws {
-        let f = try PricesFixture()
-        let card: JSONValue = .object(["name": .string("Mistral"), "rows": .array([.object([
-            "model": .string("m"), "validFrom": .string("2026-12-01"), "input": .int(1), "output": .int(2), "write5m": .int(0), "write1h": .int(0), "cacheRead": .int(0)])])])
-        let save = await spec("prices.saveCard", f).perform(ActionArgs(.object(["card": card])))
-        guard case .ok = save else { return XCTFail("\(save)") }
-        XCTAssertNotNil(f.book.card("mistral"))
-        let remove = spec("prices.removeCard", f)
-        let agent = await remove.perform(ActionArgs(.object(["card": .string("mistral")]), caller: .cli(agent: "claude")))
-        guard case .notAllowed = agent else { return XCTFail("an agent must not remove a card: \(agent)") }
-        XCTAssertNotNil(f.book.card("mistral"))
-        let person = await remove.perform(ActionArgs(.object(["card": .string("mistral")]), caller: .cli(agent: nil)))
-        guard case .ok = person else { return XCTFail("\(person)") }
-        XCTAssertNil(f.book.card("mistral"))
     }
 }

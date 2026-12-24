@@ -210,7 +210,7 @@ final class RunRow: HoverRow {
     @objc func rerunFailed(_ sender: NSMenuItem) { app?.rerun(repo: repo, runs: sender.representedObject as? [Run] ?? [], failedOnly: true) }
     @objc func toggleIgnore(_ sender: NSMenuItem) {
         let runs = sender.representedObject as? [Run] ?? []
-        app?.setIgnored(runs, ignored: !runs.allSatisfy { IGNORED.contains($0) })
+        app?.setIgnored(repo: repo, runs: runs, ignored: !runs.allSatisfy { IGNORED.contains($0) })
     }
     var app: GHActionsBar? { NSApp.delegate as? GHActionsBar }
 
@@ -482,7 +482,7 @@ class RepoHeader: NSView {
     @objc func refreshRepo(_ sender: NSButton) {
         guard let app = NSApp.delegate as? GHActionsBar else { return }
         sender.isEnabled = false
-        app.refreshRepos([repo], includePRs: true, completedRuns: []) { _ in }
+        app.readByDaemon([repo]) { _ in }
     }
 }
 

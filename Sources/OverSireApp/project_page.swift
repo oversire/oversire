@@ -131,8 +131,8 @@ enum ProjectLookup: Hashable {
     case loading, failed(String), looking, untracked(canTrack: Bool)
 
     /// `tracked`: OverSire tracks the key. `asked`: the catalog was refreshed for the key.
-    static func of(tracked: Bool, fetching: Bool, error: String?, catalogBusy: Bool, asked: Bool, inCatalog: Bool) -> ProjectLookup {
-        if tracked { return !fetching ? error.map { .failed($0) } ?? .loading : .loading }
+    static func of(tracked: Bool, error: String?, catalogBusy: Bool, asked: Bool, inCatalog: Bool) -> ProjectLookup {
+        if tracked { return error.map { .failed($0) } ?? .loading }
         return !asked || catalogBusy ? .looking : .untracked(canTrack: inCatalog)
     }
 
@@ -152,7 +152,7 @@ enum ProjectLookup: Hashable {
             }
         }
         let storeKey = summary?.ref.storeKey ?? ""
-        self = .of(tracked: summary != nil, fetching: store.refreshing.contains(storeKey), error: store.errors[storeKey],
+        self = .of(tracked: summary != nil, error: store.errors[storeKey],
                    catalogBusy: catalog.refreshing, asked: asked, inCatalog: catalog.project(key: key) != nil)
     }
 
@@ -163,7 +163,7 @@ enum ProjectLookup: Hashable {
         case .failed(let error):
             let retry = ActionButton("Try again", symbol: "arrow.clockwise") {
                 guard let store = data?.projectStore, let p = store.tracked.first(where: { $0.identifier.uppercased() == key }) else { return }
-                store.refresh([p.ref.storeKey], force: true, priority: .user) { _ in }
+                store.refresh([p.ref.storeKey])
             }
             let name = data?.projectStore.tracked.first { $0.identifier.uppercased() == key }.map { ENV.trackerName($0.ref.account) } ?? ENV.trackerNames()
             return Banner(.bad, title: "\(name) did not give the items of \(key)", body: error, actions: [retry])
@@ -419,7 +419,7 @@ final class ProjectPage: Page, PlanHost {
             let m = more[opt.id] ?? MoreRows()
             more[opt.id] = m
             rows += PageRow.limited(its, more: m, reload: { [weak self] in self?.reload() }) { [weak self, table, commands] i in
-                let stream = ws.stream(i.key), st = job.item(i.key), cleanup = data.cleaner.lines(i.key, data: data)
+                let stream = ws.stream(i.key), st = job.item(i.key), cleanup = data.cleaner.lines(i.key)
                 return PageRow(i.key, hash: ItemLine.hash(i, snap: snap, stream: stream, status: st, cleanup: cleanup)) {
                     ItemLine(i, snap: snap, stream: stream, status: st, layout: table, commands: commands, cleanup: cleanup) { self?.go($0) }
                 }
@@ -479,7 +479,7 @@ final class ProjectPage: Page, PlanHost {
             let m = more["epic." + g.id] ?? MoreRows()
             more["epic." + g.id] = m
             rows += PageRow.limited(shown, more: m, reload: { [weak self] in self?.reload() }) { [weak self, table, commands] i in
-                let stream = ws.stream(i.key), st = job.item(i.key), cleanup = data.cleaner.lines(i.key, data: data)
+                let stream = ws.stream(i.key), st = job.item(i.key), cleanup = data.cleaner.lines(i.key)
                 return PageRow(i.key, hash: ItemLine.hash(i, snap: snap, stream: stream, status: st, cleanup: cleanup)) {
                     ItemLine(i, snap: snap, stream: stream, status: st, layout: table, commands: commands, cleanup: cleanup) { self?.go($0) }
                 }

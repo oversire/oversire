@@ -131,15 +131,11 @@ final class DaemonTransportTests: XCTestCase {
     }
 
     func testLongTimeoutGoesOnTheLongSession() async throws {
-        final class Count: HTTPTransport, HTTPStreaming, @unchecked Sendable {
+        final class Count: HTTPTransport, @unchecked Sendable {
             var n = 0
             func send(_ r: URLRequest) async throws -> (Data, HTTPURLResponse) {
                 n += 1
                 return (Data(), HTTPURLResponse(url: r.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)
-            }
-            func stream(_ r: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, Error>) {
-                n += 1
-                return (HTTPURLResponse(url: r.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, AsyncThrowingStream { $0.finish() })
             }
         }
         let short = Count(), long = Count()
@@ -147,17 +143,13 @@ final class DaemonTransportTests: XCTestCase {
         let c = DaemonClient(base: DaemonClient.loopback, token: nil, http: t)
         _ = try? await c.sessions()
         _ = try? await c.workspaces()
-        _ = try? await c.ask(session: "s", text: "hi")
         XCTAssertEqual(short.n, 1)
-        XCTAssertEqual(long.n, 2)
+        XCTAssertEqual(long.n, 1)
     }
 
     func testMemberCallGoesOnTheLongSession() async {
-        final class Count: HTTPTransport, HTTPStreaming, @unchecked Sendable {
+        final class Count: HTTPTransport, @unchecked Sendable {
             var n = 0
-            func stream(_ r: URLRequest) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, Error>) {
-                (HTTPURLResponse(url: r.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, AsyncThrowingStream { $0.finish() })
-            }
             func send(_ r: URLRequest) async throws -> (Data, HTTPURLResponse) {
                 n += 1
                 return (Data(#"{"id":"m-1","status":"ok","summary":"done"}"#.utf8), HTTPURLResponse(url: r.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!)

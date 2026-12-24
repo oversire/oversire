@@ -1,6 +1,5 @@
 import Cocoa
 import OverSireCore
-import OverSireAssistant
 
 // "org / repo" with the org color. The org text is dim.
 final class RepoLabel: NSStackView {
@@ -630,7 +629,7 @@ final class RunPage: Page {
         let phase = link.flatMap { data.workstreams.stream($0.key)?.agent?.phase }
         let cia = data.ciAssist
         return PageRow.hash([String(describing: r), link?.key, link?.reason.rawValue, phase.map { String(describing: $0) },
-                             r.map { cia.isFlaky(repo: repo, $0) }, r.map { cia.retried($0) }])
+                             r.map { cia.isFlaky(repo: repo, $0) }])
     }
 
     private func load() {
@@ -753,9 +752,6 @@ final class RunPage: Page {
                                actions: [ActionButton("Open session") { [weak self] in self?.go(.item(s.key, .session)) }]))
         }
 
-        if cia.retried(r) {
-            col.addFull(Banner(.info, title: "OverSire re-ran the failed jobs once, because this workflow failed and then passed on the same commit before."))
-        }
         if r.isFailure && !watched(r) { col.addFull(causeCard(r)) }
 
         let jobsCard = ListCard()
@@ -817,8 +813,8 @@ final class RunPage: Page {
     private func explainIfNeeded() {
         let cia = data.ciAssist
         guard let r = current, r.isFailure, !watched(r), cia.canExplain, cia.explanation(r) == nil,
-              cia.errors[CIAssist.runKey(r)] == nil, let job = jobs?.first(where: { $0.id == jobId }), JobChip.failed(job), let log else { return }
-        cia.explain(repo: repo, run: r, job: job, log: log)
+              cia.errors[CIAssist.runKey(r)] == nil, let job = jobs?.first(where: { $0.id == jobId }), JobChip.failed(job) else { return }
+        cia.explain(repo: repo, run: r, job: job)
     }
 
     private func causeCard(_ r: Run) -> NSView {
@@ -829,10 +825,9 @@ final class RunPage: Page {
         if let e { trailing.append(Chiplet("AI · \(e.confidence) confidence", symbol: "sparkles")) }
         if cia.hasEngine {
             let again = ActionButton(e == nil ? "Explain" : "Explain again", symbol: "sparkles") { [weak self] in
-                guard let self, let job = self.jobs?.first(where: { $0.id == self.jobId }), let log = self.log else { return }
-                cia.explain(repo: self.repo, run: r, job: job, log: log, force: true)
+                guard let self, let job = self.jobs?.first(where: { $0.id == self.jobId }) else { return }
+                cia.explain(repo: self.repo, run: r, job: job, force: true)
             }
-            again.isEnabled = log != nil
             if cia.busy.contains(k) { again.busy("Explaining…") }
             trailing.append(again)
         }

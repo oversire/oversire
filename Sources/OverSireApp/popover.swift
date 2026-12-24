@@ -521,8 +521,6 @@ class TabVC: NSViewController {
         rebuildContent()
         let appDel = NSApp.delegate as? GHActionsBar
         appDel?.updateIcon()
-        // Cadence follows visibility too, so filtering a branch out stops the fast poll.
-        appDel?.updatePolling()
     }
 
     @objc func scrolled(_ note: Notification) {

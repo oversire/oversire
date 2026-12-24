@@ -3,13 +3,13 @@ import Cocoa
 // The sections of the settings pages. A route anchor and the search scroll to them.
 enum SettingsAnchor: String, CaseIterable {
     case appearance, menubar, runs, capture, startup, shortcuts
-    case services, vendors, live
+    case services, live
     case projects, refresh, repos, linking, writeback
     case sessions, agentsList = "agents", agentAccounts = "accounts", importAccounts = "import", queue, limits, worktrees, agentCI = "agent-ci", agentPR = "agent-pr", planner, runbooks, prices
     case approvals, alwaysAsk = "always-ask", keepGoing = "keep-going", afterLimit = "after-limit"
     case pacing, paceAccounts = "pace-accounts"
     case mode, thisMac = "this-mac", joinOnly = "join-only", found, machines, devices, verify, runtimes, hooks, daemon
-    case engine, localCLI = "local-cli", apiKey = "api-key", use, assistant, cloudAI = "cloud-ai"
+    case engine, localCLI = "local-cli", apiKey = "api-key", use, cloudAI = "cloud-ai"
     case cloudAlerts = "cloud-alerts", alertChannels = "alert-channels", recentAlerts = "recent-alerts"
     case ci, tracker, mentions, oversire, overrides
     case problems, log, logSettings = "log-settings"
@@ -23,7 +23,6 @@ enum SettingsAnchor: String, CaseIterable {
         case .startup: return "Startup and updates"
         case .shortcuts: return "Keyboard shortcuts"
         case .services: return "Services"
-        case .vendors: return "Vendor CLIs"
         case .live: return "Live updates"
         case .projects: return "Projects"
         case .refresh: return "Refresh"
@@ -62,7 +61,6 @@ enum SettingsAnchor: String, CaseIterable {
         case .localCLI: return "Local CLI"
         case .apiKey: return "API key"
         case .use: return "Use AI for"
-        case .assistant: return "Assistant"
         case .cloudAI: return "Cloud AI"
         case .cloudAlerts: return "Cloud alerts"
         case .alertChannels: return "Channels"
@@ -81,13 +79,13 @@ enum SettingsAnchor: String, CaseIterable {
     var page: Route.SettingsPage {
         switch self {
         case .appearance, .menubar, .runs, .capture, .startup, .shortcuts: return .general
-        case .services, .vendors, .live: return .accounts
+        case .services, .live: return .accounts
         case .projects, .refresh, .repos, .linking, .writeback: return .projects
         case .sessions, .agentsList, .agentAccounts, .importAccounts, .queue, .limits, .worktrees, .agentCI, .agentPR, .planner, .prices, .approvals, .alwaysAsk, .keepGoing, .afterLimit,
              .pacing, .paceAccounts: return .agents
         case .runbooks: return .runbooks
         case .mode, .thisMac, .joinOnly, .found, .machines, .devices, .verify, .runtimes, .hooks, .daemon: return .machines
-        case .engine, .localCLI, .apiKey, .use, .assistant, .cloudAI: return .ai
+        case .engine, .localCLI, .apiKey, .use, .cloudAI: return .ai
         case .cloudAlerts, .alertChannels, .recentAlerts, .ci, .tracker, .mentions, .oversire, .overrides: return .notifications
         case .problems, .log, .logSettings: return .logs
         }
@@ -161,16 +159,11 @@ struct SettingsIndex {
         Entry("New session", .shortcuts, "hotkey agent"),
         Entry("Add a service", .services, "account tracker plane github orca token login"),
         Entry("GitHub login", .services, "gh auth"),
-        Entry("Install a vendor CLI", .vendors, "plane-cli big-timer-cli gh install update remove version path"),
-        Entry("Check vendor CLI updates", .vendors, "update newer release"),
         Entry("Cloud URL", .live, "server worker"),
         Entry("Pairing code", .live, "connect device"),
-        Entry("Poll every", .live, "polling interval refresh"),
-        Entry("Poll a run in progress every", .live, "polling interval"),
         Entry("Plane webhooks", .live, "webhook hooks"),
         Entry("GitHub webhooks", .repos, "webhook hooks fix problems"),
         Entry("Keep events for", .live, "log retention"),
-        Entry("Reconcile poll while live", .live, "polling webhook"),
         Entry("Track a project", .projects, "workspace add pick"),
         Entry("Check trackers every", .refresh, "poll polling interval"),
         Entry("Track a repo", .repos, "add owner org filter"),
@@ -234,7 +227,6 @@ struct SettingsIndex {
         Entry("Planner", .planner, "order mode project"),
         Entry("OverSire problems", .oversire, "notify error log"),
         Entry("Keep logs for", .logSettings, "days retention"),
-        Entry("Keep AI input and output", .logSettings, "prompt reply privacy"),
         Entry("Detail", .logSettings, "debug verbose poll"),
         Entry("Problem mark in the menu bar", .logSettings, "triangle badge icon"),
         Entry("Feature areas", .planner, "areas code"),
@@ -245,7 +237,7 @@ struct SettingsIndex {
         Entry("Reasoning effort", .apiKey, "openai"),
         Entry("Max tokens", .apiKey, "anthropic"),
         Entry("Test", .apiKey, "verify"),
-        Entry("Local CLI", .localCLI, "agentbinder claude codex opencode subscription free"),
+        Entry("Local CLI", .localCLI, "daemon claude codex opencode subscription free"),
         Entry("CLI model", .localCLI, "model"),
         Entry("Plan limits", .localCLI, "limit pause usage"),
         Entry("If it fails", .localCLI, "fallback wait skip"),
@@ -262,12 +254,6 @@ struct SettingsIndex {
         Entry("Title and fields", .use, "new item size priority"),
         Entry("Tidy the text", .use, "rewrite description"),
         Entry("Pick the project", .use, "new item"),
-        Entry("Assistant source", .assistant, "chat engine ask"),
-        Entry("Read tools", .assistant, "chat permissions allow"),
-        Entry("Change tools", .assistant, "chat permissions approve"),
-        Entry("Follow along", .assistant, "chat navigate pages"),
-        Entry("Assistant shortcut", .assistant, "chat hotkey ⌘J"),
-        Entry("Keep chats", .assistant, "chat retention history delete"),
         Entry("Credits", .cloudAI, "usage cloud"),
         Entry("Send cloud alerts", .cloudAlerts, "phone discord paid plan alert waiting session"),
         Entry("Alert after", .cloudAlerts, "alert after delay minutes wait"),

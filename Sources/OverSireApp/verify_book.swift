@@ -78,8 +78,8 @@ final class VerifyBook: InsightsData {
     }
     private(set) var available: Set<String> = []
     private(set) var note: VerifyNote?
-    /// The weekly AI job. main sets it.
-    var rank: FindingsAIJob?
+    /// "Rank again" on the Mac that runs automations. main sets it.
+    var rank: (mayAct: () -> Bool, run: () async -> Void)?
     /// Posts a notice for each stall and each stuck queue. main sets it.
     var notices: NoticeCenter?
     /// The `stall.since` of each run with a notice. A new `since` is a new stall.
@@ -190,7 +190,10 @@ final class VerifyBook: InsightsData {
 
     func rankAgain() {
         guard let rank else { return }
-        Task { @MainActor in await rank.runNow() }
+        Task { @MainActor in
+            await rank.run()
+            await refresh()
+        }
     }
 
     func open(_ id: String) { Task { await openNow(id) } }

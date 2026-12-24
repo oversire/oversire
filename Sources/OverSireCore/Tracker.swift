@@ -179,28 +179,6 @@ public struct Item: Codable, Hashable, Sendable {
         return assignees.contains { $0.lowercased() == me }
     }
 
-    // Markdown for a coding agent: title, facts, link, description, comments (oldest first).
-    public func agentMarkdown(snap: ProjectSnapshot, comments: [Comment]) -> String {
-        var facts = ["Project: \(snap.summary.ref.account.id)/\(snap.summary.title)", "Work item: \(key)"]
-        facts.append("Status: \(snap.statusName(statusOptionId) ?? "None")")
-        for (k, v) in fields.sorted(by: { $0.key < $1.key }) where k != "Status" && k != "Title" { facts.append("\(k): \(v)") }
-        if !labels.isEmpty { facts.append("Labels: " + labels.joined(separator: ", ")) }
-        if !assignees.isEmpty { facts.append("Assignees: " + assignees.map { "@" + $0 }.joined(separator: ", ")) }
-        var out = "# \(title)\n\n" + facts.joined(separator: " · ") + "\n" + url + "\n"
-        let text = (body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        out += "\n" + (text.isEmpty ? "_No description_" : text) + "\n\n## Comments\n"
-        if comments.isEmpty { return out + "_None_\n" }
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.timeZone = TimeZone(identifier: "UTC")
-        df.dateFormat = "yyyy-MM-dd"
-        for c in comments.sorted(by: { $0.createdAt < $1.createdAt }) {
-            let lines = (c.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
-            out += "- @\(c.author ?? "someone") (\(df.string(from: c.createdAt))): " + lines.joined(separator: "\n  ") + "\n"
-        }
-        return out
-    }
-
     // Case-insensitive match on the key, the title and the body. An empty query matches all.
     public func matches(_ query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces)

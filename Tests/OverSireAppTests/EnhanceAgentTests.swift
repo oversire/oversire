@@ -6,6 +6,18 @@ import RuntimeDaemon
 import XCTest
 @testable import OverSireApp
 
+/// What `enhance.start` does on the home daemon: it ends the old session of the key, starts one and answers with it.
+private func daemonStarts(_ host: LocalMachineRuntime, key: String) async throws -> AppCallResult {
+    for old in try await host.workspaces().flatMap(\.agents) where old.key == key {
+        let sessions = try await host.sessions(WorkspaceRef(account: host.account, id: try XCTUnwrap(old.card)))
+        if let s = sessions.first(where: { $0.paneKey == old.paneKey }) { try await host.close(s.ref) }
+    }
+    let l = try await host.launch(LaunchRequest(repo: "/Users/ada/Projects/towertail", agent: .claude, prompt: "x", inPlace: true, key: key))
+    let session: JSONValue = .object(["id": .string(l.handle), "workspace": .object(["id": .string(l.card)])])
+    return AppCallResult(id: "m-1", status: .ok, summary: "ok",
+                         data: .object(["key": .string(key), "paneKey": .string(l.paneKey), "session": session]))
+}
+
 final class EnhanceAgentTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_700_000_000)
     private let project = ProjectRef(account: AccountID(provider: "plane", id: "ocral"), id: "p1", key: "OVERSIRE")
@@ -34,7 +46,7 @@ final class EnhanceAgentTests: XCTestCase {
             let hub = QuestionHub(agents: agents, writes: writes)
             hub.tellAfter = { nil }
             let data = TestAppData()
-            let agent = EnhanceAgent(store: data.projectStore, memory: ProjectMemory(writes: writes), questions: hub, agents: agents, actions: data.actions)
+            let agent = EnhanceAgent(store: data.projectStore, questions: hub, agents: agents, actions: data.actions)
             agent.host = { host }
             agent.now = { self.t0 }
             return Rig(agent: agent, hub: hub, daemon: daemon, host: host, agents: agents, data: data)
@@ -46,16 +58,38 @@ final class EnhanceAgentTests: XCTestCase {
         return EnhanceAgent.Run(key: "enhance:OVERSIRE-9", session: s, pane: pane, item: ref, original: "label sync is broken", since: t0)
     }
 
-    /// Starts a run as `start` does after the project lookups, and waits for its session.
+    private final class Calls: @unchecked Sendable { var list: [MemberCallRequest] = [] }
+
+    /// A client store with no tracker: the reads go to a fake home. The home daemon starts the Enhance session.
+    private func asClient(_ r: Rig, _ calls: Calls = Calls()) async throws {
+        let summary = ProjectSummary(ref: project, identifier: "OVERSIRE", title: "OverSire", url: "https://plane.example/p1", closed: false)
+        let detail = try MirrorCodec.body(MirrorRows(rows: IntakeDetail(sequence: 9, body: "label sync is broken", labels: [])))
+        let labels = try MirrorCodec.body(MirrorRows(rows: [StatusOption(id: "l-bug", name: "bug", color: "#EF4444")]))
+        let numbers = try MirrorCodec.body(MirrorRows(rows: ["w1": 9]))
+        await MainActor.run {
+            let store = r.data.projectStore
+            store.client = true
+            store.catalog = ClientCatalog(projects: [CatalogProject(summary: summary, capabilities: [.intake, .priority, .labels])], capabilities: [:], trackers: [])
+            store.remote = { what, _ in what == "labels" ? labels : what == "intakeKeys" ? numbers : detail }
+            store.seed(ProjectSnapshot(summary: summary, statusOptions: [], items: [], fetchedAt: Date(), intake: [self.item]))
+        }
+        let host = r.host
+        r.data.actions.forward = { req in
+            calls.list.append(req)
+            guard req.action == "enhance.start" else { return AppCallResult(id: "m-1", status: .ok, summary: "ok") }
+            return try await daemonStarts(host, key: "enhance:OVERSIRE-9")
+        }
+    }
+
+    /// Starts a run and waits for its session.
     @discardableResult
     private func launch(_ r: Rig) async throws -> EnhanceAgent.Run {
-        let spec = EnhanceAgent.Spec(kind: .intake, ref: ref, title: "labels drop", url: ref.url.absoluteString, body: "label sync is broken")
         let id = item.id
         let pane = await MainActor.run { r.agent.states[id]?.run?.pane }
         let began = expectation(forNotification: EnhanceAgent.changed, object: r.agent) { _ in
             r.agent.states[id]?.run.map { $0.pane != pane } ?? false
         }
-        await MainActor.run { r.agent.launch(.intake(item), spec, root: "/Users/ada/Projects/towertail") }
+        await MainActor.run { r.agent.start(projectKey: project.storeKey, target: .intake(item)) }
         await fulfillment(of: [began], timeout: 5)
         return try XCTUnwrap(r.agent.states[id]?.run)
     }
@@ -84,44 +118,36 @@ final class EnhanceAgentTests: XCTestCase {
 
     private var block: String { "I read the code.\n\n```oversire-result\n" + result + "\n```" }
 
-    func testStartSendsOneKeyedSessionInPlace() async throws {
+    func testStartRunsTheDaemonActionAndFollowsItsSession() async throws {
         let r = try await make()
+        let calls = Calls()
+        try await asClient(r, calls)
         let run = try await launch(r)
-        guard case .start(let req) = try XCTUnwrap(r.daemon.runtime.orders.last).order else { return XCTFail("no start") }
-        XCTAssertEqual(req.key, "enhance:OVERSIRE-9")
-        XCTAssertEqual(req.inPlace, true)
-        XCTAssertEqual(req.title, "Enhance OVERSIRE-9")
-        XCTAssertTrue(req.prompt.contains("oversire-result"))
+        XCTAssertEqual(calls.list.map(\.action), ["enhance.start"])
+        XCTAssertEqual(calls.list.first?.args["project"], .string("OVERSIRE"))
+        XCTAssertEqual(calls.list.first?.args["item"], .string(item.id))
         XCTAssertEqual(run.key, "enhance:OVERSIRE-9")
         XCTAssertEqual(run.session?.id, "term_1")
         XCTAssertEqual(run.pane, "tab-1:leaf-1")
+        XCTAssertEqual(run.original, "label sync is broken")
         XCTAssertEqual(r.agent.states[item.id], .enhancing(run))
-        XCTAssertEqual(EnhanceAgent.startKey(.intake(item), ref: ItemRef(project: project, id: "w1", key: "OVERSIRE", url: ref.url)), "enhance:in1",
-                       "an intake item with no number uses its id")
-
-        // The other app starts the same key: the daemon gives the live session.
-        let other = try await host(r).launch(LaunchRequest(repo: "/Users/ada/Projects/towertail", agent: .claude, prompt: "x", inPlace: true,
-                                                           key: "enhance:OVERSIRE-9"))
-        XCTAssertEqual(other.paneKey, "tab-1:leaf-1")
-        XCTAssertEqual(r.daemon.sessions.count, 1)
     }
 
-    private func host(_ r: Rig) -> LocalMachineRuntime { r.host }
-
-    func testAutoStartAsksTheOwner() async throws {
+    // OVERSIRE-1287: the daemon starts Enhance for a new vague item. No start ran in the app.
+    func testSessionOfTheDaemonShowsItsQuestion() async throws {
         let r = try await make()
-        let saved = (AI_CFG.intakeAgent, AGENTS.enhanceVague)
-        defer { (AI_CFG.intakeAgent, AGENTS.enhanceVague) = saved }
-        AI_CFG.intakeAgent = true
-        AGENTS.enhanceVague = true
-        let asked = await MainActor.run { () -> Int in
-            var n = 0
-            r.agent.mayAct = { n += 1; return false }
-            r.agent.autoStart()
-            return n
-        }
-        XCTAssertEqual(asked, 1)
-        XCTAssertTrue(r.daemon.runtime.orders.isEmpty)
+        try await asClient(r)
+        _ = try await daemonStarts(r.host, key: "enhance:OVERSIRE-9")
+        let followed = expectation(forNotification: EnhanceAgent.changed, object: r.agent) { _ in r.agent.states[self.item.id]?.run?.session != nil }
+        try await absorb(r)
+        await fulfillment(of: [followed], timeout: 5)
+        let run = try XCTUnwrap(r.agent.states[item.id]?.run)
+        let q = SessionQuestion(id: QuestionID(rawValue: "fake:e1"), session: run.session!, origin: .session,
+                                items: [QuestionItem(id: "q1", text: "Which sync?", kind: .single, options: [.init(label: "A")])],
+                                via: .form, askedAt: t0)
+        r.hub.seed([QuestionBoard.Entry(question: q, state: .open, firstSeen: t0)], keys: [:])
+        XCTAssertEqual(r.hub.key(q), "OVERSIRE-9", "the card is about the intake item")
+        XCTAssertTrue(r.hub.origin(q).isIntake)
     }
 
     func testOldDaemonAsksForAnUpdate() async throws {
@@ -137,6 +163,7 @@ final class EnhanceAgentTests: XCTestCase {
 
     func testRunMovesFromEnhancingToAskingToReady() async throws {
         let r = try await make()
+        try await asClient(r)
         let run = try await launch(r)
         try await absorb(r)
         XCTAssertEqual(r.agent.states[item.id]?.run?.seen, true)
@@ -165,32 +192,13 @@ final class EnhanceAgentTests: XCTestCase {
         XCTAssertTrue(r.daemon.runtime.orders.contains { if case .history = $0.order { return true } else { return false } })
     }
 
-    private final class Calls: @unchecked Sendable { var list: [MemberCallRequest] = [] }
-
-    /// A client store with no tracker. The reads and the writes go to a fake home.
-    private func asClient(_ r: Rig, _ calls: Calls) async throws {
-        let summary = ProjectSummary(ref: project, identifier: "OVERSIRE", title: "OverSire", url: "https://plane.example/p1", closed: false)
-        let detail = try MirrorCodec.body(MirrorRows(rows: IntakeDetail(sequence: 9, body: "label sync is broken", labels: [])))
-        let labels = try MirrorCodec.body(MirrorRows(rows: [StatusOption(id: "l-bug", name: "bug", color: "#EF4444")]))
-        await MainActor.run {
-            let store = r.data.projectStore
-            store.client = true
-            store.catalog = ClientCatalog(projects: [CatalogProject(summary: summary, capabilities: [.intake, .priority, .labels])], capabilities: [:], trackers: [])
-            store.remote = { what, _ in what == "labels" ? labels : detail }
-            store.seed(ProjectSnapshot(summary: summary, statusOptions: [], items: [], fetchedAt: Date(), intake: [self.item]))
-        }
-        r.data.actions.forward = { req in
-            calls.list.append(req)
-            return AppCallResult(id: "m-1", status: .ok, summary: "ok")
-        }
-    }
-
     // OVERSIRE-537
     func testApplyOnClientRunsCatalogActions() async throws {
         let r = try await make()
         let calls = Calls()
         try await asClient(r, calls)
         try await launch(r)
+        calls.list = []
         end(r, message: "clipped", history: block)
         try await absorb(r)
         await wait(r) { $0?.isReady == true }
@@ -208,6 +216,7 @@ final class EnhanceAgentTests: XCTestCase {
 
     func testNoResultFailsAndKeepsTheText() async throws {
         let r = try await make()
+        try await asClient(r)
         try await launch(r)
         end(r, message: "I could not finish.", history: "I could not finish. The tests do not run.")
         try await absorb(r)
@@ -218,6 +227,7 @@ final class EnhanceAgentTests: XCTestCase {
 
     func testProseQuestionAsks() async throws {
         let r = try await make()
+        try await asClient(r)
         try await launch(r)
         end(r, message: "I read the sync code.\n\nWhich sync do you mean: Plane to Trebi, or Trebi to Plane?", history: nil)
         try await absorb(r)
@@ -228,6 +238,7 @@ final class EnhanceAgentTests: XCTestCase {
 
     func testEndedSessionFails() async throws {
         let r = try await make()
+        try await asClient(r)
         try await launch(r)
         try await absorb(r)
         r.daemon.sessions = []
@@ -237,6 +248,7 @@ final class EnhanceAgentTests: XCTestCase {
 
     func testUnseenSessionFailsAfterTheShowTime() async throws {
         let r = try await make()
+        try await asClient(r)
         try await launch(r)
         r.daemon.sessions = []
         try await absorb(r)
@@ -250,6 +262,7 @@ final class EnhanceAgentTests: XCTestCase {
 
     func testTimeLimitCountsOnlyWork() async throws {
         let r = try await make()
+        try await asClient(r)
         try await launch(r)
         try await absorb(r)
         await MainActor.run {
@@ -268,21 +281,20 @@ final class EnhanceAgentTests: XCTestCase {
         XCTAssertTrue(r.overdue(t0.addingTimeInterval(3600 + EnhanceAgent.timeout + 1)))
     }
 
-    func testTryAgainStopsTheOldSessionFirst() async throws {
+    func testTryAgainFollowsTheNewSession() async throws {
         let r = try await make()
+        try await asClient(r)
         let first = try await launch(r)
         end(r, message: "No result.", history: "No result.")
         try await absorb(r)
         await wait(r) { if case .failed = $0 { return true } else { return false } }
         let second = try await launch(r)
         XCTAssertNotEqual(second.pane, first.pane)
-        let ops = r.daemon.runtime.orders.map(\.order.op)
-        XCTAssertEqual(ops, [.sessionStart, .sessionHistory, .sessionStop, .sessionStart])
-        XCTAssertEqual(r.daemon.sessions.map(\.id), [second.pane])
     }
 
     func testDiscardStopsTheSessionAndDoesNotFollowItAgain() async throws {
         let r = try await make()
+        try await asClient(r)
         try await launch(r)
         try await absorb(r)
         await MainActor.run { r.agent.discard(.intake(item)) }
@@ -343,21 +355,12 @@ final class EnhanceAgentTests: XCTestCase {
     func testDefaultPromptAndOldPromptReset() throws {
         let t = AgentsConfig.defaultIntakePrompt
         XCTAssertEqual(t, EnhancePrompt.template)
-        let with = EnhancePrompt.render(t, EnhancePrompt.input(key: "K-1", title: "T", url: "u", body: "b", vision: "Small and native."))
-        XCTAssertTrue(with.contains("Project vision (the true north of the project):\nSmall and native."))
-        XCTAssertTrue(with.contains("## Original note"))
-        let without = EnhancePrompt.render(t, EnhancePrompt.input(key: "K-1", title: "T", url: "u", body: "b"))
-        XCTAssertFalse(without.contains("{{"))
-        XCTAssertFalse(without.contains("Project vision"))
-        XCTAssertTrue(without.hasSuffix("Item K-1: T\nu\n\nb"), without)
 
         let old = try JSONDecoder().decode(AgentsConfig.self, from: Data(##"{"intakePrompt":"Read {KEY} now"}"##.utf8))
         XCTAssertEqual(old.intakePrompt, t)
         let v1 = try JSONDecoder().decode(AgentsConfig.self, from: Data(##"{"intakePrompt":"You enhance a new intake item. Be short."}"##.utf8))
         XCTAssertEqual(v1.intakePrompt, "You enhance {{kind}}. Be short.", "a saved version 1 prompt gets the kind")
         XCTAssertTrue(old.enhanceVague)
-        XCTAssertTrue(EnhanceAgent.vague("label sync is broken"))
-        XCTAssertFalse(EnhanceAgent.vague(String(repeating: "word ", count: 30)))
     }
 }
 
@@ -379,7 +382,6 @@ final class AcceptAndQueueTests: XCTestCase {
     func testOnlyCheckedRelationsAndNoCycle() throws {
         let data = TestAppData()
         let agent = EnhanceAgent(store: data.projectStore,
-                                memory: ProjectMemory(writes: StoreWrites(store: LocalStore(dir: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))),
                                 questions: QuestionHub(agents: AgentIndex(writes: nil), writes: StoreWrites(store: LocalStore(dir: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)))),
                                 agents: AgentIndex(writes: nil), actions: data.actions)
         let res = EnhanceResult(verdict: .clear, description: "", relations: [
@@ -442,19 +444,19 @@ final class EnhanceTicketTests: XCTestCase {
             store.seed(ProjectSnapshot(summary: summary, statusOptions: [], items: items, fetchedAt: Date(), me: "me"))
             agents.runtime = { host }
             agents.hold = true
-            let a = EnhanceAgent(store: store, memory: ProjectMemory(writes: writes), questions: QuestionHub(agents: agents, writes: writes), agents: agents,
+            let a = EnhanceAgent(store: store, questions: QuestionHub(agents: agents, writes: writes), agents: agents,
                                  actions: data.actions)
             a.host = { host }
             return a
         }
         data.actions.forward = { req in
+            if req.action == "enhance.start" { return try await daemonStarts(host, key: "enhance:" + ticket.key) }
             calls.list.append(req)
             return AppCallResult(id: "m-1", status: .ok, summary: "ok")
         }
         let target = EnhanceTarget.item(ticket)
         let began = expectation(forNotification: EnhanceAgent.changed, object: agent) { _ in agent.state(target)?.run != nil }
-        let spec = EnhanceAgent.Spec(kind: .ticket, ref: ticket, title: "Labels drop", url: ticket.url.absoluteString, body: "label sync is broken")
-        await MainActor.run { agent.launch(target, spec, root: "/tmp") }
+        await MainActor.run { agent.start(projectKey: ticket.project.storeKey, target: target) }
         await fulfillment(of: [began], timeout: 5)
         let result = ###"{"verdict":"vague","description":"## Problem\nThe sync drops labels.","relations":[{"kind":"blocked_by","key":"\###(blocker.key)"}]}"###
         var all = daemon.sessions
@@ -495,13 +497,18 @@ final class EnhanceTicketTests: XCTestCase {
             store.seed(ProjectSnapshot(summary: summary, statusOptions: [], items: items, fetchedAt: Date(), me: "me"))
         }
         let daemon = FakeDaemon()
+        let calls = ForwardCalls()
         let host = LocalMachineRuntime(machine: "mba", client: DaemonClient(base: DaemonClient.loopback, token: nil, http: daemon), pause: { _ in })
         _ = try await host.refresh()
+        data.actions.forward = { req in
+            if req.action == "enhance.start" { return try await daemonStarts(host, key: "enhance:" + ticket.key) }
+            return try await calls.forward(req)
+        }
         let app = { () -> (EnhanceAgent, AgentIndex) in
             let agents = AgentIndex(writes: nil)
             agents.runtime = { host }
             agents.hold = true
-            let a = EnhanceAgent(store: store, memory: ProjectMemory(writes: writes), questions: QuestionHub(agents: agents, writes: writes), agents: agents,
+            let a = EnhanceAgent(store: store, questions: QuestionHub(agents: agents, writes: writes), agents: agents,
                                  actions: data.actions)
             a.host = { host }
             a.outputs = AIOutputBook(writes: writes)
@@ -512,8 +519,7 @@ final class EnhanceTicketTests: XCTestCase {
         let target = EnhanceTarget.item(ticket)
         XCTAssertEqual(target.id, "item:" + ticket.id)
         let began = expectation(forNotification: EnhanceAgent.changed, object: agent) { _ in agent.state(target)?.run != nil }
-        let spec = EnhanceAgent.Spec(kind: .ticket, ref: ticket, title: "Labels drop", url: ticket.url.absoluteString, body: "label sync is broken")
-        await MainActor.run { agent.launch(target, spec, root: "/tmp") }
+        await MainActor.run { agent.start(projectKey: ticket.project.storeKey, target: target) }
         await fulfillment(of: [began], timeout: 5)
         let result = ###"{"verdict":"vague","description":"## Problem\nThe sync drops labels.","relations":[{"kind":"blocked_by","key":"\###(blocker.key)"},{"kind":"duplicate","key":"\###(twin.key)"}]}"###
         var all = daemon.sessions
@@ -547,10 +553,11 @@ final class EnhanceTicketTests: XCTestCase {
         await fulfillment(of: [applied], timeout: 5)
         XCTAssertNil(err)
         XCTAssertEqual(agent.state(target), .applied(accepted: false))
-        let body = try await fake.detail(ticket).item.body ?? ""
+        XCTAssertEqual(calls.actions, ["item.update"])
+        let body = calls.args[0]["patch"].flatMap { try? MirrorCodec.value(ItemPatch.self, from: $0) }?.bodyMarkdown ?? ""
         XCTAssertTrue(body.hasPrefix("## Problem\nThe sync drops labels."), body)
         XCTAssertTrue(body.hasSuffix("## Original note\n\nlabel sync is broken"), body)
-        let rels = try await fake.relations(of: ticket)
+        let rels = calls.args[0]["relations"].flatMap { try? MirrorCodec.value([ItemRelation].self, from: $0) } ?? []
         XCTAssertEqual(Set(rels), [ItemRelation(kind: .blockedBy, item: blocker), ItemRelation(kind: .relatesTo, item: twin)],
                        "a ticket has no duplicate action: the duplicate is a relates to")
 

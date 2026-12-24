@@ -3,33 +3,11 @@ import OverSireCore
 @testable import OverSireAI
 
 final class EnhancePromptTests: XCTestCase {
-    func testPromptRenders() {
-        let input = EnhancePrompt.input(key: "TREBI-9", title: "Sync fails", url: "https://x/TREBI-9", body: "it breaks", vision: "Small and native.")
-        let text = EnhancePrompt.render(EnhancePrompt.template, input)
-        XCTAssertTrue(text.hasPrefix("You enhance a new intake item. Do not change files."))
-        XCTAssertTrue(text.contains("Project vision (the true north of the project):\nSmall and native."))
-        XCTAssertTrue(text.hasSuffix("Item TREBI-9: Sync fails\nhttps://x/TREBI-9\n\nit breaks"), text)
-        XCTAssertTrue(text.contains(EnhancePrompt.originalHeading))
-
-        let bare = EnhancePrompt.render("", EnhancePrompt.input(key: "K-1", title: "T", url: "u", body: ""))
-        XCTAssertFalse(bare.contains("Project vision"))
-        XCTAssertFalse(bare.contains("{{"))
-        XCTAssertTrue(bare.contains("3. If the code cannot tell you a fact, ask the user with the AskUserQuestion tool. Ask at most 4 questions in one round. You can ask more rounds.\n4. "),
-                      "no ask line, no empty line")
-        XCTAssertTrue(bare.hasSuffix("(no description)"))
-    }
-
-    func testTicketKindAndOldTemplate() {
-        let ticket = EnhancePrompt.render(EnhancePrompt.template, EnhancePrompt.input(kind: .ticket, key: "K-1", title: "T", url: "u", body: "b"))
-        XCTAssertTrue(ticket.hasPrefix("You enhance a tracker item. Do not change files."), ticket)
-        XCTAssertFalse(ticket.contains("intake"))
-
+    func testOldTemplateGetsTheKind() {
         let saved = "You enhance a new intake item. Do not change files. Be short.\n{{text}}"
         let migrated = EnhancePrompt.migrate(saved)
         XCTAssertEqual(migrated, "You enhance {{kind}}. Do not change files. Be short.\n{{text}}")
         XCTAssertEqual(EnhancePrompt.migrate(migrated), migrated)
-        XCTAssertTrue(EnhancePrompt.render(migrated, EnhancePrompt.input(kind: .ticket, key: "K-1", title: "T", url: "u", body: "b"))
-            .hasPrefix("You enhance a tracker item."))
     }
 
     func testWorkerTemplateBecomesTheDefault() {

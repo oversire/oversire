@@ -26,48 +26,6 @@ final class MachineRuntimeCallerTests: XCTestCase {
 
     // MARK: GroupSync
 
-    /// An apply before the first load of the group must not make this app the solo owner (OVERSIRE-329: mba summarized at launch).
-    @MainActor
-    func testTheLeaseWaitsForTheFirstLoadOfTheGroup() async throws {
-        let g = Group(id: "g", name: "My machines", home: "mbp", version: 1,
-                      members: [GroupMember(machine: "mbp", host: "mbp", addrs: [], port: 7690, roles: ["serve"], joinedAt: t0)], devices: [])
-        let d = FakeDaemon(machine: "mbp", group: g)
-        let h = hub(d)
-        h.read = true
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("group-sync-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = LocalStore(dir: dir)
-        let desk = RunnerDesk(store: store, hub: RelayAnswers { RelayAPI(base: "http://relay", token: nil) }, http: d)
-        let sync = GroupSync(hub: h, writes: StoreWrites(store: store), desk: desk, http: d)
-        sync.apply()
-        await sync.owner.refresh()
-        XCTAssertFalse(sync.owner.mayAct, "the group is not loaded yet")
-        XCTAssertNotEqual(sync.owner.role, AutomationRole.solo)
-
-        sync.reread()
-        _ = await Wait.until(timeout: .seconds(1)) { sync.owner.role != AutomationRole.paused("") }
-        XCTAssertEqual(sync.owner.role, AutomationRole.paused("mbp"), "the group has a home, and this test has no link to it")
-    }
-
-    func testALoadBeforeTheDaemonsAnswerIsNotSolo() async throws {
-        let g = Group(id: "g", name: "My machines", home: "mbp", version: 1,
-                      members: [GroupMember(machine: "mbp", host: "mbp", addrs: [], port: 7690, roles: ["serve"], joinedAt: t0)], devices: [])
-        let d = FakeDaemon(machine: "mbp", group: g)
-        let h = hub(d)
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("group-sync-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = LocalStore(dir: dir)
-        let desk = RunnerDesk(store: store, hub: RelayAnswers { RelayAPI(base: "http://relay", token: nil) }, http: d)
-        let sync = GroupSync(hub: h, writes: StoreWrites(store: store), desk: desk, http: d)
-        sync.refresh()
-        try await Task.sleep(nanoseconds: 200_000_000)
-        h.read = true
-        sync.apply()
-        await sync.owner.refresh()
-        XCTAssertNotEqual(sync.owner.role, AutomationRole.solo, "the load came before the first read of the daemons")
-        XCTAssertFalse(sync.owner.mayAct)
-    }
-
     @MainActor
     func testTheWebBaseComesFromADaemonWithTheFeatureLinks() async throws {
         for (features, want) in [(["links"], "http://mba.t.ts.net:7690"), ([], nil)] as [([String], String?)] {
@@ -79,13 +37,105 @@ final class MachineRuntimeCallerTests: XCTestCase {
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("group-sync-\(UUID().uuidString)")
             defer { try? FileManager.default.removeItem(at: dir) }
             let store = LocalStore(dir: dir)
-            let desk = RunnerDesk(store: store, hub: RelayAnswers { RelayAPI(base: "http://relay", token: nil) }, http: d)
+            let desk = RunnerDesk(store: store, hub: CloudAnswers(), http: d)
             let sync = GroupSync(hub: h, writes: StoreWrites(store: store), desk: desk, http: d)
             h.setHealth("mba", .live)
             sync.apply()
             _ = await Wait.until(timeout: .seconds(1)) { sync.runtimes["mba"] != nil }
             XCTAssertEqual(sync.webBase?.absoluteString, want, "features \(features)")
         }
+    }
+
+    /// The daemon on this Mac gets the records of the app, then its sign-in to the cloud, then the mark of the hand-over
+    /// (OVERSIRE-1256, OVERSIRE-1279).
+    @MainActor
+    func testTheHandOverComesAfterTheRecords() async throws {
+        let before = RELAY
+        defer { RELAY = before }
+        // A sign-out on the home turns the live updates off here. An error of the sign-in does not stop the mark.
+        for (answer, on) in [(CloudHandoverAnswer(taken: false, signedOut: true), false), (nil, true)] {
+            RELAY = RelayConfig(enabled: true, workerURL: "https://cloud.test", deviceID: "d1", hookRoute: "r1")
+            try await handOver(answer)
+            XCTAssertEqual(RELAY.enabled, on)
+            XCTAssertEqual(RELAY.deviceID, "d1", "the sync folder has this name")
+        }
+    }
+
+    @MainActor
+    private func handOver(_ answer: CloudHandoverAnswer?) async throws {
+        let g = Group(id: "g", name: "My machines", home: "mba", version: 1,
+                      members: [GroupMember(machine: "mba", host: "mba", addrs: [], port: 7690, roles: ["serve"], joinedAt: t0)], devices: [])
+        let d = FakeDaemon(machine: "mba", group: g)
+        d.info.features = [DaemonInfo.actions]
+        d.storeDown = true
+        d.cloudHandover = answer
+        let h = hub(d)
+        h.read = true
+        h.use([mba])
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("group-sync-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let writes = StoreWrites(store: LocalStore(dir: dir), http: d)
+        writes.open(mode: .full, relay: RelayConfig())
+        // A write at the start, with no home.
+        writes.put(Note(id: "n1", subject: .item(ItemRef(project: ProjectRef(account: AccountID(provider: "plane", id: "ocral"), id: "p", key: "OVERSIRE"),
+                                                         id: "i1", key: "OVERSIRE-1", url: URL(string: "https://app.plane.so/")!)),
+                        text: "at start", at: t0))
+        let desk = RunnerDesk(store: LocalStore(dir: dir), hub: CloudAnswers(), http: d)
+        let sync = GroupSync(hub: h, writes: writes, desk: desk, http: d)
+        sync.cloudToken = { "tok" }
+        sync.stateLimit = .zero
+        let waits = expectation(description: "one try, then a wait")
+        sync.statePause = {
+            waits.fulfill()
+            try? await Task.sleep(for: .seconds(600))   // The end of the link cancels it.
+        }
+        h.setHealth("mba", .live)
+        sync.reread()
+        await fulfillment(of: [waits], timeout: 1)
+        XCTAssertFalse(d.calls.contains("POST /v1/state-owner"), "the home did not take the record")
+
+        d.storeDown = false
+        sync.stateLimit = .seconds(1)
+        h.setHealth("mba", .failed("down"))
+        sync.apply()
+        h.setHealth("mba", .live)
+        sync.apply()
+        _ = await Wait.until(timeout: .seconds(1)) { d.calls.contains("POST /v1/state-owner") }
+        let calls = d.calls
+        let records = try XCTUnwrap(calls.lastIndex(of: "POST /v1/store/ops"))
+        let signIn = try XCTUnwrap(calls.firstIndex(of: "PUT /v1/cloud/account"))
+        XCTAssertLessThan(records, signIn)
+        XCTAssertLessThan(signIn, try XCTUnwrap(calls.firstIndex(of: "POST /v1/state-owner"), "one more try at the next link"))
+        XCTAssertEqual(d.body(of: "PUT /v1/cloud/account")?["token"] as? String, "tok")
+        XCTAssertEqual((d.body(of: "POST /v1/store/ops")?["ops"] as? [[String: Any]])?.compactMap { $0["id"] as? String }, ["n1"])
+    }
+
+    @MainActor
+    func testAMacThatIsNotTheHomeHandsNothingOver() async throws {
+        let g = Group(id: "g", name: "My machines", home: "mbp", version: 1,
+                      members: [GroupMember(machine: "mbp", host: "mbp", addrs: [], port: 7690, roles: ["serve"], joinedAt: t0)], devices: [])
+        let d = FakeDaemon(machine: "mbp", group: g)
+        d.info.features = [DaemonInfo.actions]
+        let h = hub(d)
+        h.read = true
+        h.use([mbp])
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("group-sync-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let writes = StoreWrites(store: LocalStore(dir: dir), http: d)
+        writes.open(mode: .client, relay: RelayConfig())
+        let desk = RunnerDesk(store: LocalStore(dir: dir), hub: CloudAnswers(), http: d)
+        let sync = GroupSync(hub: h, writes: writes, desk: desk, http: d)
+        let before = RELAY
+        defer { RELAY = before }
+        RELAY = RelayConfig(enabled: true, workerURL: "https://cloud.test", deviceID: "d1", hookRoute: "r1")
+        sync.cloudToken = { "tok" }
+        h.setHealth("mbp", .live)
+        sync.reread()
+        _ = await Wait.until(timeout: .seconds(1)) { d.calls.contains("GET /v1/store/ops") }
+        let settled = await writes.settled(within: .seconds(1))
+        XCTAssertTrue(settled, "the store syncs with the remote home")
+        XCTAssertFalse(d.calls.contains("POST /v1/state-owner"))
+        XCTAssertFalse(d.calls.contains("PUT /v1/cloud/account"))
     }
 
     // MARK: MachineHub

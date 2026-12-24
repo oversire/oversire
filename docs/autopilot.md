@@ -133,31 +133,31 @@ An account limit also holds the new starts that use that agent. The Queue page s
 An agent turns autopilot on with `oversire autopilot on` or `/oversire autopilot`. The app asks you first, because autopilot starts sessions and merges code.
 
 1. The agent runs `oversire autopilot on --dry-run` and shows you the plan: the order, the runbooks, the merge rule, the stop rules and the forecast.
-2. The agent runs `oversire autopilot on`. The app opens the Queue page of the project and shows a sheet: **Turn on autopilot for <project>?**, the agent that asks, the plan in short form, and **Dry run…** for the lines of the dry run.
-3. Click **Turn on** or **Cancel**. The sheet has the check box **Let agents turn on autopilot for this project with no question**.
+2. The agent runs `oversire autopilot on`. The daemon keeps the question. The app opens the Queue page of the project and shows a sheet: **Turn on autopilot for <project>?**, the agent that asks, the plan in short form, and **Dry run…** for the lines of the dry run.
+3. Click **Turn on** or **Cancel**. The sheet has the check box **Let agents turn on autopilot for this project with no question**. With no app, answer with `oversire autopilot answer yes|no|always [--project P]`. An agent cannot answer.
 
-- The call waits 45 s for your answer. Then `oversire autopilot on` prints "Waits for your yes in OverSire…" and reads the state again for at most 10 min. The sheet stays open: your answer applies when it comes.
+- `oversire autopilot on` prints "Waits for your yes in OverSire…" and reads the state again for at most 10 min. The question stays after a restart: your answer applies when it comes.
 - **Turn on** turns autopilot on and writes `autopilot.turned_on` with `asked: true` and `confirmed: true`. **Cancel** writes `autopilot.declined`, and the command ends with "You said no in OverSire."
 - When you do not answer in 10 min, the command ends with "No answer yet". The question stays open in the app.
-- With **Let agents turn on autopilot** on, no sheet comes and the command ends at once. The setting is in Settings › Projects › <project> › Queue. A change writes `project.settings_changed` with the field `autopilotAgents`.
+- With **Let agents turn on autopilot** on, no sheet comes and the command ends at once. The setting is in Settings › Projects › <project> › Queue, and in `oversire autopilot agents on|off [--project P]`. A change writes `project.settings_changed` with the field `autopilotAgents`.
 
 Pause, resume, Pause all, Resume all and off need no confirm.
 
 ## Merge
 
-The app merges an item of autopilot when its code review passes. It uses the review settings of the project (Project settings › Review): the base branch, the local merge method (fast-forward or rebase) and **Remove the worktree after the merge**. Squash is for pull requests only. A project in pull request mode refuses to turn on.
+The home daemon merges an item of autopilot when its code review passes. It uses the review settings of the project (Project settings › Review): the base branch, the local merge method (fast-forward or rebase) and **Remove the worktree after the merge**. Squash is for pull requests only. A project in pull request mode refuses to turn on.
 
 - The merge is local, on the Mac that runs the sessions. Nothing is pushed. The base branch shows under "Merged, not pushed" in Work › Review. Push it yourself.
-- After the merge, OverSire sets the item and its sub-items to Done. It writes `autopilot.item_merged`.
+- After the merge, the daemon sets the item and its sub-items to Done. It writes `autopilot.item_merged`.
 - A merge conflict stops the item. See "Stops".
 
-## Two Macs
+## Which machine runs it
 
-Only the app on the home Mac runs autopilot, as each automatic action (see [automations.md](automations.md)). The switch of each project and the global pause are synced records: a change on one Mac reaches the app on the home.
+The daemon of the home runs autopilot (see [automations.md](automations.md)). It starts, approves, merges and sets Done, also with the app closed. The switch of each project and the global pause are synced records: a change on one Mac reaches the home.
 
-- The Queue page of a project with autopilot on tells where autopilot runs: **Autopilot runs on mbp, the home.** When the app on the home is closed, it tells **Autopilot waits for OverSire on mbp.** When the home daemon is offline, it tells **Autopilot waits for devbox.** with **Retry**.
-- On another Mac, `oversire autopilot` prints "The home mbp runs autopilot. This Mac shows the state."
-- When the app on the home quits, the running steps go on and no new item starts.
+- The Queue page of a project with autopilot on tells where autopilot runs: **Autopilot runs on mbp, the home.** When the home daemon is offline, it tells **Autopilot waits for mbp.** with **Retry**. Until the home daemon has the state of the app, it tells **Autopilot waits.**
+- When the app quits, the running steps go on, and new items start too.
+- A step can run on another machine of the group ("Run sessions on"). When that machine does not answer, the item waits. It keeps its slot, and it does not stop.
 
 ## The log
 
@@ -189,7 +189,7 @@ oversire autopilot log [--project P] [--since T]
 
 | Text of the app | Fix |
 |---|---|
-| `<project> reviews code in pull requests. Autopilot merges only on this Mac.` | Set the review of the project to In OverSire, or keep autopilot off. |
+| `<project> reviews code in pull requests. Autopilot merges only on the home.` | Set the review of the project to In OverSire, or keep autopilot off. |
 | `<project> has no Orca workspace. Set it in Settings › Projects.` | Set the workspace folder of the project. |
 | `<project> has no Ship runbook. Set it in Settings › Runbooks.` | Give the project a Ship runbook. |
 | `No daemon answers on this Mac.` | Start the daemon (`oversire daemon status`). |

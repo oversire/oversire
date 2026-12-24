@@ -11,7 +11,7 @@ Client mode lets a Mac show the data of another Mac. The other Mac is the home. 
 
 ## How it works
 
-- The app on the home Mac holds the lease `automations`. It is the source. Only that app can hold the lease. It sends its data to the mirror feed on the home daemon.
+- The daemon of the home is the source. It holds the lease `automations` and fills the mirror feed.
 - A client reads the feed. It pulls at the start, on each `mirror` frame, and each minute.
 - A click that changes data goes to the source app as a member call. The source runs it. The client then pulls the new data.
 - The client keeps the last data in a cache. It shows this data in each state.
@@ -21,7 +21,7 @@ Client mode lets a Mac show the data of another Mac. The other Mac is the home. 
 - Projects, items, pull requests, CI runs, activity and the catalog.
 - The settings of the sections Projects, Repos, CI, Linking, Agents, AI jobs and Sessions. A change goes to the home. See `ClientSettings`.
 
-- The review setting of a project (Project settings › Review). The client asks the source app for it, because the workspace folder is on the source Mac. An agent on a client gets the same answer from the source app. The call `project.review` goes to the source app. An older source app shows "Update OverSire on <source> to use this."
+- The review setting of a project (Project settings › Review). The home daemon reads the workspace folder and answers `project.review`. The app, a client and an agent get the same answer. An older home shows "Update OverSire on <source> to use this."
 
 Not shared: the accounts and the tokens of each Mac, the window state and the local preferences.
 
@@ -36,7 +36,6 @@ The app on the home Mac gives its vendor accounts and their tokens to the daemon
 | Update needed | The feed has a newer version than this app reads. | On |
 | Home offline | The WebSocket is down and the pull fails for 30 s. | Off |
 | App closed | The home answers, but the OverSire app of the source is not open. | Off |
-| No source | The app on the home Mac is closed. Nobody holds the lease `automations`. | Off |
 | Moving | The home moved. The client reads from the new home. | Off |
 
 A short drop of the network does not change the state. The state "Home offline" starts only after 30 s.
@@ -72,8 +71,8 @@ What runs on the target:
 
 - The item, epic, intake, CI, vendor and other commands of the daemon. The daemon treats the paired CLI as a caller on its own Mac.
 - The app commands. The app of the target runs them. The rows show `cli@<machine>` and the agent.
-- `vendor run`. The app runs the vendor CLI with no working folder. The CLI sends no folder, and the app ignores a folder of a paired CLI.
-- The app refuses the actions that change the setup or the Keychain of its Mac (cloud login, logout and setEnabled, vendor account add and remove, the login item, vendor install and remove): "<action> runs only from a CLI on <Mac>."
+- `vendor run`. The daemon runs the vendor CLI with no working folder. The CLI sends no folder, and the daemon ignores a folder of a paired CLI.
+- The app refuses the actions that change the setup or the Keychain of its Mac (cloud login, logout and setEnabled, vendor account add and remove, the login item): "<action> runs only from a CLI on <Mac>." The daemon refuses vendor install and remove with the same text.
 
 What stays local: `daemon`, `hooks` (also the hook ingest), `orca`, `join`, `update`, `ticket`, `digest` and `visor`.
 

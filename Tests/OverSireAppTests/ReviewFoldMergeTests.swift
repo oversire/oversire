@@ -1,4 +1,3 @@
-import OverSireAssistant
 import OverSireCore
 import OverSireTestKit
 import XCTest

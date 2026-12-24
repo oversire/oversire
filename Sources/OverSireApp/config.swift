@@ -1,11 +1,7 @@
 import Foundation
-import AgentBinder
 import OverSireCore
 import OverSireAI
-import OverSireAssistant
 import OverSireSync
-import AIEngineAgentBinder
-import TrackerPlane
 import CryptoKit
 import os
 
@@ -46,9 +42,6 @@ enum AppMode: String, Codable {
 enum ClientMode {
     /// True when this build has the client reader (OVERSIRE-527). Tests and shots turn it off.
     static var supported = true
-
-    /// The gate of each automation. A client never acts, also when it has no group (owner is nil).
-    static func mayAct(_ mode: AppMode, owner: Bool?) -> Bool { mode == .full && (owner ?? true) }
 }
 
 extension AppConfig {
@@ -290,6 +283,25 @@ struct NotificationOverride: Equatable {
 
 enum ProjectView: String, Codable { case board, activity }
 
+/// One Plane workspace of the old `projects.workspaces` key.
+struct PlaneWorkspace: Codable, Hashable, Sendable {
+    static let cloudHost = "https://api.plane.so"
+
+    var slug: String
+    var host = cloudHost
+
+    init(slug: String, host: String = PlaneWorkspace.cloudHost) {
+        self.slug = slug
+        self.host = host
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        slug = try c.decode(String.self, forKey: .slug)
+        host = try c.decodeIfPresent(String.self, forKey: .host) ?? Self.cloudHost
+    }
+}
+
 /// The fields of ProjectsConfig that the home Mac shares with its clients (OVERSIRE-529). The view fields stay on each Mac.
 struct ProjectsShared: Codable, Equatable {
     var workspaces: [PlaneWorkspace]
@@ -314,7 +326,7 @@ struct ProjectsConfig: Codable {
     var itemsPerProject = 10          // 0 = all
     var hideDoneAfterDays = 1         // 0 = never hide, -1 = always hide
     var showSubItems = false          // also list sub-items as rows. An open item always shows its sub-items
-    var reopenOpenParents = true      // ParentGuard: a Done parent with open sub-items goes back to an open state
+    var reopenOpenParents = true      // The daemon: a Done parent with open sub-items goes back to an open state
     var defaultView = ProjectView.board
     var menuDot = true
     var showTab = true
@@ -329,16 +341,10 @@ struct ProjectsConfig: Codable {
 
     init() {}
 
-    /// Drops the picks and the all-of flags of accounts that are not tracker accounts.
-    mutating func dropStale(trackers: Set<String>) {
-        picked.removeAll { !trackers.contains($0.split(separator: "/").first.map(String.init) ?? "") }
-        allOf.removeAll { !trackers.contains($0) }
-    }
-
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         workspaces = try c.decodeIfPresent([PlaneWorkspace].self, forKey: .workspaces) ?? []
-        // Keys of GitHub projects ("owner/3") are stale. dropStale removes picks of removed accounts.
+        // Keys of GitHub projects ("owner/3") are stale.
         picked = (try c.decodeIfPresent([String].self, forKey: .picked) ?? []).filter { k in
             let parts = k.split(separator: "/")
             return parts.count == 2 && parts[1].count == 36
@@ -401,12 +407,6 @@ struct ProjectsConfig: Codable {
 
     /// What happens to an item of the project that has no spec. No value: plan it first.
     func noSpec(for key: String) -> NoSpecRule { local(key).noSpec ?? .planFirst }
-
-    /// The read model of project.runbooks: the Plan and Ship runbooks of a project as ids, and the rule for an item with no spec.
-    func runbooks(of p: ProjectSummary) -> ProjectRunbooks {
-        ProjectRunbooks(project: p.identifier, plan: runbook(for: p.identifier, use: .plan)?.id, ship: runbook(for: p.identifier)?.id,
-                        noSpec: noSpec(for: p.identifier).rawValue, agent: local(p.identifier).agent.flatMap { $0.isEmpty ? nil : $0 })
-    }
 
     mutating func setLocal(_ key: String, _ s: ProjectLocalSettings) { settings[key.uppercased()] = s }
 
@@ -593,15 +593,6 @@ extension ProjectsConfig {
         let project = key.contains("-") ? key.split(separator: "-").dropLast().joined(separator: "-") : key
         guard case .claude(let name)? = artifactTarget(project) else { return nil }
         return name
-    }
-
-    /// The project targets that the app pushes to each daemon (OVERSIRE-700). Each project with a target names its raw target.
-    var artifactTargets: ArtifactTargets {
-        var projects: [String: String] = [:]
-        for (key, s) in settings {
-            if let t = s.artifacts, let kind = ArtifactTargetKind(t) { projects[key] = kind.raw }
-        }
-        return ArtifactTargets(projects: projects)
     }
 
     /// The review mode that applies to a project. An explicit choice wins. Nil: Auto cannot tell.
@@ -957,7 +948,9 @@ struct RuntimeConfig: Codable, Equatable {
     static let intakeKey = "intake"
     static let knownAgents = ["claude", "codex", "opencode"]
     /// The CLIs that an agent can have as its base, in menu order.
-    static let baseCLIs = Harness.allBuiltIn.filter { ![.opencode2, .fake, .native].contains($0) }.map(\.rawValue)
+    static let baseCLIs = ["claude", "codex", "opencode", "pi", "copilot", "cursor", "gemini"]
+    /// The program name of a CLI.
+    static func program(_ cli: String) -> String { cli == "cursor" ? "cursor-agent" : cli }
 
     var agent = "claude"
     var prompt = RuntimeConfig.defaultPrompt
@@ -981,6 +974,11 @@ struct RuntimeConfig: Codable, Equatable {
     var intakeAgent = RuntimeConfig.intakeKey
     /// The local agents moved to the home store one time (OVERSIRE-887).
     var agentsMigrated = false
+    /// The agents of this Mac that are on home now (OVERSIRE-1282). The app does not read their entry above.
+    /// `config.json` keeps the entry, so an older app sees the same as before.
+    var localAgentsMoved: [String] = []
+    /// The lines of the note of this move. Settings › Agents shows them until the user closes the note.
+    var localAgentsNote: [String] = []
     /// The store identities whose agents and accounts went to the home daemon (OVERSIRE-937).
     var homeDefsMoved: [String] = []
 
@@ -1002,6 +1000,8 @@ struct RuntimeConfig: Codable, Equatable {
         runbookNote = try c.decodeIfPresent(String.self, forKey: .runbookNote)
         intakeAgent = try c.decodeIfPresent(String.self, forKey: .intakeAgent) ?? Self.intakeKey
         agentsMigrated = try c.decodeIfPresent(Bool.self, forKey: .agentsMigrated) ?? false
+        localAgentsMoved = try c.decodeIfPresent([String].self, forKey: .localAgentsMoved) ?? []
+        localAgentsNote = try c.decodeIfPresent([String].self, forKey: .localAgentsNote) ?? []
         homeDefsMoved = try c.decodeIfPresent([String].self, forKey: .homeDefsMoved) ?? []
         if let saved = try c.decodeIfPresent([Runbook].self, forKey: .runbooks) {
             let m = Self.migrate(saved, defaults: defaultRunbooks)
@@ -1014,10 +1014,10 @@ struct RuntimeConfig: Codable, Equatable {
         }
     }
 
-    /// The Harness name of a CLI name or a program path, else nil.
+    /// The CLI name of a CLI name or a program path, else nil.
     static func baseCLI(_ program: String) -> String? {
         let p = (program as NSString).lastPathComponent
-        let name = p == Harness.cursor.binaryName ? Harness.cursor.rawValue : p
+        let name = p == Self.program("cursor") ? "cursor" : p
         return baseCLIs.contains(name) ? name : nil
     }
 
@@ -1026,7 +1026,7 @@ struct RuntimeConfig: Codable, Equatable {
     /// A local entry wins over a shared agent of the same name.
     /// An agent kind of Orca (`orca:<id>`, OVERSIRE-1077) has the kind as its base CLI.
     func profile(_ agent: String) -> AgentProfile {
-        if let p = profiles[agent] { return p }
+        if isLocal(agent), let p = profiles[agent] { return p }
         if let id = OrcaAgentName.id(agent) { return AgentProfile(cli: id) }
         if let d = sharedDef(agent) { return AgentProfile(cli: d.cli, model: d.model ?? "", effort: d.effort ?? "") }
         return AgentProfile(cli: Self.baseCLI(agent) ?? Self.baseCLI(command(for: agent).program))
@@ -1039,7 +1039,7 @@ struct RuntimeConfig: Codable, Equatable {
 
     /// The agent has an entry on this Mac. It then hides a shared agent of the same name.
     func isLocal(_ agent: String) -> Bool {
-        commands[agent] != nil || profiles[agent] != nil || env[agent] != nil || runsOn[agent] != nil
+        !localAgentsMoved.contains(agent) && (commands[agent] != nil || profiles[agent] != nil || env[agent] != nil || runsOn[agent] != nil)
     }
 
     /// The shared record of the name, when no local entry hides it.
@@ -1047,7 +1047,7 @@ struct RuntimeConfig: Codable, Equatable {
 
     /// nil: the agent can run on the machine. Else the reason, for the start menu.
     func refusal(_ agent: String, on machine: String) -> String? {
-        AgentLaunch(profile: agent, cli: agent, runsOn: sharedDef(agent)?.runsOn ?? runsOn[agent]).refusal(on: machine)
+        AgentLaunch(profile: agent, cli: agent, runsOn: isLocal(agent) ? runsOn[agent] : sharedDef(agent)?.runsOn).refusal(on: machine)
     }
 
     /// The local entry as a record. nil: no local entry.
@@ -1060,6 +1060,7 @@ struct RuntimeConfig: Codable, Equatable {
 
     /// Writes a record as the local entry of its name.
     mutating func setLocal(_ d: AgentDef) {
+        localAgentsMoved.removeAll { $0 == d.name }
         profiles[d.name] = AgentProfile(cli: d.cli, model: d.model ?? "", effort: d.effort ?? "")
         commands[d.name] = d.command
         env[d.name] = d.env.isEmpty ? nil : d.env
@@ -1097,13 +1098,14 @@ struct RuntimeConfig: Codable, Equatable {
         let p = profile(agent)
         let c = command(for: agent)
         let shared = sharedDef(agent)
-        let own = shared?.env ?? env[agent] ?? []
+        let local = isLocal(agent)
+        let own = (local ? env[agent] : shared?.env) ?? []
         let ref = AgentSecretRef(agent: agent, scope: shared == nil ? device : AgentSecretRef.shared)
         let e = AgentEnv.merged(shared: Self.shared.allEnv, agent: own, agentRef: ref, name: name, key: key, title: title)
         return AgentLaunch(profile: agent, cli: p.cli ?? c.program, model: p.cli == nil || p.model.isEmpty ? nil : p.model,
                            effort: p.hasEffort && !p.effort.isEmpty ? p.effort : nil,
                            command: try? c.resolve(name: name, key: key, title: title),
-                           env: e.env, envSecrets: e.secrets, runsOn: shared?.runsOn ?? runsOn[agent],
+                           env: e.env, envSecrets: e.secrets, runsOn: local ? runsOn[agent] : shared?.runsOn,
                            definedAccount: shared?.account, mode: shared?.mode?.rawValue)
     }
 
@@ -1122,7 +1124,7 @@ struct RuntimeConfig: Codable, Equatable {
     var intakeCommand: LaunchCommand { command(for: intakeAgent) }
 
     func defaultCommand(_ key: String) -> LaunchCommand {
-        key == Self.intakeKey ? .intakeDefault : .defaultFor(AgentName(rawValue: profiles[key]?.cli ?? sharedDef(key)?.cli ?? key))
+        key == Self.intakeKey ? .intakeDefault : .defaultFor(AgentName(rawValue: (isLocal(key) ? profiles[key]?.cli : sharedDef(key)?.cli) ?? key))
     }
 
     // Saves a template. A template at its default removes the entry, except for an added agent: its entry is the agent.
@@ -1132,7 +1134,7 @@ struct RuntimeConfig: Codable, Equatable {
         commands[key] = t == defaultCommand(key).template && !added ? nil : t
     }
 
-    /// The agents of the Start and New menus: the CLIs of AgentBinder, then the added agents.
+    /// The agents of the Start and New menus: the base CLIs, then the added agents.
     var startAgents: [String] {
         var out = Self.baseCLIs
         for a in agents where !out.contains(a) { out.append(a) }
@@ -1155,7 +1157,7 @@ struct RuntimeConfig: Codable, Equatable {
     // The known agents, then the added agents and the default agent.
     var agents: [String] {
         var out = Self.knownAgents
-        let names = Array(commands.keys) + Array(profiles.keys) + Array(Self.shared.defs.keys) + [agent]
+        let names = (Array(commands.keys) + Array(profiles.keys)).filter(isLocal) + Array(Self.shared.defs.keys) + [agent]
         for k in names.sorted() where k != Self.intakeKey && !out.contains(k) { out.append(k) }
         return out
     }
@@ -1172,7 +1174,7 @@ struct RuntimeConfig: Codable, Equatable {
     }
 
     // A hand-edited bad template falls back to the default.
-    private func saved(_ key: String) -> LaunchCommand? { commands[key].flatMap { Self.valid($0, key) } }
+    private func saved(_ key: String) -> LaunchCommand? { isLocal(key) ? commands[key].flatMap { Self.valid($0, key) } : nil }
 
     static func valid(_ t: String, _ key: String) -> LaunchCommand? {
         let c = LaunchCommand(t)
@@ -1239,7 +1241,11 @@ struct OrcaConfig: Codable, Equatable {
     }
 }
 
-enum AIEngineChoice: String, Codable { case apiKey, localCLI }
+enum AIEngineChoice: String, Codable {
+    case apiKey, localCLI
+
+    var id: EngineID { self == .localCLI ? .localCLI : .apiKey }
+}
 
 // What a job does when the local CLI fails. Each fallback goes to the log.
 enum AIFallback: String, Codable { case apiKey, wait, skip }
@@ -1247,7 +1253,7 @@ enum AIFallback: String, Codable { case apiKey, wait, skip }
 // The API key is in the Keychain, not here.
 struct AIConfig: Codable, Equatable {
     var engine = AIEngineChoice.apiKey
-    // The local CLI engine (AgentBinder). Empty model or effort uses the default of the CLI.
+    // The agent CLI engine. Empty model or effort uses the default of the CLI.
     var cliHarness = ""
     var cliModel = ""
     var cliEffort = ""
@@ -1273,7 +1279,8 @@ struct AIConfig: Codable, Equatable {
     var flaky = true                    // mark a run that failed, then passed on the same commit
     var digest = false                  // morning digest on Home
     var digestHour = 8
-    var assistant = AssistantConfig()
+    /// The settings of the removed assistant. No code reads them. A save keeps them for an old app.
+    var assistant: JSONValue?
 
     init() {}
 
@@ -1305,20 +1312,30 @@ struct AIConfig: Codable, Equatable {
         flaky = try c.decodeIfPresent(Bool.self, forKey: .flaky) ?? true
         digest = try c.decodeIfPresent(Bool.self, forKey: .digest) ?? false
         digestHour = try c.decodeIfPresent(Int.self, forKey: .digestHour) ?? 8
-        assistant = try c.decodeIfPresent(AssistantConfig.self, forKey: .assistant) ?? AssistantConfig()
+        assistant = try c.decodeIfPresent(JSONValue.self, forKey: .assistant)
     }
 
-    var apiKey: APIKeyConfig { APIKeyConfig(format: format, baseURL: baseURL, model: model, effort: effort, maxTokens: maxTokens) }
+    /// The keys of the section `engine` of the daemon. They have the same names here.
+    private static let engineKeys: Set = ["engine", "cliHarness", "cliModel", "cliEffort", "cliLimitPause", "fallback", "format",
+                                          "baseURL", "model", "effort", "maxTokens", "extraContext", "enabled"]
 
-    var localCLI: LocalCLIConfig {
-        LocalCLIConfig(harness: cliHarness, model: cliModel, effort: cliEffort, limitPause: Double(cliLimitPause))
+    var engineValues: [String: JSONValue] {
+        guard case .object(let all)? = try? MirrorCodec.body(self) else { return [:] }
+        return all.filter { Self.engineKeys.contains($0.key) }
+    }
+
+    /// Takes the engine settings of the home.
+    mutating func adopt(engine values: [String: JSONValue]) {
+        guard case .object(var all)? = try? MirrorCodec.body(self) else { return }
+        all.merge(values.filter { Self.engineKeys.contains($0.key) }) { _, new in new }
+        if let c = try? MirrorCodec.value(AIConfig.self, from: .object(all)) { self = c }
     }
 
     func fingerprint(key: String) -> String { Self.hash("\(format.rawValue)|\(baseURL)|\(model)|\(key)") }
 
     var cliFingerprint: String { Self.hash("\(EngineID.localCLI)|\(cliHarness)") }
 
-    private static func hash(_ raw: String) -> String {
+    static func hash(_ raw: String) -> String {
         SHA256.hash(data: Data(raw.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -1336,45 +1353,10 @@ struct AIConfig: Codable, Equatable {
     func isOn(key: String?) -> Bool { enabled && engineVerified(key: key) }
 }
 
-// Settings › AI › Assistant. The chat panel uses the same engines as the AI jobs.
-struct AssistantConfig: Codable, Equatable {
-    enum Source: String, Codable, CaseIterable { case jobs, localCLI = "local-cli", apiKey = "api-key" }
-
-    var source = Source.jobs
-    /// outward always asks and settings never runs (decision D).
-    var permissions = AssistantPermissions()
-    /// A new chat moves the window to the pages that it talks about.
-    var follow = true
-    /// Opens the panel from any app. No modifiers: no shortcut.
-    var hotkey = KeyShortcut(keyCode: 38, modifiers: 0)
-    /// Chats with no change for this time go away. Pinned chats stay.
-    var retention = ChatRetention.days30
-
-    init() {}
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        source = try c.decodeIfPresent(Source.self, forKey: .source) ?? .jobs
-        permissions = try c.decodeIfPresent(AssistantPermissions.self, forKey: .permissions) ?? AssistantPermissions()
-        follow = try c.decodeIfPresent(Bool.self, forKey: .follow) ?? true
-        hotkey = try c.decodeIfPresent(KeyShortcut.self, forKey: .hotkey) ?? KeyShortcut(keyCode: 38, modifiers: 0)
-        retention = try c.decodeIfPresent(ChatRetention.self, forKey: .retention) ?? .days30
-    }
-
-    /// The engine that a new chat tries first.
-    func engine(jobs: AIEngineChoice) -> EngineID {
-        switch source {
-        case .jobs: return jobs == .localCLI ? .localCLI : .apiKey
-        case .localCLI: return .localCLI
-        case .apiKey: return .apiKey
-        }
-    }
-}
-
 // Settings › Logs.
 struct LogConfig: Codable, Equatable {
     var keepDays = 7
-    var keepAIText = true               // the input and the output of AI jobs
+    var keepAIText = true               // no code reads it: a save keeps it for an old app
     var debug = false                   // also each poll and each screen read
     var menuMark = true                 // a ▲ on the menu bar light while a problem is open
 
@@ -1412,15 +1394,10 @@ struct TabVisibility: Codable {
 
 let CONFIG_DIR  = NSString(string: "~/.config/oversire").expandingTildeInPath
 let CONFIG_PATH = (CONFIG_DIR as NSString).appendingPathComponent("config.json")
-let REPO_CACHE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("repo-cache.json")
-let PROJECT_CACHE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("plane-cache.json")
 let PROJECT_STATE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("plane-state.json")
 /// The last answer of the home daemon for the agents and the accounts (OVERSIRE-937).
 let HOME_DEFS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("home-defs.json")
 let QUEUE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("queue.json")
-let WRITEBACK_PATH = (CONFIG_DIR as NSString).appendingPathComponent("writeback.json")
-let PARENT_GUARD_PATH = (CONFIG_DIR as NSString).appendingPathComponent("parent-guard.json")
-let EPIC_AUTOCLOSE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("epic-autoclose.json")
 let STATUS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("session-status.json")
 let SESSIONS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("sessions.json")
 let CI_ASSIST_PATH = (CONFIG_DIR as NSString).appendingPathComponent("ci-assist.json")
@@ -1429,6 +1406,8 @@ let LOGS_DIR = (CONFIG_DIR as NSString).appendingPathComponent("logs")
 let PROBLEMS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("problems.json")
 let PROJECT_ACTIVITY_PATH = (CONFIG_DIR as NSString).appendingPathComponent("plane-activity.jsonl")
 let MIRROR_DIR = (CONFIG_DIR as NSString).appendingPathComponent("mirror")
+/// The mirror of the home app.
+let HOME_MIRROR_DIR = (CONFIG_DIR as NSString).appendingPathComponent("mirror-home")
 
 // REPOS is what the app tracks: PICKED_REPOS plus every repo of PICKED_ORGS.
 var REPOS: [String] = []
@@ -1456,8 +1435,8 @@ var MACHINES = MachinesConfig()
 var MY_EMAIL: String?
 var ACCOUNTS: [AccountConfig] = []
 var MODE: AppMode = .full
-/// On a client: the accounts of the file, unchanged. saveConfig writes them back.
-var KEPT_ACCOUNTS: [AccountConfig] = []
+/// The accounts of the file, as read. saveConfig writes them back: the home daemon holds the accounts (OVERSIRE-1283).
+var KEPT_ACCOUNTS: [AccountConfig]?
 let DEFAULT_BRANCHES: Set<String> = ["main", "develop"]
 
 let repoPattern = try! NSRegularExpression(pattern: "^[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+$")
@@ -1534,14 +1513,13 @@ func adoptAll(_ c: AppConfig) -> Bool {
     MY_EMAIL = c.email
     MODE = c.mode ?? .full
     ACCOUNTS = c.accountsToLoad()
-    KEPT_ACCOUNTS = MODE == .client ? c.accounts ?? [] : []
+    KEPT_ACCOUNTS = c.accounts
     var moved = false
     if MODE == .full {
-        PROJECTS_CFG.dropStale(trackers: Set(ACCOUNTS.filter { ENV.registry.descriptor($0.account.provider)?.layer == .tracker }.map(\.account.id)))
         moved = LegacyMigration.moveOrca(&ACCOUNTS, machines: &MACHINES, environment: PROJECTS_CFG.orca.legacyEnvironment)
+        if moved { KEPT_ACCOUNTS?.removeAll { $0.account.provider == LegacyMigration.orca } }
         AppEnvironment.applyLegacyFields(ACCOUNTS, to: &PROJECTS_CFG)
     }
-    ENV.load(ACCOUNTS)
     if moved {
         log.notice("Removed the Orca runtime account. The daemon runs Orca now. Sessions run on \(MACHINES.sessions ?? "this Mac", privacy: .public).")
     }
@@ -1552,13 +1530,11 @@ func adoptAll(_ c: AppConfig) -> Bool {
 /// Gives the parts that need a restart: the mode, the relay and the machine switch.
 func adoptLive(_ new: AppConfig, mode: AppMode) -> Set<ConfigPart> {
     var c = new
-    if mode == .client { ClientSettings.shared.overlay(&c) }
+    keepShared(&c)
     var restart: Set<ConfigPart> = []
     if (c.mode ?? .full) != mode { restart.insert(.mode) }
     if let r = c.relay, !sameJSON(r, RELAY) { restart.insert(.relay) }
     if let m = c.machines, m.enabled != MACHINES.enabled { restart.insert(.machines) }
-    adoptShared(c)
-    REPOS = PICKED_REPOS
     POLL_NORMAL = max(5, c.pollInterval ?? 30)
     POLL_ACTIVE = max(5, c.pollActiveInterval ?? 10)
     AUTO_UPDATE = c.autoUpdate ?? true
@@ -1573,18 +1549,24 @@ func adoptLive(_ new: AppConfig, mode: AppMode) -> Set<ConfigPart> {
         MACHINES.hooksConsent = m.hooksConsent
     }
     MY_EMAIL = c.email
+    KEPT_ACCOUNTS = c.accounts
     if mode == .full {
         let accounts = c.accountsToLoad()
         if accounts != ACCOUNTS {
             ACCOUNTS = accounts
             AppEnvironment.applyLegacyFields(ACCOUNTS, to: &PROJECTS_CFG)
-            ENV.load(ACCOUNTS)
             NotificationCenter.default.post(name: AppEnvironment.changed, object: nil)
         }
-    } else {
-        KEPT_ACCOUNTS = c.accounts ?? []
     }
     return restart
+}
+
+/// A changed file changes only the app part. The shared keys keep their values: the home daemon owns them.
+func keepShared(_ c: inout AppConfig) {
+    c.projects = c.projects ?? PROJECTS_CFG
+    c.ai = c.ai ?? AI_CFG
+    c.machines = c.machines ?? MACHINES
+    apply(homeSettings(from: currentConfig()), to: &c)
 }
 
 func sameJSON<T: Encodable>(_ a: T, _ b: T) -> Bool {
@@ -1593,7 +1575,7 @@ func sameJSON<T: Encodable>(_ a: T, _ b: T) -> Bool {
     return (try? e.encode(a)) == (try? e.encode(b))
 }
 
-/// The config of the globals, as saveConfig writes it. On a client, the accounts are the kept ones.
+/// The config of the globals, as saveConfig writes it. The accounts are the kept ones.
 func currentConfig() -> AppConfig {
     var c = AppConfig(repos: PICKED_REPOS.filter { isValidRepo($0) },
                       orgs: PICKED_ORGS.isEmpty ? nil : PICKED_ORGS, pollInterval: POLL_NORMAL,
@@ -1602,7 +1584,7 @@ func currentConfig() -> AppConfig {
                       oneRowPerWorkflow: ONE_ROW_PER_WORKFLOW, latestAcrossBranches: LATEST_ACROSS_BRANCHES,
                       repoColors: REPO_COLORS.isEmpty ? nil : REPO_COLORS, autoUpdate: AUTO_UPDATE,
                       relay: RELAY, notifications: NOTIFICATIONS, tabs: TABS, projects: PROJECTS_CFG, ai: AI_CFG, general: GENERAL, linking: LINKING, agents: AGENTS, logs: LOGS_CFG)
-    c.accounts = MODE == .client ? KEPT_ACCOUNTS : ACCOUNTS
+    c.accounts = KEPT_ACCOUNTS
     c.mode = MODE == .client ? .client : nil
     c.machines = MACHINES == MachinesConfig() ? nil : MACHINES
     c.email = MY_EMAIL
@@ -1626,28 +1608,26 @@ func adoptShared(_ c: AppConfig) {
     MACHINES.sessions = c.machines?.sessions
 }
 
-/// Called after each save. The source app sends the settings doc to the mirror then.
-nonisolated(unsafe) var onConfigSaved: () -> Void = {}
-
 /// Called when a save took keys of another process from the file. It adopts them in the running app.
 nonisolated(unsafe) var onConfigMerged: (AppConfig) -> Void = { _ = adoptLive($0, mode: MODE) }
 
-func saveConfig() {
+/// `send`: the changed shared sections go to the home daemon.
+func saveConfig(send: Bool = true) {
     guard CONFIG_GATE.canSave else { return }
     try? FileManager.default.createDirectory(atPath: CONFIG_DIR, withIntermediateDirectories: true)
     if MODE == .full {
         ACCOUNTS = ACCOUNTS.filter { !AppEnvironment.repoProviders.contains($0.account.provider) }
             + AppEnvironment.repoAccounts(repos: PICKED_REPOS.filter(isValidRepo), orgs: PICKED_ORGS)
         AppEnvironment.applyLegacyFields(ACCOUNTS, to: &PROJECTS_CFG)
-        ENV.load(ACCOUNTS)
     }
     var c = currentConfig()
     if MODE == .client {
         // The shared sections go to home. This Mac keeps its own sections and the other keys of the file.
         let file = FileManager.default.contents(atPath: CONFIG_PATH).flatMap { try? JSONDecoder().decode(AppConfig.self, from: $0) }
         c = c.clientMerge(file: file ?? c)
-        ClientSettings.shared.sync()
     }
+    // Before the write: the file still holds the old values.
+    if send { ClientSettings.shared.sync() }
     if let data = try? JSONEncoder().encode(c),
        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
        let pretty = try? JSONSerialization.data(withJSONObject: json, options: [.prettyPrinted, .sortedKeys]) {
@@ -1661,5 +1641,4 @@ func saveConfig() {
             log.error("OverSire did not save config.json. The file has an error or cannot be written.")
         }
     }
-    if MODE == .full { onConfigSaved() }
 }

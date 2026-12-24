@@ -526,11 +526,7 @@ final class MachineRuntimeTests: XCTestCase {
         try await rt.refresh()
         XCTAssertTrue(rt.capabilities.contains(.runbooks))
         let start = try contract(RunbookStart.self, "runbook-start", "full")
-        let run = try await rt.startRunbook(start)
-        XCTAssertEqual(run.state, .running)
-        XCTAssertEqual(run.current, "plan")
-        XCTAssertEqual(d.body(of: "POST /v1/runbook-runs")?["repo"] as? String, start.repo)
-
+        let run = try d.runbooks.start(start)
         let open = try await rt.runbookRuns(item: "OVERSIRE-341", open: true)
         XCTAssertEqual(open.map(\.id), [run.id])
         XCTAssertEqual(d.requests.last?.url?.query, "item=OVERSIRE-341&open=1")
@@ -553,22 +549,7 @@ final class MachineRuntimeTests: XCTestCase {
     func testRunbookRefusalsMap() async throws {
         let d = FakeDaemon()
         let rt = local(d)
-        var start = try contract(RunbookStart.self, "runbook-start", "full")
-        start.runbook.steps[1].prompt = "Review {key} with {colour}."
-        do {
-            _ = try await rt.startRunbook(start)
-            XCTFail("a runbook with problems starts")
-        } catch let e as RunbookRefusal {
-            XCTAssertEqual(e.problems.map(\.step), ["review-plan", "review-plan"])
-        }
-        start = try contract(RunbookStart.self, "runbook-start", "full")
-        let run = try await rt.startRunbook(start)
-        do {
-            _ = try await rt.startRunbook(start)
-            XCTFail("a second open run starts")
-        } catch ProviderError.vendor(let code, _) {
-            XCTAssertEqual(code, "409")
-        }
+        let run = try d.runbooks.start(try contract(RunbookStart.self, "runbook-start", "full"))
         do {
             _ = try await rt.act(.approve, on: run.id)
             XCTFail("approve of a running run")
@@ -586,7 +567,7 @@ final class MachineRuntimeTests: XCTestCase {
         let rt = local(d)
         let frames = Frames()
         d.runbooks.observe { frames.add(FakeDaemon.frame($0)) }
-        let run = try await rt.startRunbook(try contract(RunbookStart.self, "runbook-start", "full"))
+        let run = try d.runbooks.start(try contract(RunbookStart.self, "runbook-start", "full"))
         _ = try await rt.act(.stop, on: run.id)
         let runs = frames.all.compactMap { f -> RunbookRun? in
             struct Frame: Decodable { let type: String; let run: RunbookRun }
@@ -621,33 +602,6 @@ final class MachineRuntimeTests: XCTestCase {
         let l = try await rt.launch(inTab)
         XCTAssertEqual(l.card, "r-2::" + repo, "the pane is in the main workspace")
         XCTAssertEqual(d.sessions.first { $0.key == "work:TOWERTAIL-2" }?.cwd, inTab.workDir)
-    }
-
-    func testStartRunbookWithTabNeedsTheFeature() async throws {
-        let d = FakeDaemon()
-        let rt = local(d)
-        let s = try contract(RunbookStart.self, "runbook-start", "tab")
-        do {
-            _ = try await rt.startRunbook(s)
-            XCTFail("no error")
-        } catch ProviderError.vendor(let code, _) {
-            XCTAssertEqual(code, MachineRuntime.noLaunchTabs)
-        }
-        XCTAssertTrue(d.runbooks.all.isEmpty, "an old daemon gets no run in a tab")
-        var own = s
-        own.place = .workspace
-        own.tab = nil
-        own.workDir = nil
-        _ = try await rt.startRunbook(own)
-        XCTAssertEqual(d.runbooks.all.count, 1, "a run in an own workspace goes to an old daemon")
-        let d2 = FakeDaemon()
-        var info = d2.info
-        info.features = [DaemonInfo.launchTabs]
-        d2.info = info
-        let run = try await local(d2).startRunbook(s)
-        XCTAssertEqual(run.place, .tab)
-        XCTAssertEqual(run.tab, s.tab)
-        XCTAssertEqual(run.workDir, s.workDir)
     }
 
     // MARK: Agent kinds (OVERSIRE-1077)

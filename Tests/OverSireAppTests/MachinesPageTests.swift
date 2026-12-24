@@ -677,62 +677,44 @@ final class MachinesModelTests: XCTestCase {
 
     func testAutomationsRow() {
         var s = snapshot()
-        let lease = Lease(name: "automations", holder: "app-mbp", holderName: "mbp", epoch: 2, until: now)
-        func row(_ r: AutomationRole?) -> MachinesModel.Automations? {
-            s.automations = r
-            return MachinesModel(s, config: MachinesConfig(), now: now).automations
-        }
-        XCTAssertNil(row(nil), "no owner: no row")
-        let owner = row(.owner(lease))
-        XCTAssertEqual(owner?.state, .here)
-        XCTAssertEqual(owner?.status, "Run on this Mac")
-        XCTAssertNil(owner?.action)
-        XCTAssertEqual(row(.solo)?.status, "Run on this Mac")
-        XCTAssertNil(row(.solo)?.action)
+        var row: MachinesModel.Automations? { MachinesModel(s, config: MachinesConfig(), now: now).automations }
+        // This Mac is mbp, the home. Its daemon answers.
+        let here = row
+        XCTAssertEqual(here?.status, "Run on mbp, the home")
+        XCTAssertEqual(here?.detail, MachinesModel.Automations.note)
+        XCTAssertNil(here?.action, "the only action is Retry")
 
-        // The app on the home runs the automations. This Mac shows the results.
-        let away = row(.away(home: "mbp", holder: "mbp"))
-        XCTAssertEqual(away?.state, .away(home: "mbp", holder: "mbp"))
-        XCTAssertEqual(away?.status, "Run on mbp, the home")
-        XCTAssertEqual(away?.detail, MachinesModel.Automations.note)
-        XCTAssertNil(away?.action, "the only action is Retry")
-        // The app on the home is closed: the automations pause.
-        let closed = row(.away(home: "mbp", holder: nil))
-        XCTAssertEqual(closed?.state, .away(home: "mbp", holder: nil))
-        XCTAssertEqual(closed?.status, "Paused · OverSire is closed on mbp")
-        XCTAssertEqual(closed?.detail, "Open OverSire on mbp. To move the automations, make another Mac the home.")
-        XCTAssertNil(closed?.action)
-        XCTAssertEqual(row(.away(home: "", holder: nil))?.status, "Paused · OverSire is closed on mbp", "before the first read: the home of the group")
-
-        let paused = row(.paused(""))
-        XCTAssertEqual(paused?.state, .paused(home: "mbp"), "before the first read: the home of the group")
+        // The home is another Mac: its link tells if the automations run.
+        s.group?.home = "devbox"
+        s.health = ["devbox": .failed("no answer")]
+        let paused = row
         XCTAssertEqual(paused?.status, "Paused · home offline")
         XCTAssertEqual(paused?.action, "Retry")
-        XCTAssertEqual(paused?.detail, "Paused, so that two Macs do not do the same work. They start again when mbp, the home, is online.")
+        XCTAssertEqual(paused?.detail.hasPrefix("Paused, so that two Macs do not do the same work. They start again when devbox, the home, is online."), true, "testPausedRowNamesTheRecoverCommand has the second line")
+        s.health = ["devbox": .live]
+        XCTAssertEqual(row?.status, "Run on devbox, the home")
 
         s.group = group([member("mbp", "100.97.81.23")])
-        XCTAssertNil(row(.solo), "one member: no row")
+        XCTAssertNil(row, "one member: no row")
 
         // mba has no daemon: its app joins the group of mbp as a device.
         s.info = nil
         s.group?.devices = [GroupDevice(deviceId: "A1", name: "OverSire on mbp", kind: .app, machine: "mbp", issuedBy: "mbp", issuedAt: now),
                             GroupDevice(deviceId: "A2", name: "OverSire on mba", kind: .app, machine: "mba", issuedBy: "mbp", issuedAt: now)]
-        XCTAssertEqual(row(.away(home: "mbp", holder: "mbp"))?.status, "Run on mbp, the home",
-                       "two apps on one member: the row shows")
+        XCTAssertEqual(row?.status, "Run on mbp, the home", "two apps on one member: the row shows")
     }
 
     // OVERSIRE-1024: a WORKER names the recovery command when the home is offline for 15 min or more.
     func testPausedRowNamesTheRecoverCommand() {
         var s = snapshot()
-        s.automations = .paused("mbp")
-        s.health = [:]
         // This Mac is mba, a WORKER. mbp, the home, was last seen 20 min ago.
         s.info = info("mba", "100.71.4.12")
+        s.health = ["mbp": .failed("no answer")]
         s.group?.members = [member("mbp", "100.97.81.23", seen: 1200), member("mba", "100.71.4.12", seen: 0)]
         let paused = "Paused, so that two Macs do not do the same work. They start again when mbp, the home, is online."
         let row = MachinesModel(s, config: MachinesConfig(), now: now).automations
         let since = RunsFormat.clock(now.addingTimeInterval(-1200), now: now)
-        XCTAssertEqual(row?.state, .paused(home: "mbp"))
+        XCTAssertEqual(row?.online, false)
         XCTAssertEqual(row?.detail, paused + "\nmbp has been offline since \(since). If it is lost, run `oversire group recover-home --from mbp` on this Mac.")
         XCTAssertEqual(row?.action, "Retry", "the line has no button")
 
@@ -748,7 +730,7 @@ final class MachinesModelTests: XCTestCase {
         s.group?.devices = [GroupDevice(deviceId: "A1", name: "OverSire on mbp", kind: .app, machine: "mbp", issuedBy: "mbp", issuedAt: now),
                             GroupDevice(deviceId: "A2", name: "OverSire on mba", kind: .app, machine: "mba", issuedBy: "mbp", issuedAt: now)]
         let client = MachinesModel(s, config: MachinesConfig(), now: now).automations
-        XCTAssertEqual(client?.state, .paused(home: "mbp"))
+        XCTAssertEqual(client?.online, false)
         XCTAssertEqual(client?.detail, paused)
         XCTAssertNil(client?.recover)
 
@@ -791,7 +773,6 @@ final class MachinesModelTests: XCTestCase {
 
     func testModeDisabledWhenHomeLacksMirror() {
         var s = readySnapshot()
-        s.automations = .away(home: "mbp", holder: "mbp")
         s.features["mbp"] = [DaemonInfo.memberCalls]
         let old = modeModel(s)
         XCTAssertFalse(old.enabled)
@@ -823,28 +804,10 @@ final class MachinesModelTests: XCTestCase {
         XCTAssertEqual(k.confirmTitle(to: .full), "Use this Mac in Full mode?")
     }
 
-    // OVERSIRE-1023: a Mac that can be a client names the holder of the lease, or tells that the app on the home is closed.
-    func testConfirmNamesTheLeaseHolder() {
-        var s = readySnapshot()
-        let start = "OverSire restarts. This Mac stops polling and shows the data of mbp. Your accounts and tokens on this Mac stay, "
-            + "but OverSire does not use them. Clicks run on mbp."
-        s.automations = .away(home: "mbp", holder: "mbp")
-        XCTAssertEqual(modeModel(s).confirmInfo(to: .client), start + " The automations run on mbp, the home.")
-        s.automations = .away(home: "mbp", holder: nil)
-        XCTAssertEqual(modeModel(s).confirmInfo(to: .client), start + " OverSire is closed on mbp. A client shows new data when it is open there.")
-    }
-
-    func testAutomationsOnClientHasNoButton() {
-        var s = snapshot()
-        s.automations = .away(home: "mbp", holder: "mbp")
-        var a = MachinesModel(s, config: MachinesConfig(), now: now, mode: .client).automations
-        XCTAssertEqual(a?.state, .away(home: "mbp", holder: "mbp"))
-        XCTAssertEqual(a?.status, "Run on mbp, the home")
-        XCTAssertNil(a?.action)
-        s.automations = .away(home: "mbp", holder: nil)
-        a = MachinesModel(s, config: MachinesConfig(), now: now, mode: .client).automations
-        XCTAssertEqual(a?.status, "Paused · OverSire is closed on mbp")
-        XCTAssertNil(a?.action)
+    func testConfirmNamesTheHome() {
+        XCTAssertEqual(modeModel(readySnapshot()).confirmInfo(to: .client),
+                       "OverSire restarts. This Mac stops polling and shows the data of mbp. Your accounts and tokens on this Mac stay, "
+                           + "but OverSire does not use them. Clicks run on mbp. The automations run on mbp, the home.")
     }
 
     func testModeIsFoundInTheSearch() {
@@ -897,8 +860,7 @@ final class MachinesModelTests: XCTestCase {
     }
 
     func testModeStaysOnWhenOffline() {
-        var s = MachinesSnapshot.sample("machines-client-offline", now: now)
-        s.automations = .away(home: "mbp", holder: "mbp")
+        let s = MachinesSnapshot.sample("machines-client-offline", now: now)
         let link = ClientLink.homeOffline(home: "mbp", since: now.addingTimeInterval(-720), data: Date(timeIntervalSince1970: 1_000_000))
         let k = MachinesModel(s, config: MachinesConfig(), now: now, mode: .client, link: link, counts: (2140, 38)).mode
         XCTAssertTrue(k.enabled, "a client can always go back to Full")
@@ -1015,17 +977,16 @@ final class MachinesModelTests: XCTestCase {
         func row(_ scene: String) -> MachinesModel.Automations? {
             MachinesModel(MachinesSnapshot.sample(scene, now: now), config: MachinesConfig(), now: now).automations
         }
-        XCTAssertEqual(row("machines-auto-owner")?.status, "Run on this Mac")
+        XCTAssertEqual(row("machines-auto-owner")?.status, "Run on mbp, the home")
         XCTAssertEqual(row("machines-auto-other")?.status, "Run on mbp, the home")
-        XCTAssertEqual(row("machines-auto-home-closed")?.status, "Paused · OverSire is closed on mbp")
-        XCTAssertEqual(row("machines-auto-client-none")?.status, "Paused · OverSire is closed on mbp")
         XCTAssertEqual(row("machines-auto-paused")?.status, "Paused · home offline")
-        for scene in ["machines-auto-owner", "machines-auto-other", "machines-auto-home-closed", "machines-auto-paused", "machines-auto-client",
-                      "machines-auto-client-none", "machines-mode-full", "machines-mode-confirm", "machines-mode-client", "machines-client-offline"] {
+        XCTAssertEqual(row("machines-client-offline")?.status, "Paused · home offline")
+        for scene in ["machines-auto-owner", "machines-auto-other", "machines-auto-paused", "machines-auto-client",
+                      "machines-mode-full", "machines-mode-confirm", "machines-mode-client", "machines-client-offline"] {
             XCTAssertNotNil(row(scene), scene)
             XCTAssertTrue(MachinesSnapshot.scenes.contains(scene), scene)
         }
-        // A worker of the home shows the app on mbp as the holder. This Mac shows its WORKER role.
+        // A worker of the home shows its WORKER role.
         let worker = MachinesModel(MachinesSnapshot.sample("machines-auto-other", now: now), config: MachinesConfig(), now: now)
         XCTAssertFalse(worker.here)
         XCTAssertEqual(worker.machines.map(\.worker), [false, true, true])
@@ -1167,22 +1128,6 @@ final class MachineUpdateTests: XCTestCase {
         c.setHome("mini")
         _ = await Wait.until(timeout: .seconds(1)) { c.notice != nil }
         XCTAssertEqual(c.notice, "Make home: Mini does not answer. The home does not change.")
-    }
-
-    // OVERSIRE-1023: the only call of the Automations row is Retry. An app away from the home reads the holder.
-    func testRetryReadsTheHolder() async {
-        let home = FakeDaemon(machine: "mbp", group: group([member("mbp", "100.97.81.23"), member("mba", "100.71.4.12")]))
-        let me = AutomationOwner(home: { _ in .member("mbp", client(home), here: false) }, device: "app-mba", name: { "mba" })
-        let c = controller(nil)
-        var s = c.snapshot
-        s.group = home.group
-        c.use(s)
-        c.owner = { me }
-        c.retryAutomations()
-        XCTAssertEqual(c.automationCall, "Retry")
-        _ = await Wait.until(timeout: .seconds(1)) { c.automationCall == nil }
-        XCTAssertEqual(c.model.automations?.state, .away(home: "mbp", holder: nil))
-        XCTAssertEqual(home.calls, ["GET /v1/leases/\(AutomationOwner.leaseName)"], "no POST: only the app on the home asks")
     }
 
     func testRuntimeRetry() async {
@@ -1396,29 +1341,6 @@ final class MachinesLoadingTests: XCTestCase {
     }
 }
 
-// OVERSIRE-412 and OVERSIRE-1101: Work › Queues tells why autopilot does not run on this Mac.
-final class AutopilotNoteTests: XCTestCase {
-    func testNote() {
-        let held = QueueIndexPage.autopilotNote(.away(home: "mbp", holder: "mbp"), device: "app-mba")
-        XCTAssertEqual(held?.title, "Autopilot runs on mbp, the home.")
-        XCTAssertNil(held?.action)
-        XCTAssertEqual(held?.body, "The app on the home runs the automations. This Mac shows the results.")
-        let closed = QueueIndexPage.autopilotNote(.away(home: "mbp", holder: nil), device: "app-mba")
-        XCTAssertEqual(closed?.title, "Autopilot waits for OverSire on mbp.")
-        XCTAssertNil(closed?.action)
-        XCTAssertEqual(QueueIndexPage.autopilotNote(.away(home: "", holder: nil), device: "app-mba")?.title, "Autopilot waits for OverSire on the home Mac.",
-                       "before the first read of the holder")
-        let paused = QueueIndexPage.autopilotNote(.paused("devbox"), device: "app-mbp")
-        XCTAssertEqual(paused?.title, "Autopilot waits for devbox.")
-        XCTAssertEqual(paused?.action, "Retry")
-        XCTAssertEqual(QueueIndexPage.autopilotNote(.paused(""), device: "app-mbp")?.title, "Autopilot waits for the home Mac.")
-        let lease = Lease(name: AutomationOwner.leaseName, holder: "app-mba", holderName: "mba", epoch: 3, until: Date())
-        XCTAssertNil(QueueIndexPage.autopilotNote(.owner(lease), device: "app-mba"))
-        XCTAssertNil(QueueIndexPage.autopilotNote(.solo, device: "app-mba"))
-        XCTAssertNil(QueueIndexPage.autopilotNote(nil, device: "app-mba"))
-    }
-}
-
 // MARK: CI redirect switch (OVERSIRE-555)
 
 @MainActor
@@ -1455,14 +1377,13 @@ final class CIRedirectSwitchTests: XCTestCase {
         let desk = EventDesk(outlet: outlet)
         desk.machine = { "mbp" }
         let c = MachinesController.shared
-        let saved = (c.local, c.desk, c.frozen, c.changed, c.config, c.owner)
-        defer { (c.local, c.desk, c.frozen, c.changed, c.config, c.owner) = saved }
+        let saved = (c.local, c.desk, c.frozen, c.changed, c.config)
+        defer { (c.local, c.desk, c.frozen, c.changed, c.config) = saved }
         c.local = client(d)
         c.desk = { desk }
         c.frozen = true
         c.changed = {}
         c.config = { MachinesConfig(hooksConsent: true) }
-        c.owner = { nil }
 
         let p = page(c, settings: HookSettings(ciRedirect: true))
         let sw = try XCTUnwrap(switches(p.view).first { $0.accessibilityLabel() == "Send CI polls to OverSire" })
@@ -1481,11 +1402,10 @@ final class CIRedirectSwitchTests: XCTestCase {
 
     func testOldDaemonShowsTheSwitchOff() throws {
         let c = MachinesController.shared
-        let saved = (c.frozen, c.config, c.owner)
-        defer { (c.frozen, c.config, c.owner) = saved }
+        let saved = (c.frozen, c.config)
+        defer { (c.frozen, c.config) = saved }
         c.frozen = true
         c.config = { MachinesConfig(hooksConsent: true) }
-        c.owner = { nil }
         let p = page(c, settings: nil)
         let sw = try XCTUnwrap(switches(p.view).first { $0.accessibilityLabel() == "Send CI polls to OverSire" })
         XCTAssertEqual(sw.state, .off)
@@ -1509,14 +1429,13 @@ final class CIRedirectSwitchTests: XCTestCase {
         let desk = EventDesk(outlet: outlet)
         desk.machine = { "mbp" }
         let c = MachinesController.shared
-        let saved = (c.local, c.desk, c.frozen, c.changed, c.config, c.owner, c.daemon)
-        defer { (c.local, c.desk, c.frozen, c.changed, c.config, c.owner, c.daemon) = saved }
+        let saved = (c.local, c.desk, c.frozen, c.changed, c.config, c.daemon)
+        defer { (c.local, c.desk, c.frozen, c.changed, c.config, c.daemon) = saved }
         c.local = client(d)
         c.desk = { desk }
         c.frozen = true
         c.changed = {}
         c.config = { MachinesConfig(hooksConsent: true) }
-        c.owner = { nil }
         c.daemon = { _ in client(d) }
 
         var s = MachinesSnapshot()
@@ -1549,14 +1468,13 @@ final class CIRedirectSwitchTests: XCTestCase {
         let desk = EventDesk(outlet: outlet)
         desk.machine = { "mbp" }
         let c = MachinesController.shared
-        let saved = (c.local, c.desk, c.frozen, c.changed, c.config, c.owner)
-        defer { (c.local, c.desk, c.frozen, c.changed, c.config, c.owner) = saved }
+        let saved = (c.local, c.desk, c.frozen, c.changed, c.config)
+        defer { (c.local, c.desk, c.frozen, c.changed, c.config) = saved }
         c.local = client(d)
         c.desk = { desk }
         c.frozen = true
         c.changed = {}
         c.config = { MachinesConfig(hooksConsent: true) }
-        c.owner = { nil }
 
         let p = page(c, settings: HookSettings(ciRedirect: true, verifyRedirect: true))
         let sw = try XCTUnwrap(switches(p.view).first { $0.accessibilityLabel() == "Send tests to Verify" })
@@ -1576,11 +1494,10 @@ final class CIRedirectSwitchTests: XCTestCase {
 
     func testOldDaemonShowsTheVerifySwitchOff() throws {
         let c = MachinesController.shared
-        let saved = (c.frozen, c.config, c.owner)
-        defer { (c.frozen, c.config, c.owner) = saved }
+        let saved = (c.frozen, c.config)
+        defer { (c.frozen, c.config) = saved }
         c.frozen = true
         c.config = { MachinesConfig(hooksConsent: true) }
-        c.owner = { nil }
         let p = page(c, settings: nil)
         let sw = try XCTUnwrap(switches(p.view).first { $0.accessibilityLabel() == "Send tests to Verify" })
         XCTAssertEqual(sw.state, .off)
@@ -1609,7 +1526,6 @@ final class CIRedirectSwitchTests: XCTestCase {
         c.frozen = true
         c.changed = {}
         c.config = { MachinesConfig(hooksConsent: true) }
-        c.owner = { nil }
         var s = MachinesSnapshot()
         s.installed = true
         s.info = info("mbp")
@@ -1627,8 +1543,8 @@ final class CIRedirectSwitchTests: XCTestCase {
 
     private func saveController() -> () -> Void {
         let c = MachinesController.shared
-        let saved = (c.local, c.desk, c.frozen, c.changed, c.config, c.owner, c.daemon, c.pageOpen, c.now, c.after)
-        return { (c.local, c.desk, c.frozen, c.changed, c.config, c.owner, c.daemon, c.pageOpen, c.now, c.after) = saved }
+        let saved = (c.local, c.desk, c.frozen, c.changed, c.config, c.daemon, c.pageOpen, c.now, c.after)
+        return { (c.local, c.desk, c.frozen, c.changed, c.config, c.daemon, c.pageOpen, c.now, c.after) = saved }
     }
 
     func testMoveUpPutsTheOrder() async throws {
@@ -1752,11 +1668,10 @@ final class MachinesArborTests: XCTestCase {
 
     func testTheDaemonSectionShowsArborAndOpen() throws {
         let c = MachinesController.shared
-        let saved = (c.frozen, c.config, c.owner)
-        defer { (c.frozen, c.config, c.owner) = saved }
+        let saved = (c.frozen, c.config)
+        defer { (c.frozen, c.config) = saved }
         c.frozen = true
         c.config = { MachinesConfig(hooksConsent: true) }
-        c.owner = { nil }
         var s = MachinesSnapshot()
         s.installed = true
         var i = info("mbp")
@@ -1774,11 +1689,10 @@ final class MachinesArborTests: XCTestCase {
 
     func testNoArborRowOnAnOldDaemon() {
         let c = MachinesController.shared
-        let saved = (c.frozen, c.config, c.owner)
-        defer { (c.frozen, c.config, c.owner) = saved }
+        let saved = (c.frozen, c.config)
+        defer { (c.frozen, c.config) = saved }
         c.frozen = true
         c.config = { MachinesConfig(hooksConsent: true) }
-        c.owner = { nil }
         var s = MachinesSnapshot()
         s.installed = true
         s.info = info("mbp")

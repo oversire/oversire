@@ -79,6 +79,21 @@ public struct QueueLane: StoreRecord {
     public var id: String { project }
 }
 
+/// What the user saw of one item, for all Macs. The id is the item key in upper case.
+public struct ReadMark: StoreRecord {
+    public static let collection = "read-marks"
+
+    public let id: String
+    public var readAt: Date?      // nil: not read
+    public var lookedAt: Date?    // the last look at the item page
+
+    public init(id: String, readAt: Date? = nil, lookedAt: Date? = nil) {
+        self.id = id
+        self.readAt = readAt
+        self.lookedAt = lookedAt
+    }
+}
+
 /// What the queue writes about a lane. The user edits the lane, the queue edits its state.
 public struct QueueLaneState: StoreRecord {
     public static let collection = "queue-lane-state"

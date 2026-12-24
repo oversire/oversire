@@ -582,7 +582,7 @@ final class NewItemSheet: Flipped, NSTextViewDelegate, NSTextFieldDelegate {
             guard let self else { return }
             self.creating = false
             switch r {
-            case .ok(let summary, _, _):
+            case .ok(let summary, _):
                 let warn = summary.range(of: "No worktree binding").map { " · " + summary[$0.lowerBound...] } ?? ""
                 self.onClose?(key, "Added to \(name)\(warn)")
             case .failed(let m), .notAllowed(let m):

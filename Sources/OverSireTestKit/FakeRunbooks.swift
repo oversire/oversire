@@ -37,11 +37,9 @@ public final class FakeRunbookEngine: @unchecked Sendable {
 
     // MARK: RunbookRunning
 
+    /// A new run, as the daemon makes it for a start.
     public func start(_ s: RunbookStart) throws -> RunbookRun {
         try change {
-            var problems = s.runbook.validate(agents: Set(s.agents.keys))
-            if let at = s.startAt, s.runbook.index(of: at) == nil { problems.append(RunbookProblem(step: at, "There is no step \(at).")) }
-            guard problems.isEmpty else { throw RunbookRefusal(message: "The runbook has problems.", problems: problems) }
             if let open = order.compactMap({ runs[$0] }).first(where: { $0.item.key == s.item.key && $0.state.isOpen }) {
                 throw ProviderError.vendor(code: "409", message: "\(s.item.key) has the open run \(open.id).")
             }
@@ -243,11 +241,7 @@ public final class FakeRunbookEngine: @unchecked Sendable {
         do {
             let id = p.count > 2 ? RunbookRunID(rawValue: p[2]) : nil
             let r: any Encodable
-            var status = 200
             switch (method, p.count) {
-            case ("POST", 2):
-                r = try start(try decode(RunbookStart.self))
-                status = 201
             case ("GET", 2):
                 r = list(item: query.first { $0.name == "item" }?.value, open: query.contains { $0.name == "open" && $0.value == "1" })
             case ("GET", 3): r = try get(id!)
@@ -266,10 +260,7 @@ public final class FakeRunbookEngine: @unchecked Sendable {
             case ("PATCH", 5) where p[3] == "steps": r = try act(.patch(try decode(StepPatch.self)), step: p[4], on: id!)
             default: return (404, Data(#"{"error":"not_found"}"#.utf8))
             }
-            return (status, try FakeDaemon.encoder.encode(r))
-        } catch let e as RunbookRefusal {
-            struct Body: Encodable { let error: String; let problems: [RunbookProblem] }
-            return (400, (try? FakeDaemon.encoder.encode(Body(error: e.message, problems: e.problems))) ?? Data())
+            return (200, try FakeDaemon.encoder.encode(r))
         } catch ProviderError.notFound {
             return (404, Data(#"{"error":"not_found"}"#.utf8))
         } catch ProviderError.vendor(let code, let message) {
@@ -281,11 +272,6 @@ public final class FakeRunbookEngine: @unchecked Sendable {
 }
 
 extension FakeRuntime: RunbookRunning {
-    public func startRunbook(_ s: RunbookStart) async throws -> RunbookRun {
-        guard capabilities.contains(.runbooks) else { throw ProviderError.unsupported(.runbooks) }
-        return try runbooks.start(s)
-    }
-
     public func runbookRuns(item: String?, open: Bool) async throws -> [RunbookRun] { runbooks.list(item: item, open: open) }
 
     public func runbookRun(_ id: RunbookRunID) async throws -> RunbookRun { try runbooks.get(id) }

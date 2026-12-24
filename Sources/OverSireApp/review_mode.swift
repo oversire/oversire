@@ -1,5 +1,4 @@
 import Foundation
-import OverSireAssistant
 import OverSireCore
 
 /// What the review setting needs from the disk of this Mac. Tests give their own.
@@ -20,12 +19,12 @@ struct ReviewFiles {
         })
 
     /// The git repos of a workspace folder: the folder itself, or its sibling folders that are git repos.
-    func repos(root: String, defaults: [String: String], bases: [String: String]) -> [ProjectReview.Repo] {
+    func repos(root: String, bases: [String: String]) -> [ProjectReview.Repo] {
         let path = (root as NSString).expandingTildeInPath
         func make(_ dir: String, _ folder: String) -> ProjectReview.Repo {
             let name = repo(dir)
             let base = bases[folder].flatMap { $0.isEmpty ? nil : $0 }
-            return ProjectReview.Repo(folder: folder, repo: name.isEmpty ? nil : name, base: base, githubDefault: defaults[name])
+            return ProjectReview.Repo(folder: folder, repo: name.isEmpty ? nil : name, base: base)
         }
         guard exists(path) else { return [] }
         if exists((path as NSString).appendingPathComponent(".git")) { return [make(path, (path as NSString).lastPathComponent)] }
@@ -37,8 +36,8 @@ struct ReviewFiles {
 }
 
 extension ProjectsConfig {
-    /// The review setting of a project, as the `project.review` call gives it. `githubDefaults`: owner/name → default branch.
-    func review(of p: ProjectSummary, githubDefaults: [String: String] = [:], files: ReviewFiles = .live) -> ProjectReview {
+    /// The review setting of a project from the disk of this Mac. It has no GitHub default branches.
+    func review(of p: ProjectSummary, files: ReviewFiles = .live) -> ProjectReview {
         let s = local(p.identifier).review
         let root = orcaRoot(p)
         let found = ReviewModeDetect.detect(root: root, exists: files.exists)
@@ -48,28 +47,11 @@ extension ProjectsConfig {
         case .pr: effective = .pr
         case .auto: effective = found.mode.map { $0 == .pr ? .pr : .local } ?? .unknown
         }
-        let repos = root.map { files.repos(root: $0, defaults: githubDefaults, bases: s.bases) } ?? []
+        let repos = root.map { files.repos(root: $0, bases: s.bases) } ?? []
         var r = ProjectReview(project: p.identifier, mode: s.mode, effective: effective, detected: found.reason, root: root, repos: repos,
                               merge: s.merge, shipMerges: s.shipMerges, cleanup: s.cleanup, line: "")
         r.line = ReviewLine.render(r)
         return r
-    }
-}
-
-/// GitHub default branches by owner/name. Read once for each repo, then kept.
-enum ReviewDefaults {
-    private static let lock = NSLock()
-    private static var known: [String: String] = [:]
-
-    static var cached: [String: String] { lock.lock(); defer { lock.unlock() }; return known }
-
-    /// The default branches of the repos of `r`, from the cache or from the host.
-    static func read(_ r: ProjectReview, host: (String) -> (host: any ChangeOpening, ref: RepoRef)? = { REPO_CLIENT.changeHost($0) }) async -> [String: String] {
-        for name in r.repos.compactMap(\.repo) where cached[name] == nil {
-            guard let h = host(name), let branch = try? await h.host.defaultBranch(h.ref) else { continue }
-            lock.lock(); known[name] = branch; lock.unlock()
-        }
-        return cached
     }
 }
 
@@ -126,7 +108,7 @@ enum HomeReview: Equatable {
     /// The state that an answer of `project.review` or `project.setReview` gives.
     static func from(_ r: ActionResult, home: String) -> HomeReview {
         switch r {
-        case .ok(_, let data?, _):
+        case .ok(_, let data?):
             if let review = ProjectActions.review(from: data) { return .loaded(review) }
         case .failed(let m), .notAllowed(let m): return .failed(m)
         case .ok: break
@@ -135,7 +117,7 @@ enum HomeReview: Equatable {
     }
 }
 
-/// A change of the review setting. The `project.setReview` call and the settings page use it.
+/// A change of the review setting. The settings page sends it as `project.setReview`.
 struct ReviewChange {
     var mode: ReviewModeChoice?
     /// Repo folder → base branch. An empty value clears the base.
@@ -153,41 +135,5 @@ struct ReviewChange {
         if let shipMerges { out["shipMerges"] = .bool(shipMerges) }
         if let cleanup { out["cleanup"] = .bool(cleanup) }
         return out
-    }
-
-    var isEmpty: Bool { mode == nil && bases == nil && merge == nil && shipMerges == nil && cleanup == nil }
-
-    /// Applies the change. Gives the names of the fields that changed, for the event row.
-    func apply(to s: inout ProjectReviewSettings) -> [String] {
-        var out: [String] = []
-        if let mode, mode != s.mode { s.mode = mode; out.append("reviewMode") }
-        if let bases {
-            var next = s.bases
-            for (folder, base) in bases {
-                let v = base.trimmingCharacters(in: .whitespacesAndNewlines)
-                if v.isEmpty { next[folder] = nil } else { next[folder] = v }
-            }
-            if next != s.bases { s.bases = next; out.append("reviewBases") }
-        }
-        if let merge, merge != s.merge { s.merge = merge; out.append("reviewMerge") }
-        if let shipMerges, shipMerges != s.shipMerges { s.shipMerges = shipMerges; out.append("reviewShipMerges") }
-        if let cleanup, cleanup != s.cleanup { s.cleanup = cleanup; out.append("reviewCleanup") }
-        return out
-    }
-
-    /// Saves the change in the config and writes the `project.settings_changed` row. Gives the changed fields.
-    @discardableResult
-    func save(project p: ProjectSummary, events: EventDesk, actor: EventActor) -> [String] {
-        var l = PROJECTS_CFG.local(p.identifier)
-        let fields = apply(to: &l.review)
-        guard !fields.isEmpty else { return [] }
-        PROJECTS_CFG.setLocal(p.identifier, l)
-        saveConfig()
-        ChangeBus.shared.post(.config())
-        events.action(.projectSettingsChanged, item: nil, project: p.identifier, verb: "settings",
-                      "Settings of \(p.identifier) changed: \(fields.joined(separator: ", "))",
-                      payload: ["project": .string(p.identifier), "fields": .array(fields.map(JSONValue.string))],
-                      actorType: actor.type, actor: actor.name, via: actor.via)
-        return fields
     }
 }

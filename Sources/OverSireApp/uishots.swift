@@ -1,14 +1,12 @@
 import Cocoa
-import AgentBinder
 import OverSireCore
 import OverSireAI
 import OverSireSync
-import OverSireAssistant
 import RuntimeDaemon
 
 // `oversire --uishots <dir> [path …]` opens the window with real data, read only, and saves
 // one PNG per route and theme. It sends no global input, so it is safe while someone uses the Mac.
-// Plane state is a copy; re-run, write-back and agent starts do nothing here.
+// Plane state is a copy; re-run and agent starts do nothing here.
 final class UIShots: NSObject, AppData, NSApplicationDelegate {
     var grouped: [(String, [Run])] = []
     let bus = ChangeBus.shared
@@ -40,9 +38,9 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     lazy var agentIndex = AgentIndex(writes: writes)
     private var machineHub: MachineHub?
     let workstreams = WorkstreamIndex()
-    let cleaner = Cleaner(defaults: UserDefaults(suiteName: "oversire-uishots")!)
+    let cleaner = Cleaner()
     lazy var queue = WorkQueue(writes: writes, store: projectStore, agents: agentIndex)
-    lazy var pilot = QueuePilot(writes: writes, store: projectStore, queue: queue, reviews: REVIEWS, agents: agentIndex, events: projectStore.events)
+    lazy var pilot = QueuePilot(writes: writes, store: projectStore, agents: agentIndex)
     lazy var queueLog: QueueLogBook = {
         let b = QueueLogBook()
         b.reads = false
@@ -50,12 +48,19 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     }()
     lazy var actions = AppActionCatalog(data: self)
     lazy var memory = ProjectMemory(writes: writes)
-    lazy var prLanding = MainActor.assumeIsolated { PRLanding(store: projectStore, events: projectStore.events) }
-    lazy var epicAutoClose = EpicAutoClose(path: nil, store: projectStore)
     lazy var updater = Updater()
-    lazy var cloudSetup = UIShots.sampleSetup()
-    lazy var repoCatalog = RepoCatalog(path: UIShots.tmp + "/repo-cache.json")
-    lazy var projectCatalog = ProjectCatalog(trackers: ENV, path: UIShots.tmp + "/plane-cache.json")
+    /// The catalog that the home mirror holds, for the shots.
+    private let homeCatalog = MirrorCache(dir: HOME_MIRROR_DIR).catalog()
+    lazy var repoCatalog: RepoCatalog = {
+        let c = RepoCatalog()
+        c.mirrored = homeCatalog?.repos
+        return c
+    }()
+    lazy var projectCatalog: ProjectCatalog = {
+        let c = ProjectCatalog()
+        c.mirrored = homeCatalog
+        return c
+    }()
     lazy var agentCatalog: AgentCatalog = {
         let c = AgentCatalog(home: { .failure(.homeOffline("mini")) })
         c.record = { _, _, _, _ in }
@@ -69,30 +74,25 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     ])
     lazy var areas = ItemAreaBook(writes: writes)
     lazy var bindings = WorktreeBindingBook(writes: writes)
-    lazy var binder = WorktreeBinder(book: bindings, store: projectStore, events: projectStore.events, machine: { "mbp" },
-                                     root: { _ in "/Users/fritz/Projects/oversire-workspace" })
     lazy var worktreeScan: WorktreeScanBook = {
-        let b = WorktreeScanBook(sources: { [] }, bindings: bindings, binder: binder, known: { _ in false })
+        let b = WorktreeScanBook(sources: { [] }, bindings: bindings)
         b.reads = false
         return b
     }()
     lazy var suggestions = SuggestionBook(writes: writes)
     lazy var planner = PlannerBook(writes: writes)
-    lazy var enhanceAgent = EnhanceAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, actions: actions)
-    lazy var groomAgent = GroomAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, queue: queue,
-                                     enhance: enhanceAgent, journal: GroomJournal(store: writes.store), actions: actions)
+    lazy var enhanceAgent = EnhanceAgent(store: projectStore, questions: questions, agents: agentIndex, actions: actions)
+    lazy var groomAgent = GroomAgent(store: projectStore, questions: questions, agents: agentIndex, queue: queue,
+                                     enhance: enhanceAgent, actions: actions)
     lazy var attachments = MainActor.assumeIsolated { AttachmentBook(store: projectStore) }
     let descriptionDrafts = DescriptionDrafts()
-    lazy var sessions = SessionNotes(path: UIShots.tmp + "/sessions.json", agents: agentIndex, store: projectStore,
-                                     writeBack: PlaneWriteBack(path: UIShots.tmp + "/wb.json", store: projectStore, trackers: ENV))
+    lazy var sessions = SessionNotes(path: UIShots.tmp + "/sessions.json", agents: agentIndex, store: projectStore)
     let busy = BusyTracker()
     lazy var ciAssist = CIAssist(path: UIShots.tmp + "/ci.json")
     lazy var ciJobs: CIJobsKeeper = MainActor.assumeIsolated {
-        CIJobsKeeper(reader: NoCIReader(), quota: CIQuota(meter: RateMeter(), monitor: RateLimitMonitor(), live: { false }),
-                     store: URL(fileURLWithPath: UIShots.tmp + "/ci-jobs.json"), touch: { _ in })
+        CIJobsKeeper(store: URL(fileURLWithPath: UIShots.tmp + "/ci-jobs.json"))
     }
 
-    func ciRefresh(_ repo: String, done: @escaping (Bool) -> Void) { done(true) }
     lazy var questions = QuestionHub(agents: agentIndex, writes: writes)
     lazy var stats: WorkStats = {
         let s = WorkStats(path: UIShots.tmp + "/work-stats.json") { _ in nil }
@@ -103,11 +103,11 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         return s
     }()
     lazy var statusJob = StatusJob(path: UIShots.tmp + "/session-status.json", agents: agentIndex, queue: queue)
-    /// Scripted engines and sample tools. Nil while a shot shows the panel with no assistant.
-    lazy var shotAssistant = makeAssistant()
-    var assistantOff = false
-    var assistant: AssistantController? { assistantOff ? nil : shotAssistant }
-    let relay = LiveSync(secrets: SecretStore(service: "com.oversire.app.cloud"), cursors: CursorStore(url: nil))
+    lazy var relay: LiveSync = {
+        let r = LiveSync(secrets: SecretStore(service: "com.oversire.app.cloud"), cursors: CursorStore(url: nil))
+        r.daemonCloud = UIShots.sampleCloud()
+        return r
+    }()
     private let dir: String
     /// The output folder, for a scene in another file.
     var outDir: String { dir }
@@ -128,8 +128,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         try? FileManager.default.createDirectory(atPath: tmp, withIntermediateDirectories: true)
         // Copies of the real files. A run never writes to ~/.config/oversire.
         for (src, name) in [(PROJECT_STATE_PATH, "state.json"), (PROJECT_ACTIVITY_PATH, "activity.jsonl"),
-                            (QUEUE_PATH, "queue.json"), (STATUS_PATH, "session-status.json"),
-                            (REPO_CACHE_PATH, "repo-cache.json"), (PROJECT_CACHE_PATH, "plane-cache.json")] {
+                            (QUEUE_PATH, "queue.json"), (STATUS_PATH, "session-status.json")] {
             try? FileManager.default.removeItem(atPath: tmp + "/" + name)
             try? FileManager.default.copyItem(atPath: src, toPath: tmp + "/" + name)
         }
@@ -148,16 +147,15 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         projectStore = ProjectStore(trackers: ENV, notifier: ProjectNotifier(),
                                     statePath: tmp + "/state.json", activityPath: tmp + "/activity.jsonl")
         super.init()
-        projectStore.hold = UIShots.loading
-        projectStore.busy = busy
+        projectStore.remote = Self.sampleRead
+        RepoClient.home = { try await Self.sampleRead($0, .object($1)) }
         queue.areaBook = { [unowned self] in UIShots.cloud == true ? self.areas : nil }
         queue.planner = { [unowned self] in UIShots.cloud == true ? self.planner : nil }
-        queue.plan = { [unowned self] in WorkQueue.plan(of: $0, store: self.projectStore) }
         if UIShots.loading { RunPage.source = NeverAnswers() }
     }
 
     func rerun(repo: String, runs: [Run], failedOnly: Bool) { log.info("uishots: re-run skipped") }
-    func setIgnored(_ runs: [Run], ignored: Bool) { IGNORED.set(runs, ignored: ignored) }
+    func setIgnored(repo: String, runs: [Run], ignored: Bool) {}
 
     static let tmp = NSTemporaryDirectory() + "oversire-uishots"
 
@@ -233,37 +231,22 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     static let clientScenes = ["client-waiting", "client-live", "client-needs-update", "client-glance-waiting", "client-glance-live", "machines-client", "machines-client-waiting",
                                "client-offline", "client-app-closed", "client-no-source", "client-moving", "client-glance-offline", "machines-client-offline"]
 
-    // OVERSIRE_UISHOTS_AUTO=away, away-closed or paused: the Queue page tells that autopilot runs on mbp, the home,
-    // waits for OverSire on mbp, or waits for the home daemon.
-    static let autoRole: AutomationRole? = {
-        switch ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_AUTO"] {
-        case "away": return .away(home: "mbp", holder: "mbp")
-        case "away-closed": return .away(home: "mbp", holder: nil)
-        case "paused": return .paused("devbox")
-        default: return nil
+    /// The `cloud.hooks` of the shots: rows only with OVERSIRE_UISHOTS_LIVE.
+    static func sampleHooks() -> [HookStatus]? {
+        guard live != nil else { return nil }
+        let repos = REPOS.enumerated().map { i, r in
+            HookStatus(target: r, vendor: "github", state: i == 1 ? "error" : i == 2 ? "pollingOnly" : "live",
+                       detail: i == 1 ? "HTTP 404" : i == 2 ? "No admin access" : "200 · 2m ago")
         }
-    }()
+        return repos + [HookStatus(target: "ocral", vendor: "plane", state: "live", detail: "1m ago")]
+    }
 
-    static func sampleSetup() -> CloudSetup {
-        let s = CloudSetup()
-        s.trackedWorkspaces = { ["ocral"] }
-        guard let live else { return s }
-        let now = Date().timeIntervalSince1970 * 1000
-        let json = """
-        {"retentionHours": 168, "head": 9120, "events": 4210, "lastWebhookAt": \(now - 12_000), "rowsWrittenToday": \(live == "quota" ? 99_000 : 1_840),
-         "devices": [{"id": "d1", "name": "Studio", "lag": 0, "connected": true}, {"id": "d2", "name": "MacBook Air", "lag": 3, "lastSeen": \(now - 7_200_000), "connected": false}],
-         "hooks": [], "planeHooks": []}
-        """
-        var st = SetupState()
-        st.joined = true
-        st.version = CLOUD_MIN_VERSION
-        st.health = try? JSONDecoder().decode(RelayHealth.self, from: Data(json.utf8))
-        s.seed(st)
-        for (i, r) in REPOS.enumerated() {
-            s.hooks.setStatus(r, i == 1 ? .error("404 from GitHub") : i == 2 || i == 3 ? .unknown : .live("200 · 2m ago"))
-        }
-        s.hooks.setStatus(HookManager.planeKey("ocral"), .live("200 · 1m ago"))
-        return s
+    /// The `cloud.status` of the shots: a sign-in only with OVERSIRE_UISHOTS_LIVE.
+    static func sampleCloud() -> CloudStatus {
+        guard let live else { return CloudStatus(enabled: false, state: "off", signedIn: false) }
+        let hub = CloudStatus.Hub(retentionHours: 168, rowsWrittenToday: live == "quota" ? 99_000 : 1_840, lastWebhookAt: Date().addingTimeInterval(-12),
+                                  devices: [.init(name: "Studio"), .init(name: "MacBook Air")])
+        return CloudStatus(enabled: true, state: "live", url: "https://oversire-cloud.example.workers.dev", device: "d1", signedIn: true, hub: hub)
     }
 
     static var heldOrders: [WorkOrder] {
@@ -368,9 +351,16 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         guard let found = projectStore.item(key: "OVERSIRE-137") else { print("UISHOTS no OVERSIRE project"); return }
         let snap = found.snap, pk = snap.summary.ref.storeKey
         AGENTS.slots[pk] = 7
-        for k in ["OVERSIRE-145", "OVERSIRE-139"] {
-            if let f = projectStore.item(key: k), queue.lane(pk)?.entries.contains(where: { $0.key == k }) != true { queue.add(f.item, snap: snap) }
+        let queued = queue.lane(pk)?.entries.map(\.key) ?? []
+        seedLane(snap, queued + ["OVERSIRE-145", "OVERSIRE-139"].filter { !queued.contains($0) })
+    }
+
+    /// Seeds the lane of a project with these items and pins, with no write.
+    func seedLane(_ snap: ProjectSnapshot, _ keys: [String], runbooks: [String: String] = [:], pins: [String]? = nil) {
+        let entries = keys.compactMap { k in
+            snap.items.first { $0.key.uppercased() == k }.map { QueueEntry(key: k, title: $0.title, added: Date(), runbook: runbooks[k]) }
         }
+        queue.seed(QueueLane(project: snap.summary.ref.storeKey, identifier: snap.summary.identifier, entries: entries, pins: pins))
     }
 
     /// No daemon answers: the sessions come from the seeds.
@@ -391,7 +381,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             return StepRun(step: id, round: round, state: state, session: ws, daemonSession: "tab1:leaf\(n)", terminal: ws.id, note: note,
                            started: at(from), ended: to.map(at))
         }
-        var steps = [step("plan", 1, .done, 0, 27, "9 sub-items: contract, engine, routes, app model, tab, assistant, editor, cards, docs."),
+        var steps = [step("plan", 1, .done, 0, 27, "9 sub-items: contract, engine, routes, app model, tab, editor, cards, docs."),
                      step("review-plan", 1, .gaps, 28, 34, "352 has no test for a daemon restart in a live step."),
                      step("plan-fixes", 1, .done, 35, 46, "Added the restart test to 352."),
                      step("review-plan", 2, .pass, 47, 50, "Each sub-item has files, flow and tests.")]
@@ -441,11 +431,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
                 .compactMap { $0 })
         case "lane":
             // The run holds a slot. One entry waits to start with Small.
-            let pk = found.snap.summary.ref.storeKey
-            for k in queue.lane(pk)?.entries.map(\.key) ?? [] { queue.remove(k) }
-            if let next = found.snap.items.first(where: { $0.key != found.item.key && !projectStore.isDone(key: $0.key) }) {
-                queue.add(next, snap: found.snap, runbook: "small")
-            }
+            let next = found.snap.items.first { $0.key != found.item.key && !projectStore.isDone(key: $0.key) }
+            seedLane(found.snap, next.map { [$0.key.uppercased()] } ?? [], runbooks: next.map { [$0.key.uppercased(): "small"] } ?? [:])
             RunbookTab.seed(run, pick: nil)
         case "history":
             let d = SessionDigest(harness: .claude, sessionId: "s-plan", source: .orcaTerminal, turns: 3,
@@ -593,30 +580,42 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         // Three finished items: one safe, one with changes and an open PR, one with a live agent.
         let finished = copy.items.filter { copy.isFinished($0) && $0.parentId != found.item.id }.sorted { $0.updatedAt > $1.updatedAt }.prefix(3)
         guard finished.count == 3 else { print("UISHOTS cleanup needs 3 finished items"); return }
-        let main = "/Users/ada/src/oversire", repo = "oversire/oversire"
-        var f = CleanupFacts()
-        f.bases[main] = "main"
-        f.repos[main] = repo
-        var cards: [Workspace] = []
-        func pr(_ n: Int, _ state: String, head: String) -> ChangeRequest {
-            ChangeRequest(number: n, title: "t", state: state, author: .init(login: "ada"), headRefName: head, baseRefName: "main",
-                          url: "https://github.com/\(repo)/pull/\(n)", createdAt: "", updatedAt: "", reviewDecision: nil, additions: 0, deletions: 0,
-                          isDraft: false, labels: [], body: nil)
-        }
+        var cards: [Workspace] = [], lines: [String: [CleanupLine]] = [:]
         for (n, item) in finished.enumerated() {
-            let b = item.key.lowercased(), path = "/Users/ada/orca/\(b)"
-            let live = n == 2 ? [AgentSession(phase: .waiting, since: Date().addingTimeInterval(-600), card: "uishots-clean-\(n)", paneKey: "c\(n)")] : []
-            cards.append(Workspace(id: "uishots-clean-\(n)", repo: "oversire", path: path, name: b, comment: nil, liveTerminals: n == 2 ? 1 : 0,
+            let b = item.key.lowercased(), id = "uishots-clean-\(n)", repo = "oversire/oversire"
+            let live = n == 2 ? [AgentSession(phase: .waiting, since: Date().addingTimeInterval(-600), card: id, paneKey: "c\(n)")] : []
+            cards.append(Workspace(id: id, repo: "oversire", path: "/Users/ada/orca/\(b)", name: b, comment: nil, liveTerminals: n == 2 ? 1 : 0,
                                    lastActivity: item.updatedAt, agents: live, branch: b))
-            f.states[path] = CheckoutState(branch: b, dirty: n == 1 ? 3 : 0, ahead: 0, base: "main")
-            f.remotes[main, default: []].insert(b)
-            f.pulls["\(repo)|\(b)"] = [pr(300 + n, n == 1 ? "OPEN" : "MERGED", head: b)]
-            if n == 0 { f.branches[main] = [GitBranch(name: b + "-spike", merged: true, checkedOut: false)] }
+            func worktree(_ state: String, safe: Bool) -> CleanupLine {
+                CleanupLine(id: "worktree|" + id, kind: .worktree, title: "Orca worktree \(b)", detail: "oversire · \(b). \(state)",
+                            safe: safe, removable: true, workspace: id)
+            }
+            switch n {
+            case 0:
+                lines[item.key] = [worktree("Merged · clean · no live agent", safe: true),
+                                   CleanupLine(id: "branch|oversire|\(b)-spike", kind: .localBranch, title: "Local branch \(b)-spike",
+                                               detail: "oversire · merged into main.", safe: true, removable: true),
+                                   CleanupLine(id: "remote|\(repo)|\(b)", kind: .remoteBranch, title: "Remote branch \(b)",
+                                               detail: "\(repo) · PR #300 is merged.", safe: true, removable: true)]
+            case 1:
+                lines[item.key] = [worktree("3 uncommitted changes.", safe: false),
+                                   CleanupLine(id: "pr|\(repo)#301", kind: .pr, title: "PR #301 is still open", detail: "\(repo) · OverSire does not close a PR.",
+                                               safe: false, removable: false, url: "https://github.com/\(repo)/pull/301")]
+            default:
+                lines[item.key] = [CleanupLine(id: "session|" + id, kind: .session, title: "Agent session in \(b) is live",
+                                               detail: "OverSire does not remove a worktree with a live agent.", safe: false, removable: false, workspace: id)]
+            }
         }
         print("UISHOTS cleanup \(finished.map(\.key))")
         agentIndex.seed(cards: agentIndex.cards + cards)
-        cleaner.load(f, records: [CleanupRecord(at: Date().addingTimeInterval(-1800), key: finished[finished.startIndex].key,
-                                         text: "Removed worktree \(finished[finished.startIndex].key.lowercased()) (\(finished[finished.startIndex].key) finished 1 h ago)")])
+        let removed = [(ActorType.system, "cleanup", 2.0), (.human, "Ada", 30)].enumerated().map { n, row in
+            let key = finished[finished.startIndex + n].key
+            let at = Date().addingTimeInterval(-row.2 * 60)
+            return OverSireCore.Event(seq: Int64(n + 1), seenAt: at, draft: EventDraft(
+                id: "uishots-removed-\(n)", at: at, kind: .worktreeRemoved, item: key, project: "OVERSIRE",
+                actorType: row.0, actor: row.1, via: "git", summary: "Removed worktree oversire on \(key.lowercased())"))
+        }
+        cleaner.load(lines, removed: removed)
     }
 
     /// One ask of OVERSIRE-143 (found by its terminal), one Orca form of OVERSIRE-140, one answer in Orca for OVERSIRE-142.
@@ -698,9 +697,9 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             P(kind: .vague, keys: ["TREBI-356"], reason: "No steps and no result. Only the title.", confidence: .sure),
         ], skipped: [], findings: [])
         let keys = names.keys.sorted()
-        var run = GroomAgent.Run(key: StartKey.groom("TREBI"), session: session, pane: "tab-g1", project: project, keys: keys, intake: intake, open: 42,
-                                 scope: .all, skipped: ["TREBI-466", "TREBI-471"], since: ago(6), seen: true)
-        let review = GroomAgent.Review(result: result, keys: keys, intake: intake, open: 42, scope: .all, skipped: run.skipped, rounds: 2, worked: 14 * 60, at: ago(1))
+        var run = GroomAgent.Run(session: session, open: 42, since: ago(6))
+        let review = GroomAgent.Review(result: result, keys: keys, intake: intake, open: 42, scope: .all, skipped: ["TREBI-466", "TREBI-471"],
+                                       rounds: 2, worked: 14 * 60, at: ago(1))
         let state: GroomAgent.State?
         switch frame {
         case "starting": state = .starting("Reading 42 items…")
@@ -710,9 +709,9 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             let ask = QuestionItem(id: "q1", header: "Merge", text: "Merge the 3 \"Intake row moves\" items into TREBI-329?",
                                    why: "TREBI-402 has the clearest steps. TREBI-329 is the oldest.", kind: .single,
                                    options: [.init(label: "Keep TREBI-329"), .init(label: "Keep TREBI-402"), .init(label: "Do not merge")], allowsOther: true)
-            questions.seed(questions.entries + [QuestionBoard.Entry(question: SessionQuestion(id: "daemon:mba:g1", session: session, origin: .intake(ItemRef(project: project, id: run.key, key: "TREBI", url: UIShots.intakeRef.url)),
+            questions.seed(questions.entries + [QuestionBoard.Entry(question: SessionQuestion(id: "daemon:mba:g1", session: session, origin: .intake(ItemRef(project: project, id: StartKey.groom("TREBI"), key: "TREBI", url: UIShots.intakeRef.url)),
                                                                                                     items: [ask], via: .form, askedAt: ago(1)), state: .open, firstSeen: ago(1))],
-                           keys: [:], intake: [session: ItemRef(project: project, id: run.key, key: "TREBI", url: UIShots.intakeRef.url)])
+                           keys: [:], intake: [session: ItemRef(project: project, id: StartKey.groom("TREBI"), key: "TREBI", url: UIShots.intakeRef.url)])
             state = .asking(run, n: 1)
         case "ready": state = .ready(review, run)
         case "applied":
@@ -724,7 +723,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         groomAgent.sample = { [projectStore, groomAgent] pk in
             guard projectStore.snapshots[pk]?.summary.identifier.uppercased() == "TREBI" else { return nil }
             if case .ready(let r, _)? = state, groomAgent.selected[pk] == nil { groomAgent.preselect(pk, r) }
-            if case .applied? = state { groomAgent.undoable.insert(pk) }
+            if case .applied? = state, let id = projectStore.snapshots[pk]?.summary.identifier { groomAgent.undoable.insert(id) }
             return state
         }
     }
@@ -905,10 +904,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         agentIndex.seed("OVERSIRE-83", AgentSession(phase: .working, since: now.addingTimeInterval(-900), repo: "oversire"))
         guard let found = projectStore.item(key: "OVERSIRE-84") else { print("UISHOTS no OVERSIRE project"); return }
         let snap = found.snap, pk = snap.summary.ref.storeKey
-        for k in queue.lane(pk)?.entries.map(\.key) ?? [] { queue.remove(k) }
-        for k in ["OVERSIRE-84", "OVERSIRE-86", "OVERSIRE-87", "OVERSIRE-89"] {
-            if let f = projectStore.item(key: k) { queue.add(f.item, snap: snap) }
-        }
+        seedLane(snap, ["OVERSIRE-84", "OVERSIRE-86", "OVERSIRE-87", "OVERSIRE-89"])
         try? memory.saveVision("A small, native macOS menu bar app that shows the state of developer work in one place. "
                                + "Minimal by default, accessible, no telemetry. Paid features need the server; each provider works without it.",
                                of: snap.summary.ref)
@@ -1015,10 +1011,9 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             hc.add(HealthBar(health, trailing: [ActionButton("Show in the repo list ›", style: .link)]))
             col.addFull(hc)
             let more = ListCard()
-            let d = Disclosure("Advanced: event retention, reconcile poll, devices, log", id: "kit")
+            let d = Disclosure("Advanced: event retention, devices, log", id: "kit")
             if !d.isOpen { d.toggle() }
             d.add(FieldRow("Keep events for", NSTextField.text("7 days", size: 12.5)))
-            d.add(FieldRow("Reconcile poll while live", NSTextField.text("10 min", size: 12.5)))
             more.add(d)
             col.addFull(more)
             col.addFull(CardGrid([
@@ -1052,21 +1047,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         private func wait() async { try? await Task.sleep(nanoseconds: 3_600_000_000_000) }
     }
 
-    // OVERSIRE_UISHOTS_RUNNING=1: the newest run of the first three repos shows as running, to check the live clock.
-    static func running(_ g: [(String, [Run])]) -> [(String, [Run])] {
-        var g = g
-        var n = 0
-        for i in g.indices where n < 3 {
-            guard let r = g[i].1.first else { continue }
-            let started = isoFmt.string(from: Date().addingTimeInterval(-[70, 900, 30][n]))
-            g[i].1[0] = Run(id: r.id, name: r.name, displayTitle: r.displayTitle, status: "in_progress", conclusion: nil, headBranch: r.headBranch,
-                            headSha: r.headSha, event: r.event, url: r.url, updatedAt: started, createdAt: started, startedAt: started,
-                            number: r.number, workflowName: r.workflowName, actorLogin: r.actorLogin)
-            n += 1
-        }
-        return g
-    }
-
     // OVERSIRE_UISHOTS_STUCK=1: the repo trebi-ai/trebi-ui (else the first repo by name) gets two runs that a newer run replaced, queued for 15 h.
     static func stuck(_ g: [(String, [Run])]) -> [(String, [Run])] {
         var g = g
@@ -1086,43 +1066,54 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         return g
     }
 
+    /// The states, items, intake and epics of one project. The tests read their fake tracker with it.
+    static func snapshot(_ t: any OverSireCore.Tracker, _ summary: ProjectSummary) async throws -> ProjectSnapshot {
+        var ref = summary.ref
+        ref.key = summary.identifier
+        let me = try await t.probe().person
+        let states = try await t.statuses(ref)
+        // Before the items: the tracker then knows the pending intake items and does not load them as parents.
+        let intake = try? await (t as? any IntakeTriaging)?.intake(ref)
+        // Before the items too: the adapter then has a fresh member cache.
+        let epics = t.capabilities.contains(.epics) ? try? await (t as? any EpicTracking)?.epics(in: ref) : nil
+        let items = try await t.items(ref, since: nil, limit: 200)
+        var fields = [ProjectField(id: ProjectSnapshot.statusFieldId, name: "Status", options: states)]
+        if t.capabilities.contains(.priority) {
+            fields.append(ProjectField(id: ProjectSnapshot.priorityFieldId, name: "Priority", options: StatusOption.priorities.filter { $0.id != "none" }))
+        }
+        let index = try? await (t as? any ItemIndexing)?.index(ref)
+        return ProjectSnapshot(summary: summary, statusOptions: states, items: items, fetchedAt: Date(), fields: fields,
+                               me: me.name, meId: me.id, index: index, intake: intake, epics: epics)
+    }
+
     func refresh(force: Bool, completion: (() -> Void)?) {
         if UIShots.loading {
             _ = busy.begin("Refreshing runs and pull requests: \(REPOS.count) repos")
             completion?()
             return
         }
-        let repos = REPOS
-        Task {
-            let (found, prs) = await GHActionsBar.fetch(repos, prs: true)
-            var runs = found.map { ($0.0, $0.1 ?? []) }
-            if ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_RUNNING"] == "1" { runs = UIShots.running(runs) }
-            if ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_STUCK"] == "1" { runs = UIShots.stuck(runs) }
-            DispatchQueue.main.async {
-                self.grouped = runs; self.prGrouped = prs
-                if let fx = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_FIXTURES"], let d = FileManager.default.contents(atPath: fx + "/prs.json"),
-                   let list = try? JSONDecoder().decode([UIShots.FixturePR].self, from: d) {
-                    self.prGrouped = Dictionary(grouping: list, by: \.repo).map { r, ps in (r, ps.map { var p = $0.pr; p.mine = $0.mine; return p }) }
-                }
-                self.firstLoad = false; self.lastUpdate = Date()
-                self.workstreams.scan(cards: self.agentIndex.cards, roots: Array(PROJECTS_CFG.orca.roots.values),
-                                      known: Set(self.projectStore.tracked.map { $0.identifier.uppercased() })) {
-                    self.workstreams.rebuild(store: self.projectStore, agents: self.agentIndex, runs: self.grouped, prs: self.prGrouped)
-                    for s in self.workstreams.streams.values.sorted(by: { $0.key < $1.key }) {
-                        print("UISHOTS stream \(s.key) item=\(s.item != nil) agent=\(s.agent.map { "\($0.phase)" } ?? "-") checkouts=\(s.checkouts.map(\.branch)) runs=\(s.runs.map { "\($0.run.workflowName ?? "")#\($0.run.number):\($0.reason)" }.prefix(3)) prs=\(s.prs.map(\.pr.number))")
-                    }
-                    print("UISHOTS unlinked \(self.workstreams.unlinked.count) checkouts \(self.workstreams.checkouts.count)")
-                    // Live write-back test for the items named in OVERSIRE_UISHOTS_WRITEBACK, for example "FRITZ-28".
-                    if let keys = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_WRITEBACK"]?.split(separator: ",").map(String.init) {
-                        let wb = PlaneWriteBack(path: UIShots.tmp + "/wb-live.json", store: self.projectStore, trackers: ENV)
-                        wb.onError = { print("UISHOTS writeback error \($0)") }
-                        wb.sync(keys.compactMap { self.workstreams.streams[$0] })
-                    }
-                    self.bus.post(DataChange(.all))
-                }
-                self.bus.post(DataChange(.all))
-                completion?()
+        // The app reads no vendor. The runs and pull requests come from the fixtures and the sample scenes.
+        var runs: [(String, [Run])] = REPOS.map { ($0, []) }
+        if ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_STUCK"] == "1" { runs = UIShots.stuck(runs) }
+        let prs: [(String, [ChangeRequest])] = REPOS.map { ($0, []) }
+        DispatchQueue.main.async {
+            self.grouped = runs; self.prGrouped = prs
+            if let fx = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_FIXTURES"], let d = FileManager.default.contents(atPath: fx + "/prs.json"),
+               let list = try? JSONDecoder().decode([UIShots.FixturePR].self, from: d) {
+                self.prGrouped = Dictionary(grouping: list, by: \.repo).map { r, ps in (r, ps.map { var p = $0.pr; p.mine = $0.mine; return p }) }
             }
+            self.firstLoad = false; self.lastUpdate = Date()
+            self.workstreams.scan(cards: self.agentIndex.cards, roots: Array(PROJECTS_CFG.orca.roots.values),
+                                  known: Set(self.projectStore.tracked.map { $0.identifier.uppercased() })) {
+                self.workstreams.rebuild(store: self.projectStore, agents: self.agentIndex, runs: self.grouped, prs: self.prGrouped)
+                for s in self.workstreams.streams.values.sorted(by: { $0.key < $1.key }) {
+                    print("UISHOTS stream \(s.key) item=\(s.item != nil) agent=\(s.agent.map { "\($0.phase)" } ?? "-") checkouts=\(s.checkouts.map(\.branch)) runs=\(s.runs.map { "\($0.run.workflowName ?? "")#\($0.run.number):\($0.reason)" }.prefix(3)) prs=\(s.prs.map(\.pr.number))")
+                }
+                print("UISHOTS unlinked \(self.workstreams.unlinked.count) checkouts \(self.workstreams.checkouts.count)")
+                self.bus.post(DataChange(.all))
+            }
+            self.bus.post(DataChange(.all))
+            completion?()
         }
     }
 
@@ -1132,6 +1123,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             AI_CFG.digest = true
         }
         REPOS = repoCatalog.resolve(picked: PICKED_REPOS, orgs: PICKED_ORGS)
+        relay.daemonHooks = UIShots.sampleHooks()
         assignRepoColors(REPOS)
         projectStore.track(projectCatalog.resolve(PROJECTS_CFG), live: [])
         if let key = UIShots.aiKey {
@@ -1141,7 +1133,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             AI_CFG.enabled = true
             AI_CFG.verified = AI_CFG.fingerprint(key: key)
         }
-        // cli-half: the detection runs, and 3 CLIs have no result yet.
+        // cli-half: the first read of the CLIs runs.
         if let e = ProcessInfo.processInfo.environment["OVERSIRE_UISHOTS_ENGINE"], e.hasPrefix("cli") { Self.seedLocalCLI(half: e == "cli-half") }
         if UIShots.sampleLogs { seedLogs() }
         if UIShots.overrides {
@@ -1151,19 +1143,34 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             n.agentDone = false
             PROJECTS_CFG.settings["SLING", default: ProjectLocalSettings()].notifications = n
         }
+        seedVendorAccounts()
         if let s = UIShots.bigtimer { seedBigTimer(s) }
         useSampleMachines()
         agentIndex.poll()
         try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-        refresh(force: true) { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.shoot() } }
+        Task { @MainActor in
+            self.refresh(force: true) { DispatchQueue.main.asyncAfter(deadline: .now() + 4) { self.shoot() } }
+        }
+    }
+
+    /// Settings › Accounts and sync: the rows of the home, in memory.
+    private func seedVendorAccounts() {
+        let repos = ["owner": "flarco", "repos": "flarco/oversire,flarco/arbor"]
+        SettingsPage.providersForm.rows = [
+            VendorAccountRow(id: "plane:ocral", provider: "plane", displayName: "Plane", layer: "tracker", values: ["workspace": "ocral"],
+                             auth: ["token"], secret: "set", state: "ok", user: "Ada Lovelace", projects: ["OVERSIRE"]),
+            VendorAccountRow(id: "github:flarco", provider: "github", displayName: "GitHub", layer: "codeHost", values: repos,
+                             auth: ["cli:gh"], secret: "gh", state: "ok", user: "ada", projects: []),
+            VendorAccountRow(id: "github-actions:flarco", provider: "github-actions", displayName: "GitHub Actions", layer: "ci", values: repos,
+                             auth: ["cli:gh", "token"], secret: "gh", state: "ok", user: "ada", projects: []),
+        ]
     }
 
     private func seedBigTimer(_ state: String) {
         let a = AccountID(provider: .bigtimer, id: "bt.example.com")
-        ACCOUNTS.removeAll { $0.account.provider == .bigtimer }
-        ACCOUNTS.append(AccountConfig(account: a, values: ["server": "https://bt.example.com"]))
-        ENV.load(ACCOUNTS)
-        ACCOUNT_DESK.seed(a, .success("Ada Lovelace"))
+        SettingsPage.providersForm.rows.append(VendorAccountRow(
+            id: "bigtimer:bt.example.com", provider: "bigtimer", displayName: "Big Timer", layer: "tracker",
+            values: ["server": "https://bt.example.com"], auth: ["token"], secret: "set", state: "ok", user: "Ada Lovelace", projects: []))
         let s: LiveFeedState
         switch state {
         case "connecting": s = .connecting
@@ -1217,8 +1224,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
                 }
                 steps.append { self.shootStep(p, theme: theme, in: w) }
                 // The chat views and the Markdown web views need time.
-                if p.hasPrefix("assistant:") { steps += Array(repeating: {}, count: 4) }
-                if p == "runbooks:assistant" { steps += Array(repeating: {}, count: 8) }
                 if UIShots.description == "spec", p.hasPrefix("item/") { steps += Array(repeating: {}, count: 6) }
                 if p.hasPrefix("artifact-viewer") { steps += Array(repeating: {}, count: 4) }
                 if UIShots.stream != nil, p.hasPrefix("chat:") || p.hasPrefix("stream:") { steps += Array(repeating: {}, count: 6) }
@@ -1363,7 +1368,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             case "error": state = .error("The hub did not answer.")
             default: state = .off
             }
-            w.sidebar.live.set(LiveLineModel(state: state, lastBurst: state == .live ? Date() : nil, pollEvery: POLL_NORMAL,
+            w.sidebar.live.set(LiveLineModel(state: state, lastBurst: state == .live ? Date() : nil,
                                              liveFeeds: UIShots.bigtimer == nil ? 0 : self.relay.liveFeedCount))
         } else if p == "popover" || p == "popover:offline" || p == "popover:autopilot" || p == "popover:all-paused" {
             // popover:offline: the footer of a Mac with no network path (OVERSIRE-431).
@@ -1391,8 +1396,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.glance = UIShots.questionsSample(String(p.dropFirst(10)))
         } else if p.hasPrefix("palette:") {
             CommandPalette.show(over: w, query: String(p.dropFirst("palette:".count)))
-        } else if p.hasPrefix("assistant:") {
-            self.assistantState(String(p.dropFirst(10)), in: w)
         } else if p.hasPrefix("runbooks:") {
             self.runbooksState(String(p.dropFirst(9)), in: w)
         } else if p.hasPrefix("runbook:") {
@@ -1462,14 +1465,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.planState("project-plan-queue", in: w)
             self.autopilotConfirmScene(in: w)
         } else if p.hasPrefix("projectreview:") {
-            // projectreview:pr or local: Project settings › Review, with the setting seeded in memory.
-            // projectreview:client and client-offline: a client of mbp. The home answers, or does not.
-            if p.hasPrefix("projectreview:client") { self.projectReviewClient(offline: p.hasSuffix("offline"), in: w); return }
-            var l = PROJECTS_CFG.local("OVERSIRE")
-            l.review.mode = p.hasSuffix("local") ? .local : .pr
-            l.review.bases = ["oversire": "main", "cli": "dev"]
-            PROJECTS_CFG.setLocal("OVERSIRE", l)
-            w.router.go(.projectSettings("OVERSIRE", .review))
+            self.projectReviewScene(p, in: w)
         } else if p.hasPrefix("clicks:") {
             self.clicksScene(String(p.dropFirst(7)), in: w)
         } else if p.hasPrefix("link:") {
@@ -1492,8 +1488,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.agentsScene(p, in: w)
         } else if UIShots.settingsClientScenes.contains(p) {
             self.settingsClientScene(p, in: w)
-        } else if UIShots.vendorScenes.contains(p) {
-            self.vendorsScene(p, in: w)
         } else if UIShots.clientScenes.contains(p) {
             self.clientScene(p, in: w)
         } else if MachinesSnapshot.scenes.contains(p) {
@@ -1537,6 +1531,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         if p.hasPrefix("insights/findings/\(UIShots.progressID)") { RUNBOOKS.set([]) }
         if p == "press:Ignore…", let page = w.page { page.presentedViewControllers?.forEach { page.dismiss($0) } }
         if p.hasPrefix("artifact-viewer") { self.glance?.close(); self.glance = nil }
+        if p == "projectreview:pr" || p == "projectreview:local" { actions.forward = nil; actions.full = false }
         if p.hasPrefix("machines-") {
             MODE = .full
             ClientMode.supported = false
@@ -1551,7 +1546,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             }
             MachinesController.shared.link = { nil }
         }
-        if UIShots.settingsClientScenes.contains(p) || p == "vendors:client" {
+        if UIShots.settingsClientScenes.contains(p) {
             MODE = .full
             KEPT_ACCOUNTS = []
             ClientSettings.shared.reset()
@@ -1672,7 +1667,7 @@ extension UIShots {
                                          AgentModel(id: "claude-sonnet-5-5", name: "Sonnet 5.5"),
                                          AgentModel(id: "claude-haiku-5-5", name: "Haiku 5.5")], warning: nil)
         lists["codex"] = .init(models: [AgentModel(id: "gpt-5.5", name: "gpt-5.5"), AgentModel(id: "gpt-5.5-mini", name: "gpt-5.5-mini")],
-                               warning: "mbp cannot list the models: the daemon is older than 0.9. The list is from this Mac.")
+                               warning: "mbp cannot list the models: the daemon is older than 0.9.")
         AgentModelBook.shared.seed(lists)
     }
 
@@ -1937,23 +1932,21 @@ extension UIShots {
         AI_CFG.cliEffort = "low"
         AI_CFG.enabled = true
         AI_CFG.cliVerified = AI_CFG.cliFingerprint
-        let week = Date().addingTimeInterval(3 * 86400)
-        let five = Date().addingTimeInterval(2 * 3600)
-        let limits = Limits(plan: "max", windows: [LimitWindow(key: .fiveHour, minutes: 300, usedPercent: 18, resetsAt: five),
-                                                   LimitWindow(key: .weekly, minutes: 10080, usedPercent: 41, resetsAt: week)])
-        let bin = URL(fileURLWithPath: "/opt/homebrew/bin/x")
-        let all = [
-            Detection(harness: .claude, path: bin, version: "2.3.1 (Claude Code)", supported: true, ready: true, auth: .ok, authDetail: "flarco@…"),
-            Detection(harness: .codex, path: bin, version: "codex-cli 0.98.0", supported: true, ready: true, auth: .ok, authDetail: "ChatGPT Plus"),
-            Detection(harness: .opencode, path: bin, version: "1.4.2", supported: true, ready: true, auth: .ok, authDetail: "2 providers"),
-            Detection(harness: .gemini, path: bin, version: "0.21.0", supported: true, auth: .missing),
-            Detection(harness: .cursor, detail: .notInstalled),
-            Detection(harness: .copilot, detail: .notInstalled),
-        ]
-        let pending: [Harness] = half ? [.gemini, .cursor, .copilot] : []
-        LocalCLI.shared.seed(all.filter { !pending.contains($0.harness) }, plans: ["claude": limits, "codex": Limits(plan: "plus")],
-           models: ["claude": [ModelInfo(id: "claude-haiku-5-5", name: "Haiku 5.5"), ModelInfo(id: "claude-sonnet-5-5", name: "Sonnet 5.5", isDefault: true)]],
-           limits: limits, pending: pending)
+        func cli(_ harness: String, _ version: String?, login: String? = "ok", jobs: Bool = false) -> AICLI {
+            AICLI(harness: harness, version: version, supported: version != nil, ready: version != nil && login == "ok", login: login,
+                  detail: jobs ? nil : "\(harness) cannot run with its tools off. Choose claude, or set an API key.", jobs: jobs)
+        }
+        AIHome.shared.seed(status: AIStatus(ready: true, engines: [.init(id: .localCLI, ready: true)]), clis: half ? nil : [
+            cli("claude", "2.3.1 (Claude Code)", jobs: true), cli("codex", "codex-cli 0.98.0"), cli("opencode", "1.4.2"),
+            cli("gemini", "0.21.0", login: "missing"), cli("cursor", nil, login: nil), cli("copilot", nil, login: nil),
+        ], detecting: half)
+        MainActor.assumeIsolated {
+            var page = UIShots.limitsPage("limits")
+            page?.home = "mbp"
+            LIMITS.set(page: page, sessions: [], status: .ok, frozen: true)
+        }
+        AgentModelBook.shared.seed(["claude": .init(models: [AgentModel(id: "claude-haiku-5-5", name: "Haiku 5.5"),
+                                                            AgentModel(id: "claude-sonnet-5-5", name: "Sonnet 5.5", isDefault: true)])])
     }
 }
 
@@ -2072,17 +2065,17 @@ extension UIShots {
 
 extension MachinesSnapshot {
     static let scenes: Set<String> = ["machines-loading", "machines-empty", "machines-found", "machines-group", "join-waiting", "approve-dialog", "add-machine",
-                                         "machines-auto-owner", "machines-auto-other", "machines-auto-home-closed", "machines-auto-paused", "machines-app-only",
+                                         "machines-auto-owner", "machines-auto-other", "machines-auto-paused", "machines-app-only",
                                          "machines-mode-full", "machines-mode-disabled", "machines-mode-confirm", "machines-mode-client",
-                                         "machines-auto-client", "machines-auto-client-none", "machines-client-offline", "machines-two-clients",
+                                         "machines-auto-client", "machines-client-offline", "machines-two-clients",
                                          "machines-verify", "machines-verify-full", "machines-verify-hooks", "machines-stale-copy", "machines-update-failed",
                                          "machines-devices", "machines-arbor"]
 
     /// The scenes where this Mac is a client of mbp, as mba.
-    static let clientScenes: Set<String> = ["machines-mode-client", "machines-auto-client", "machines-auto-client-none", "machines-client-offline"]
+    static let clientScenes: Set<String> = ["machines-mode-client", "machines-auto-client", "machines-client-offline"]
 
-    /// The scenes where this Mac is mba in Full mode, a worker of the home mbp. Only the app on mbp runs the automations (OVERSIRE-1023).
-    static let workerScenes: Set<String> = ["machines-auto-other", "machines-auto-home-closed"]
+    /// The scenes where this Mac is mba in Full mode, a worker of the home mbp. The daemon on mbp runs the automations.
+    static let workerScenes: Set<String> = ["machines-auto-other"]
 
     /// mbp is this Mac. mba and devbox are members, or found on the tailnet when this Mac is alone.
     static func sample(_ scene: String, now: Date = Date()) -> MachinesSnapshot {
@@ -2161,7 +2154,7 @@ extension MachinesSnapshot {
         ]
         s.runtimes["mba"] = [DaemonRuntime(id: "orca", name: "Orca", installed: true, reachable: false, error: "Orca is not running.")]
         if scene.hasPrefix("machines-mode-") || Self.clientScenes.contains(scene) || Self.workerScenes.contains(scene) {
-            // This Mac is mba, a worker of the home mbp. The app on mbp runs the automations, or it is closed.
+            // This Mac is mba, a worker of the home mbp.
             let old = [DaemonInfo.launchEnv, DaemonInfo.agentSecrets]
             let ready = scene != "machines-mode-disabled" ? old + [DaemonInfo.appCalls, DaemonInfo.mirror, DaemonInfo.memberCalls] : old
             s.info = info("mba", "100.71.4.12", roles: ["serve"])
@@ -2173,21 +2166,12 @@ extension MachinesSnapshot {
                                       member("mba", "100.71.4.12", roles: ["serve"], seen: 0), member("devbox", "100.88.20.3", roles: ["serve", "runner"], seen: 7300)], devices: [])
             s.health = ["mbp": scene == "machines-client-offline" ? .failed("no answer") : .live, "devbox": .failed("no answer")]
             s.sessions["mba"] = []
-            switch scene {
-            // The app on the home is closed: the automations pause.
-            case "machines-auto-client-none", "machines-auto-home-closed": s.automations = .away(home: "mbp", holder: nil)
-            default: s.automations = .away(home: "mbp", holder: "mbp")
-            }
             return s
         }
         if scene.hasPrefix("machines-verify") { s.addVerify(full: scene == "machines-verify-full", hooks: scene == "machines-verify-hooks", now: now) }
         switch scene {
-        case "machines-auto-owner":
-            // This Mac is mbp, the home. Its app holds the lease.
-            s.automations = .owner(Lease(name: AutomationOwner.leaseName, holder: "app-mbp", holderName: "mbp", epoch: 3, until: now.addingTimeInterval(60)))
         case "machines-auto-paused":
             s.group?.home = "devbox"
-            s.automations = .paused("devbox")
         case "machines-update-failed":
             // This Mac and mini cannot write in their binary folders (fix: move). This Mac moves; mini needs its own app.
             s.info?.update = DaemonUpdate(checkedAt: now.addingTimeInterval(-600), latest: "0.4.1",
@@ -2305,7 +2289,7 @@ extension UIShots {
             // The home answers at once, but not in the refreshing frame.
             projectCatalog.forwardRefresh = { _, done in if frame == "projects" { done(nil) } }
             MODE = .client
-            projectCatalog.refresh("big-time-data", force: true)
+            projectCatalog.refresh("big-time-data")
             Disclosure.expand("track-project")
             w.router.go(.settings(.general))   // a fresh page
             w.router.go(.settings(.projects))
@@ -2356,17 +2340,23 @@ extension UIShots {
         return g
     }
 
-    /// projectreview:client and projectreview:client-offline: Project settings › Review on a client. The data stays in memory.
-    func projectReviewClient(offline: Bool, in w: AppWindow) {
-        ClientWords.source = { "mbp" }
-        actions.sourceName = { "mbp" }
-        clientLink = .live(updated: UIShots.clientTime, items: 2140, repos: 38)
-        var r = ProjectReview(project: "OVERSIRE", mode: .pr, effective: .pr, detected: "The folder has a GitHub remote.",
-                              root: "~/Projects/oversire-workspace/oversire",
-                              repos: [.init(folder: "oversire", repo: "oversire/oversire", base: "main", githubDefault: "main")],
+    /// projectreview:pr and local: Project settings › Review on the home Mac. client and client-offline: on a client of mbp,
+    /// where mbp answers or does not. A fake daemon gives the setting. The data stays in memory.
+    func projectReviewScene(_ p: String, in w: AppWindow) {
+        let client = p.hasPrefix("projectreview:client"), offline = p.hasSuffix("offline"), local = p.hasSuffix("local")
+        if client {
+            ClientWords.source = { "mbp" }
+            actions.sourceName = { "mbp" }
+            clientLink = .live(updated: UIShots.clientTime, items: 2140, repos: 38)
+        }
+        var r = ProjectReview(project: "OVERSIRE", mode: local ? .local : .pr, effective: local ? .local : .pr, detected: "The folder has a GitHub remote.",
+                              root: "~/Projects/oversire-workspace",
+                              repos: [.init(folder: "cli", repo: "oversire/cli", base: "dev", githubDefault: "main"),
+                                      .init(folder: "oversire", repo: "oversire/oversire", base: "main", githubDefault: "main")],
                               line: "")
         r.line = ReviewLine.render(r)
-        let answer = AppCallResult(id: "r1", status: .ok, summary: r.line, data: ProjectActions.reviewData(r))
+        let answer = AppCallResult(id: "r1", status: .ok, summary: r.line, data: try? JSONValue.encoded(r))
+        actions.full = !client
         actions.forward = { _ in
             if offline { throw ProviderError.transport("offline") }
             return answer
@@ -2381,8 +2371,8 @@ extension UIShots {
         ClickToast.current?.orderOut(nil)
         ClientWords.source = nil
         actions.forward = nil
-        projectStore.remote = nil
-        projectCatalog.mirrored = nil
+        projectStore.remote = Self.sampleRead
+        projectCatalog.mirrored = homeCatalog
         projectCatalog.forwardRefresh = nil
         MODE = .full
         clientLink = UIShots.clientSeed
@@ -2443,61 +2433,6 @@ extension UIShots {
         w.router.go(scene == "accounts-client" ? .settings(.accounts) : .settings(.agents))
     }
 
-    /// OVERSIRE-583: Settings › Accounts and sync › Vendor CLIs. Fake closures: no scene calls the network or writes a file.
-    static let vendorScenes = ["vendors:mixed", "vendors:busy", "vendors:failed", "vendors:empty", "vendors:client"]
-
-    func vendorsScene(_ scene: String, in w: AppWindow) {
-        let own = NSHomeDirectory() + "/.config/oversire/vendors"
-        func plane(_ version: String?, source: VendorSource?, state: VendorState, path: String?, ownVersion: String? = nil, job: VendorJob? = nil) -> VendorCLIRow {
-            VendorCLIRow(provider: "plane", vendor: "Plane", binary: "plane-cli", path: path, version: version, minVersion: "0.2.0",
-                         source: source, state: state, accounts: ["plane:ocral"], projects: ["OVERSIRE"], ownVersion: ownVersion, job: job)
-        }
-        func bigtimer(_ version: String?, source: VendorSource?, state: VendorState, path: String?, ownVersion: String? = nil, job: VendorJob? = nil) -> VendorCLIRow {
-            VendorCLIRow(provider: "bigtimer", vendor: "Big Timer", binary: "big-timer-cli", path: path, version: version, minVersion: "1.0.12",
-                         source: source, state: state, accounts: ["bigtimer:bt.bigtimedata.io"], projects: [], ownVersion: ownVersion, job: job)
-        }
-        func gh(_ installed: Bool) -> VendorCLIRow {
-            VendorCLIRow(provider: "github", vendor: "GitHub", binary: "gh", path: installed ? "/opt/homebrew/bin/gh" : nil,
-                         version: installed ? "2.102.0" : nil, source: installed ? .path : nil, state: installed ? .ok : .missing,
-                         accounts: ["github:flarco"], projects: [])
-        }
-        let ownPlane = plane("0.2.2", source: .oversire, state: .ok, path: own + "/plane/0.2.2/plane-cli", ownVersion: "0.2.2")
-        let offers = ["plane": "0.2.3", "bigtimer": "1.0.12"]
-        let checked = Date().addingTimeInterval(-300)
-        var rows: [VendorCLIRow] = []
-        let c = VendorsController.shared
-        switch scene {
-        case "vendors:mixed":
-            rows = [ownPlane, bigtimer("1.0.11", source: .path, state: .old, path: "/opt/homebrew/bin/big-timer-cli"), gh(true)]
-            c.seed(rows: rows, offers: offers, checkedAt: checked)
-        case "vendors:busy":
-            rows = [ownPlane,
-                    bigtimer("1.0.12", source: .oversire, state: .ok, path: own + "/bigtimer/1.0.12/big-timer-cli", ownVersion: "1.0.12", job: .removing),
-                    gh(true)]
-            c.seed(rows: rows, offers: offers, busy: ["plane": .installing], checkedAt: checked)
-        case "vendors:failed":
-            rows = [ownPlane, bigtimer(nil, source: nil, state: .missing, path: nil), gh(false)]
-            c.seed(rows: rows, offers: ["plane": "0.2.3"],
-                   offerError: VendorInstallError.rateLimited.description,
-                   errors: ["plane": VendorsModel.Failure(job: .installing, text: VendorInstallError.badDigest(archive: "plane-cli_darwin_arm64.tar.gz").description)],
-                   checkedAt: checked)
-        default:
-            c.seed(rows: [], checkedAt: nil)
-        }
-        let fixed = rows
-        c.list = { fixed }
-        c.offer = { id in offers[id].map { .success($0) } ?? .failure(.failed(VendorInstallError.rateLimited.description)) }
-        c.installCall = { _ in VendorOutcome(status: .failed, summary: "The uishots make no install.", change: nil) }
-        c.removeCall = { _ in VendorOutcome(status: .failed, summary: "The uishots make no remove.", change: nil) }
-        c.pathCopy = { _ in nil }
-        if scene == "vendors:client" {
-            settingsClientScene("accounts-client", in: w)
-        } else {
-            w.router.go(.settings(.general))   // a fresh page
-        }
-        w.router.go(.settings(.accounts, anchor: "vendors"))
-    }
-
     /// Settings › Machines with sample data, and its dialogs.
     static func machines(_ scene: String, in w: AppWindow) {
         let c = MachinesController.shared
@@ -2508,7 +2443,6 @@ extension UIShots {
         KEPT_ACCOUNTS = MODE == .client ? [account, AccountConfig(account: AccountID(provider: ProviderID(rawValue: "github"), id: "ocral")),
                                            AccountConfig(account: AccountID(provider: ProviderID(rawValue: "github"), id: "flarco"))] : []
         c.config = { MachinesConfig(sessions: "mbp", hooksConsent: true) }
-        c.owner = { nil }
         c.installed = { scene != "machines-empty" && scene != "machines-app-only" }
         c.use(MachinesSnapshot.sample(scene), loaded: scene != "machines-loading")
         w.router.go(.settings(.general))   // a fresh page, so the pane takes the new height
@@ -2535,177 +2469,7 @@ extension UIShots {
     }
 }
 
-// MARK: Assistant samples
-
-/// A chat engine for the shots. A script belongs to one user text and has one step list for each turn.
-final class ShotChatEngine: ChatEngine, @unchecked Sendable {
-    enum Step {
-        case event(ChatEvent)
-        case wait(Double)
-        case fail(AIError)
-    }
-
-    let id: EngineID
-    private let lock = NSLock()
-    private var scripts: [String: [[Step]]] = [:]
-    private var turns: [String: Int] = [:]
-
-    init(id: EngineID) { self.id = id }
-
-    func script(_ user: String, _ turns: [[Step]]) { lock.withLock { scripts[user] = turns } }
-
-    func available() async -> Bool { true }
-
-    func turn(_ r: ChatRequest) -> AsyncThrowingStream<ChatEvent, Error> {
-        let user = r.messages.last { $0.role == .user }?.parts.compactMap { p -> String? in
-            if case .text(let t) = p { return t }
-            return nil
-        }.joined() ?? ""
-        let steps: [Step] = lock.withLock {
-            let key = r.thread + "|" + user
-            let n = turns[key, default: 0]
-            turns[key] = n + 1
-            guard let list = scripts[user], n < list.count else { return [.event(.textDelta("Done.")), .event(.end(.done))] }
-            return list[n]
-        }
-        return AsyncThrowingStream { out in
-            let task = Task {
-                for s in steps {
-                    switch s {
-                    case .event(let e): out.yield(e)
-                    case .wait(let d): try? await Task.sleep(for: .seconds(d))
-                    case .fail(let e): out.finish(throwing: e); return
-                    }
-                }
-                out.finish()
-            }
-            out.onTermination = { _ in task.cancel() }
-        }
-    }
-}
-
 extension UIShots {
-    static let assistantPrompts = [
-        "working": "Why is the CI of #212 red, and is OVERSIRE-141 stuck?",
-        "nav": "Show me the session of FRITZ-17.",
-        "approve": "Merge #212 when CI is green.",
-        "machines": "What does the agent on studio-mini do now?",
-        "problems": "Rerun the Linux tests of SLING-88 on studio-mini.",
-        "runbooks": "Add a step after Implement that writes the missing tests with codex.",
-        "finding": "Why does trebi run so many second attempts? Propose a fix.",
-    ]
-
-    func makeAssistant() -> AssistantController? {
-        let dir = URL(fileURLWithPath: UIShots.tmp + "/assistant")
-        try? FileManager.default.removeItem(at: dir)
-        let store = ThreadStore(store: LocalStore(dir: dir.appendingPathComponent("store")), blobDir: dir.appendingPathComponent("blobs"))
-        let cli = ShotChatEngine(id: .localCLI)
-        let key = ShotChatEngine(id: .apiKey)
-        Self.script(cli, key)
-        let loop = AssistantLoop(router: ChatRouter(engines: [cli, key]), catalog: ActionList(Self.shotActions()),
-                                 policy: RuleConfirmPolicy(), store: store, system: { _, _ in "You are the OverSire assistant." })
-        return MainActor.assumeIsolated {
-            AssistantController(loop: loop, engines: [AssistantEngine(id: .localCLI, label: "Claude Code · this Mac"),
-                                                      AssistantEngine(id: .apiKey, label: "API key · Anthropic")],
-                                page: { [weak self] in self?.window?.pageContext })
-        }
-    }
-
-    private static func shotActions() -> [ActionSpec] {
-        func spec(_ id: String, _ title: String, _ kind: ActionKind, _ perform: @escaping @Sendable (ActionArgs) async -> ActionResult) -> ActionSpec {
-            ActionSpec(id: id, title: title, help: title, kind: kind, perform: perform)
-        }
-        return [
-            spec("item.context", "Read the item", .read) { a in .ok(summary: "\(a.string("key") ?? "Item") · In progress · 3 comments") },
-            spec("pr.status", "Read the PR", .read) { _ in .ok(summary: "#212 · CI green · 2 approvals") },
-            spec("run.log", "Read the CI log", .read) { _ in .ok(summary: "swift test failed: 2 tests in RouterTests") },
-            spec("session.tail", "Read the session", .read) { a in
-                if a.string("machine") == "studio-mini" { return .ok(summary: "SLING-88 · Claude Code · runs the tests") }
-                try? await Task.sleep(for: .seconds(600))
-                return .ok(summary: "The agent runs swift test again")
-            },
-            spec("machine.sessions", "List the sessions", .read) { a in .ok(summary: "\(a.string("machine") ?? "This Mac") · 2 sessions") },
-            spec("machine.status", "Read the machine", .read) { a in .failed("\(a.string("machine") ?? "The Mac") does not answer.") },
-            spec("queue.list", "Read the queue", .read) { _ in .ok(summary: "4 items wait") },
-            spec("pr.merge", "Merge the PR", .outward) { _ in .ok(summary: "#212 is merged") },
-            spec("finding.get", "Read CI finding", .read) { _ in .ok(summary: "Many second attempts · trebi-ai/trebi · 43 of 114 runs") },
-            spec("ci.jobs", "CI jobs", .read) { _ in .ok(summary: "43 runs of dispatch · notify-pro failed in 38") },
-            // A shot never runs it: the card waits for the approval.
-            spec("finding.fix", "Fix CI finding", .outward) { _ in .ok(summary: "TREBI-412 · Fix runbook started") },
-            // Read kind: the shot shows the change, not the approval card.
-            spec("runbook.update", "Change runbook", .read) { a in
-                await MainActor.run {
-                    let step = RunbookStep(id: "tests", name: "Write Tests", agent: "codex",
-                                           prompt: "Write the missing tests for {key} in {group}. Then run {done} --verdict done --note \"<one line>\".")
-                    RUNBOOK_UNDO.change("Change Ship") { c in
-                        guard let i = c.runtime.runbooks.firstIndex(where: { $0.id == a.string("id") }) else { return }
-                        c.runtime.runbooks[i].steps.insert(step, at: 1)
-                    }
-                }
-                return .ok(summary: "Ship is saved: Implement → Write Tests → Review Implementation → Implement Fixes.")
-            },
-            spec("ui.show", "Show a page", .read) { a in
-                let route = a.string("route") ?? "home"
-                return .ok(summary: "Shows \(route)", parts: [.navigation(route: route, focus: nil, from: "home")])
-            },
-        ]
-    }
-
-    private static func script(_ cli: ShotChatEngine, _ key: ShotChatEngine) {
-        typealias S = ShotChatEngine.Step
-        func call(_ id: String, _ tool: String, _ args: [String: JSONValue] = [:]) -> S { .event(.toolCall(ToolCall(id: id, tool: tool, args: .object(args)))) }
-        func text(_ t: String) -> S { .event(.textDelta(t)) }
-        let end: S = .event(.end(.done))
-        let usage: S = .event(.usage(AIUsage(input: 4200, output: 380)))
-        let p = assistantPrompts
-        cli.script(p["working"]!, [[
-            .event(.thoughtDelta("The user asks two things. First I read the PR and its failed run. Then I look at the session of the item.", signature: nil)),
-            text("I read the PR, the failed run and the session."),
-            call("w1", "item_context", ["key": .string("OVERSIRE-141")]),
-            call("w2", "pr_status", ["number": .int(212)]),
-            call("w3", "run_log", ["run": .string("9123")]),
-            call("w4", "session_tail", ["key": .string("OVERSIRE-141")]),
-            call("w5", "queue_list"),
-            usage, end,
-        ]])
-        cli.script(p["nav"]!, [
-            [call("n1", "ui_show", ["route": .string("item/FRITZ-17/session")]), usage, end],
-            [text("This is the session of **FRITZ-17**. The agent waits for your answer about the test plan.\n\nReplies: Answer it | Open the terminal"), usage, end],
-        ])
-        cli.script(p["approve"]!, [
-            [call("a1", "pr_status", ["number": .int(212)]), usage, end],
-            [text("CI is green and #212 has 2 approvals. I merge it with a squash."),
-             call("a2", "pr_merge", ["number": .int(212), "method": .string("squash")]), usage, end],
-        ])
-        cli.script(p["machines"]!, [
-            [call("m1", "machine_sessions", ["machine": .string("studio-mini")]),
-             call("m2", "session_tail", ["machine": .string("studio-mini")]), usage, end],
-            [text("On **studio-mini**, Claude Code works on SLING-88. It runs the Linux tests again after a fix in the parser.\n\n"
-                  + "- Started 12 min ago\n- 3 of 5 steps done\n\nReplies: Show the session | Ask it for a status"), usage, end],
-        ])
-        cli.script(p["finding"]!, [
-            [call("f1", "finding_get", ["id": .string(UIShots.rerunsID)]),
-             call("f2", "ci_jobs", ["repo": .string("trebi-ai/trebi"), "workflow": .string("dispatch")]), usage, end],
-            [text("Most second attempts are manual reruns of `dispatch` after the `notify-pro` job fails with HTTP 502 from the GitHub API. "
-                  + "The code passes each time. The job has no retry.\n\nI propose a retry with backoff in `notify-pro`, and a limit: "
-                  + "send the dispatch only when `go.mod` or `api/` changed. The limit also stops many trebi-pro runs."),
-             call("f3", "finding_fix", ["id": .string(UIShots.rerunsID), "project": .string("TREBI"), "mode": .string("session")]), usage, end],
-        ])
-        cli.script(p["runbooks"]!, [
-            [call("r1", "runbook_update", ["id": .string("ship"), "patch": .array([.object([
-                "op": .string("add"), "after": .string("implement"),
-                "step": .object(["name": .string("Write Tests"), "agent": .string("codex")]),
-            ])])]), usage, end],
-            [text("I added **Write Tests** as step 2, after Implement. It runs codex. The check is green: 4 steps.\n\nUndo on the page reverts it."), usage, end],
-        ])
-        cli.script(p["problems"]!, [[.fail(.unavailable("Claude Code reached its usage limit."))]])
-        key.script(p["problems"]!, [
-            [text("First I check that studio-mini is on."),
-             call("p1", "machine_status", ["machine": .string("studio-mini")]), usage, end],
-            [.event(.error(code: "offline", message: "studio-mini does not answer.")), end],
-        ])
-    }
-
     /// The agent claude-max of the config, while a scene hides it (`runbooks:fix`, `start:*`).
     private static var hiddenStrong: (command: String?, profile: AgentProfile?, def: AgentDef?)?
 
@@ -2728,7 +2492,7 @@ extension UIShots {
     }
 
     /// runbooks:<state>: list, open (the Implement step), problem (an error and a warning on the check line), fix (unknown agent
-    /// names with Fix buttons) or assistant (an assistant change). Each state starts from the default runbooks.
+    /// names with Fix buttons). Each state starts from the default runbooks.
     func runbooksState(_ state: String, in w: AppWindow) {
         if state != "fix" { restoreStrongAgent() }
         PROJECTS_CFG.runtime.runbooks = PROJECTS_CFG.runtime.defaultRunbooks
@@ -2762,21 +2526,12 @@ extension UIShots {
             }
             PROJECTS_CFG = c
             e.orcaAgents = { ["claude", "opencode", "omp"] }
-        case "assistant":
-            break
         default:
             print("UISHOTS bad runbooks state \(state)")
         }
         w.router.go(.settings(.runbooks))
         bus.post(.config())
         w.gate.flushNow()
-        guard state == "assistant" else { w.hideAssistant(); return }
-        w.showAssistant()
-        guard let p = w.assistantPanel, p.controller != nil else { return }
-        p.composer.clear()
-        p.newChat()
-        p.composer.textView.string = Self.assistantPrompts["runbooks"]!
-        p.composer.submit()
     }
 
     /// The config before a `start:*` scene changed it. `shootReset` puts it back.
@@ -2811,78 +2566,6 @@ extension UIShots {
         PROJECTS_CFG.setOrcaRoot(car, "/Users/fritz/Projects/carromator")
         w.router.go(.item(item.key, .overview))
         StartDialog(data: self, item: item, snap: snap, run: pick).show(in: w.window)
-    }
-
-    /// assistant:<state>: closed, setup, new, attach, working, nav, approve, machines, chats, problems.
-    func assistantState(_ state: String, in w: AppWindow) {
-        assistantOff = state == "setup"
-        if let p = w.assistantPanel, (p.controller == nil) != assistantOff { w.resetAssistant() }
-        if state == "closed" { w.hideAssistant(); return }
-        let route: Route = state == "finding" ? .insights(.findings, focus: UIShots.rerunsID) : .home
-        if w.router.current != route { w.router.go(route) }
-        w.showAssistant()
-        guard let p = w.assistantPanel, let c = p.controller else { return }
-        MainActor.assumeIsolated { if c.isRunning { c.stop() } }
-        p.composer.clear()
-        p.composer.showDrop(false)
-        p.newChat()
-        switch state {
-        case "new":
-            break
-        case "attach":
-            p.composer.textView.string = "The page is blank after the sign-in. Compare it with the log."
-            p.composer.add(AssistantAttachment(kind: .image(Self.sampleImage())))
-            p.composer.add(AssistantAttachment(kind: .file(name: "callback.log", data: Data(repeating: 65, count: 18_400))))
-            if let found = projectStore.item(key: "FRITZ-17"), let ref = found.item.ref(in: found.snap.summary.ref) {
-                p.composer.add(AssistantAttachment(kind: .mention(.item(ref), key: ref.key)))
-            }
-            p.composer.showDrop(true)
-        case "finding":
-            // The flow of "Ask the assistant", then the question.
-            guard let f = insights.findings.first(where: { $0.id == UIShots.rerunsID }) else { return }
-            w.ask(about: f)
-            p.composer.textView.string = Self.assistantPrompts[state]!
-            p.composer.submit()
-        case "chats":
-            let store = c.loop.store
-            Task { @MainActor in
-                for t in Self.sampleThreads() { try? await store.save(t) }
-                p.showChats(true)
-            }
-        default:
-            guard let text = Self.assistantPrompts[state] else { print("UISHOTS bad assistant state \(state)"); return }
-            p.composer.textView.string = text
-            p.composer.submit()
-        }
-    }
-
-    private static func sampleThreads() -> [AssistantThread] {
-        let now = Date()
-        let day: TimeInterval = 86_400
-        let plane = ProjectRef(account: AccountID(provider: "plane", id: "ocral"), id: "p1", key: "SLING")
-        let item = ItemRef(project: plane, id: "i88", key: "SLING-88", url: URL(string: "https://plane.so/ocral/SLING-88")!)
-        return [
-            AssistantThread(title: "Release checklist for v1.4", createdAt: now - 6 * day, updatedAt: now - 2 * day, engine: .localCLI, pinned: true),
-            AssistantThread(title: "Why do the Linux tests of SLING-88 fail?", createdAt: now - day - 3600, updatedAt: now - day,
-                            engine: .localCLI, subjects: [.item(item)], machines: ["studio-mini"]),
-            AssistantThread(title: "Sort the intake of this week", createdAt: now - day - 7200, updatedAt: now - day - 5000, engine: .apiKey),
-            AssistantThread(title: "Plan the cloud relay work", createdAt: now - 9 * day, updatedAt: now - 8 * day, engine: .localCLI),
-        ]
-    }
-
-    /// A small screenshot for the image chip.
-    private static func sampleImage() -> Data {
-        let img = NSImage(size: NSSize(width: 320, height: 200), flipped: false) { r in
-            NSColor(srgbRed: 0.95, green: 0.95, blue: 0.97, alpha: 1).setFill()
-            r.fill()
-            NSColor(srgbRed: 0.34, green: 0.71, blue: 0.91, alpha: 1).setFill()
-            NSRect(x: 0, y: 170, width: 320, height: 30).fill()
-            NSColor(srgbRed: 0.8, green: 0.8, blue: 0.84, alpha: 1).setFill()
-            for i in 0..<4 { NSRect(x: 24, y: 120 - CGFloat(i) * 26, width: CGFloat(220 - i * 30), height: 12).fill() }
-            return true
-        }
-        guard let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return Data() }
-        return rep.representation(using: .png, properties: [:]) ?? Data()
     }
 }
 
@@ -3009,15 +2692,6 @@ extension UIShots {
         "\u{1b}[2m╰──────────────────────────────────────────────────────────────────────────────╯\u{1b}[0m",
         "  \u{1b}[2m⏵⏵ accept edits on\u{1b}[0m",
     ].joined(separator: "\r\n")
-}
-
-/// A CI reader with no data, for the fixed screenshots.
-struct NoCIReader: CIDetailReading {
-    func run(_ repo: String, id: String) async -> Run? { nil }
-    func jobs(_ repo: String, runId: String) async -> [Job]? { nil }
-    func failures(_ repo: String, runId: String, jobs: [Job]) async -> [Failure] { [] }
-    func rawLog(_ repo: String, jobId: String) async -> String? { nil }
-    func checks(_ repo: String, sha: String) async -> [CICheck]? { nil }
 }
 
 extension UIShots {

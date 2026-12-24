@@ -1,10 +1,9 @@
 import Cocoa
-import AgentBinder
 import OverSireCore
 import RuntimeDaemon
 
-// The model lists of the agent CLIs, and of the agent kinds of Orca (OVERSIRE-1077). The daemon of the sessions machine comes first.
-// When it cannot list, AgentBinder on this Mac gives the list, with a warning.
+// The model lists of the agent CLIs, and of the agent kinds of Orca (OVERSIRE-1077). The daemon of the sessions machine lists them.
+// When it cannot, the list is empty, with the reason.
 final class AgentModelBook {
     static let shared = AgentModelBook()
     static let changed = Notification.Name("AgentModelBook.changed")
@@ -13,30 +12,23 @@ final class AgentModelBook {
 
     struct Entry: Equatable {
         var models: [AgentModel]
-        /// Nil: the list is from the sessions machine. Else why it is from this Mac, or empty.
+        /// Nil: the list is from the sessions machine. Else why it is not, or is not the live list.
         var warning: String?
     }
 
-    /// CLI → the read of its models. A failed read keeps the list from this Mac, and tries again by itself.
+    /// CLI → the read of its models. A failed read keeps the reason, and tries again by itself.
     /// An Orca agent is under its name (`orca:<id>`), with the workspace of its models in `repos`.
     private var reads: [String: PartReader<Entry>] = [:]
     private var repos: [String: String] = [:]
     var lists: [String: Entry] { reads.compactMapValues(\.value) }
     private let daemon: () -> MachineRuntime?
-    private let local: @Sendable (String) async -> [AgentModel]
     private let now: () -> Date
     private let schedule: (TimeInterval, @escaping () -> Void) -> Void
 
     init(daemon: @escaping () -> MachineRuntime? = { ENV.runtime as? MachineRuntime },
-         local: @escaping @Sendable (String) async -> [AgentModel] = { cli in
-             ((try? await LocalCLI.shared.runtime.models(Harness(cli))) ?? []).map {
-                 AgentModel(id: $0.id, name: $0.name, description: $0.description, isDefault: $0.isDefault)
-             }
-         },
          now: @escaping () -> Date = Date.init,
          schedule: @escaping (TimeInterval, @escaping () -> Void) -> Void = ChangeBus.mainAfter) {
         self.daemon = daemon
-        self.local = local
         self.now = now
         self.schedule = schedule
     }
@@ -87,7 +79,7 @@ final class AgentModelBook {
         return r
     }
 
-    /// The daemon answers first. When it fails, the list of this Mac shows with the reason, and the read fails so that the plan runs.
+    /// When the daemon fails, the reason shows, and the read fails so that the retry plan runs.
     private func fetch(_ cli: String) async throws -> Entry {
         let rt = await MainActor.run { daemon() }
         var reason: String?
@@ -107,10 +99,6 @@ final class AgentModelBook {
             }
         } else {
             reason = "No OverSire daemon runs on the sessions machine."
-        }
-        if reason != nil {
-            models = await local(cli)
-            reason! += models.isEmpty ? "" : " The list is from this Mac."
         }
         let entry = Entry(models: models.filter { $0.id != "default" }, warning: reason)
         if let failure {

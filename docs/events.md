@@ -10,7 +10,7 @@ When you add or change a feature, add its events in the same change.
 - Each row has `item`, `actorType` and `actor`. Set `parentItem` when you know it.
 - The id is `<source>:<native id>`. A poll and a webhook of the same change give the same id.
 - Prompt text and `payload` are private. Only `summary` leaves the home daemon.
-- A new provider adapter maps its activity to rows. See `docs/adding-a-provider.md`.
+- A new provider adapter maps its activity to rows. See `docs/adding-a-provider.md` in the `oversire/cli` repo.
 - A new runtime driver gives session, turn and wait rows. See `docs/adding-a-runtime.md` in the `oversire/cli` repo.
 - Fold tool calls into `turn.ended`. Do not write one row for each tool call.
 - A kind that is not in the catalog fails `ContractTests`, the conformance suites and `scripts/event-kinds-check.sh` in the cli repo.
@@ -119,7 +119,7 @@ The payload of `git.merge` has `from`, the head of the base before the merge. Th
 
 A merge with `oversire review merge` from an agent session writes `git.merge` and `item.shipped` with `actorType: agent`, the actor of the session, `onBehalf` the user and `via: cli`.
 
-The CI writes of the app (`ci.rerun`, `ci.cancel`, `ci.dispatch`, `ci.approve`) go through `CIOps`. A rerun by an agent names the agent in the `ci.rerun` row of the next poll. `ci.cancelled`, `ci.dispatched` and `ci.approved` rows are written at once. The `ci.dispatched` payload has the input keys, never the values. A command from another machine of the group has `via` `cli@<machine>`.
+The home daemon does the CI writes (`ci.rerun`, `ci.cancel`, `ci.dispatch`, `ci.approve`). A rerun by an agent names the agent in the `ci.rerun` row of the next read. `ci.cancelled`, `ci.dispatched` and `ci.approved` rows are written at once. The `ci.dispatched` payload has the input keys, never the values. A command from another machine of the group has `via` `cli@<machine>`.
 
 Verify writes rows with `via` `verify`. `verify.run.ended` has one row for each run that executed. The counts `shared` and `cached` in its payload tell how many requests the run answered. The payload has `waitMs`, the time in the queue, and `path`, the folder from the repo root. Each field is absent when the run has no value for it. A cached answer writes no row. `verify.run.stalled` has one row for each stall of a running run: no output and no CPU time for 5 min. Only the machine that runs the command writes it. The id has the number of the stall (`verify:<run>:stalled:<n>`). The payload has `idleMs`, `episode` and, on macOS, `screenLocked`. `verify.toolchain.installed` has one row for each pinned tool that a machine installs before a run, with the tool, the version, the source and the time. `verify.deps.installed` has one row for each install of the project packages (or run of the prepare command) that a machine does for a run, with the manager, the lockfile and the time. `verify.status.posted` has one row for each commit status that the daemon posts. `verify.finding.opened` is a system row of a detector. `verify.finding.changed` has the old and the new state of a finding, for each action of a human, an agent or a detector. `verify.map.changed` has one row for each change of a test map. Its id has the revision, or the action and a time when the revision stays the same.
 
@@ -146,15 +146,15 @@ A WORKER writes one `group.home_recovered` row when it becomes the home because 
 
 A change of the Verify placement writes `settings.changed` with `section: verify`. The home daemon writes the keys `order` and `place` for a change from any client, with `actorType: human` and `via` `app@<machine>` of the caller (a loopback caller is this machine). The app writes the keys `slots` and `takeRemote`.
 
-The CI poll of the app writes `ci.stuck` once for each run attempt that waits more than 1 h, or that a newer run of the same workflow and branch passed. The actor is `stuck-runs` (type system).
+The CI poll of the home daemon writes `ci.stuck` once for each run attempt that waits more than 1 h, or that a newer run of the same workflow and branch passed. The actor is `stuck-runs` (type system).
 
-`oversire vendor run` writes one `vendor.call` row for each run of a vendor CLI. The summary has the CLI name, the subcommand words and the exit code, never the args. The daemon writes this row for the runs that it does, as the app does for its own. The app writes no row for a refused call.
+`oversire vendor run` writes one `vendor.call` row for each run of a vendor CLI. The summary has the CLI name, the subcommand words and the exit code, never the args. The daemon writes this row. A refused call writes no row.
 
 `oversire vendor skill` is a read. It writes no row.
 
 `oversire ticket new|plan|work` writes one `session.claimed` row when the start key of the session changes. A second bind with the same key writes no row.
 
-`oversire vendor install` writes one `vendor.installed` row for a new or updated OverSire copy of a vendor CLI, and `oversire vendor remove` writes one `vendor.removed` row. An install of the version that is there already, or a remove with no OverSire copy, writes no row. The daemon also writes these rows.
+`oversire vendor install` writes one `vendor.installed` row for a new or updated OverSire copy of a vendor CLI, and `oversire vendor remove` writes one `vendor.removed` row. An install of the version that is there already, or a remove with no OverSire copy, writes no row. The daemon writes these rows.
 
 The daemon writes the vendor rows of the changes that it does: `oversire vendor account add|rm` on a machine with no app, and `rm` of an account that the daemon added. The id is `account:<machine>:<call id>`. The actor is the person of the CLI, with `via` `cli`. A hand-over from the app writes no row.
 
@@ -165,7 +165,7 @@ A write from an `oversire` command (an app call) names the agent as the actor. T
 ## The path
 
 1. **The daemon.** `cli/capture` writes the rows of the hook calls, the session book, the questions, the reviews, the runbook steps and the queue. `cli/gitwatch` reads the reflogs and writes the git rows. A working session in a worktree makes its git rows agent rows.
-2. **The app.** `ProviderEvents` (`TrackerEvents`, `ChangeEvents`, `CIEvents`) maps each poll to rows. A poll with no change gives no row. `EventDesk` writes the rows of your actions in the app. An action from a notification runs the same app action, and writes the same rows. `EventSender` keeps the rows until a daemon takes them: the local daemon first, else the home daemon.
+2. **The app.** `EventDesk` writes the rows of your actions in the app. An action from a notification runs the same app action, and writes the same rows. `EventSender` keeps the rows until a daemon takes them: the local daemon first, else the home daemon.
    **The daemon reader.** The home daemon (`cli/poll`) reads the repos and the tracker projects, compares each answer with the stored state, and writes one row for each difference: `ci.*`, `pr.*`, `item.*`, `comment.created`, `intake.created` and `epic.*`. The ids are those of the app and of a webhook, so a repeat is dropped. A pull request or epic of a first read gives no row, and a run older than 3 days gives none. `VendorMark` of a refresh names the agent or the system as the actor.
 3. **The outbox.** A member daemon sends its rows to `POST /v1/events` of the home daemon, in `seq` order, at least once. When the home does not answer, the rows wait and the outbox tries again: 2 s, then twice as long, at most 5 min. The home drops a repeat by its id. The `at` time stays the time of the change.
 4. **The spool.** When the daemon does not answer a writer, the writer keeps the rows in `<data>/events.spool`. `oversire ticket applied` is such a writer. A refusal or a server error is not spooled. The daemon reads the spool at the start and each 10 s.

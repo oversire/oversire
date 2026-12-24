@@ -70,7 +70,7 @@ final class WorkPage: Page {
     /// Your finished root items: finished in the "Hide Done items after" window, or with cleanup left at any age. Newest first.
     static func done(_ data: AppData, now: Date = Date()) -> [Entry] {
         done(Array(data.projectStore.snapshots.values), days: PROJECTS_CFG.hideDoneAfterDays, now: now) {
-            !data.cleaner.lines($0, data: data).isEmpty
+            !data.cleaner.lines($0).isEmpty
         }.map { ($0.item, $0.snap, data.workstreams.stream($0.item.key)) }
     }
 
@@ -224,7 +224,7 @@ final class WorkPage: Page {
         let list = WorkPage.done(data).filter { !FAVORITES.contains($0.item.key) }
         guard !list.isEmpty else { return [] }
         let job = data.statusJob
-        let cleanups = Dictionary(list.map { ($0.item.key, data.cleaner.lines($0.item.key, data: data)) }, uniquingKeysWith: { a, _ in a })
+        let cleanups = Dictionary(list.map { ($0.item.key, data.cleaner.lines($0.item.key)) }, uniquingKeysWith: { a, _ in a })
         let left = cleanups.values.filter { !$0.isEmpty }.count
         let note = WorkPage.doneNote(days: PROJECTS_CFG.hideDoneAfterDays)
         let fold = fold(.done)

@@ -1,5 +1,4 @@
 import AppKit
-import OverSireAssistant
 import OverSireCore
 import OverSireSync
 import OverSireTestKit
@@ -41,6 +40,9 @@ final class MapMenuTests: XCTestCase {
     private var savedMachines: MachineHub?
     private var hub: MachineHub?
     private var daemon: FakeDaemon?
+    private final class Sent: @unchecked Sendable { var calls: [MemberCallRequest] = [] }
+    private var sent: Sent?
+    private var savedForward: (@Sendable (MemberCallRequest) async throws -> AppCallResult)?
 
     /// The app, one window and the sample cost half a second the first time. They come here, so no test pays for them.
     override class func setUp() {
@@ -77,10 +79,16 @@ final class MapMenuTests: XCTestCase {
         MapMany.planTogether = nil
         MapMany.shipInOrder = nil
         MapMany.addToQueue = nil
-        if let saved { ENV.machines = savedMachines; PROJECTS_CFG = saved; RUNBOOKS.set([]) }
+        if let saved {
+            ENV.machines = savedMachines
+            PROJECTS_CFG = saved
+            RUNBOOKS.set([])
+            host.data.actions.forward = savedForward
+        }
         self.saved = nil
         hub = nil
         daemon = nil
+        sent = nil
         super.tearDown()
     }
 
@@ -349,13 +357,11 @@ final class MapMenuTests: XCTestCase {
     func testPlanRunsThePlanRunbookOfTheProject() async throws {
         try await useDaemon()
         menu.perform(.plan("OVERSIRE-431"), anchor: map)
-        let fake = try XCTUnwrap(daemon)
-        let started = await Wait.until { fake.runbooks.all.count == 1 }
+        let sent = try XCTUnwrap(sent)
+        let started = await Wait.until { !sent.calls.isEmpty }
         XCTAssertTrue(started, "the daemon got the start")
-        let run = try XCTUnwrap(fake.runbooks.all.first)
-        XCTAssertEqual(run.runbook.id, "plan", "the Plan runbook of the project")
-        XCTAssertEqual(run.item.key, "OVERSIRE-431")
-        XCTAssertEqual(run.repo, "/src/oversire")
+        XCTAssertEqual(sent.calls.map(\.action), ["runbook.start"])
+        XCTAssertEqual(sent.calls.first?.args, .object(["key": .string("OVERSIRE-431"), "id": .string("plan")]), "the Plan runbook of the project")
         let shown = await Wait.until { await MainActor.run { PageToast.current?.text == "Plan runs on OVERSIRE-431" } }
         XCTAssertTrue(shown, "the start shows a toast")
         let toast = try XCTUnwrap(PageToast.current)
@@ -368,12 +374,10 @@ final class MapMenuTests: XCTestCase {
     func testShipRunsTheShipRunbookOfTheProject() async throws {
         try await useDaemon()
         menu.perform(.ship("OVERSIRE-431"), anchor: map)
-        let fake = try XCTUnwrap(daemon)
-        let started = await Wait.until { fake.runbooks.all.count == 1 }
+        let sent = try XCTUnwrap(sent)
+        let started = await Wait.until { !sent.calls.isEmpty }
         XCTAssertTrue(started, "the daemon got the start")
-        let run = try XCTUnwrap(fake.runbooks.all.first)
-        XCTAssertEqual(run.runbook.id, "ship", "the Ship runbook of the project")
-        XCTAssertEqual(run.item.key, "OVERSIRE-431")
+        XCTAssertEqual(sent.calls.first?.args, .object(["key": .string("OVERSIRE-431"), "id": .string("ship")]), "the Ship runbook of the project")
         let shown = await Wait.until { await MainActor.run { PageToast.current?.text == "Ship runs on OVERSIRE-431" } }
         XCTAssertTrue(shown, "the start shows a toast")
     }
@@ -410,6 +414,8 @@ final class MapMenuTests: XCTestCase {
 
     func testAddABlockerRunsTheRelationAction() async throws {
         let rig = try await EpicRig()
+        let calls = ForwardCalls()
+        rig.d.actions.forward = calls.forward
         let host = MenuHost(rig.d)
         let menu = try await rigMenu(rig, host: host)
         menu.perform(.addBlocker(rig.items[1].key), anchor: map)
@@ -421,42 +427,40 @@ final class MapMenuTests: XCTestCase {
         let field = sheet?.contentView?.descendant { ($0 as? NSTextField)?.isEditable == true } as? NSTextField
         XCTAssertEqual(field?.stringValue, "FAKE-1", "a click on an item puts its key in the field")
         sheet?.primaryButton?.onClick?()
-        let related = await Wait.until { (try? await rig.fake.relations(of: rig.items[1]))?.contains { $0.kind == .blockedBy && $0.item.key == "FAKE-1" } == true }
-        XCTAssertTrue(related, "FAKE-2 waits for FAKE-1")
+        _ = await Wait.until { !calls.actions.isEmpty }
+        XCTAssertEqual(calls.actions, ["item.relate"])
+        XCTAssertEqual(calls.args, [.object(["key": .string("FAKE-2"), "kind": .string("blockedBy"), "other": .string("FAKE-1")])], "FAKE-2 waits for FAKE-1")
     }
 
     func testRemoveLinkAsksThenRemovesTheRelation() async throws {
         let rig = try await EpicRig()
+        let calls = ForwardCalls()
+        rig.d.actions.forward = calls.forward
         let host = MenuHost(rig.d)
         let menu = try await rigMenu(rig, host: host)
-        _ = await rig.d.actions.run("item.relate", ActionArgs(.object(["key": .string(rig.items[1].key), "kind": .string("blockedBy"), "other": .string(rig.items[0].key)])))
-        let added = await Wait.until { (try? await rig.fake.relations(of: rig.items[1]))?.isEmpty == false }
-        XCTAssertTrue(added)
         // Cancel: the relation stays.
         menu.confirmRemove = { info, window, yes in
             XCTAssertEqual(info, "FAKE-2 no longer waits for FAKE-1.")
             XCTAssertTrue(window === self.win)
         }
         menu.perform(.removeLink(from: rig.items[1].key, to: rig.items[0].key), anchor: map)
-        let still = try await rig.fake.relations(of: rig.items[1])
-        XCTAssertEqual(still.map(\.item.key), ["FAKE-1"])
-        // Remove: the item of the project loses the relation.
+        // Remove: the daemon gets the removal.
         menu.confirmRemove = { _, _, yes in yes() }
         menu.perform(.removeLink(from: rig.items[1].key, to: rig.items[0].key), anchor: map)
-        let gone = await Wait.until { (try? await rig.fake.relations(of: rig.items[1]))?.isEmpty == true }
-        XCTAssertTrue(gone, "the tracker got the removal")
+        _ = await Wait.until { !calls.actions.isEmpty }
+        XCTAssertEqual(calls.args, [.object(["key": .string("FAKE-2"), "kind": .string("blockedBy"), "other": .string("FAKE-1"), "remove": .bool(true)])])
     }
 
     func testPinPutsTheFirstKeyAtTheTopOfTheQueue() async throws {
         let rig = try await EpicRig()
+        let calls = ForwardCalls()
+        rig.d.actions.forward = calls.forward
         let host = MenuHost(rig.d)
         let menu = try await rigMenu(rig, host: host)
         menu.perform(.pin([rig.items[0].key, rig.items[1].key]), anchor: map)
-        let storeKey = rig.fake.project.storeKey
-        let pinned = await Wait.until { await MainActor.run { PageToast.current?.text == "\(rig.items[0].key) is first in the queue of FAKE." } }
-        XCTAssertTrue(pinned, "the first key in map order goes to the top, and the result shows")
-        let pins = await MainActor.run { rig.d.queue.pins(storeKey) }
-        XCTAssertEqual(pins, [rig.items[0].key])
+        _ = await Wait.until { !calls.actions.isEmpty }
+        XCTAssertEqual(calls.actions, ["queue.pin"])
+        XCTAssertEqual(calls.args, [.object(["key": .string(rig.items[0].key), "off": .bool(false)])], "the first key in map order goes to the top")
     }
 
     // MARK: Rigs
@@ -479,6 +483,13 @@ final class MapMenuTests: XCTestCase {
         ENV.machines = hub
         daemon = fake
         self.hub = hub
+        let sent = Sent()
+        self.sent = sent
+        savedForward = host.data.actions.forward
+        host.data.actions.forward = { r in
+            sent.calls.append(r)
+            return AppCallResult(id: "m", status: .ok, summary: "")
+        }
         try await hub.runtime("mba")?.refresh()
     }
 

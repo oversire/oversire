@@ -1,10 +1,7 @@
 import Foundation
-import CIGitHubActions
-import CodeHostGitHub
 import OverSireCore
 import OverSireSync
 import Security
-import TrackerPlane
 
 // Moves the data of a Cat Eye install to OverSire on the first start.
 // It copies and never deletes, so the old app still works.

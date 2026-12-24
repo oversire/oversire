@@ -54,6 +54,32 @@ public struct CloudLoginResult: Hashable, Codable, Sendable {
     }
 }
 
+/// PUT /v1/cloud/account: the sign-in that the app hands over to the home daemon.
+public struct CloudHandover: Hashable, Codable, Sendable {
+    public let hub: String
+    public let device: String
+    public let token: String
+    public let on: Bool
+
+    public init(hub: String, device: String, token: String, on: Bool) {
+        self.hub = hub
+        self.device = device
+        self.token = token
+        self.on = on
+    }
+}
+
+/// `signedOut`: a person signed this device out on the home daemon.
+public struct CloudHandoverAnswer: Hashable, Codable, Sendable {
+    public let taken: Bool
+    public let signedOut: Bool
+
+    public init(taken: Bool, signedOut: Bool) {
+        self.taken = taken
+        self.signedOut = signedOut
+    }
+}
+
 /// The answer to GET /v1/whoami. An old relay sends only `deviceId`.
 public struct WhoAmI: Hashable, Codable, Sendable {
     public let deviceId: String

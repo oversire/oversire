@@ -3,14 +3,13 @@ import OverSireCore
 @testable import OverSireApp
 
 final class ProjectLookupTests: XCTestCase {
-    private func of(tracked: Bool = true, fetching: Bool = false, error: String? = nil, catalogBusy: Bool = false,
+    private func of(tracked: Bool = true, error: String? = nil, catalogBusy: Bool = false,
                     asked: Bool = true, inCatalog: Bool = true) -> ProjectLookup {
-        .of(tracked: tracked, fetching: fetching, error: error, catalogBusy: catalogBusy, asked: asked, inCatalog: inCatalog)
+        .of(tracked: tracked, error: error, catalogBusy: catalogBusy, asked: asked, inCatalog: inCatalog)
     }
 
     func testTrackedWithNoItemsLoads() {
         XCTAssertEqual(of(), .loading)
-        XCTAssertEqual(of(fetching: true, error: "403 Forbidden"), .loading)
     }
 
     func testFailedFetchShowsTheError() {
@@ -62,7 +61,6 @@ final class ProjectLookupTests: XCTestCase {
 
     func testTrackPublishesWhenTheTrackedSetChanges() {
         let d = TestAppData()
-        d.projectStore.hold = true
         var got: [DataChange] = []
         d.projectStore.onChange = { got.append($0) }
         let p = ProjectSummary(ref: ProjectRef(workspace: "acme", id: "p1"), identifier: "MCPQ", title: "MCP query", url: "", closed: false)
@@ -88,7 +86,6 @@ final class ProjectLookupTests: XCTestCase {
 
     func testTrackDropsSnapshotsOfUntrackedProjects() throws {
         let d = TestAppData()
-        d.projectStore.hold = true
         let old = acme("ocral", "p1"), new = acme("bt", "p2")
         d.projectStore.seed(old)
         d.projectStore.seed(new)
@@ -101,7 +98,6 @@ final class ProjectLookupTests: XCTestCase {
 
     func testEmptyTrackKeepsSnapshots() {
         let d = TestAppData()
-        d.projectStore.hold = true
         let old = acme("ocral", "p1")
         d.projectStore.seed(old)
         d.projectStore.track([], live: [])
@@ -110,7 +106,6 @@ final class ProjectLookupTests: XCTestCase {
 
     func testClientTrackKeepsSnapshots() {
         let d = TestAppData()
-        d.projectStore.hold = true
         d.projectStore.client = true
         let old = acme("ocral", "p1"), new = acme("bt", "p2")
         d.projectStore.seed(old)
@@ -120,7 +115,6 @@ final class ProjectLookupTests: XCTestCase {
 
     func testSnapshotByKeyPrefersTheTrackedProject() {
         let d = TestAppData()
-        d.projectStore.hold = true
         let old = acme("ocral", "p1", fetched: 100), new = acme("bt", "p2")
         d.projectStore.track([new.summary], live: [])
         d.projectStore.seed(old)
@@ -131,7 +125,6 @@ final class ProjectLookupTests: XCTestCase {
 
     func testSnapshotByKeyWaitsForTheTrackedProject() {
         let d = TestAppData()
-        d.projectStore.hold = true
         let old = acme("ocral", "p1"), new = acme("bt", "p2")
         d.projectStore.track([new.summary], live: [])
         d.projectStore.seed(old)
@@ -140,7 +133,6 @@ final class ProjectLookupTests: XCTestCase {
 
     func testSnapshotByKeyWithNoTrackedProjectTakesTheNewest() {
         let d = TestAppData()
-        d.projectStore.hold = true
         let old = acme("ocral", "p1", fetched: 0), new = acme("bt", "p2", fetched: 50)
         d.projectStore.seed(old)
         d.projectStore.seed(new)
@@ -149,7 +141,6 @@ final class ProjectLookupTests: XCTestCase {
 
     func testItemKeyPrefersTheTrackedProject() {
         let d = TestAppData()
-        d.projectStore.hold = true
         let old = acme("ocral", "p1", items: [("i1", "ACME-1")]), new = acme("bt", "p2", items: [("i2", "ACME-1")])
         d.projectStore.track([new.summary], live: [])
         for _ in 0..<5 {

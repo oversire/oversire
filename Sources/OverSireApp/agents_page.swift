@@ -1,6 +1,5 @@
 import AppKit
 import OverSireCore
-import OverSireAssistant
 import OverSireSync
 
 // The agents: runner sessions of the cloud, then the sessions that need you and all worktrees. Views › Activity shows the Orca events.
@@ -79,7 +78,7 @@ final class AgentsPage: Page {
 
         let shown = all ? cards : active
         let lines = Dictionary(uniqueKeysWithValues: shown.compactMap { c in
-            cardKey(c).flatMap { data.cleaner.line(card: c, key: $0, data: data) }.map { (c.id, $0) }
+            cardKey(c).flatMap { data.cleaner.line(card: c, key: $0) }.map { (c.id, $0) }
         })
         let safe = shown.filter { lines[$0.id].map { $0.safe && $0.removable } == true }
         let unsafe = shown.filter { lines[$0.id].map { !($0.safe && $0.removable) } == true }
@@ -198,9 +197,10 @@ final class AgentsPage: Page {
     }
 
     private func link(_ u: WorktreeScanBook.Unlinked, key: String) {
-        let r = data.binder.link(key: key, dir: u.dir, machine: u.machine, branch: u.info.branch, source: .link, actor: .user)
-        if case .failure(let e)? = r { AlertConfirm.tell("OverSire could not link the worktree.", info: e.message.prefix(1).uppercased() + e.message.dropFirst(), in: view.window) }
-        reload()
+        data.actions.run("item.bindWorktree", u.bindArgs(key)) { [weak self] r in
+            if case .ok = r {} else { AlertConfirm.tell("OverSire could not link the worktree.", info: r.summary.prefix(1).uppercased() + r.summary.dropFirst(), in: self?.view.window) }
+            self?.reload()
+        }
     }
 
     private func runnerTitle(_ s: RunnerSession) -> String {
@@ -246,7 +246,7 @@ final class AgentsPage: Page {
         guard l.removable else { return }
         let run = { [weak self] in
             guard let self else { return }
-            self.data.actions.run("worktree.remove", ["key": .string(key), "lines": .array([.string(l.id)]), "force": .bool(!l.safe)]) { [weak self] in self?.failed($0) }
+            self.data.cleaner.remove(key, ["lines": .array([.string(l.id)]), "force": .bool(!l.safe)], data: self.data) { [weak self] in self?.failed($0) }
             self.reload()
         }
         guard ask || !l.safe else { run(); return }
@@ -268,7 +268,7 @@ final class AgentsPage: Page {
         AlertConfirm.ask("Remove \(cards.count) worktree\(cards.count == 1 ? "" : "s")?", info: info, button: "Remove", in: view.window) { [weak self] in
             guard let self else { return }
             for k in keys {
-                self.data.actions.run("worktree.remove", ["key": .string(k)]) { [weak self] in self?.failed($0) }
+                self.data.cleaner.remove(k, data: self.data) { [weak self] in self?.failed($0) }
             }
             self.reload()
         }

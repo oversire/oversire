@@ -2,7 +2,7 @@ import OverSireCore
 import XCTest
 @testable import OverSireApp
 
-/// A client sends the changes of the shared sections to home (OVERSIRE-529).
+/// Each Mac sends the changes of the shared sections to the home daemon (OVERSIRE-529, OVERSIRE-1253).
 final class ClientSettingsTests: XCTestCase {
     /// The settings of this Mac, in place of the globals.
     final class Mac: @unchecked Sendable {
@@ -17,11 +17,14 @@ final class ClientSettingsTests: XCTestCase {
 
     private let base = homeSettings(from: AppConfig(repos: ["o/r"]))
 
-    private func rig() throws -> (ClientSettings, Mac, Calls) {
+    private func rig(doc: Bool = true) throws -> (ClientSettings, Mac, Calls) {
         let cs = ClientSettings()
         let mac = Mac(base), calls = Calls()
         cs.current = { mac.settings }
         cs.adopt = { mac.settings = $0 }
+        cs.saved = { [base] in base }
+        cs.isHome = { false }
+        cs.keep = {}
         cs.changed = {}
         cs.sent = {}
         cs.sourceName = { "mbp" }
@@ -29,7 +32,7 @@ final class ClientSettingsTests: XCTestCase {
             calls.sent.append(req)
             return try calls.answer()
         }
-        cs.received(try MirrorCodec.body(base))
+        if doc { cs.received(try MirrorCodec.body(base)) }
         return (cs, mac, calls)
     }
 
@@ -61,6 +64,40 @@ final class ClientSettingsTests: XCTestCase {
         cs.sync()
         try await Task.sleep(nanoseconds: 30_000_000)
         XCTAssertEqual(calls.sent.count, 1)
+    }
+
+    func testAChangeBeforeTheFirstDocGoesAfterIt() async throws {
+        let (cs, mac, calls) = try rig(doc: false)
+        flip(mac)
+        let mine = mac.settings.agents.enhanceVague
+        cs.sync()
+        XCTAssertEqual(cs.state, .idle)
+        XCTAssertTrue(calls.sent.isEmpty)
+        cs.received(try MirrorCodec.body(base))
+        XCTAssertEqual(mac.settings.agents.enhanceVague, mine)
+        await wait(cs) { $0 == .idle }
+        XCTAssertEqual(calls.sent.map { $0.args["section"]?.string }, ["agents"])
+    }
+
+    func testTheHomeMacKeepsTheDocAndSendsWhatTheDaemonHasNot() async throws {
+        let (cs, mac, calls) = try rig()
+        var kept: HomeSettings?
+        cs.isHome = { true }
+        cs.keep = { kept = mac.settings }
+        flip(mac)
+        cs.sync()
+        await wait(cs) { $0 == .idle }
+        XCTAssertEqual(calls.sent.count, 1)
+        cs.received(try MirrorCodec.body(homeSettings(from: AppConfig(repos: ["x/y"]))))
+        XCTAssertEqual(kept?.repos, ["x/y"], "an adopted value goes to the file")
+        // The doc of a daemon with no value for a section: this Mac gives it.
+        var empty = homeSettings(from: AppConfig(repos: []))
+        empty.hashes["repos"] = nil
+        cs.received(try MirrorCodec.body(empty))
+        XCTAssertEqual(mac.settings.repos, ["x/y"])
+        await wait(cs) { $0 == .idle }
+        XCTAssertEqual(calls.sent.last?.args["section"]?.string, "repos")
+        XCTAssertEqual(calls.sent.last?.args["baseHash"]?.string, HomeSettings.hash(empty.value(.repos)))
     }
 
     func testOverlayLaysTheCachedValueOverAConfig() throws {

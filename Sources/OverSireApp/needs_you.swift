@@ -1,6 +1,5 @@
 import AppKit
 import OverSireCore
-import OverSireAssistant
 import OverSireAI
 
 extension Tone {

@@ -1,6 +1,5 @@
 import AppKit
 import OverSireCore
-import OverSireAssistant
 import XCTest
 @testable import OverSireApp
 

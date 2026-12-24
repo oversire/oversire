@@ -1,7 +1,6 @@
 import Cocoa
 import OverSireCore
 import OverSireSync
-import OverSireAssistant
 
 // A chip that opens a menu of choices, for status, priority and the like.
 final class MenuChip: Chiplet {
@@ -134,7 +133,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
             if k != key {
                 timeline = nil; timelineFailed = false; tail = []
                 descEditor = nil; savedAt = nil; lastCurrent = nil
-                localLook = JOURNAL.lastLook(k)
+                localLook = data.projectStore.marks.lastLook(k)
                 openedAt = Date()
                 recapOpen = false
                 timelinePin = nil
@@ -143,7 +142,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
                 timeTree = true
                 timeTurn = nil
                 timeWantedTurn = nil
-                JOURNAL.look(k, at: openedAt)
+                data.projectStore.marks.look(k, at: openedAt)
             }
             tailAt = .distantPast
             dropLive()
@@ -461,7 +460,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
 
     private func headRow(snap: ProjectSnapshot, item: Item) -> PageRow {
         let prog = snap.progress(of: item.id)
-        let cleanup = data.cleaner.lines(item.key, data: data)
+        let cleanup = data.cleaner.lines(item.key)
         return PageRow("head", item, snap.summary, snap.statusOptions, prog.done, prog.total, snap.openSubItems(of: item.id),
                        snap.canCloseParent(item), data.questions.count(key: key), saving, data.queue.contains(key),
                        Self.sig(cleanup, data.statusJob.item(key)), canEnhance, refining,
@@ -485,15 +484,24 @@ final class ItemPage: Page, NSTextFieldDelegate {
         if asks > 0 { top.append(Pill(.question, text: "Waits for you · \(asks) question\(asks == 1 ? "" : "s")")) }
         if let sib = trail(snap, item).siblings { top.append(siblingStepper(sib)) }
         let keyLine = NSStackView(h: top, spacing: 8)
-        var chips: [NSView] = [statusChip(snap: snap, item: item)]
+        // A write runs in the daemon: its controls are off until the answer.
+        let waits = saving.map { "Saving \($0)…" }
+        let status = statusChip(snap: snap, item: item)
+        status.gate = status.gate ?? waits
+        var chips: [NSView] = [status]
         if !snap.isDoneWithOpenSubItems(item),
            let c = ItemLine.finishChip(item, snap: snap, cleanup: cleanup) { chips.append(c) }
         if snap.canCloseParent(item), let done = snap.firstState(group: "completed", else: .done) {
             let b = ActionButton("Close parent?", style: .link) { [weak self] in self?.save("status", "item.setStatus", done.id) }
             b.toolTip = "All sub-items are finished. Set \(item.key) to \(done.name)."
+            b.isEnabled = saving == nil
             chips.append(b)
         }
-        if snap.hasPriority { chips.append(priorityChip(item)) }
+        if snap.hasPriority {
+            let c = priorityChip(item)
+            c.gate = c.gate ?? waits
+            chips.append(c)
+        }
         if let c = epicChip(snap: snap, item: item) { chips.append(c) }
         chips += item.labels.prefix(4).map { Chiplet($0, symbol: "tag") as NSView }
         if !item.assignees.isEmpty { chips.append(Chiplet(item.assignees.joined(separator: ", "), symbol: "person")) }
@@ -542,7 +550,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
                 menu.addItem(.separator())
                 starts.agents(item, snap: snap, at: b).items.forEach { menu.addItem($0) }
                 if self.data.has(.runbooks), RUNBOOKS.run(for: item.key)?.state.isOpen != true {
-                    starts.runbooks(into: menu, item, snap: snap, at: b) { [weak self] _ in self?.go(.item(item.key, .runbook)) }
+                    starts.runbooks(into: menu, item, snap: snap, at: b) { [weak self] in self?.go(.item(item.key, .runbook)) }
                 }
                 menu.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.height + 2), in: more)
             }
@@ -587,7 +595,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         }
     }
 
-    private func statusChip(snap: ProjectSnapshot, item: Item) -> NSView {
+    private func statusChip(snap: ProjectSnapshot, item: Item) -> Chiplet {
         let opt = snap.option(item.statusOptionId)
         let open = snap.isDoneWithOpenSubItems(item) ? snap.openSubItems(of: item.id) : 0
         let name = (opt?.name ?? "No status") + (open > 0 ? " · \(open) sub-item\(open == 1 ? "" : "s") open" : "")
@@ -661,7 +669,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
 
     // The card updates in place, so a check or a run does not build the page again.
     private func cleanupRow(_ item: Item) -> PageRow? {
-        let lines = data.cleaner.lines(item.key, data: data)
+        let lines = data.cleaner.lines(item.key)
         guard !lines.isEmpty else { return nil }
         let off = cleanupOff, running = data.cleaner.running.contains(item.key.uppercased())
         return PageRow("cleanup", Self.sig(lines), off, running, update: { ($0 as? CleanupCard)?.show(lines, off: off, running: running) }) { [unowned self] in
@@ -677,9 +685,9 @@ final class ItemPage: Page, NSTextFieldDelegate {
 
     // The Cleaner posts a change for this item when the run starts and ends.
     private func runCleanup() {
-        let chosen = data.cleaner.lines(key, data: data).filter { $0.safe && $0.removable && !cleanupOff.contains($0.id) }
+        let chosen = data.cleaner.lines(key).filter { $0.safe && $0.removable && !cleanupOff.contains($0.id) }
         guard !chosen.isEmpty else { return }
-        data.actions.run("worktree.remove", ["key": .string(key), "lines": .array(chosen.map { .string($0.id) })]) { [weak self] r in
+        data.cleaner.remove(key, ["lines": .array(chosen.map { .string($0.id) })], data: data) { [weak self] r in
             guard let self else { return }
             let failed: Bool = { if case .ok = r { return false } else { return true } }()
             guard failed || self.note != nil else { return }
@@ -688,7 +696,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         }
     }
 
-    private func priorityChip(_ item: Item) -> NSView {
+    private func priorityChip(_ item: Item) -> Chiplet {
         let cur = item.fields["Priority"] ?? "None"
         return MenuChip(cur == "None" ? "No priority" : cur, symbol: "flag") { [weak self] in
             StatusOption.priorities.map { p in
@@ -828,6 +836,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
 
     // `what` names the busy chip. `action` takes the key and one option id.
     private func save(_ what: String, _ action: String, _ option: String) {
+        guard saving == nil else { return }
         saving = what
         note = nil
         reload()
@@ -1004,9 +1013,10 @@ final class ItemPage: Page, NSTextFieldDelegate {
         for u in rows {
             menu.addItem(ClosureItem("\(u.dir) on \(u.machine)") { [weak self] in
                 guard let self else { return }
-                let r = self.data.binder.link(key: item.key, dir: u.dir, machine: u.machine, branch: u.info.branch, source: .link, actor: .user)
-                if case .failure(let e)? = r { self.note = (.bad, "Could not link: \(e.message)") }
-                self.reload()
+                self.data.actions.run("item.bindWorktree", u.bindArgs(item.key)) { [weak self] r in
+                    if case .ok = r {} else { self?.note = (.bad, "Could not link: \(r.summary)") }
+                    self?.reload()
+                }
             })
         }
         menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
@@ -1121,7 +1131,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
                 guard let self else { return }
                 let args: [String: JSONValue] = ["key": .string(self.key), "name": .string(name), "mimeType": .string(mime), "data": .string(bytes.base64EncodedString())]
                 self.data.actions.run("item.attach", args) { r in
-                    if case .ok(_, let d, _) = r, let id = d?["id"]?.string { done(.success(id)) }
+                    if case .ok(_, let d) = r, let id = d?["id"]?.string { done(.success(id)) }
                     else { done(.failure(.vendor(code: "attach", message: r.summary))) }
                 }
             }
@@ -1176,7 +1186,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         descEditor = nil
         lastCurrent = nil
         if let pk = data.projectStore.item(key: key)?.key {
-            data.projectStore.refresh([pk], force: true, priority: .user) { [weak self] _ in self?.reload() }
+            data.projectStore.refresh([pk]) { [weak self] _ in self?.reload() }
         }
         reload()
     }
@@ -1319,8 +1329,8 @@ final class ItemPage: Page, NSTextFieldDelegate {
                                            + "An area has lower-case letters, digits and hyphens. At most \(ItemAreas.maxAreas) areas.",
                                        buttons: ["Save", "Cancel"], accessory: f, focus: f))
         guard r.button == 0 else { return }
-        data.areas.save(f.stringValue.split(separator: ",").map(String.init), for: ref)
-        reload()
+        let areas = f.stringValue.split(separator: ",").map { JSONValue.string(String($0)) }
+        data.actions.run("item.setAreas", ["key": .string(item.key), "areas": .array(areas)]) { [weak self] in self?.saved($0) }
     }
 
     private func suggestion(_ item: Item) -> NSView {
@@ -1676,7 +1686,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         }
         let job = data.statusJob
         let print = kids.map { k in
-            ItemLine.hash(k, snap: snap, stream: data.workstreams.stream(k.key), status: job.item(k.key), cleanup: data.cleaner.lines(k.key, data: data))
+            ItemLine.hash(k, snap: snap, stream: data.workstreams.stream(k.key), status: job.item(k.key), cleanup: data.cleaner.lines(k.key))
         }
         rows.append(PageRow("list", print, progress.total) { [unowned self] in
             let list = StickyListCard.table(kids.isEmpty ? nil : self.subTable)
@@ -1686,7 +1696,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
                     if !lane.priority.isEmpty { list.add(WorkPage.laneRow(lane)) }
                     for e in lane.entries {
                         list.add(ItemLine(e.item, snap: snap, stream: self.data.workstreams.stream(e.item.key), status: job.item(e.item.key), layout: self.subTable,
-                                          cleanup: self.data.cleaner.lines(e.item.key, data: self.data)) { [weak self] in self?.go($0) })
+                                          cleanup: self.data.cleaner.lines(e.item.key)) { [weak self] in self?.go($0) })
                     }
                 }
             }
@@ -1718,7 +1728,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
             out.append(Event(source: .github, text: "\(r.run.workflowName ?? r.run.name) #\(r.run.number) \(t.word.lowercased()) on \(r.run.headBranch)",
                              at: r.run.lastActivity, route: .run(repo: r.repo, id: r.run.id)))
         }
-        // PRs and sessions come from the work facts, as in the assistant. Sessions on other machines show too.
+        // PRs and sessions come from the work facts. Sessions on other machines show too.
         let facts = WorkContext(data).facts(item.key)
         for p in facts.prs {
             out.append(Event(source: .github, text: "PR #\(p.number) \(p.title)", at: parseISO(p.updatedAt) ?? .distantPast))

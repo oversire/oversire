@@ -145,49 +145,22 @@ final class RunbookNeedsYouTests: XCTestCase {
         XCTAssertNil(lane.pick(state: nil, world: w).entry)
     }
 
-    func testOnlyARunningRunHoldsASlotAndAStartCallsTheStarter() async throws {
+    func testOnlyARunningRunHoldsASlot() async {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("oversire-tests-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let it = Item(id: "2", key: "OVERSIRE-2", title: "Two", url: "", statusOptionId: "t", fields: [:], assignees: [], labels: [],
-                      author: "ada", updatedBy: "ada", updatedAt: t0, activityAt: t0, commentCount: 0, lastComment: nil, mentionsMe: false)
-        let snap = ProjectSnapshot(summary: ProjectSummary(ref: ref, identifier: "OVERSIRE", title: "OverSire", url: "", closed: false),
-                                   statusOptions: [], items: [it], fetchedAt: t0, me: "ada")
-        let disk: [String: Any] = ["snapshots": [ref.storeKey: try JSONSerialization.jsonObject(with: JSONEncoder().encode(snap))],
-                                   "readActivity": [], "readItems": []]
-        try JSONSerialization.data(withJSONObject: disk).write(to: dir.appendingPathComponent("state.json"))
-
         await MainActor.run {
-            let saved = PROJECTS_CFG
-            defer { PROJECTS_CFG = saved }
-            PROJECTS_CFG.runtime.runbooks = PROJECTS_CFG.runtime.defaultRunbooks
-            PROJECTS_CFG.orca.roots[ref.storeKey] = "/src/oversire"
             let writes = StoreWrites(store: LocalStore(dir: dir))
             let projects = ProjectStore(trackers: ENV, notifier: ProjectNotifier(),
                                         statePath: dir.path + "/state.json", activityPath: dir.path + "/activity.jsonl")
             let q = WorkQueue(writes: writes, store: projects, agents: AgentIndex(writes: writes))
             var runs: [RunbookRun] = []
             q.runs = { runs }
-            var started: [String] = []
-            q.startRun = { book, item, _, done in started.append("\(book.id)|\(item.key)"); done(nil) }
             let lane = QueueLane(project: ref.storeKey, identifier: "OVERSIRE")
 
             for (state, busy) in [(RunbookRun.State.running, 1), (.gate, 0), (.paused, 0)] {
                 runs = [run(state, current: "implement", planned + [step("implement", state == .running ? .working : .waits)])]
                 XCTAssertEqual(q.busy(lane), busy, "\(state)")
             }
-            runs = []
-
-            XCTAssertTrue(q.add(key: "OVERSIRE-2", runbook: "small"))
-            XCTAssertEqual(q.lane(ref.storeKey)?.entries.first?.runbook, "small")
-            XCTAssertNil(q.start("OVERSIRE-2", project: ref.storeKey))
-            XCTAssertEqual(started, ["ship|OVERSIRE-2"], "an old id starts its new runbook")
-            XCTAssertFalse(q.contains("OVERSIRE-2"))
-
-            XCTAssertTrue(q.add(key: "OVERSIRE-2", runbook: "gone"))
-            XCTAssertNotNil(q.start("OVERSIRE-2", project: ref.storeKey), "a removed runbook does not start")
-            XCTAssertEqual(started.count, 1)
-            XCTAssertTrue(q.contains("OVERSIRE-2"))
         }
     }
 }

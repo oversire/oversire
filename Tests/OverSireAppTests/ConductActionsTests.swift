@@ -1,4 +1,3 @@
-import OverSireAssistant
 import OverSireCore
 import OverSireTestKit
 import XCTest
@@ -63,7 +62,7 @@ final class ConductActionsTests: XCTestCase {
     }
 
     private func run(_ id: String, _ args: [String: JSONValue] = [:]) async -> ActionResult {
-        await actions.specs.first { $0.id == id }!.perform(ActionArgs(.object(args)))
+        await actions.specs.first { $0.id == id }!.perform!(ActionArgs(.object(args)))
     }
 
     private func heldRun() throws -> ConductRun { try verifyFixture(ConductRun.self, "conduct-run", "held") }
@@ -74,7 +73,7 @@ final class ConductActionsTests: XCTestCase {
         let root = try rig()
         home.conductPreview = try plan()
         let r = await run("conduct.preview", ["epic": Self.s("Run scope"), "root": Self.s(root)])
-        guard case .ok(let summary, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(let summary, let data?) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(data.object?["allowed"]?.int, 4)
         XCTAssertEqual(summary.split(separator: "\n").first, "Run r-4a44bd · epic 4a44bd \"Critical path, agent tabs and autopilot\"")
         let b = try XCTUnwrap(home.body(of: "POST /v1/runs"))
@@ -145,7 +144,7 @@ final class ConductActionsTests: XCTestCase {
         book.apply(try heldRun())
         let r = await run("conduct.pause", ["run": Self.s(Self.held.rawValue)])
         XCTAssertEqual(r.summary, "r-4a44bd · epic 4a44bd · 1 of 7 merged · 3 working · paused · Paused by you.")
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(data.object?["state"]?.string, "paused")
         XCTAssertEqual(home.calls.last, "POST /v1/runs/\(Self.held.rawValue)/pause")
         XCTAssertEqual(book.run(Self.held)?.state, .paused)
@@ -161,7 +160,7 @@ final class ConductActionsTests: XCTestCase {
         XCTAssertEqual(none, .notAllowed(ConductActions.noRun))
         home.conductRuns = [try heldRun()]
         let list = await run("conduct.list")
-        guard case .ok(let text, let data?, _) = list else { return XCTFail("\(list)") }
+        guard case .ok(let text, let data?) = list else { return XCTFail("\(list)") }
         XCTAssertEqual(text, "1 open run.\nr-4a44bd · epic 4a44bd · 1 of 7 merged · 3 working")
         XCTAssertEqual(data.array?.count, 1)
         let byScope = await run("conduct.status", ["scope": Self.s("4a44bd")])

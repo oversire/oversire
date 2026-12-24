@@ -1,10 +1,8 @@
 import Cocoa
-import OverSireAssistant
 import OverSireCore
 import QuartzCore
 import UserNotifications
 import os
-import GitHubKit
 import OverSireSync
 
 let POP_W: CGFloat = 660
@@ -36,21 +34,15 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     var isPulsing = false
     var iconKey: MenuIconState?
     var iconShots = 0
-    var refreshInFlight = false { didSet { trackRefresh() } }
-    private var refreshToken: BusyTracker.Token?
-    var pendingCompletion: (() -> Void)?
     /// Keeps App Nap off, so the CLI and the daemon get answers at once.
     private var napGuard: NSObjectProtocol?
-    var lastPRRefresh = Date.distantPast
     var grouped: [(String, [Run])] = []
     var prGrouped: [(String, [ChangeRequest])] = []
     let bus = ChangeBus.shared
     // The runs and PRs of the last post. A refresh posts only the repos that differ.
     private var postedRuns: [(String, [Run])] = []
     private var postedPRs: [(String, [ChangeRequest])] = []
-    var lastFetch = Date()
-    /// A poll with no change also means the data is current.
-    var lastUpdate: Date { max(lastFetch, relay.lastPoll ?? .distantPast) }
+    var lastUpdate = Date()
     var closeTime = Date.distantPast
     var notificationClickAt = Date.distantPast
     /// The open panel came from a right click, so the main window stays behind.
@@ -68,13 +60,11 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     var projectStatusFilter: [String: String] = [:]
     var projectShowAll: Set<String> = []
     var projectQuery = ""
-    var lastSyncedWorkspaces: [String] = []
     var configWatcher: ConfigWatcher?
     var appearanceObs: NSKeyValueObservation?
-    let cloudSetup = CloudSetup()
-    let catalog = RepoCatalog(path: REPO_CACHE_PATH)
+    let catalog = RepoCatalog()
     var repoCatalog: RepoCatalog { catalog }
-    lazy var projectCatalog = ProjectCatalog(trackers: ENV, path: PROJECT_CACHE_PATH)
+    lazy var projectCatalog = ProjectCatalog()
     lazy var projectNotifier: ProjectNotifier = {
         ProjectNotifier(post: { [weak self] in self?.notify($0) }, withdraw: { [weak self] in self?.notices.withdraw([$0]) })
     }()
@@ -94,10 +84,9 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         let client = MODE == .client
         let s = ProjectStore(trackers: ENV, notifier: projectNotifier,
                              statePath: client ? MIRROR_DIR + "/plane-state.json" : PROJECT_STATE_PATH,
-                             activityPath: client ? MIRROR_DIR + "/plane-activity.jsonl" : PROJECT_ACTIVITY_PATH)
-        s.relayIsLive = { [weak self] in self?.relay.state == .live }
+                             activityPath: client ? MIRROR_DIR + "/plane-activity.jsonl" : PROJECT_ACTIVITY_PATH,
+                             marks: ReadMarks(writes: STORE_WRITES, looksPath: CONFIG_DIR + "/looks.json"))
         s.feedIsLive = { [weak self] a in self?.relay.isFeedLive(a) ?? false }
-        s.busy = busy
         s.onSeen = { [weak self] id, key in self?.notices.clear(itemId: id, key: key) }
         s.onChange = { [weak self] c in
             self?.updateIcon()
@@ -111,9 +100,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         a.onAlert = { [weak self] key, agent in self?.agentAlert(key, agent) }
         a.open = { [weak self] k in self.map { $0.projectStore.item(key: k) != nil && !$0.projectStore.isDone(key: k) } ?? false }
         a.tracked = { [weak self] k in self?.projectStore.item(key: k) != nil }
-        a.groupOf = { [weak self] i in self?.binder.ensure(i, source: .session, actor: .user)?.group }
-        a.bindingOf = { [weak self] i in self?.binder.ensure(i, source: .session, actor: .user) }
-        a.snapOf = { [weak self] i in self?.projectStore.item(key: i.key)?.snap }
         return a
     }()
     lazy var machineHub: MachineHub = {
@@ -122,7 +108,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             self?.relay.update()
             self?.startQuestions()
             self?.agentIndex.poll()
-            self?.syncPublisher()
         }
         h.onSessions = { [weak self] account in
             self?.agentIndex.hint(account: account)
@@ -133,7 +118,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     var catalogTimer: Timer?
     var captureHotKey: GlobalHotKey?
     var windowHotKey: GlobalHotKey?
-    var assistantHotKey: GlobalHotKey?
     lazy var snap = SnapController(projects: { [weak self] in self?.projectStore.tracked ?? [] },
                                    filing: .catalog(actions, store: projectStore))
     lazy var newSession = NewSessionController(projects: { [weak self] in self?.projectStore.tracked ?? [] },
@@ -143,57 +127,10 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     let workstreams = WorkstreamIndex()
     let cleaner = Cleaner()
     lazy var queue = WorkQueue(writes: STORE_WRITES, store: projectStore, agents: agentIndex)
-    /// The autopilot engine of each project (OVERSIRE-1099).
-    lazy var pilot = QueuePilot(writes: STORE_WRITES, store: projectStore, queue: queue, reviews: REVIEWS, agents: agentIndex, events: EVENTS)
+    /// The Autopilot switch of each project, for the pages (OVERSIRE-1099).
+    lazy var pilot = QueuePilot(writes: STORE_WRITES, store: projectStore, agents: agentIndex)
     lazy var queueLog = QueueLogBook()
-    lazy var ciOps = CIOps(accounts: ENV, rights: { AGENTS.ci }, tracked: { Set(REPOS) }, desk: { EVENTS },
-                           refresh: { [weak self] repo in
-                               await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-                                   DispatchQueue.main.async {
-                                       guard let self else { c.resume(); return }
-                                       self.ciRefresh(repo) { _ in c.resume() }
-                                   }
-                               }
-                           })
-    lazy var actions = AppActionCatalog(data: self, ci: ciOps)
-    /// One instance, so the per-account gate holds across calls.
-    lazy var vendorCalls = VendorCalls.live(self)
-    private var madePublisher: MirrorPublisher?
-    /// Sends the provider data to the mirror of home. It runs only on the app that holds the automations lease.
-    /// Made at the first start, when the group and the machine name are known.
-    var publisher: MirrorPublisher {
-        if let p = madePublisher { return p }
-        let p = makePublisher()
-        madePublisher = p
-        return p
-    }
-
-    private func makePublisher() -> MirrorPublisher {
-        MainActor.assumeIsolated {
-            let docs = AppMirrorDocs(store: projectStore, runs: { [weak self] in self?.grouped ?? [] }, prs: { [weak self] in self?.prGrouped ?? [] },
-                                     projects: { [weak self] in self?.projectCatalog.resolve(PROJECTS_CFG) ?? [] },
-                                     layers: { ENV.capabilities($0) }, trackers: { ENV.trackerIds },
-                                     workspaces: { [weak self] in self?.projectCatalog.mirrorWorkspaces() ?? [] },
-                                     repos: { [weak self] in self?.catalog.mirrorRepos() },
-                                     ciJobs: { [weak self] in self?.ciJobs.docs($0) ?? [] }, ciChecks: { [weak self] in self?.ciChecks.docs($0) ?? [] },
-                                     ciState: { [weak self] in
-                                         self?.ciState.doc() ?? MirrorDoc(kind: .ciState, id: MirrorCodec.ciStateID, v: MirrorCodec.version, at: Date(), body: .object([:]))
-                                     },
-                                     ciHistory: { [weak self] in self?.ciHistory.docs($0) ?? [] })
-            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
-            let name = relay.group?.selfName ?? ProcessInfo.processInfo.hostName.components(separatedBy: ".").first ?? "Mac"
-            return MirrorPublisher(home: { [weak self] in
-                let group = await MainActor.run { self?.relay.group }
-                return await group?.mirrorHome()
-            }, rehome: { [weak self] in
-                let group = await MainActor.run { self?.relay.group }
-                await group?.rereadAndWait()
-            }, docs: docs, appVersion: version, source: AppEnvironment.appDevice, sourceName: name,
-               withCI: { [weak self] in self?.homeFeatures.contains(DaemonInfo.mirrorCI) ?? false },
-               withCIHistory: { [weak self] in self?.homeFeatures.contains(DaemonInfo.ciHistory) ?? false },
-               kinds: { [weak self] in self?.readsCopy == true ? [.settings, .catalog] : nil })
-        }
-    }
+    lazy var actions = AppActionCatalog(data: self)
     /// Reads the mirror of the home daemon. Nil in Full mode.
     lazy var clientMirror: ClientMirror? = {
         guard MODE == .client else { return nil }
@@ -232,103 +169,57 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         return m
     }
 
-    // MARK: Who reads the vendor data
+    // MARK: Vendor data
 
     lazy var vendorReader: VendorReader = MainActor.assumeIsolated {
         VendorReader(
             client: { [weak self] in await MainActor.run { self?.machineHub.local } },
-            choice: .standard,
             isHome: { [unowned self] in
-                guard MODE == .full else { return false }
                 guard let l = machineHub.links.first(where: \.local) else { return true }
                 return relay.group?.isHome(machine: l.machine, local: true) ?? true
             },
-            pull: { [weak self] in await self?.homeMirror?.pullNow() ?? false },
-            accepted: { [unowned self] in vendorHandover.accepted })
+            pull: { [weak self] in await self?.homeMirror?.pullNow() ?? false })
     }
-    /// True on a home whose daemon reads: the app shows the shared copy.
-    var readsCopy: Bool { MODE == .full && MainActor.assumeIsolated { vendorReader.reader == .daemon } }
-    private var switching: Task<Void, Never>?
     private var accountErrors: [AccountID: String?] = [:]
-    private var lastReconcile = Date.distantPast
 
-    /// One change at a time.
-    @MainActor private func changeReader(_ r: VendorReader.Reader) {
-        let before = switching
-        switching = Task { @MainActor in
-            await before?.value
-            if r == .daemon { await readByDaemon() } else { await readByApp() }
-        }
-    }
-
-    /// Stops the reads of the app.
-    @MainActor private func stopOwnReads() {
+    /// The daemon reads the vendor data. The app of Full mode shows the shared copy of home.
+    @MainActor private func readHome() {
         projectStore.daemonRead = { [weak self] r in await self?.vendorReader.read(r) ?? VendorRefreshAnswer(done: false) }
-        projectStore.restartTimer()
-        relay.daemonReads = true
-    }
-
-    @MainActor private func readByDaemon() async {
-        stopOwnReads()
-        // The open reads end first. A stuck read does not hold the change for more than a minute.
-        for _ in 0..<300 where refreshInFlight || projectStore.reading {
-            try? await Task.sleep(for: .milliseconds(200))
-        }
-        if let o = automations {
-            o.daemonReads = true
-            await o.refresh()
-        }
-        guard vendorReader.reader == .daemon else { return }
         // An empty folder: the first pull is the whole feed, and nothing depends on an old cursor.
         let dir = (CONFIG_DIR as NSString).appendingPathComponent("mirror-home")
-        homeMirror?.stop()
         try? FileManager.default.removeItem(atPath: dir)
         let m = makeMirror(dir: dir, withCI: true) { [weak self] d in MainActor.assumeIsolated { self?.applyHome(d) } }
         m.applyEmpty = true
         homeMirror = m
         m.start()
-        madePublisher?.kindsChanged()
+        vendorReader.onState = { [weak self] in self?.daemonState($0) }
+        vendorReader.start()
     }
 
-    @MainActor private func readByApp() async {
-        homeMirror?.stop()
-        homeMirror = nil
-        projectStore.daemonRead = nil
-        accountErrors = [:]
-        if let o = automations {
-            o.daemonReads = vendorReader.keepsChoice
-            await o.refresh()
-        }
-        guard vendorReader.reader == .app else { return }
-        relay.daemonReads = false
-        relay.daemonStates(nil)
-        projectStore.restartTimer()
-        madePublisher?.kindsChanged()
-        refresh(force: true)
-        projectStore.refresh(projectStore.tracked.map(\.ref.storeKey), force: true) { _ in }
-    }
-
-    /// A delta of the shared copy on the home. The settings and the catalog are those of this app.
+    /// A delta of the shared copy on the home. The daemon owns the settings and the catalog.
     @MainActor private func applyHome(_ d: MirrorDelta) {
-        guard readsCopy else { return }
+        if let c = d.catalog {
+            projectStore.catalog = c
+            projectCatalog.mirrored = c
+            catalog.mirrored = c.repos
+            ENV.mirrored = c
+        }
+        if let s = d.settings {
+            let before = homeSettings(from: currentConfig())
+            ClientSettings.shared.received(s)
+            homeSettings(from: currentConfig()).changed(since: before).forEach(applySettings)
+        }
         projectStore.received(d)
         ciJobs.received(d.ciJobs)
         let lists = HomeLists(d, repos: REPOS, runs: grouped, prs: prGrouped, login: catalog.user)
         if d.runs != nil {
             detectTransitions(lists.runs)
-            ciAssist.observe(lists.runs)
             DeployLog.shared.record(lists.runs)
         }
         grouped = lists.runs
         prGrouped = lists.prs
-        for m in lists.merged { Task { await prLanding.ended(m.changes, repo: m.repo) } }
         if d.prs != nil { stats.refreshMerged() }
-        if d.prs != nil || firstLoad || (Date().timeIntervalSince(lastReconcile) >= 300 && prLanding.hasOpen) {
-            lastReconcile = Date()
-            Task { await prLanding.reconcile() }
-        }
-        ciQuota.evaluate()
-        lastFetch = Date()
+        lastUpdate = Date()
         let first = firstLoad
         firstLoad = false
         updateIcon()
@@ -337,7 +228,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
 
     /// The account errors and the live feeds of the daemon.
     @MainActor private func daemonState(_ s: VendorDataState) {
-        guard readsCopy else { return }
         for a in s.accounts {
             projectStore.accountError(a.account, a.error)
             if accountErrors[a.account] != .some(a.error) {
@@ -354,10 +244,15 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         relay.daemonStates(s.accounts)
     }
 
-    /// A read of the repos by the daemon. The data comes in a delta of the mirror.
-    private func readByDaemon(_ repos: [String], done: @escaping (Bool) -> Void) {
+    /// A read of the repos by the daemon. The data comes in a delta of the mirror. A client only pulls.
+    func readByDaemon(_ repos: [String], done: @escaping (Bool) -> Void) {
+        if MODE == .client {
+            MainActor.assumeIsolated { clientMirror?.pull() }
+            done(true)
+            return
+        }
         guard !repos.isEmpty else { done(true); return }
-        let request = VendorRefresh(repos: repos, wait: 20, marks: EVENTS.rerunMarks(repos))
+        let request = VendorRefresh(repos: repos, wait: 20)
         Task { @MainActor in
             let a = await vendorReader.read(request)
             done(a.done && !a.failed.contains { repos.contains($0.place) })
@@ -376,69 +271,26 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     var clientName: String { MainActor.assumeIsolated { clientMirror?.name ?? "home" } }
     var clientCounts: (items: Int, repos: Int) { MainActor.assumeIsolated { clientMirror?.counts() ?? (0, 0) } }
     var pages: AppWindow? { appWindow }
-    lazy var assistantRoot = AssistantRoot(app: self)
-    /// Nil: the panel links to Settings › AI.
-    var assistant: AssistantController? { assistantRoot.controller }
     lazy var memory = ProjectMemory(writes: STORE_WRITES)
-    lazy var prLanding = MainActor.assumeIsolated { PRLanding(store: projectStore, events: EVENTS) }
     lazy var areas = ItemAreaBook(writes: STORE_WRITES)
     lazy var bindings = WorktreeBindingBook(writes: STORE_WRITES)
-    lazy var binder: WorktreeBinder = {
-        let b = WorktreeBinder(book: bindings, store: projectStore, events: projectStore.events,
-                               machine: { [weak self] in self?.machineHub.sessionsMachine }, root: { PROJECTS_CFG.orcaRoot($0) })
-        b.onBound = { [weak self] in self?.writeBack.writeBinding($0) }
-        return b
-    }()
-    lazy var bindingPush = BindingPush(book: bindings, clients: { [weak self] in
-        guard let hub = self?.machineHub else { return [] }
-        return hub.active.map { $0.local ? hub.local : $0.client(http: hub.http) }
-    }, triggers: [WorktreeBindingBook.changed, MachineHub.changed])
-    /// The project artifact targets go to each daemon the same way (OVERSIRE-700).
-    lazy var artifactTargetPush = ArtifactTargetPush(clients: { [weak self] in
-        guard let hub = self?.machineHub else { return [] }
-        return hub.active.map { $0.local ? hub.local : $0.client(http: hub.http) }
-    }, triggers: [ArtifactTargetPush.changed, MachineHub.changed])
-    lazy var worktreeScan = WorktreeScanBook(sources: WorktreeScanBook.groupSources, bindings: bindings, binder: binder,
-                                             known: { [weak self] in self?.projectStore.item(key: $0) != nil })
+    lazy var worktreeScan = WorktreeScanBook(sources: WorktreeScanBook.groupSources, bindings: bindings)
     lazy var suggestions = SuggestionBook(writes: STORE_WRITES)
     var logs: LogStore?
     private var orderLog: WorkOrderLog?
     lazy var planner = PlannerBook(writes: STORE_WRITES)
-    lazy var plannerSignals = PlannerSignals(commands: ProcessRunner(), writes: STORE_WRITES)
-    var signalTimer: Timer?
     lazy var statusJob = StatusJob(path: STATUS_PATH, agents: agentIndex, queue: queue)
-    lazy var writeBack: PlaneWriteBack = {
-        let w = PlaneWriteBack(path: WRITEBACK_PATH, store: projectStore, trackers: ENV)
-        w.onError = { log.error("\($0)") }
-        w.binding = { [weak self] in self?.bindings.binding($0) }
-        return w
-    }()
-    lazy var parentGuard: ParentGuard = {
-        let g = ParentGuard(path: PARENT_GUARD_PATH, store: projectStore)
-        g.onError = { log.error("\($0)") }
-        return g
-    }()
-    lazy var epicAutoClose: EpicAutoClose = {
-        let c = EpicAutoClose(path: EPIC_AUTOCLOSE_PATH, store: projectStore)
-        c.onError = { log.error("\($0)") }
-        return c
-    }()
-    lazy var enhanceAgent = EnhanceAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, actions: actions)
-    lazy var groomAgent: GroomAgent = {
-        let g = GroomAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, queue: queue, enhance: enhanceAgent,
-                           journal: GroomJournal(store: STORE_WRITES.files ?? STORE_WRITES.store), actions: actions)
-        g.areas = { [unowned self] in self.areas.areas(key: $0) }
-        return g
-    }()
+    lazy var enhanceAgent = EnhanceAgent(store: projectStore, questions: questions, agents: agentIndex, actions: actions)
+    lazy var groomAgent = GroomAgent(store: projectStore, questions: questions, agents: agentIndex, queue: queue, enhance: enhanceAgent,
+                                     actions: actions)
     lazy var attachments = MainActor.assumeIsolated { AttachmentBook(store: projectStore) }
     let descriptionDrafts = DescriptionDrafts()
-    lazy var sessions = SessionNotes(path: SESSIONS_PATH, agents: agentIndex, store: projectStore, writeBack: writeBack)
+    lazy var sessions = SessionNotes(path: SESSIONS_PATH, agents: agentIndex, store: projectStore)
     let busy = BusyTracker()
     lazy var ciAssist = CIAssist(path: CI_ASSIST_PATH)
-    /// The weekly rank and note of the findings. Set when the automations start.
-    private(set) var findingsAI: FindingsAIJob?
     lazy var questions: QuestionHub = {
         let h = QuestionHub(agents: agentIndex, writes: STORE_WRITES)
+        h.daemon = { [weak self] id, args in await self?.actions.run(id, ActionArgs(args)) ?? .failed("The app is closing.") }
         h.notify = { [weak self] q, key in
             guard let self else { return }
             let found = key.flatMap { self.projectStore.item(key: $0) }
@@ -521,39 +373,24 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         AppWindow(data: self)
     }()
     let rateLimit = RateLimitMonitor()
-    lazy var ciQuota: CIQuota = MainActor.assumeIsolated {
-        let q = CIQuota(meter: RATE_METER, monitor: rateLimit, live: { [weak self] in self?.relay.state == .live })
-        q.onChange { [weak self] in
-            self?.ciState.changed()
-            self?.touchMirror(.ciState, nil)
-        }
-        return q
-    }
     lazy var ciJobs: CIJobsKeeper = MainActor.assumeIsolated {
-        CIJobsKeeper(reader: REPO_CLIENT, quota: ciQuota, store: URL(fileURLWithPath: CONFIG_DIR).appendingPathComponent("cache/ci-jobs.json"),
-                     touch: { [weak self] repos in self?.touchMirror(.ciJobs, repos) })
+        CIJobsKeeper(store: URL(fileURLWithPath: CONFIG_DIR).appendingPathComponent("cache/ci-jobs.json"))
     }
-    lazy var ciHistory: CIHistoryKeeper = MainActor.assumeIsolated {
-        CIHistoryKeeper(reader: REPO_CLIENT, quota: ciQuota, store: URL(fileURLWithPath: CONFIG_DIR).appendingPathComponent("ci-history"),
-                        touch: { [weak self] repos in self?.touchMirror(.ciHistory, repos) })
-    }
-    lazy var ciChecks: CIChecksKeeper = MainActor.assumeIsolated {
-        CIChecksKeeper(reader: REPO_CLIENT, quota: ciQuota, touch: { [weak self] repos in self?.touchMirror(.ciChecks, repos) })
-    }
-    lazy var ciState: CIStateBook = MainActor.assumeIsolated {
-        CIStateBook(quota: ciQuota, repos: { REPOS }, info: { REPO_CLIENT.ciInfo($0) },
-                    onPolled: { [weak self] in self?.touchMirror(.ciState, nil) })
-    }
-    /// The features of the home daemon, from its last `whoami`.
-    var homeFeatures: Set<String> = []
     let updater = Updater()
     lazy var relay: LiveSync = {
-        let c = LiveSync(secrets: cloudSetup.secrets)
+        let c = LiveSync(secrets: SecretStore())
         LiveSync.migrateCursor(into: c.cursors)
         c.sink = self
         c.machines = machineHub
-        c.unhooked = { [weak self] in self?.cloudSetup.unhookedRepos(REPOS) ?? [] }
-        c.ciDegraded = { [weak self] in MainActor.assumeIsolated { self?.ciQuota.degraded ?? false } }
+        c.group?.onActingHome = { [weak self] in
+            guard let self else { return }
+            self.relay.refreshCloud(self.actions)
+            self.relay.refreshHooks(self.actions)
+        }
+        c.onHooks = { [weak self] in
+            guard let self else { return }
+            self.projectStore.track(self.projectCatalog.resolve(PROJECTS_CFG), live: self.liveProjectKeys())
+        }
         c.onMirror = { [weak self] in Task { @MainActor in (self?.clientMirror ?? self?.homeMirror)?.pull() } }
         c.onTestMap = { [weak self] f in self?.testMaps.received(f) }
         c.onMemberCall = { [weak self] call, link in
@@ -562,8 +399,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             Task { @MainActor in
                 let r = await MemberCalls().handle(call, actions: self.actions) {
                     // The daemon reads a change of this call first. The client then finds it.
-                    if self.readsCopy { await self.vendorReader.settle(limit: .seconds(15)) }
-                    try? await self.publisher.flush()
+                    if MODE == .full { await self.vendorReader.settle(limit: .seconds(15)) }
                 }
                 do { try await client.send(memberResult: r, id: call.id) } catch {
                     log.error("member call \(call.id, privacy: .public) \(call.action, privacy: .public): the result did not post: \(error.localizedDescription, privacy: .public)")
@@ -574,46 +410,30 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         c.appCalls = { [weak self] link in
             let client = link.client(http: DaemonTransport.shared)
             return self.map {
-                AppCalls(catalog: $0.actions, vendor: $0.vendorCalls, flush: { @MainActor [weak self] in await self?.vendorHandover.flush() }) {
-                    try await client.send($0)
-                }
+                AppCalls(catalog: $0.actions) { try await client.send($0) }
             }
         }
         c.onLocalLive = { [weak self] _ in
-            MainActor.assumeIsolated { self?.vendorHandover.connected() }
-            self?.syncPublisher()
+            Task { @MainActor in await AIHome.shared.connected() }
         }
         c.group?.onHomeChanged = { [weak self] in
-            MainActor.assumeIsolated { self?.vendorHandover.homeChanged() }
-            self?.syncPublisher()
+            Task { @MainActor in await AIHome.shared.connected() }
         }
         return c
     }()
-    lazy var vendorHandover: VendorHandover = MainActor.assumeIsolated {
-        let daemon = machineHub.local
-        return VendorHandover(world: VendorHandover.World(
-            mode: { MODE },
-            configRead: { CONFIG_READ },
-            isHome: { [unowned self] in
-                guard let l = machineHub.links.first(where: \.local), machineHub.isLive(l.machine) else { return false }
-                return relay.group?.isHome(machine: l.machine, local: true) == true
-            },
-            info: { try? await daemon.whoami() },
-            accounts: { ENV.accounts },
-            secret: { ENV.secrets.secret($0) },
-            links: { [unowned self] in projectStore.snapshots.values.map { VendorProjectLink(identifier: $0.summary.identifier, account: $0.summary.ref.account) } },
-            send: { try await daemon.sync($0) }))
+    /// True when the link to the local daemon is live and this Mac is the home.
+    @MainActor private var thisMacIsHome: Bool {
+        guard let l = machineHub.links.first(where: \.local), machineHub.isLive(l.machine) else { return false }
+        return relay.group?.isHome(machine: l.machine, local: true) == true
     }
-    // Targeted refreshes that arrive while another refresh runs.
-    var pendingPartial: (repos: Set<String>, prs: Bool, runs: [(String, String)], jobs: [(String, String)], started: [(String, String)], dones: [(Bool) -> Void])?
-
     func applicationDidFinishLaunching(_ note: Notification) {
         napGuard = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep, reason: "OverSire answers the CLI and the daemon at all times.")
-        log.info("OverSire launching — repos: \(REPOS.count), poll: \(POLL_NORMAL)s/\(POLL_ACTIVE)s")
+        log.info("OverSire launching — repos: \(REPOS.count)")
         if LegacyMigration().run() { log.info("migrated the Cat Eye data") }
         loadConfig()
         LegacyMigration.removeItemSummaryCache()
         UILog.watchMenus()
+        STORE_WRITES.open(mode: MODE, relay: RELAY)
         // The loads of the store owners must see the moved records.
         Task { @MainActor in
             await StoreMigration.runForApp(STORE_WRITES)
@@ -622,10 +442,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     }
 
     private func launch() {
-        WorkstreamIndex.formats = ENV.keyFormats
         startLogs()
-        // Before the first refresh, the automations, the machines, the relay and the store: each starts vendor reads.
-        if readsCopy { MainActor.assumeIsolated { stopOwnReads() } }
         installMainMenu()
         applyShowIn()
         REPOS = catalog.resolve(picked: PICKED_REPOS, orgs: PICKED_ORGS)
@@ -664,6 +481,12 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         popover.animates = true
         popover.delegate = self
         applySystemAppearance()   // pins NSApp.appearance + popover.appearance from defaults
+        IGNORED.changed = { [weak self] in
+            guard let self else { return }
+            updateIcon()
+            (popover.contentViewController as? TabVC)?.rebuildContent()
+            bus.post(DataChange(.runs, origin: .user))
+        }
 
         // System-wide light/dark toggle. NSApp.effectiveAppearance is unreliable for
         // .accessory apps, so we listen for the canonical distributed notification.
@@ -674,19 +497,13 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         if LaunchArgs.showsWindow(GENERAL, args: CommandLine.arguments) {
             DispatchQueue.main.async { self.appWindow.show() }
         }
-        if MODE == .client {
-            // A client waits for the mirror of home (OVERSIRE-524). It polls nothing.
-        } else if REPOS.isEmpty {
-            // First run: open Settings in the window. A background launch (daemon open) shows no window.
-            if !LaunchArgs.background(CommandLine.arguments) {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    self.closeTime = .distantPast
-                    self.showSettings()
-                }
+        // First run: open Settings in the window. A background launch (daemon open) shows no window.
+        // A client waits for the mirror of home (OVERSIRE-524).
+        if MODE == .full, REPOS.isEmpty, !LaunchArgs.background(CommandLine.arguments) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                self.closeTime = .distantPast
+                self.showSettings()
             }
-        } else if !readsCopy {
-            // Polling gives events for changes only, so the first load reads the PRs too.
-            refresh(force: true)
         }
         MachinesController.shared.hub = machineHub
         ENV.machines = machineHub
@@ -754,19 +571,9 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         DaemonSetup.shared.offerUpdateOnce()
         Task { @MainActor in await DaemonSetup.shared.migrateOnce() }
         relay.start()
-        if MODE == .full {
-            MainActor.assumeIsolated {
-                vendorReader.onChange = { [weak self] in self?.changeReader($0) }
-                vendorReader.onState = { [weak self] in self?.daemonState($0) }
-                vendorHandover.onAccepted = { [weak self] in self?.vendorReader.accountsAccepted() }
-                if readsCopy { changeReader(.daemon) }
-                vendorReader.start()
-            }
-        }
-        updatePolling()
+        if MODE == .full { MainActor.assumeIsolated { readHome() } }
         rateLimit.onChange = { [weak self] in
             ((self?.popover.contentViewController as? TabVC)?.footerView as? Footer)?.showQuota(self?.rateLimit.latest)
-            MainActor.assumeIsolated { self?.ciQuota.evaluate() }
         }
         if MODE == .full { rateLimit.start() }
         updater.onReady = { [weak self] v in
@@ -782,66 +589,36 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         NotificationCenter.default.addObserver(forName: RepoCatalog.changed, object: catalog, queue: .main) { [weak self] _ in
             guard let self = self, !self.catalog.refreshing else { return }
             self.applyRepoSelection()
-            if MODE == .full { self.touchMirror(.catalog, nil) }
         }
-        if MODE == .full { catalog.refreshIfStale() }
         catalogTimer = Timer.scheduledTimer(withTimeInterval: 3600, repeats: true) { [weak self] _ in
             if MODE == .full {
-                self?.catalog.refreshIfStale()
-                self?.projectCatalog.refreshIfStale()
-                MainActor.assumeIsolated {
-                    self?.ciJobs.prune(now: Date())
-                    self?.ciChecks.prune(now: Date())
-                }
+                MainActor.assumeIsolated { self?.ciJobs.prune(now: Date()) }
             }
-            self?.scanImportGraphs()
-        }
-        signalTimer = Timer.scheduledTimer(withTimeInterval: 120, repeats: true) { [weak self] _ in self?.sendChangedPaths() }
-        cloudSetup.planeClient = { ENV.tracker($0) as? any WebhookManaging }
-        ENV.onRemove = { [weak self] id in
-            if id.provider == .plane { self?.cloudSetup.removePlaneHook(id.id) }
-        }
-        // Later, so the account list is saved first. A new token needs new feeds with the new adapter.
-        ENV.onSecretSaved = { [weak self] id in
-            guard ENV.descriptor(id)?.layer == .tracker else { return }
-            DispatchQueue.main.async { self?.relay.restartFeeds() }
         }
         NotificationCenter.default.addObserver(forName: AppEnvironment.changed, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            WorkstreamIndex.formats = ENV.keyFormats
             self.applyRepoSelection()
             self.relay.update()
             self.startQuestions()
-            for w in ENV.trackerIds where self.projectCatalog.projects(of: w).isEmpty { self.projectCatalog.refresh(w, force: true) }
             self.applyProjectSelection()
-            self.touchMirror(.catalog, nil)
             self.bus.post(DataChange(.all, origin: .user))
-            MainActor.assumeIsolated { self.vendorHandover.changed() }
         }
-        cloudSetup.trackedWorkspaces = { [weak self] in self?.trackedPlaneWorkspaces() ?? [] }
         let resolved = projectCatalog.resolve(PROJECTS_CFG)
         let before = PROJECTS_CFG.settings
         PROJECTS_CFG.migrateRoots(resolved)
         if PROJECTS_CFG.settings != before { saveConfig() }
         projectStore.track(resolved, live: liveProjectKeys())
-        touchMirror(.catalog, nil)
-        syncPlaneWorkspaces()
-        // The repo picker posts no notification: the saved config tells of its change.
-        onConfigSaved = { [weak self] in
-            self?.touchMirror(.settings, nil)
-            Task { @MainActor in self?.vendorHandover.linksChanged() }
-        }
         startConfigWatcher()
         MainActor.assumeIsolated { clientMirror?.start() }
-        if MODE == .client { connectClient() }
-        if MODE == .full { projectCatalog.refreshIfStale() }
+        connectDaemon()
+        connectReads()
+        if MODE == .client { ClientWords.source = { [weak self] in self?.clientName } }
         applyCaptureHotKey()
         applyWindowHotKey()
-        applyAssistantHotKey()
         snap.applyHotKeys()
         snap.restore()
         newSession.applyHotKey()
-        newSession.created = { [weak self] k in self?.projectStore.refresh([k], force: true) { _ in } }
+        newSession.created = { [weak self] k in self?.projectStore.refresh([k]) }
         NotificationCenter.default.addObserver(forName: SnapStore.changed, object: snap.store, queue: .main) { [weak self] _ in self?.updateIcon() }
         NotificationCenter.default.addObserver(forName: AgentIndex.changed, object: agentIndex, queue: .main) { [weak self] _ in
             if let self { self.stats.sample(working: self.agentIndex.agents.keys.filter { self.agentIndex.state($0) == .working }.count) }
@@ -864,12 +641,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             self?.agentIndex.didWake()
             self?.questions.didWake()
             self?.machineHub.refresh()
-            if let o = self?.automations { Task { await o.refresh() } }
-            self?.whenOnline { self?.projectStore.wake(first: self?.viewedProjectKey()) }
-        }
-        // A Mac that sleeps gives the lease back. The automations pause until it wakes and asks again.
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
-            if let o = self?.automations { Task { await o.release() } }
+            self?.whenOnline { if let k = self?.viewedProjectKey() { self?.projectStore.refresh([k]) } }
         }
         NotificationCenter.default.addObserver(forName: QuestionHub.changed, object: questions, queue: .main) { [weak self] _ in
             self?.reloadList(DataChange(.questions, origin: .event))
@@ -885,74 +657,42 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                 self?.bus.post(DataChange(d, origin: .event))
             }
         }
-        NotificationCenter.default.addObserver(forName: ProjectStore.changed, object: projectStore, queue: .main) { [weak self] _ in
-            self?.enhanceAgent.autoStart()
-            self?.binder.reconcileParents()
-            MainActor.assumeIsolated { self?.vendorHandover.linksChanged() }
-        }
-        NotificationCenter.default.addObserver(forName: ReviewBook.changed, object: nil, queue: .main) { [weak self] _ in
-            self?.binder.adopt(REVIEWS.rows)
-        }
-        bindingPush.schedule()
-        artifactTargetPush.schedule()
-        projectStore.onAccepted = { [weak self] key, title, project, actor in
-            guard let self, let snap = projectStore.snapshot(project) else { return }
-            binder.ensure(key: key, title: title, parent: nil, project: snap.summary, source: .intake, actor: actor)
-        }
         queue.areaBook = { [unowned self] in UIShots.cloud ?? self.relay.canRun ? self.areas : nil }
         queue.planner = { [unowned self] in UIShots.cloud ?? self.relay.canRun ? self.planner : nil }
-        // OVERSIRE-1091: the lanes follow the map order.
-        queue.plan = { [unowned self] in WorkQueue.plan(of: $0, store: self.projectStore) }
+        suggestions.run = { [unowned self] id, args in self.actions.click(id, args, in: nil) }
         QueueMany.installMenuHandlers(actions: { [unowned self] in self.actions }, runbook: { PROJECTS_CFG.runbook(for: $0.identifier, use: .ship) })
         wirePilot()
-        PlanTogetherStarter.installMenuHandler { [weak self] in self.map { PlanTogetherStarter($0.agentIndex, store: $0.projectStore) } }
+        PlanTogether.installMenuHandler(actions: { [weak self] in self?.actions }, agents: { [weak self] in self?.agentIndex })
         // A loaded blocker can free or hold a queue entry.
         NotificationCenter.default.addObserver(forName: RelationCache.changed, object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
-            self.queue.tick(workstreams: self.workstreams)
-            self.pilot.tick(workstreams: self.workstreams)
             self.bus.post(DataChange(.relations, origin: .event))
         }
         NotificationCenter.default.addObserver(forName: ProjectCatalog.changed, object: projectCatalog, queue: .main) { [weak self] _ in
             guard let self = self, MODE == .full, !self.projectCatalog.refreshing else { return }
             self.projectStore.track(self.projectCatalog.resolve(PROJECTS_CFG), live: self.liveProjectKeys())
-            self.touchMirror(.catalog, nil)
-            self.syncPlaneWorkspaces()
         }
     }
 
-    /// OVERSIRE-1099: autopilot reads the map order and the start rule (OVERSIRE-1090), and the runbooks of the project (OVERSIRE-1078).
+    /// OVERSIRE-1099: the pages read the map order (OVERSIRE-1090) and the holds of the home daemon.
     private func wirePilot() {
         pilot.order = { [unowned self] k in QueuePilot.candidates(project: k, queue: self.queue, store: self.projectStore, workstreams: self.workstreams) }
-        pilot.mayStartNow = { [unowned self] k in QueuePilot.mayStart(project: k, queue: self.queue, store: self.projectStore, workstreams: self.workstreams) }
         pilot.planEnd = { [unowned self] k in QueuePilot.forecastEnd(project: k, queue: self.queue, store: self.projectStore) }
-        pilot.runsOn = { [unowned self] in
-            switch self.automations?.role {
-            case .owner(let l): return l.holderName
-            case .away(let home, _), .paused(let home): return home.isEmpty ? nil : home
-            case .solo, .none: return nil
-            }
+        pilot.read = { [unowned self] project in
+            let call = MemberCallRequest(action: "autopilot.get", args: .object(["project": .string(project)]))
+            guard let data = try await self.actions.forward?(call).data else { throw ProviderError.transport("No home daemon.") }
+            return try DaemonClient.decode(JSONEncoder().encode(data))
         }
-        pilot.applySlots = { [unowned self] p, n in
-            AGENTS.slots[p.ref.storeKey] = n
-            saveConfig()
-            // The hub gate reads the slots from the Planner settings, as queue.setSlots does.
-            if self.planner.settings(p.ref.storeKey).slots != n { self.planner.update(p.ref.storeKey) { $0.slots = n } }
-        }
-        // Only the lanes of projects with autopilot on write their held rows.
-        queue.autopilotOn = { [unowned self] in self.pilot.phase($0) == .on }
-        // A status names the ask of an agent to turn autopilot on (OVERSIRE-1100).
-        pilot.ask = { AUTOPILOT_ASKS.current($0)?.status }
+        // An agent that asks to turn autopilot on gets a sheet (OVERSIRE-1100).
+        pilot.asked = { AUTOPILOT_ASKS.show() }
         // The Limits tab shows the held starts of each account (OVERSIRE-1146). A held step counts one time.
         MainActor.assumeIsolated {
             LIMITS.held = { [unowned self] in
                 guard let page = LIMITS.page else { return [:] }
                 var out: [AgentAccountID: Int] = [:]
-                for steps in self.pilot.held.values {
-                    for held in steps.values {
-                        for a in page.accounts where held.agents.contains(where: { QueuePilot.agents(of: a, page: page, runtime: PROJECTS_CFG.runtime).contains($0) }) {
-                            out[a.id, default: 0] += 1
-                        }
+                for hold in self.pilot.holds() {
+                    for a in page.accounts where hold.agents.contains(where: { QueuePilot.agents(of: a, page: page, runtime: PROJECTS_CFG.runtime).contains($0) }) {
+                        out[a.id, default: 0] += 1
                     }
                 }
                 return out
@@ -1043,8 +783,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             mi("Toggle Sidebar", #selector(AppWindow.toggleSidebarNow(_:)), "s", [.command, .control]),
             mi("Refresh", #selector(AppWindow.refreshNow), "r"),
             mi("Refresh Everything", #selector(AppWindow.refreshEverything), "r", [.command, .option]),
-            .separator(),
-            mi("Ask the Assistant", #selector(toggleAssistant), "j", target: self),
         ])
         let pages: [(String, String)] = [("Home", "home"), ("Inbox", "inbox"), ("My items", "mine"), ("Sessions", "sessions"),
                                          ("Queue", "queue"), ("Runs", "runs"), ("Pull requests", "prs"), ("Insights", "insights"), ("Artifacts", "artifacts")]
@@ -1080,17 +818,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         windowHotKey = GlobalHotKey(keyCode: k.keyCode, modifiers: k.modifiers) { [weak self] in self?.toggleWindow() }
         if windowHotKey == nil { log.warning("Window shortcut \(k.shortcutLabel) is not available") }
         return windowHotKey != nil
-    }
-
-    @discardableResult
-    func applyAssistantHotKey() -> Bool {
-        assistantHotKey?.unregister()
-        assistantHotKey = nil
-        let k = AI_CFG.assistant.hotkey
-        guard k.hasShortcut else { return true }
-        assistantHotKey = GlobalHotKey(keyCode: k.keyCode, modifiers: k.modifiers) { [weak self] in self?.askAssistant() }
-        if assistantHotKey == nil { log.warning("Assistant shortcut \(k.shortcutLabel) is not available") }
-        return assistantHotKey != nil
     }
 
     func toggleWindow() {
@@ -1132,18 +859,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         PresenceReporter(links: { [weak self] in self?.machineHub.active ?? [] }) { l, p in
             try await l.client(http: DaemonTransport.shared).presence(p)
         }
-    }
-
-    /// ⌘J: shows or hides the assistant panel. A hidden window shows with the panel.
-    @objc func toggleAssistant() {
-        if appWindow.window?.isKeyWindow == true { appWindow.toggleAssistant(nil) } else { askAssistant() }
-    }
-
-    /// The Ask buttons of the menu bar panels: the window with the assistant.
-    @objc func askAssistant() {
-        if popover?.isShown == true { popover.close() }
-        appWindow.show()
-        appWindow.showAssistant()
     }
 
     @objc func openPath(_ sender: NSMenuItem) {
@@ -1189,26 +904,11 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         return true
     }
 
-    // MARK: - Polling
+    // MARK: - Refresh
 
-    // The fast cadence exists for the person reading the popover. With it shut,
-    // the menu bar icon only has to be roughly right, and 10s polling through a
-    // long CI run cost a measured 1,148 REST calls/hour that nobody was looking at.
-    func updatePolling() {
-        relay.setWatching(popover.isShown && hasActive(visibleGrouped(grouped)))
-    }
-
-    private func trackRefresh() {
-        if refreshInFlight, refreshToken == nil {
-            refreshToken = busy.begin("Refreshing runs and pull requests: \(REPOS.count) repos")
-        } else if !refreshInFlight, let t = refreshToken {
-            busy.end(t)
-            refreshToken = nil
-        }
-    }
-
+    /// A click asks the daemon to read. All other calls pull the mirror of home.
     func refresh(force: Bool = false, completion: (() -> Void)? = nil) {
-        // A client fetches nothing through gh. It pulls the mirror of home.
+        // A client pulls the mirror of home. Its source app reads for a click.
         if MODE == .client {
             MainActor.assumeIsolated { clientMirror?.pull() }
             if force {
@@ -1218,189 +918,12 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             completion?()
             return
         }
-        if readsCopy {
-            guard force else {
-                MainActor.assumeIsolated { homeMirror?.pull() }
-                completion?()
-                return
-            }
-            readByDaemon(REPOS) { _ in completion?() }
+        guard force else {
+            MainActor.assumeIsolated { homeMirror?.pull() }
+            completion?()
             return
         }
-        guard !REPOS.isEmpty else { completion?(); return }
-        // Never let refreshes overlap: a slow network poll that outlives the timer
-        // interval would otherwise stack concurrent gh-process storms.
-        // A coalesced refresh still owes its caller a callback once fresh data lands.
-        // Firing it immediately reopened the popover on stale rows. Last one wins:
-        // every caller's completion just reopens the popover, so running it once is right.
-        guard !refreshInFlight else {
-            if let c = completion { pendingCompletion = c }
-            return
-        }
-        refreshInFlight = true
-        let repos = REPOS  // snapshot on calling thread
-        // PRs don't need the fast active-poll cadence — refresh them on the
-        // normal interval (or on demand), halving subprocess spawns while runs
-        // are in progress.
-        let includePRs = force || Date().timeIntervalSince(lastPRRefresh) >= POLL_NORMAL * 0.9
-        let start = Date()
-        log.debug("Refresh starting for \(repos.count) repos")
-        Task { [weak self] in
-            guard let self = self else { return }
-            let (found, foundPRs) = await Self.fetch(repos, prs: includePRs)
-            let runRes = found.map { ($0.0, $0.1 ?? []) }
-            let prRes = foundPRs
-            let elapsed = Date().timeIntervalSince(start)
-            let totalRuns = runRes.reduce(0) { $0 + $1.1.count }
-            let totalPRs = prRes.reduce(0) { $0 + $1.1.count }
-            log.info("Refresh done in \(String(format: "%.1f", elapsed), privacy: .public)s — \(totalRuns) runs, \(totalPRs) PRs")
-            Self.logPoll(found.filter { $0.1 == nil }.map(\.0), runs: totalRuns, ms: Int(elapsed * 1000))
-            DispatchQueue.main.async {
-                self.detectTransitions(runRes)
-                EVENTS.runs(runRes)
-                if includePRs {
-                    EVENTS.changes(prRes)
-                    Task { await self.prLanding.reconcile() }
-                }
-                self.ciAssist.observe(runRes)
-                DeployLog.shared.record(runRes)
-                self.grouped = runRes
-                self.touchMirror(.runs, nil)
-                if includePRs {
-                    self.prGrouped = prRes
-                    self.touchMirror(.prs, nil)
-                    self.lastPRRefresh = Date()
-                    self.stats.refreshMerged()
-                }
-                self.observeCI(polled: found.filter { $0.1 != nil }.map(\.0))
-                self.lastFetch = Date()
-                let first = self.firstLoad
-                self.firstLoad = false
-                self.refreshInFlight = false
-                self.updateIcon()
-                self.reloadList(first ? DataChange(.all) : nil, origin: force ? .user : .poll)
-                self.updatePolling()
-                completion?()
-                let pending = self.pendingCompletion
-                self.pendingCompletion = nil
-                pending?()
-                self.runPendingPartial()
-            }
-        }
-    }
-
-    /// The CI keepers see the new runs. They fetch only on the app that sends the CI docs to a home that takes them.
-    func observeCI(polled: [String], jobRuns: [(String, String)] = [], startedJobRuns: [(String, String)] = []) {
-        MainActor.assumeIsolated {
-            if readsCopy {
-                ciQuota.evaluate()
-                return
-            }
-            ciState.polled(polled, at: Date())
-            ciState.changed()
-            touchMirror(.ciState, nil)
-            ciQuota.evaluate()
-            guard MODE == .full, madePublisher?.isRunning == true, homeFeatures.contains(DaemonInfo.mirrorCI) else { return }
-            ciJobs.jobEvents(jobRuns, started: startedJobRuns, in: grouped)
-            ciJobs.observe(grouped)
-            ciChecks.observe(runs: grouped, prs: prGrouped)
-            guard homeFeatures.contains(DaemonInfo.ciHistory) else { return }
-            ciHistory.observe(repos: grouped.map(\.0))
-            ciHistory.tick()
-        }
-    }
-
-    // One line for each poll. A failed repo makes an error, so a gh login problem shows on the Logs page.
-    static func logPoll(_ failed: [String], runs: Int, ms: Int) {
-        var e = failed.isEmpty
-            ? LogEntry(level: .ok, area: .sync, job: "GitHub poll", host: "gh", message: "\(runs) runs", ms: ms)
-            : LogEntry(level: .error, area: .sync, job: "GitHub poll", subject: failed.joined(separator: ", "), host: "gh",
-                       message: "Could not read the runs of \(failed.count) repos. Run gh auth status in a terminal.", ms: ms)
-        e.verbose = failed.isEmpty ? true : nil
-        APP_LOG.write(e)
-    }
-
-    // Refreshes only the given repos and merges them into the current data.
-    // `done` gets false if a run fetch failed, so the relay does not ack those events.
-    func refreshRepos(_ repos: [String], includePRs: Bool, completedRuns: [(String, String)], jobRuns: [(String, String)] = [], startedJobRuns: [(String, String)] = [],
-                      origin: DataChange.Origin = .event, done: @escaping (Bool) -> Void) {
-        if readsCopy { readByDaemon(repos, done: done); return }
-        guard !refreshInFlight else {
-            var p = pendingPartial ?? (Set<String>(), false, [], [], [], [])
-            p.repos.formUnion(repos); p.prs = p.prs || includePRs
-            p.runs += completedRuns; p.jobs += jobRuns; p.started += startedJobRuns; p.dones.append(done)
-            pendingPartial = p
-            return
-        }
-        refreshInFlight = true
-        Task { [weak self] in
-            let (runRes, prRes) = await Self.fetch(repos, prs: includePRs)
-            let fresh = runRes.compactMap { r in r.1.map { (r.0, $0) } }
-            // Insights backfill: a run that completed and already left the list.
-            var backfill: [(String, [Run])] = []
-            for (repo, id) in completedRuns {
-                let listed = fresh.first { $0.0 == repo }?.1.contains { $0.id == id } ?? false
-                if !listed, let run = await REPO_CLIENT.run(repo, id: id), run.status == "completed" {
-                    backfill.append((repo, [run]))
-                }
-            }
-            let ok = fresh.count == repos.count
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                self.detectTransitions(fresh, partial: true)
-                EVENTS.runs(fresh)
-                if includePRs {
-                    EVENTS.changes(prRes)
-                    Task { await self.prLanding.reconcile() }
-                }
-                self.ciAssist.observe(fresh)
-                DeployLog.shared.record(fresh + backfill)
-                self.grouped = mergeGrouped(self.grouped, fresh, order: REPOS)
-                self.touchMirror(.runs, repos)
-                if includePRs {
-                    self.prGrouped = mergeGrouped(self.prGrouped, prRes, order: REPOS)
-                    self.touchMirror(.prs, repos)
-                }
-                self.observeCI(polled: fresh.map(\.0), jobRuns: jobRuns, startedJobRuns: startedJobRuns)
-                self.lastFetch = Date()
-                self.refreshInFlight = false
-                self.updateIcon()
-                self.reloadList(origin: origin)
-                self.updatePolling()
-                done(ok)
-                let pending = self.pendingCompletion
-                self.pendingCompletion = nil
-                pending?()
-                self.runPendingPartial()
-            }
-        }
-    }
-
-    /// The runs and PRs of each repo, in repo order. A nil run list means the fetch failed.
-    /// At most 8 repos load at once.
-    static func fetch(_ repos: [String], prs: Bool) async -> ([(String, [Run]?)], [(String, [ChangeRequest])]) {
-        var runs = [[Run]?](repeating: nil, count: repos.count)
-        var list = [[ChangeRequest]](repeating: [], count: repos.count)
-        await withTaskGroup(of: (Int, [Run]?, [ChangeRequest]).self) { g in
-            var next = 0
-            func add() {
-                guard next < repos.count else { return }
-                let i = next, repo = repos[i]
-                next += 1
-                g.addTask {
-                    async let r = REPO_CLIENT.runs(repo)
-                    async let p = prs ? REPO_CLIENT.changes(repo) : []
-                    return (i, await r, await p)
-                }
-            }
-            for _ in 0..<8 { add() }
-            for await (i, r, p) in g {
-                runs[i] = r
-                list[i] = p
-                add()
-            }
-        }
-        return (zip(repos, runs).map { ($0, $1) }, prs ? zip(repos, list).map { ($0, $1) } : [])
+        readByDaemon(REPOS) { _ in completion?() }
     }
 
     /// A client gets a delta of the mirror: the same steps as a full fetch, with no provider call and no event row.
@@ -1423,7 +946,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         if let r = d.runs {
             let runs = Self.mirrorOrder(r)
             detectTransitions(runs)
-            ciAssist.observe(runs)
             DeployLog.shared.record(runs)
             grouped = runs
         }
@@ -1434,7 +956,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
         let first = firstLoad
         firstLoad = false
-        lastFetch = Date()
+        lastUpdate = Date()
         updateIcon()
         reloadList(first ? DataChange(.all) : nil, origin: .poll)
     }
@@ -1446,13 +968,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         return (known + rest).map { ($0, m[$0] ?? []) }
     }
 
-    func runPendingPartial() {
-        guard let p = pendingPartial else { return }
-        pendingPartial = nil
-        let repos = REPOS.filter { p.repos.contains($0) }
-        refreshRepos(repos, includePRs: p.prs, completedRuns: p.runs, jobRuns: p.jobs, startedJobRuns: p.started) { ok in p.dones.forEach { $0(ok) } }
-    }
-
     // Resolves REPOS from the picks. `reopen` is for an explicit save from the settings.
     func applyRepoSelection() {
         // A client takes its repos from the mirror.
@@ -1462,71 +977,20 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         assignRepoColors(REPOS)
         guard REPOS != previous else { return }
         log.info("Repo catalog changed the tracked repos: \(previous.count) -> \(REPOS.count)")
-        syncRelayRepos(previous: previous)
-        // The new settings doc starts a new repo in the daemon.
-        if !readsCopy { refresh(force: true) }
         relay.update()
-        updatePolling()
     }
 
-    func syncRelayRepos(previous: [String]) {
-        if !RELAY.deviceID.isEmpty && !RELAY.workerURL.isEmpty {
-            cloudSetup.registerRepos()
-            let added = REPOS.filter { !previous.contains($0) }
-            let removed = previous.filter { !REPOS.contains($0) }
-            if !added.isEmpty {
-                let d = cloudSetup
-                d.perform("Install webhooks for new repos", { d.installHooks(repos: added) }) { [weak self] _ in
-                    d.refreshHookedRepos { self?.relay.update() }
-                }
-            }
-            cloudSetup.pruneHooks(removed: removed)
-            syncPlaneWorkspaces()
-        }
-    }
-
-    // Workspaces of the tracked projects that have a token.
-    func trackedPlaneWorkspaces() -> [String] {
-        var seen = Set<String>()
-        return projectCatalog.resolve(PROJECTS_CFG).filter { $0.ref.account.provider == .plane }.map(\.ref.workspace).filter {
-            ENV.tracker($0) != nil && seen.insert($0).inserted
-        }
-    }
-
+    // Projects of a Plane workspace with a webhook in place.
     func liveProjectKeys() -> Set<String> {
         guard MODE == .full else { return [] }
-        return Set(projectCatalog.resolve(PROJECTS_CFG).filter { p in
-            switch cloudSetup.hooks.statuses[HookManager.planeKey(p.ref.workspace)] {
-            case .live, .waiting: return true
-            default: return false
-            }
-        }.map(\.ref.storeKey))
+        let hooked = Set((relay.daemonHooks ?? []).filter { $0.vendor == "plane" && $0.isLive }.map(\.target))
+        return Set(projectCatalog.resolve(PROJECTS_CFG).filter { $0.ref.account.provider == .plane && hooked.contains($0.ref.workspace) }.map(\.ref.storeKey))
     }
 
     func applyProjectSelection() {
         agentIndex.poll()
         projectStore.track(projectCatalog.resolve(PROJECTS_CFG), live: liveProjectKeys())
-        touchMirror(.catalog, nil)
-        projectStore.restartTimer()
-        syncPlaneWorkspaces()
         updateIcon()
-    }
-
-    // Registers the workspaces with the relay and adds a Plane webhook to new ones.
-    func syncPlaneWorkspaces() {
-        guard !RELAY.deviceID.isEmpty, !RELAY.workerURL.isEmpty else { return }
-        let slugs = trackedPlaneWorkspaces()
-        let removed = lastSyncedWorkspaces.filter { !slugs.contains($0) }
-        let added = slugs.filter { !lastSyncedWorkspaces.contains($0) }
-        lastSyncedWorkspaces = slugs
-        cloudSetup.registerRepos()
-        cloudSetup.prunePlaneHooks(removed: removed)
-        guard !added.isEmpty else { return }
-        let d = cloudSetup
-        d.perform("Install Plane webhooks", { await d.installPlaneHooks(added) }) { [weak self] _ in
-            d.checkPlaneHooks(added)
-            self?.projectStore.track(self?.projectCatalog.resolve(PROJECTS_CFG) ?? [], live: self?.liveProjectKeys() ?? [])
-        }
     }
 
     func startQuestions() {
@@ -1585,51 +1049,34 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
 
     // MARK: - Run actions
 
-    // The Planner signals sync only with a cloud account. Without one, the paths stay on this Mac.
-    func sendChangedPaths() {
-        guard relay.canRun else { return }
-        var items: [String: (ItemRef, String)] = [:]
-        for (k, a) in agentIndex.agents where [.starting, .working, .waiting].contains(a.phase) {
-            guard let path = workstreams.stream(k)?.checkouts.first?.path, let found = projectStore.item(key: k),
-                  let ref = found.item.ref(in: found.snap.summary.ref) else { continue }
-            items[k] = (ref, path)
-        }
-        plannerSignals.tick(items)
-    }
-
-    func scanImportGraphs(force: Bool = false) {
-        guard relay.canRun else { return }
-        plannerSignals.scan(PROJECTS_CFG.orca.roots.filter { !$0.value.isEmpty }, force: force)
-    }
-
     func rerun(repo: String, runs: [Run], failedOnly: Bool) {
         guard !runs.isEmpty else { return }
-        let action: RunAction = failedOnly ? .rerunFailed : .rerun
+        let actions = actions
         Task {
             var errors: [String] = []
             for r in runs {
-                if let e = await REPO_CLIENT.perform(action, repo: repo, id: r.id) { errors.append("\(r.workflowName ?? r.name): \(e)") }
+                let args: [String: JSONValue] = ["repo": .string(repo), "runId": .string(r.id), "failedOnly": .bool(failedOnly)]
+                switch await actions.run("run.rerun", ActionArgs(.object(args))) {
+                case .ok: break
+                case .failed(let e), .notAllowed(let e): errors.append("\(r.workflowName ?? r.name): \(e)")
+                }
             }
             DispatchQueue.main.async {
                 if errors.isEmpty {
-                    log.info("Re-run (\(action.rawValue)) requested for \(runs.count) run(s) in \(repo)")
+                    log.info("Re-run requested for \(runs.count) run(s) in \(repo)")
                 } else {
                     log.error("Re-run failed in \(repo): \(errors.joined(separator: "; "))")
                     self.notify(.rerunFailed(repo: repo, runs[0], errors: errors))
                 }
-                // GitHub queues the new attempt a moment after the request.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                    self.refreshRepos([repo], includePRs: false, completedRuns: [], origin: .user) { _ in }
-                }
             }
         }
     }
 
-    func setIgnored(_ runs: [Run], ignored: Bool) {
-        IGNORED.set(runs, ignored: ignored)
-        updateIcon()
-        (popover.contentViewController as? TabVC)?.rebuildContent()
-        bus.post(DataChange(.runs, origin: .user))
+    func setIgnored(repo: String, runs: [Run], ignored: Bool) {
+        for r in runs {
+            actions.click("run.ignore", ["repo": .string(repo), "runId": .string(r.id), "on": .bool(ignored)], in: nil,
+                          done: { _ in STORE_WRITES.syncNow() })
+        }
     }
 
     // Git branch and HEAD of the worktrees. At most once a minute, or on demand.
@@ -1639,39 +1086,19 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         workstreams.scan(cards: agentIndex.cards, roots: Array(PROJECTS_CFG.orca.roots.values), known: known) { [weak self] in
             self?.reloadList(DataChange(.agents))
             guard let self else { return }
-            self.cleaner.refresh(self) { [weak self] in
-                guard let self else { return }
-                self.cleaner.sweep(self)
-                self.reloadList(DataChange(.agents))
+            self.cleaner.refresh(self.actions) { [weak self] in
+                self?.reloadList(DataChange(.agents))
                 done?()
             }
         }
     }
 
-    /// The app that runs the automatic actions. Each gate asks it first.
-    var automations: AutomationOwner? { relay.group?.owner }
-
     private func startAutomations() {
-        // A client runs no automation, also with no group.
-        let mode = MODE
-        let may: () -> Bool = { [weak self] in ClientMode.mayAct(mode, owner: self?.automations?.mayAct) }
-        queue.mayAct = may
-        pilot.mayAct = may
-        enhanceAgent.mayAct = may
-        cleaner.mayAct = may
-        writeBack.mayAct = may
-        binder.mayAct = may
-        parentGuard.mayAct = may
-        epicAutoClose.mayAct = may
-        MainActor.assumeIsolated { prLanding.mayAct = may }
-        sessions.mayAct = may
-        ciAssist.mayAct = may
-        MainActor.assumeIsolated {
-            let job = FindingsAIJob(mayAct: may)
-            findingsAI = job
-            VERIFY.rank = job
-        }
-        statusJob.mayAct = may
+        // "Rank again" shows only on the home Mac.
+        VERIFY.rank = ({ [weak self] in MainActor.assumeIsolated { MODE == .full && self?.thisMacIsHome == true } }, { [weak self] in
+            _ = try? await self?.actions.forward?(MemberCallRequest(action: "finding.rank"))
+        })
+        statusJob.daemon = { [weak self] req in try await self?.actions.forward?(req) }
         _ = agentCatalog
         watchAgentDefs()
         MainActor.assumeIsolated {
@@ -1683,39 +1110,48 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         statusJob.outputs = aiOutputs
         enhanceAgent.outputs = aiOutputs
         groomAgent.outputs = aiOutputs
-        ENV.automationOwner = automations
-        let lead = automations
-        projectStore.leads = { ClientMode.mayAct(mode, owner: lead?.leads) }
-        guard let o = automations else { return }
-        NotificationCenter.default.addObserver(forName: AutomationOwner.changed, object: o, queue: .main) { [weak self] _ in
-            log.info("Automations: \(String(describing: o.role), privacy: .public)")
-            self?.reloadList(DataChange(.connection, origin: .event))
-            self?.syncPublisher()
-        }
-        o.daemonReads = MODE == .full && MainActor.assumeIsolated { vendorReader.keepsChoice }
-        o.start()
     }
 
-    /// A client sends each click and each live read to the source app, through the home daemon.
-    private func connectClient() {
-        let home: @Sendable () async -> DaemonClient? = { [weak self] in
-            let group = await MainActor.run { self?.relay.group }
-            return await group?.mirrorHome()
-        }
-        actions.forward = { req in
-            guard let c = await home() else { throw ProviderError.transport("No home daemon.") }
-            return try await c.memberCall(req)
+    /// The home daemon runs each action with no body. A client also sends it each click that is not local.
+    private func connectDaemon() {
+        actions.full = MODE == .full
+        actions.forward = { [weak self] req in
+            let (group, local) = await MainActor.run { (self?.relay.group, self?.localDaemon()) }
+            guard let c = await group?.mirrorHome() ?? local else { throw ProviderError.transport("No home daemon.") }
+            // The app shows no notice for its own change.
+            let quiet = await MainActor.run { () -> Set<String> in
+                guard let self, self.actions.spec(req.action)?.kind != .read else { return [] }
+                return self.projectStore.quiet(req.args)
+            }
+            let r = try await c.memberCall(await MainActor.run { self?.statusJob.withResult(req) ?? req })
+            if r.status != .ok { await MainActor.run { self?.projectStore.unquiet(quiet) } }
+            return r
         }
         // A failed send calls sourceName off the main thread. It must not touch main state.
         let box = MainActor.assumeIsolated { clientMirror?.box }
         actions.sourceName = { box?.name ?? "home" }
         if let box { actions.linkState = { box.value } }
+        actions.forwarded = { [weak self] id, data in
+            Task { @MainActor in
+                guard let self else { return }
+                if id.hasPrefix("status.") { self.statusJob.absorb(answer: data) }
+                (self.clientMirror ?? self.homeMirror)?.pull()
+                if id.hasPrefix("cloud.") {
+                    self.relay.refreshCloud(self.actions)
+                    self.relay.refreshHooks(self.actions)
+                }
+            }
+        }
+        // Each Mac sends a change of a shared setting to the home daemon.
         let settings = ClientSettings.shared
         settings.call = actions.forward
         settings.sourceName = actions.sourceName
-        settings.sent = { [weak self] in Task { @MainActor in self?.clientMirror?.pull() } }
-        actions.forwarded = { [weak self] in Task { @MainActor in self?.clientMirror?.pull() } }
-        ClientWords.source = { [weak self] in self?.clientName }
+        settings.sent = { [weak self] in Task { @MainActor in (self?.clientMirror ?? self?.homeMirror)?.pull() } }
+        AIHome.shared.forward = actions.forward
+        AIHome.shared.thisHome = { [weak self] in
+            guard let self, self.thisMacIsHome else { return nil }
+            return self.localDaemon()
+        }
         projectCatalog.forwardRefresh = { [weak self] workspace, done in
             guard let self else { return }
             Task {
@@ -1740,6 +1176,14 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                 }
             }
         }
+        DaemonBanner.oldHome = { [weak self] in
+            guard let feed = self?.homeDefsFeed else { return nil }
+            return VendorReader.tooOld(feed.features, machine: feed.machine)
+        }
+    }
+
+    /// The home daemon answers each live read.
+    private func connectReads() {
         RepoClient.home = { [weak self] what, args in
             guard let self else { throw ProviderError.notFound }
             var values = args
@@ -1755,44 +1199,9 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
     }
 
-    func touchMirror(_ kind: MirrorKind, _ ids: [String]?) { MainActor.assumeIsolated { madePublisher?.touched(kind, ids: ids) } }
-
-    /// The app that holds the lease sends its data to home. Home must have the mirror feed.
-    /// A change of the `mirror-ci` or `ci-history` feature of home starts the publisher again, so that it diffs all docs with the new index.
-    func syncPublisher() {
-        guard MODE == .full else { MainActor.assumeIsolated { madePublisher?.stop() }; return }
-        if case .owner? = automations?.role {} else { MainActor.assumeIsolated { madePublisher?.stop() } }
-        Task { [weak self] in
-            // The home is this Mac when the app owns the automations or reads by the daemon.
-            let client = await MainActor.run { self?.machineHub.local }
-            let info = try? await client?.whoami()
-            await MainActor.run {
-                guard let self, let info else { return }
-                let features = Set(info.features ?? [])
-                self.vendorReader.featuresChanged(Array(features))
-                guard case .owner? = self.automations?.role else { return }
-                let ciChanged = features.contains(DaemonInfo.mirrorCI) != self.homeFeatures.contains(DaemonInfo.mirrorCI)
-                    || features.contains(DaemonInfo.ciHistory) != self.homeFeatures.contains(DaemonInfo.ciHistory)
-                self.homeFeatures = features
-                let running = self.madePublisher?.isRunning ?? false
-                if running && ciChanged { self.publisher.stop() }
-                guard info.has(DaemonInfo.mirror), !running || ciChanged else { return }
-                self.publisher.start()
-                self.observeCI(polled: [])
-            }
-        }
-    }
-
     func applicationWillTerminate(_ note: Notification) {
         MainActor.assumeIsolated { presence.stop() }
         projectStore.flush()
-        guard let o = automations else { return }
-        let done = DispatchSemaphore(value: 0)
-        Task.detached {
-            await o.release()
-            done.signal()
-        }
-        _ = done.wait(timeout: .now() + 1)
     }
 
     // The popover PRs tab lists review requests only.
@@ -1801,20 +1210,9 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     /// Rebuilds the derived state and posts what changed: `change` plus the repos whose runs or PRs differ.
     func reloadList(_ change: DataChange? = nil, origin: DataChange.Origin = .poll) {
         workstreams.rebuild(store: projectStore, agents: agentIndex, runs: grouped, prs: prGrouped)
-        queue.tick(workstreams: workstreams)
-        pilot.tick(workstreams: workstreams)
+        queue.loadRelations()
+        pilot.asked()
         statusJob.tick(workstreams: workstreams, store: projectStore)
-        sessions.tick()
-        if !firstLoad, ciAssist.digestDue() {
-            let intake = projectStore.snapshots.values.reduce(0) { $0 + ($1.intake?.count ?? 0) }
-            ciAssist.makeDigest(facts: CIAssist.digestFacts(runs: grouped, agents: Array(agentIndex.agents.values), queued: queue.count, intake: intake))
-        }
-        if !firstLoad, let job = findingsAI {
-            MainActor.assumeIsolated { if job.due(now: Date()) { Task { await job.run() } } }
-        }
-        writeBack.sync(Array(workstreams.streams.values))
-        parentGuard.check(Array(projectStore.snapshots.values))
-        epicAutoClose.check(Array(projectStore.snapshots.values))
         var c = change ?? DataChange([], origin: origin)
         let runs = RunDiff.repos(postedRuns, grouped), prs = RunDiff.repos(postedPRs, prGrouped)
         postedRuns = grouped
@@ -1828,8 +1226,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
 
     // MARK: - Notifications
 
-    // `partial` means newGrouped holds only some repos: the others keep their entries.
-    func detectTransitions(_ newGrouped: [(String, [Run])], partial: Bool = false) {
+    func detectTransitions(_ newGrouped: [(String, [Run])]) {
         guard !firstLoad else {
             for run in newGrouped.flatMap({ $0.1 }) { prevStatuses[run.url] = run.status }
             return
@@ -1852,11 +1249,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                     if let key = link?.key, let agent = workstreams.stream(key)?.agent {
                         watched = agent.phase == .working || agent.phase == .waiting
                     }
-                    if MODE == .full, ciAssist.shouldRetry(repo: repo, run, watched: watched) {
-                        log.info("Flaky: re-running \(wf) on \(run.headBranch) once before the alert")
-                        rerun(repo: repo, runs: [run], failedOnly: true)
-                        continue
-                    }
+                    // The home daemon runs this failure one time again. The alert comes for the next failure.
+                    if AI_CFG.flaky, !watched, run.isFailure, (run.attempt ?? 1) == 1, ciAssist.isFlaky(repo: repo, run) { continue }
                     if endingNotified(run) {
                         // The jobs doc is in only when the keeper read the run before. Else the body has no failed job.
                         let failure = run.isFailure ? MainActor.assumeIsolated {
@@ -1867,12 +1261,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                 }
             }
         }
-        if partial {
-            let repos = Set(newGrouped.map { $0.0 })
-            for (repo, runs) in grouped where repos.contains(repo) { for r in runs { prevStatuses[r.url] = nil } }
-        } else {
-            prevStatuses = [:]
-        }
+        prevStatuses = [:]
         for run in newRuns { prevStatuses[run.url] = run.status }
     }
 
@@ -2043,7 +1432,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             // The panel reads only the picked project, and only when its data is older than `viewMaxAge`.
             // makeTabVC() snapshots `grouped` at build time, so a wider refresh lands in a view nobody sees.
             if let k = popoverProjectKey { projectStore.viewed(k) }
-            updatePolling()
         }
     }
 
@@ -2150,7 +1538,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         if keptWindowBack { keptWindowBack = false; appWindow.returnBehind() }
         popover.behavior = .transient
         popover.contentViewController = nil  // Release settings view if open
-        updatePolling()                      // nobody is watching: back to the slow cadence
     }
 }
 
@@ -2159,7 +1546,9 @@ extension GHActionsBar: ConfigApplying {
     func applySettings(_ s: SettingsSection) {
         switch s {
         case .repos: applyRepoSelection()
-        case .projects: applyProjectSelection()
+        case .projects:
+            applyProjectSelection()
+            applyCaptureHotKey()
         case .ci: refresh(force: true, completion: nil)
         case .linking, .agents, .aiJobs, .sessions: break
         }
@@ -2191,49 +1580,21 @@ extension GHActionsBar: ConfigApplying {
 }
 
 extension GHActionsBar: RelaySink {
-    func ciRefresh(_ repo: String, done: @escaping (Bool) -> Void) {
-        refreshRepos([repo], includePRs: true, completedRuns: [], done: done)
+    func relayRefresh(repos: [String], done: @escaping (Bool) -> Void) {
+        if MODE == .client { readByDaemon(repos, done: done); return }
+        hintDaemon(VendorRefresh(repos: repos, hint: true), done: done)
     }
 
-    func relayRefresh(repos: [String], includePRs: Bool, completedRuns: [(String, String)], jobRuns: [(String, String)],
-                      startedJobRuns: [(String, String)], done: @escaping (Bool) -> Void) {
-        if readsCopy { hintDaemon(VendorRefresh(repos: repos, hint: true), done: done); return }
-        refreshRepos(repos, includePRs: includePRs, completedRuns: completedRuns, jobRuns: jobRuns, startedJobRuns: startedJobRuns, done: done)
-    }
-
-    // A gap in the log: refresh every repo.
     func relayFeedChanged(_ account: AccountID, live: Bool) { projectStore.feedLiveChanged() }
 
+    // A gap in the cloud log: read every project and repo.
     func relayFullRefresh(done: @escaping (Bool) -> Void) {
-        if readsCopy {
-            let projects = projectStore.refs(projectStore.tracked.map(\.ref.storeKey))
-            hintDaemon(VendorRefresh(projects: projects, repos: REPOS, hint: true), done: done)
-            return
-        }
-        refreshRepos(REPOS, includePRs: true, completedRuns: []) { ok in
-            self.projectStore.refresh(self.projectStore.tracked.map(\.ref.storeKey), force: true) { projectOK in
-                done(ok && projectOK)
-            }
-        }
+        let projects = projectStore.refs(projectStore.tracked.map(\.ref.storeKey))
+        hintDaemon(VendorRefresh(projects: projects, repos: REPOS, hint: true), done: done)
     }
 
-    func relayProjectRefresh(_ events: [(workspace: String, project: String?)], comments: [CommentHint], done: @escaping (Bool) -> Void) {
-        projectStore.refreshForEvents(events, comments: comments, done: done)
-    }
-
-    func relayPolled(_ account: AccountID) {
-        guard ENV.descriptor(account)?.layer == .ci else { return }
-        MainActor.assumeIsolated { ciState.polled(REPOS.filter { repoOwner($0) == account.id }, at: Date()) }
-    }
-
-    func relayRepoPolled(_ repo: String) {
-        MainActor.assumeIsolated { ciState.polled([repo], at: Date()) }
-    }
-
-    func relayStateChanged() {
-        updatePolling()
-        MainActor.assumeIsolated { ciQuota.evaluate() }
-        if relay.state == .live { cloudSetup.refreshHookedRepos { [weak self] in self?.relay.update() } }
+    func relayProjectRefresh(_ events: [(workspace: String, project: String?)], done: @escaping (Bool) -> Void) {
+        projectStore.refreshForEvents(events, done: done)
     }
 }
 

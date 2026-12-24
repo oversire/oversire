@@ -1,5 +1,4 @@
 import Foundation
-import OverSireAssistant
 import OverSireCore
 
 // The startup actions: "Open OverSire at login". The setting of the daemon (auto-open) is not here. The CLI sends it to the daemon.

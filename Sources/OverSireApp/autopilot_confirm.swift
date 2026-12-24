@@ -2,125 +2,37 @@ import Cocoa
 import OverSireCore
 
 // ─── Autopilot confirm ───────────────────────────────────────────────────────
-// An agent turns autopilot on through autopilot.set (OVERSIRE-1100). The app asks you in a sheet, and the call waits for
-// your answer. Use the ask book on the main thread, as QueuePilot.
+// An agent turns autopilot on through autopilot.set (OVERSIRE-1100). The daemon holds the ask in the switch record
+// (OVERSIRE-1273). The app shows a sheet for it. Use the ask book on the main thread, as QueuePilot.
 
-/// The asks of the agents to turn autopilot on. One open ask for each project: a second ask joins the first.
-/// Your answer applies also after the call returned. The CLI reads the state in `autopilot.get`.
+/// The sheets for the asks of the agents: one for each new ask that waits. Your answer goes to `autopilot.answer`.
 final class AutopilotAsks {
-    /// How long a call waits for the answer. Below the 60 s of the daemon relay (cli/appcall/relay.go).
-    static let wait: TimeInterval = 45
-    /// How long an answer stays, so `autopilot.get` can tell the CLI.
-    static let keep: TimeInterval = 600
-
-    struct Ask: Equatable {
-        let project: String
-        let agent: String
-        let options: QueueAutopilotOptions
-        let at: Date
-        var state: QueueAutopilotStatus.Ask.State
-
-        /// The ask as a status gives it (app-call.json AutopilotStatus.ask).
-        var status: QueueAutopilotStatus.Ask { QueueAutopilotStatus.Ask(state: state, agent: agent, at: at) }
-    }
-
-    /// One call that waits for the answer. The answer, or the end of the wait, ends it once.
-    private final class Caller {
-        private var continuation: CheckedContinuation<QueueAutopilotStatus.Ask.State, Never>?
-        private var done: QueueAutopilotStatus.Ask.State?
-
-        var isDone: Bool { done != nil }
-
-        func hold(_ c: CheckedContinuation<QueueAutopilotStatus.Ask.State, Never>) {
-            if let s = done { c.resume(returning: s) } else { continuation = c }
-        }
-
-        func resume(_ s: QueueAutopilotStatus.Ask.State) {
-            guard done == nil else { return }
-            done = s
-            continuation?.resume(returning: s)
-            continuation = nil
-        }
-    }
-
-    /// An ask that waits for the answer, with the calls that wait for it.
-    private final class Open {
-        let ask: Ask
-        let project: ProjectSummary
-        let actor: EventActor
-        var callers: [Caller]
-
-        init(ask: Ask, project: ProjectSummary, actor: EventActor, caller: Caller) {
-            self.ask = ask
-            self.project = project
-            self.actor = actor
-            callers = [caller]
-        }
-    }
-
     private let data: () -> AppData?
-    /// The asks that wait, by upper-case identifier.
-    private var open: [String: Open] = [:]
-    /// The last answer of each project, and its time.
-    private var answered: [String: (ask: Ask, at: Date)] = [:]
-
-    var now: () -> Date = Date.init
-    /// The timer of the wait. Tests pass `ManualTimers.after`.
-    var after: (TimeInterval, Bool, @escaping () -> Void) -> Void = { seconds, wall, block in
-        DispatchQueue.main.asyncAfter(wallDeadline: .now() + seconds, execute: block)
-    }
+    /// The time of the ask that had a sheet, by store key.
+    private var shown: [String: Date] = [:]
     /// Shows the sheet. Tests answer at once.
     var present: (AutopilotConfirm.Content, @escaping (_ yes: Bool, _ letAgents: Bool) -> Void) -> Void = { AutopilotConfirm.present($0, answer: $1) }
 
     init(data: @escaping () -> AppData?) { self.data = data }
 
-    /// The ask of the project: the one that waits, or the last answer of the last 10 minutes. Nil: none.
-    func current(_ project: String) -> Ask? {
-        let key = project.uppercased()
-        if let o = open[key] { return o.ask }
-        guard let a = answered[key], now().timeIntervalSince(a.at) < Self.keep else { return nil }
-        return a.ask
-    }
-
-    /// How many calls wait for the open ask of the project. For tests.
-    func callers(_ project: String) -> Int { open[project.uppercased()]?.callers.count ?? 0 }
-
-    /// Asks you. A second ask for the same project joins the first. The result is `confirmed`, `declined`, or `waits` when
-    /// `wait` ends with no answer. The sheet stays open: your answer applies then.
-    @MainActor
-    func ask(_ p: ProjectSummary, options: QueueAutopilotOptions, by actor: EventActor, preview: QueueAutopilotPreview) async -> QueueAutopilotStatus.Ask.State {
-        let key = p.identifier.uppercased(), caller = Caller(), agent = actor.name ?? "agent"
-        if let o = open[key] {
-            o.callers.append(caller)
-        } else {
-            let content = AutopilotConfirm.content(p, agent: agent, preview: preview, calendar: data()?.pilot.calendar ?? .current)
-            open[key] = Open(ask: Ask(project: p.identifier, agent: agent, options: options, at: now(), state: .waits), project: p, actor: actor, caller: caller)
-            present(content) { [weak self] yes, letAgents in self?.answer(key, yes: yes, letAgents: letAgents) }
+    /// Shows a sheet for each new ask of a loaded project.
+    func show() {
+        guard let d = data() else { return }
+        for p in d.projectStore.snapshots.values.map(\.summary) {
+            let key = p.ref.storeKey
+            guard let ask = d.pilot.setting(key)?.ask, ask.state == .waits, shown[key] != ask.at else { continue }
+            shown[key] = ask.at
+            let options = QueueAutopilotOptions(slots: ask.slots, epic: ask.epic.map { EpicID(rawValue: $0) }, keys: ask.keys, plans: ask.plans)
+            let content = AutopilotConfirm.content(p, agent: ask.agent, preview: d.pilot.preview(p, options: options), calendar: d.pilot.calendar)
+            present(content) { [weak self] yes, letAgents in
+                let answer = !yes ? "no" : letAgents ? "always" : "yes"
+                self?.data()?.actions.daemonCall("autopilot.answer", ["project": .string(p.identifier), "answer": .string(answer)])
+            }
         }
-        if !caller.isDone { after(Self.wait, true) { caller.resume(.waits) } }
-        return await withCheckedContinuation { caller.hold($0) }
-    }
-
-    /// Your answer. It applies at once, also after the calls returned `waits`.
-    private func answer(_ key: String, yes: Bool, letAgents: Bool) {
-        guard let o = open.removeValue(forKey: key) else { return }
-        var ask = o.ask
-        let id = o.project.identifier, d = data()
-        if yes {
-            if letAgents { d?.pilot.setAgentsMay(true, project: o.project, by: .user) }
-            _ = d?.pilot.turnOn(o.project, options: ask.options, by: o.actor, asked: true, confirmed: true)
-            ask.state = .confirmed
-        } else {
-            ask.state = .declined
-            d?.projectStore.events.action(.autopilotDeclined, item: nil, project: id, verb: "autopilot.decline", "Autopilot of \(id) declined for \(ask.agent)",
-                                          payload: ["project": .string(id), "agent": .string(ask.agent)])
-        }
-        answered[key] = (ask, now())
-        o.callers.forEach { $0.resume(ask.state) }
     }
 }
 
-/// The book of the app. `wirePilot` gives it to QueuePilot.status.
+/// The book of the app. It runs on each data change.
 let AUTOPILOT_ASKS = AutopilotAsks(data: { NSApp.delegate as? AppData })
 
 /// The sheet that asks you to turn autopilot on for an agent.
@@ -184,7 +96,7 @@ enum AutopilotConfirm {
             let books = [b.plan, b.ship].compactMap { $0 }.map { "\($0.name ?? $0.id) (\($0.steps ?? 0) steps)" }
             if !books.isEmpty { out.append("Runbooks: " + books.joined(separator: ", ")) }
         }
-        if let m = pv.merge { out.append("Merges to \(m.base ?? "the base branch") (\(m.method ?? m.mode.rawValue)), on this Mac") }
+        if let m = pv.merge { out.append("Merges to \(m.base ?? "the base branch") (\(m.method ?? m.mode.rawValue)), on the home") }
         if let stops = pv.stops, !stops.isEmpty { out.append("Stops an item for: " + stops.joined(separator: "; ")) }
         if let e = pv.forecastEnd { out.append("The order ends \(e)") }
         return out

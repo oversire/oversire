@@ -179,6 +179,7 @@ final class AgentIndex: NSObject {
     var tracked: (String) -> Bool = { _ in false }
 
     var runtime: () -> (any AgentHost)? = { ENV.runtime as? any AgentHost }
+    var actions: () -> AppActionCatalog? = { (NSApp?.delegate as? AppData)?.actions }
     /// A daemon with no launch-env feature drops the env. The user says if the agent starts without it.
     var confirmNoEnv: (_ machine: String, _ answer: @escaping (Bool) -> Void) -> Void = { machine, answer in
         let a = AlertConfirm.run(AlertConfirm.Spec(title: "\(machine) does not know agent env. Start with no env?",
@@ -189,8 +190,6 @@ final class AgentIndex: NSObject {
 
     static let linkAge: TimeInterval = 30 * 86400
 
-    /// The card of the last session that OverSire started for the item, in the last 30 days.
-    func launchedCard(_ key: String) -> String? { links[key.uppercased()]?.workspace.id }
     private var observer: NSObjectProtocol?
 
     /// For `--uishots`: a session without Orca. The next poll replaces it.
@@ -357,49 +356,10 @@ final class AgentIndex: NSObject {
         publish()
     }
 
-    /// The bound group folder of an item. The binder binds the default when the item has none.
-    var groupOf: ((Item) -> String?)?
-    /// The bound group and branch of an item, and the snapshot of its project. They tell the tab and the folder of a start in a tab.
-    var bindingOf: ((Item) -> WorktreeBinding?)?
-    var snapOf: ((Item) -> ProjectSnapshot?)?
-    /// A daemon with no feature launch-tabs: the session opens in an own workspace, and the user gets a note.
-    var noteNoTabs: (String) -> Void = SessionTab.noTabsNote
-    /// A note of the daemon on a start (OVERSIRE-1077): for example why an Orca agent opened in its own tab.
-    var noteLaunch: (String) -> Void = SessionTab.launchNote
-
-    /// Opens a session for the item, then sends the prompt. In a tab (OVERSIRE-1073) the session is a pane of the tab of its epic,
-    /// else of its parent item, else of the item, and it starts in the group of the item on the branch of the binding.
-    /// `place` nil takes the setting of the project. An own workspace opens when the setting says so, or when no loaded project has the item.
-    /// `model` starts this one time with another model. A note of the launch goes to the user.
-    func start(_ item: Item, root: String, agent: String? = nil, model: String? = nil, place: SessionPlace? = nil, done: @escaping (Result<Launch, ProviderError>) -> Void) {
-        var (agent, prompt) = PROJECTS_CFG.launch(for: item, agent: agent, group: groupOf?(item))
-        if let model, !model.isEmpty { agent.model = model }
-        let done = noted(done)
-        let snap = snapOf?(item)
-        guard let snap, (place ?? PROJECTS_CFG.sessionPlace(snap.summary.identifier)) == .tab else {
-            launch(key: item.key, note: item.url, root: root, agent: agent, prompt: prompt, startKey: StartKey.work(item.key), done: done)
-            return
-        }
-        let binding = bindingOf?(item)
-        launch(key: item.key, note: item.url, root: root, agent: agent, prompt: prompt, title: SessionTab.paneTitle(item.key, agent: agent),
-               startKey: StartKey.work(item.key), tab: SessionTab.of(item, in: snap), workDir: PROJECTS_CFG.workDir(root: root, binding: binding, key: item.key),
-               branch: (binding?.branch).flatMap { $0.isEmpty ? nil : $0 }, done: done)
-    }
-
-    /// The completion of a start: a note of the launch goes to the user after `done`, so that the note is the last toast.
-    private func noted(_ done: @escaping (Result<Launch, ProviderError>) -> Void) -> (Result<Launch, ProviderError>) -> Void {
-        { [weak self] r in
-            done(r)
-            if case .success(let l) = r, let note = l.note { self?.noteLaunch(note) }
-        }
-    }
-
     /// Opens a session that the key tracks. `inPlace`: a new terminal in the folder `root`, no worktree.
     /// `startKey`: the daemon gives the live session of this key back in place of a new one.
-    /// `tab`: the session is a pane of that tab of the main workspace, and it starts in `workDir` on `branch`.
     func launch(key: String, note: String?, root: String, agent: AgentLaunch, prompt: String, title: String? = nil,
-                inPlace: Bool = false, startKey: String? = nil, tab: LaunchTab? = nil, workDir: String? = nil, branch: String? = nil,
-                done: @escaping (Result<Launch, ProviderError>) -> Void) {
+                inPlace: Bool = false, startKey: String? = nil, done: @escaping (Result<Launch, ProviderError>) -> Void) {
         let name = key
         let key = key.uppercased()
         guard let rt = runtime() else { done(.failure(.unsupported(.sessionInput))); return }
@@ -413,8 +373,8 @@ final class AgentIndex: NSObject {
                                    profile: agent.profile, model: agent.model, effort: agent.effort)
         publish()
         Task { [weak self] in
-            var req = LaunchRequest(repo: root, name: name, note: note, branch: branch, agent: AgentName(rawValue: agent.cli), prompt: prompt,
-                                    title: title, inPlace: inPlace ? true : nil, key: startKey, tab: tab, workDir: workDir)
+            var req = LaunchRequest(repo: root, name: name, note: note, agent: AgentName(rawValue: agent.cli), prompt: prompt,
+                                    title: title, inPlace: inPlace ? true : nil, key: startKey)
             req.apply(agent)
             let r = await Result(awaiting: { try await rt.launch(req) })
             DispatchQueue.main.async {
@@ -425,11 +385,6 @@ final class AgentIndex: NSObject {
                     let link = AgentLink(key: key, workspace: WorkspaceRef(account: rt.account, id: l.card), pane: l.paneKey, at: self.now())
                     self.links[key] = link
                     self.writes?.put(link)
-                case .failure(.vendor(MachineRuntime.noLaunchTabs, _)) where tab != nil:
-                    // An old daemon: the session opens in an own workspace, and the user gets a note.
-                    self.noteNoTabs(rt.account.id)
-                    self.launch(key: name, note: note, root: root, agent: agent, prompt: prompt, title: title, inPlace: inPlace, startKey: startKey, done: done)
-                    return
                 case .failure(.vendor(MachineRuntime.noLaunchEnv, _)) where agent.hasEnv && agent.envSecrets.isEmpty:
                     self.confirmNoEnv(rt.account.id) { yes in
                         guard yes else {
@@ -471,59 +426,24 @@ final class AgentIndex: NSObject {
     var remote: Bool { runtime().map { !($0 is any Revealing) } ?? false }
 
     // Shows the item's terminal in Orca.
-    func reveal(_ key: String, done: @escaping (ProviderError?) -> Void) {
-        guard let a = agent(key), let card = a.card else { done(.notFound); return }
-        reveal(card: card, pick: { AgentIndex.pick($0, agent: a, key: key) }, done: done)
-    }
+    func reveal(_ key: String, done: @escaping (ProviderError?) -> Void) { act("session.reveal", ["key": .string(key)], done: done) }
 
     // Shows the first live terminal of a worktree in Orca.
-    func reveal(card: String, pick: @escaping ([RuntimeSession]) -> RuntimeSession? = { _ in nil }, done: @escaping (ProviderError?) -> Void) {
-        guard let rt = runtime() as? any Revealing & AgentHost else { done(.unsupported(.reveal)); return }
-        Task {
-            let r = await Result(awaiting: { () async throws -> Void in
-                let ts = try await rt.sessions(WorkspaceRef(account: rt.account, id: card))
-                guard let t = pick(ts) ?? ts.first(where: { !$0.orphaned }) else {
-                    throw ProviderError.vendor(code: "no_terminal", message: "The worktree has no live terminal")
-                }
-                try await rt.reveal(t.ref)
-            })
-            DispatchQueue.main.async { if case .failure(let e) = r { done(e) } else { done(nil) } }
-        }
-    }
-
-    /// The history of the session of the key, when the runtime can read it.
-    func history(_ key: String, budget: HistoryBudget = .standard, done: @escaping (Result<SessionDigest, ProviderError>) -> Void) {
-        guard let a = agent(key), let card = a.card, let ws = cards.first(where: { $0.id == card }),
-              let rt = runtime() as? any SessionHistoryReading else {
-            done(.failure(.unsupported(.sessionHistory)))
-            return
-        }
-        Task {
-            let start = Date()
-            let r = await Result(awaiting: { try await rt.history(of: a, in: ws, budget: budget) })
-            let ms = Int(Date().timeIntervalSince(start) * 1000)
-            switch r {
-            case .success(let d):
-                var e = LogEntry(level: .ok, area: .sessions, job: "History read", subject: key, host: "\(rt.account)",
-                                 message: "\(d.turns) turns", ms: ms)
-                e.verbose = true
-                APP_LOG.write(e)
-            case .failure(.unsupported): break
-            case .failure(let e):
-                APP_LOG.write(LogEntry(level: .warn, area: .sessions, job: "History read", subject: key, host: "\(rt.account)",
-                                       message: "Used the screen only: \(e.message)", ms: ms))
-            }
-            DispatchQueue.main.async { done(r) }
-        }
-    }
+    func reveal(card: String, done: @escaping (ProviderError?) -> Void) { act("session.reveal", ["card": .string(card)], done: done) }
 
     func send(_ key: String, text: String, done: @escaping (ProviderError?) -> Void) {
-        guard runtime() != nil else { done(.vendor(code: "no_runtime", message: "No machine runs the sessions. Pick one in Settings › Machines.")); return }
-        terminal(key) { rt, s in
-            guard let s else { return ProviderError.vendor(code: "no_terminal", message: "The session terminal is closed") }
-            if case .failure(let e) = await Result(awaiting: { try await rt.send(s, text: text) }) { return e }
-            return nil
-        } done: { done($0) }
+        act("session.send", ["key": .string(key), "text": .string(text)], done: done)
+    }
+
+    /// The home daemon sends the text and shows the terminal. `done` runs on the main thread.
+    private func act(_ id: String, _ values: [String: JSONValue], done: @escaping (ProviderError?) -> Void) {
+        guard let actions = actions() else { done(.vendor(code: id, message: AppActionCatalog.noDaemon)); return }
+        actions.run(id, values) { r in
+            switch r {
+            case .ok: done(nil)
+            case .failed(let why), .notAllowed(let why): done(.vendor(code: id, message: why))
+            }
+        }
     }
 
     func tail(_ key: String, lines n: Int = 8, done: @escaping ([String]) -> Void) {

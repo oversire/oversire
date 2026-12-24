@@ -4,113 +4,81 @@ import OverSireCore
 import OverSireAI
 
 // ─── AI client ───────────────────────────────────────────────────────────────
-// The app side of OverSireAI: it builds AI tasks and gives the replies to the main queue.
+// The engine of the home daemon runs each AI job (OVERSIRE-1186). The app sends the task and gives the reply to the main queue.
 
 final class AIClient {
     static let keyStore = SecretStore(service: "com.oversire.app.ai")
     static let keyName = "API_KEY"
 
+    typealias Forward = ClientSettings.Call
+
     let cfg: AIConfig
-    let router: AIRouter
+    private let forward: Forward
+    private let now: () -> Date
 
-    init(cfg: AIConfig, router: AIRouter) {
+    init(cfg: AIConfig, forward: @escaping Forward, now: @escaping () -> Date = Date.init) {
         self.cfg = cfg
-        self.router = router
+        self.forward = forward
+        self.now = now
     }
 
-    convenience init(cfg: AIConfig, key: String?, store: (any Store)? = STORE_WRITES.store) {
-        self.init(cfg: cfg, router: AIRouter(engines: Self.engines(cfg, key: key), store: store, skipped: Self.skipped))
-    }
+    /// Nil when the home did not say that AI is ready.
+    static var current: AIClient? { AIHome.shared.current }
 
-    // The saved config, when AI is on.
-    static var current: AIClient? {
-        let key = keyStore.get(keyName)
-        guard AI_CFG.isOn(key: key) else { return nil }
-        return AIClient(cfg: AI_CFG, key: key)
-    }
+    /// How long one task asks again after a time-out.
+    static let taskWait: TimeInterval = 240
 
-    // The local CLI first, then the API key when it is the fallback and its Test passed.
-    static func engines(_ cfg: AIConfig, key: String?) -> [any AIEngine] {
-        let api: [any AIEngine] = key.map { [APIKeyEngine(config: cfg.apiKey, key: $0, http: URLSessionTransport())] } ?? []
-        guard cfg.engine == .localCLI else { return api }
-        return [LocalCLI.shared.engine(cfg)] + (cfg.fallback == .apiKey && cfg.keyVerified(key) ? api : [])
-    }
-
-    static let skipped: @Sendable (EngineID, AIError) -> Void = { id, e in
-        log.warning("AI engine \(id.rawValue, privacy: .public) skipped: \(e.message, privacy: .public)")
-    }
-
-    static let retryDelay: TimeInterval = 120
-
-    /// `done` runs on the main queue. `id`: a task with the same id replaces the stored result.
-    /// With the fallback "wait", a task that the CLI cannot run now tries once more after `retryDelay`.
+    /// `done` runs on the main queue. The id gets a new UUID, because some ids are the same on each run.
     func run(_ kind: AITaskKind, _ input: AIInput, id: String = UUID().uuidString, subject: SubjectRef? = nil,
              done: @escaping (Result<String, AIError>) -> Void) {
-        let (router, task) = (router, AITask(id: id, kind: kind, subject: subject, input: input))
-        let retry = cfg.engine == .localCLI && cfg.fallback == .wait && kind != .ping
+        let task = AITask(id: "\(id):\(UUID().uuidString)", kind: kind, subject: subject, input: input)
         Task {
-            var r = await Self.attempt(router, task, cfg: self.cfg)
-            if retry, case .failure(.unavailable) = r {
-                try? await Task.sleep(nanoseconds: UInt64(Self.retryDelay * 1e9))
-                r = await Self.attempt(router, task, cfg: self.cfg)
-            }
+            let r: Result<String, AIError>
+            do { r = .success(try await self.text(task)) } catch { r = .failure(Self.failure(error)) }
             DispatchQueue.main.async { done(r) }
         }
     }
 
-    // Writes one log line for the task, and one warning for each engine that the router passed over.
-    private static func attempt(_ router: AIRouter, _ task: AITask, cfg: AIConfig) async -> Result<String, AIError> {
-        let skips = OSAllocatedUnfairLock(initialState: [(EngineID, AIError)]())
-        let start = Date()
-        let r: Result<AIResult, AIError>
-        do {
-            r = .success(try await router.with { id, e in skips.withLock { $0.append((id, e)) }; Self.skipped(id, e) }.run(task))
-        } catch {
-            r = .failure(error as? AIError ?? .network(error.localizedDescription))
-        }
-        guard task.kind != .ping else { return r.map(\.text) }
-        let job = jobName(task.kind)
-        let subject = task.id.split(separator: ":", maxSplits: 1).dropFirst().first.map(String.init)
-        let ms = Int(Date().timeIntervalSince(start) * 1000)
-        let passed = skips.withLock { $0 }
-        for (id, e) in passed where e != .notConfigured {
-            APP_LOG.write(LogEntry(level: .warn, area: .ai, job: job, subject: subject, host: id.rawValue, message: "Skipped: \(e.message)"))
-        }
-        let used = (try? r.get())?.engine ?? router.engines.map(\.id).first { id in !passed.contains { $0.0 == id } } ?? passed.first?.0
-        var e: LogEntry
-        switch r {
-        case .success(let res):
-            e = LogEntry(level: .ok, area: .ai, job: job, subject: subject, host: res.engine.rawValue, message: "Done", ms: ms)
-            e.output = String(res.text.prefix(4000))
-        case .failure(let err):
-            e = LogEntry(level: .error, area: .ai, job: job, subject: subject, host: used?.rawValue, message: err.message, ms: ms)
-        }
-        e.engine = (used ?? .apiKey).rawValue
-        e.model = used == .localCLI ? [cfg.cliHarness, cfg.cliModel].filter { !$0.isEmpty }.joined(separator: " · ") : cfg.apiKey.model
-        e.input = (try? task.kind.prompt(task.input)).map { String($0.user.prefix(4000)) }
-        APP_LOG.write(e)
-        return r.map(\.text)
-    }
-
-    static func jobName(_ k: AITaskKind) -> String {
-        switch k {
-        case .status: return "Status"
-        case .sessionSummary: return "Summary"
-        case .failureReason: return "CI cause"
-        case .digest: return "CI digest"
-        case .order: return "Queue order"
-        case .draft: return "Titles"
-        case .tidy: return "Tidy"
-        case .triage: return "Triage"
-        case .question: return "Question"
-        case .changeSummary: return "PR summary"
-        default: return k.rawValue
+    // A 504 says that the task still runs. The same id joins it, or gets its result.
+    private func text(_ task: AITask) async throws -> String {
+        let args = try MirrorCodec.body(task)
+        let start = now()
+        while true {
+            do {
+                guard let data = try await Self.call(forward, "ai.task", args).data else { throw AIError.badReply("no data") }
+                return try MirrorCodec.value(AIResult.self, from: data).text
+            } catch ProviderError.vendor("504", _) where now().timeIntervalSince(start) < Self.taskWait {}
         }
     }
 
+    /// Runs an action of the home. A refusal of the action is an error.
+    static func call(_ forward: Forward, _ action: String, _ args: JSONValue = .object([:])) async throws -> AppCallResult {
+        let r = try await forward(MemberCallRequest(action: action, args: args))
+        guard r.status == .ok else { throw AIError.unavailable(r.summary) }
+        return r
+    }
+
+    static func failure(_ e: Error) -> AIError {
+        switch e {
+        case let e as AIError: return e
+        case ProviderError.transport(let m): return .network(m)
+        case let e as ProviderError: return .unavailable(e.message)
+        case let e as StoreNotHome: return .unavailable(e.message)
+        default: return .network(e.localizedDescription)
+        }
+    }
+
+    /// The Test of the engine of `cfg`.
     func test(done: @escaping (Result<TimeInterval, AIError>) -> Void) {
-        let start = Date()
-        run(.ping, AIInput(text: "ping")) { r in done(r.map { _ in Date().timeIntervalSince(start) }) }
+        let engine = cfg.engine.id
+        Task {
+            let r: Result<TimeInterval, AIError>
+            do {
+                let data = try await Self.call(self.forward, "ai.test", .object(["engine": .string(engine.rawValue)])).data
+                r = .success(Double(data?["ms"]?.int ?? 0) / 1000)
+            } catch { r = .failure(Self.failure(error)) }
+            DispatchQueue.main.async { done(r) }
+        }
     }
 
     func draft(body: String, ctx: DraftContext, done: @escaping (Result<DraftSuggestion, AIError>) -> Void) {
@@ -129,4 +97,143 @@ final class AIClient {
             })
         }
     }
+}
+
+/// The `data` of `ai.status`.
+struct AIStatus: Codable, Equatable {
+    struct Engine: Codable, Equatable {
+        var id: EngineID
+        var ready: Bool
+    }
+
+    var ready: Bool
+    var engines: [Engine]
+    var keyPrint: String?
+}
+
+/// One row of `ai.clis`.
+struct AICLI: Codable, Equatable {
+    var harness: String
+    var version: String?
+    var supported: Bool
+    var ready: Bool
+    var login: String?
+    var detail: String?
+    /// The CLI can do a short job.
+    var jobs: Bool
+}
+
+/// The AI engine of the home daemon, as the app sees it.
+final class AIHome: @unchecked Sendable {
+    static let shared = AIHome()
+    static let clisChanged = Notification.Name("AIHome.clisChanged")
+
+    /// Sends a call to the home daemon. Set when the app connects.
+    var forward: AIClient.Forward?
+    /// The daemon of this Mac, when it is the home.
+    var thisHome: @MainActor () -> DaemonClient? = { nil }
+    var key: () -> String? = { AIClient.keyStore.get(AIClient.keyName) }
+    var now: () -> Date = Date.init
+    private(set) var status: AIStatus?
+    private(set) var clis: [AICLI]?
+    /// Why the last read of the CLIs failed.
+    private(set) var clisError: String?
+    private(set) var detecting = false
+    private var readAt = Date.distantPast
+
+    /// A status older than one minute is read again. The daemon can turn AI off, for example at a plan limit.
+    var current: AIClient? {
+        if forward != nil, now().timeIntervalSince(readAt) > 60 {
+            readAt = now()
+            Task { await refresh() }
+        }
+        return status?.ready == true ? client(AI_CFG) : nil
+    }
+
+    func client(_ cfg: AIConfig) -> AIClient? { forward.map { AIClient(cfg: cfg, forward: $0, now: now) } }
+
+    /// UI shots set the values with no call.
+    func seed(status s: AIStatus?, clis c: [AICLI]?, detecting d: Bool = false) {
+        (status, clis, detecting, readAt) = (s, c, d, .distantFuture)
+    }
+
+    /// The link to the daemon came up, or the home changed.
+    @MainActor func connected() async {
+        await sendKey()
+        await refresh()
+    }
+
+    /// Reads `ai.status`. A client also reads the engine settings of the home, because its own are not used.
+    @MainActor @discardableResult
+    func refresh() async -> AIStatus? {
+        guard let forward else { return nil }
+        readAt = now()
+        guard let data = try? await AIClient.call(forward, "ai.status").data,
+              let read = try? MirrorCodec.value(AIStatus.self, from: data) else { return nil }
+        let before = (status, AI_CFG)
+        if MODE == .client,
+           let shown = try? await AIClient.call(forward, "settings.show", .object(["section": .string("engine")])).data,
+           case .object(let values)? = shown["sections"]?["engine"]?["value"] {
+            AI_CFG.adopt(engine: values)
+        }
+        status = read
+        if before != (read, AI_CFG) { ChangeBus.shared.post(.config(.event)) }
+        return read
+    }
+
+    /// Sends changed engine settings, then the key. Nil: the home has them. Else why not.
+    @MainActor func send(_ values: [String: JSONValue]) async -> String? {
+        guard let forward else { return "No home daemon." }
+        do {
+            _ = try await AIClient.call(forward, "settings.set", .object(["section": .string("engine"), "values": .object(values)]))
+        } catch { return AIClient.failure(error).message }
+        await sendKey()
+        await refresh()
+        return nil
+    }
+
+    /// Gives the key of this app to the daemon of this Mac, when that daemon is the home and has another key.
+    @MainActor func sendKey() async {
+        guard MODE == .full, let daemon = thisHome(), let key = key(), !key.isEmpty, let status = await refresh(),
+              status.keyPrint != String(AIConfig.hash(key).prefix(8)) else { return }
+        var body = AIKeySet(key: key)
+        // A pair with a passed Test: the daemon then trusts the address.
+        if AI_CFG.keyVerified(key), !AI_CFG.baseURL.isEmpty { (body.format, body.baseURL) = (AI_CFG.format, AI_CFG.baseURL) }
+        await put(body, daemon)
+    }
+
+    /// The user removed the key in Settings.
+    @MainActor func removeKey() async {
+        if MODE == .full, let daemon = thisHome() { await put(AIKeySet(key: ""), daemon) }
+    }
+
+    // A failed call goes again at the next connect.
+    @MainActor private func put(_ body: AIKeySet, _ daemon: DaemonClient) async {
+        do {
+            try await daemon.setAIKey(body)
+            await refresh()
+        } catch {
+            log.warning("The AI key did not reach the daemon: \(AIClient.failure(error).message, privacy: .public)")
+        }
+    }
+
+    /// `again`: the daemon reads the login of each CLI again.
+    @MainActor func loadCLIs(again: Bool = false) async {
+        guard let forward, !detecting else { return }
+        detecting = true
+        post()
+        do {
+            guard let data = try await AIClient.call(forward, "ai.clis", .object(["refresh": .bool(again)])).data else {
+                throw AIError.badReply("no data")
+            }
+            clis = try MirrorCodec.value([AICLI].self, from: data)
+            clisError = nil
+        } catch {
+            clisError = AIClient.failure(error).message
+        }
+        detecting = false
+        post()
+    }
+
+    private func post() { NotificationCenter.default.post(name: Self.clisChanged, object: self) }
 }

@@ -193,7 +193,7 @@ public struct DaemonSession: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
-/// One model of an agent CLI. The fields match ModelInfo of AgentBinder and agent-wire.
+/// One model of an agent CLI. The fields match ModelInfo of agent-wire.
 public struct AgentModel: Codable, Hashable, Sendable, Identifiable {
     public var id: String
     public var name: String?
@@ -422,6 +422,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public var alerts: DaemonAlerts?
     /// The Arbor hub of this machine. Nil on an old daemon.
     public var arbor: ArborInfo?
+    public var os: String?                  // GOOS; nil on an old daemon
 
     public static let launchEnv = "launch-env"
     public static let launchTabs = "launch-tabs"
@@ -429,9 +430,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let appCalls = "app-calls"
     public static let mirror = "mirror"
     public static let memberCalls = "member-calls"
-    public static let mirrorCI = "mirror-ci"
     public static let ci = "ci"
-    public static let ciHistory = "ci-history"
     public static let verifyFindings = "verify-findings"
     public static let ciStats = "ci-stats"
     public static let verifyFindingsAI = "verify-findings-ai"
@@ -441,7 +440,6 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let links = "links"
     public static let testMaps = "test-maps"
     public static let appOpen = "app-open"
-    public static let cloudAlerts = "cloud-alerts"
     public static let approvals = "approvals"
     public static let arbor = "arbor"
     public static let keepGoing = "keep-going"
@@ -452,15 +450,16 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let agentTimeTie = "agent-time-tie"
     public static let cliClients = "cli-clients"
     public static let usageLimit = "usage-limit"
-    public static let vendorAccounts = "vendor-accounts"
     public static let vendorData = "vendor-data"
+    /// The daemon has a table of actions (OVERSIRE-1252).
+    public static let actions = "actions"
 
     public func has(_ feature: String) -> Bool { features?.contains(feature) ?? false }
 
     public init(machine: MachineName, version: String, contract: Int, roles: [String], runtimes: [ProviderID],
                 harnesses: [HarnessHooks], group: String? = nil, home: MachineName? = nil, device: String? = nil,
                 update: DaemonUpdate? = nil, features: [String]? = nil, listen: Listen, alerts: DaemonAlerts? = nil,
-                arbor: ArborInfo? = nil) {
+                arbor: ArborInfo? = nil, os: String? = nil) {
         self.machine = machine
         self.version = version
         self.contract = contract
@@ -475,10 +474,11 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
         self.listen = listen
         self.alerts = alerts
         self.arbor = arbor
+        self.os = os
     }
 }
 
-/// The body of PUT /v1/vendor-accounts: the vendor accounts of the app of this machine. Loopback only.
+/// The body of PUT /v1/vendor-accounts: the vendor accounts of an app of release 1.
 public struct VendorAccountsSync: Codable, Sendable, Equatable {
     public var accounts: [VendorAccountSecret]
     /// Nil keeps the stored links of the daemon.

@@ -1,5 +1,4 @@
 import AppKit
-import OverSireAssistant
 import OverSireCore
 import OverSireSync
 import OverSireTestKit
@@ -187,8 +186,9 @@ final class ProjectSettingsPageTests: XCTestCase {
         ((v as? NSSwitch).map { [$0] } ?? []) + v.subviews.flatMap(switches)
     }
 
+    /// A page whose daemon answers the review setting of the config. It waits for the answer.
     @MainActor
-    private func reviewPage(_ mode: ReviewModeChoice, root: String? = "/nowhere/w") -> ProjectSettingsPage {
+    private func reviewPage(_ mode: ReviewModeChoice, root: String? = "/nowhere/w") async -> ProjectSettingsPage {
         var l = ProjectLocalSettings()
         l.orcaRoot = root
         l.review.mode = mode
@@ -198,16 +198,20 @@ final class ProjectSettingsPageTests: XCTestCase {
         let summary = ProjectSummary(ref: ref, identifier: "SLING", title: "Sling", url: "", closed: false)
         data.projectStore.seed(ProjectSnapshot(summary: summary, statusOptions: [], items: [], fetchedAt: Date()))
         data.projectStore.track([summary], live: [])
+        let reply = answer(PROJECTS_CFG.review(of: summary))
+        data.actions.forward = { _ in reply }
         let page = ProjectSettingsPage(.projectSettings("SLING", .review), data: data, router: Router())
         _ = page.view
+        let shown = await shows(page, "What agents get")
+        XCTAssertTrue(shown)
         return page
     }
 
     @MainActor
-    func testPRBlockIsHiddenInLocalMode() {
+    func testPRBlockIsHiddenInLocalMode() async {
         let saved = PROJECTS_CFG
         defer { PROJECTS_CFG = saved }
-        let page = reviewPage(.local)
+        let page = await reviewPage(.local)
         let t = texts(page.view)
         XCTAssertTrue(t.contains("Code review"))
         XCTAssertFalse(t.contains("Merge method"))
@@ -217,10 +221,10 @@ final class ProjectSettingsPageTests: XCTestCase {
     }
 
     @MainActor
-    func testPRBlockShowsInPRModeAndTheFoldIsOff() {
+    func testPRBlockShowsInPRModeAndTheFoldIsOff() async {
         let saved = PROJECTS_CFG
         defer { PROJECTS_CFG = saved }
-        let page = reviewPage(.pr)
+        let page = await reviewPage(.pr)
         let t = texts(page.view)
         XCTAssertTrue(t.contains("Merge method"))
         let labels = switches(page.view).compactMap { $0.accessibilityLabel() }
@@ -231,15 +235,15 @@ final class ProjectSettingsPageTests: XCTestCase {
     }
 
     @MainActor
-    func testAgentsCardShowsTheLine() {
+    func testAgentsCardShowsTheLine() async {
         let saved = PROJECTS_CFG
         defer { PROJECTS_CFG = saved }
-        let pr = texts(reviewPage(.pr).view)
+        let pr = texts(await reviewPage(.pr).view)
         XCTAssertTrue(pr.contains("What agents get"))
         XCTAssertTrue(pr.contains { $0.contains("- Review: pull request. Base: ") && $0.contains("Merge: squash. Ship merges: yes.") }, "\(pr)")
-        let local = texts(reviewPage(.local).view)
+        let local = texts(await reviewPage(.local).view)
         XCTAssertTrue(local.contains { $0.contains("- Review: in OverSire. Ship merges locally. No push.") })
-        let none = texts(reviewPage(.auto, root: nil).view)
+        let none = texts(await reviewPage(.auto, root: nil).view)
         XCTAssertTrue(none.contains { $0.contains("- Review: unknown. Set the workspace folder in Project settings › Links, or run: oversire project links --root DIR.") })
     }
 
@@ -271,7 +275,7 @@ final class ProjectSettingsPageTests: XCTestCase {
     }
 
     private func answer(_ r: ProjectReview) -> AppCallResult {
-        AppCallResult(id: "m", status: .ok, summary: r.line, data: ProjectActions.reviewData(r))
+        AppCallResult(id: "m", status: .ok, summary: r.line, data: try? JSONValue.encoded(r))
     }
 
     @MainActor
@@ -365,18 +369,6 @@ final class ProjectSettingsPageTests: XCTestCase {
         XCTAssertTrue(second, "opening the Review section asks the home again")
     }
 
-    @MainActor
-    func testReviewChangeInFullModeSavesHere() async throws {
-        let saved = PROJECTS_CFG
-        defer { PROJECTS_CFG = saved }
-        let page = reviewPage(.local)
-        let seg = try XCTUnwrap(segmented(page.view).first { $0.accessibilityLabel() == "Review in" })
-        seg.selectedSegment = 2
-        seg.sendAction(seg.action, to: seg.target)
-        let saved2 = await Wait.until(timeout: .seconds(3)) { await MainActor.run { PROJECTS_CFG.local("SLING").review.mode == .pr } }
-        XCTAssertTrue(saved2, "Full mode saves on this Mac")
-    }
-
     func testAgentRulesStateReadsBothFiles() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -405,6 +397,15 @@ final class ProjectSettingsPageTests: XCTestCase {
         let summary = ProjectSummary(ref: ref, identifier: "SLING", title: "Sling", url: "", closed: false)
         data.projectStore.seed(ProjectSnapshot(summary: summary, statusOptions: [], items: [], fetchedAt: Date()))
         data.projectStore.track([summary], live: [])
+        data.actions.forward = { r in
+            await MainActor.run {
+                guard let agent = r.args["agent"]?.string else { return }
+                var l = PROJECTS_CFG.local("SLING")
+                l.agent = agent.isEmpty ? nil : agent
+                PROJECTS_CFG.setLocal("SLING", l)
+            }
+            return AppCallResult(id: "m-0", status: .ok, summary: "Changed.")
+        }
         return ProjectSettingsPage(.projectSettings("SLING", .sessions), data: data, router: Router())
     }
 
@@ -563,24 +564,13 @@ final class ProjectSettingsPageTests: XCTestCase {
         }
         XCTAssertTrue(back, "the page builds again after the pick; the home has not changed this Mac")
 
-        // The catalog of the app saves the runbook and writes the event row.
-        data.actions.forward = nil
-        let outlet = EpicRig.Outlet()
-        data.projectStore.events = EventDesk(outlet: outlet)
         let ship = try popup(page, "Ship with")
         XCTAssertEqual(ship.titleOfSelectedItem, "Ship · 3 steps")
         ship.selectItem(at: 2)
         ship.sendAction(ship.action, to: ship.target)
-        let stored = await Wait.until(timeout: .seconds(3)) { await MainActor.run { PROJECTS_CFG.local("SLING").runbook == "fix" } }
-        XCTAssertTrue(stored, "the pick saves the runbook")
-        let row = await Wait.until(timeout: .seconds(3)) {
-            await outlet.rows.contains { $0.kind == .projectSettingsChanged && $0.payload?["fields"] == .array([.string("shipRunbook")]) }
-        }
-        XCTAssertTrue(row, "the pick writes the event row")
-        let shown = await Wait.until(timeout: .seconds(3)) {
-            await MainActor.run { (self.popups(page.view).last { $0.accessibilityLabel() == "Ship with" })?.titleOfSelectedItem == "Fix · 4 steps" }
-        }
-        XCTAssertTrue(shown, "the page shows the saved runbook")
+        let shipped = await Wait.until(timeout: .seconds(3)) { calls.sent.count == 2 }
+        XCTAssertTrue(shipped, "the runbook pick runs project.setRunbooks")
+        XCTAssertEqual(calls.sent.last?.args, .object(["project": .string("SLING"), "ship": .string("fix")]))
     }
 
     @MainActor

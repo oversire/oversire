@@ -4,8 +4,15 @@ import OverSireTestKit
 import XCTest
 @testable import OverSireApp
 
+private final class SentCalls: @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls: [MemberCallRequest] = []
+    var all: [MemberCallRequest] { lock.withLock { calls } }
+    func add(_ call: MemberCallRequest) { lock.withLock { calls.append(call) } }
+}
+
 /// An app with two projects that can turn autopilot on: an Orca workspace, the default runbooks and a fake runtime.
-/// The pilot writes no timer and reads no daemon. Use it on the main thread.
+/// The pilot reads no daemon. Use it on the main thread.
 @MainActor
 final class AutopilotTestRig {
     private actor Rows: EventOutlet {
@@ -15,6 +22,7 @@ final class AutopilotTestRig {
     }
 
     let d = TestAppData()
+    private let daemon = SentCalls()
     private let saved = PROJECTS_CFG
     private let savedAgents = AGENTS
     let over: ProjectSummary
@@ -42,15 +50,21 @@ final class AutopilotTestRig {
         over = Self.seed("OVERSIRE", id: "p1", title: "OverSire", in: d)
         sling = Self.seed("SLING", id: "p2", title: "Sling", in: d)
         // The actions find the project in the tracked projects, as the app does.
-        d.projectStore.hold = true
         d.projectStore.track([over, sling], live: [])
         PROJECTS_CFG.setOrcaRoot(over, "/Users/fritz/Projects/oversire-workspace")
         PROJECTS_CFG.setOrcaRoot(sling, "/Users/fritz/Projects/sling-workspace")
-        d.pilot.after = { _, _, _ in }
         d.pilot.order = { _ in [] }
-        d.pilot.limits = { [] }
-        d.pilot.rows = { _ in [] }
         d.pilot.calendar = calendar
+        d.actions.forward = { [daemon] call in
+            daemon.add(call)
+            return AppCallResult(id: "c", status: .ok, summary: "ok.")
+        }
+    }
+
+    /// The actions that the app sent to the daemon, when `count` of them came or 2 s passed.
+    func sent(_ count: Int) async -> [MemberCallRequest] {
+        _ = await Wait.until(timeout: .seconds(2)) { self.daemon.all.count >= count }
+        return daemon.all
     }
 
     func end() {
@@ -75,7 +89,7 @@ final class AutopilotTestRig {
 
     /// A pilot on the same store with a fixed clock, for the pure texts.
     func pilot(at now: Date) -> QueuePilot {
-        let p = QueuePilot(writes: d.writes, store: d.projectStore, queue: d.queue, reviews: d.reviews, agents: d.agentIndex, events: d.projectStore.events, now: { now })
+        let p = QueuePilot(writes: d.writes, store: d.projectStore, agents: d.agentIndex, now: { now })
         p.calendar = calendar
         return p
     }
@@ -165,31 +179,33 @@ final class AutopilotSwitchTests: XCTestCase {
         XCTAssertEqual(calls.last, "resumeAll", "Resume all calls resumeAll")
     }
 
-    /// The controls of the app run the actions. `autopilot.set` is outward: it runs at once because the click is asked,
-    /// so no confirm shows. A window is given, so a confirm would be a sheet that nobody answers.
+    /// The controls of the app send the actions to the daemon. `autopilot.set` is outward: it goes at once because the click
+    /// is asked, so no confirm shows. A window is given, so a confirm would be a sheet that nobody answers.
     func testControlsRunTheActions() async throws {
-        let d = r.d, p = r.over, key = r.key
+        let d = r.d, p = r.over
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
         win.isReleasedWhenClosed = false
         let off = AutopilotSwitch.controls(d, p, window: { win })
         XCTAssertEqual(off.switchControl.state, .off)
         off.switchControl.performClick(nil)
-        let turnedOn = await Wait.until(timeout: .seconds(2)) { d.pilot.phase(key) == .on }
-        XCTAssertTrue(turnedOn, "the switch runs autopilot.set with on: true, and no confirm shows")
-        XCTAssertEqual(d.pilot.setting(key)?.by, "human", "the event row names the user")
+        _ = await r.sent(1)
 
+        d.pilot.seed(records: [r.record(p, at: Date())])
         let on = AutopilotSwitch.controls(d, p, window: { win })
         XCTAssertEqual(on.switchControl.state, .on, "the switch shows the state of the record")
         let item = try XCTUnwrap(on.pauseButton?.prepare().items.first { $0.representedObject as? String == "1d" })
         _ = item.target?.perform(item.action, with: item)
-        let paused = await Wait.until(timeout: .seconds(2)) { d.pilot.phase(key) != .on }
-        XCTAssertTrue(paused, "a menu item runs autopilot.pause with its spec")
-        XCTAssertEqual(d.pilot.setting(key)?.pausedUntil?.timeIntervalSinceNow ?? 0, 86_400, accuracy: 5, "the pause of 1 day")
+        _ = await r.sent(2)
 
-        let pausedSwitch = AutopilotSwitch.controls(d, p, window: { win })
-        XCTAssertEqual(pausedSwitch.resumeButton?.title, "Resume")
-        pausedSwitch.resumeButton?.onClick?()
-        let back = await Wait.until(timeout: .seconds(2)) { d.pilot.phase(key) == .on }
-        XCTAssertTrue(back, "Resume runs autopilot.resume")
+        d.pilot.seed(records: [r.record(p, pausedUntil: Date().addingTimeInterval(86_400), at: Date())])
+        let paused = AutopilotSwitch.controls(d, p, window: { win })
+        XCTAssertEqual(paused.resumeButton?.title, "Resume")
+        paused.resumeButton?.onClick?()
+
+        let sent = await r.sent(3)
+        let project: JSONValue = .string("OVERSIRE")
+        XCTAssertEqual(sent.map(\.action), ["autopilot.set", "autopilot.pause", "autopilot.resume"])
+        XCTAssertEqual(sent.map(\.args), [.object(["project": project, "on": .bool(true)]), .object(["project": project, "for": .string("1d")]),
+                                          .object(["project": project])])
     }
 }

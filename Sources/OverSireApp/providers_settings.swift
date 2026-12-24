@@ -2,13 +2,19 @@ import Cocoa
 import OverSireCore
 import OverSireSync
 
-// Settings › Accounts and sync: the accounts of each layer. The form of a new account comes from the
-// ConfigField list of the provider descriptor.
+// Settings › Accounts and sync: the accounts of each layer. The home daemon holds them: the page shows the rows of
+// `vendorAccount.list` and sends each change to it. The form comes from the ConfigField list of the provider descriptor.
 final class ProvidersForm {
+    /// The last read of the accounts, and why the last one failed.
+    var rows: [VendorAccountRow] = []
+    var failure: String?
+    /// The ids of the accounts with a check that runs, and with a check that the page started one time.
+    var checking: Set<String> = []
+    var checked: Set<String> = []
     /// The layer whose "Add account" is open, the provider and the account that the form edits.
     var layer: Layer?
     var provider: ProviderID?
-    var editing: AccountID?
+    var editing: VendorAccountRow?
     var values: [String: String] = [:]
     var status: (text: String, error: Bool)?
     var testing = false
@@ -32,18 +38,9 @@ final class ProvidersForm {
     }
 }
 
-/// The typed secrets of the form under the key "FORM_<field>". An empty field keeps the stored secret.
-struct FormSecrets: SecretReader {
-    let typed: [String: String]
-    let stored: [String: String]      // field → stored key
-    let base: any SecretReader
-
-    func secret(_ key: String) -> String? {
-        guard key.hasPrefix("FORM_") else { return base.secret(key) }
-        let field = String(key.dropFirst(5))
-        if let v = typed[field], !v.isEmpty { return v }
-        return stored[field].flatMap(base.secret)
-    }
+extension VendorAccountRow {
+    /// `id` is <provider>:<id>.
+    var account: AccountID { AccountID(provider: ProviderID(rawValue: provider), id: String(id.dropFirst(provider.count + 1))) }
 }
 
 extension SettingsPage {
@@ -67,7 +64,7 @@ extension SettingsPage {
         var cards: [NSView] = []
         for (layer, _, _) in Self.layerInfo {
             for d in ENV.registry.descriptors(layer) {
-                let list = ENV.accounts(layer).filter { $0.account.provider == d.id }
+                let list = form.rows.filter { $0.provider == d.id.rawValue }
                 if !list.isEmpty { cards.append(serviceCard(d, list)) }
             }
         }
@@ -76,6 +73,7 @@ extension SettingsPage {
         let v = NSStackView(v: [SectionTitle("Services")], spacing: 6)
         v.addFull(CardGrid(cards, minWidth: 300))   // the action row of a card needs about 285 pt
         v.identifier = SettingsAnchor.services.id
+        if let why = form.failure { v.addFull(Banner(.warning, title: "OverSire cannot read the accounts.", body: why)) }
         if form.layer != nil { v.addFull(formCard()) }
         v.addFull(ghLogin())
         let off = Self.features.filter { !ENV.capabilities().contains($0.1) }.map(\.0)
@@ -116,6 +114,42 @@ extension SettingsPage {
         b.addFull(v)
     }
 
+    /// Reads the accounts of the home. A rebuild keeps the typed text of an open form.
+    func readAccounts() {
+        let actions = data.actions
+        Task { @MainActor [weak self] in
+            let f = SettingsPage.providersForm
+            var rows = f.rows, failure: String?
+            switch await actions.run("vendorAccount.list", ActionArgs(.object([:]))) {
+            case .ok(_, let data): if let data, let read = try? MirrorCodec.value([VendorAccountRow].self, from: data) { rows = read }
+            case .failed(let m), .notAllowed(let m): failure = m
+            }
+            guard rows != f.rows || failure != f.failure else { return }
+            f.keep()
+            f.rows = rows
+            f.failure = failure
+            self?.reloadSoon()
+        }
+    }
+
+    private func check(_ id: String) {
+        guard form.checking.insert(id).inserted else { return }
+        form.checked.insert(id)
+        let actions = data.actions
+        Task { @MainActor [weak self] in
+            _ = await actions.run("vendorAccount.check", ActionArgs(.object(["account": .string(id)])))
+            SettingsPage.providersForm.checking.remove(id)
+            self?.reloadSoon()
+            self?.readAccounts()
+        }
+    }
+
+    /// The home of the group when it is another Mac. The form is then closed, so no token leaves this Mac.
+    private var otherHome: String? {
+        guard let places = data.relay.group?.places(sessions: nil), let home = places.home, home != places.this else { return nil }
+        return home
+    }
+
     private func openForm(_ layer: Layer, provider: ProviderID? = nil) {
         form.close()
         form.layer = layer
@@ -128,6 +162,10 @@ extension SettingsPage {
         let c = Card(title: editing ? "Edit the account" : "Add a service",
                      trailing: [ActionButton("Close") { [weak self] in self?.form.close(); self?.reload() }])
         guard let layer = form.layer else { return c }
+        if let home = otherHome {
+            c.add(NSTextField.text("This Mac is a client. Run it on the home Mac \(home).", size: 12, color: Palette.dim, lines: 0))
+            return c
+        }
         if !editing {
             let layers = Self.layerInfo.map(\.0)
             c.add(FieldRow("Layer", note: Self.layerInfo.first { $0.0 == layer }?.2,
@@ -153,7 +191,7 @@ extension SettingsPage {
     }
 
     // One card for each provider. Edit and Remove ask for the account when the provider has more than one.
-    private func serviceCard(_ d: ProviderDescriptor, _ list: [AccountConfig]) -> NSView {
+    private func serviceCard(_ d: ProviderDescriptor, _ list: [VendorAccountRow]) -> NSView {
         var detail = [Self.layerInfo.first { $0.0 == d.layer }?.1 ?? "", list.map(\.account.id).joined(separator: ", ")]
         if list.count == 1, let a = list.first {
             for f in d.fields where f.kind != .secret {
@@ -163,44 +201,44 @@ extension SettingsPage {
             }
         }
         if case .cli(let name)? = d.auth.first(where: { if case .cli = $0 { return true }; return false }) { detail.append("\(name) login") }
-        let feedWord = Self.feedWord(list.filter { ENV.hasLiveFeed($0.account) }.map { data.relay.feedState($0.account) },
+        let feedWord = Self.feedWord(list.map(\.account).filter(ENV.hasLiveFeed).map { data.relay.feedState($0) },
                                      pollMinutes: PROJECTS_CFG.pollMinutes)
         if let feedWord { detail.append(feedWord) }
         var errors: [String] = [], who: [String] = []
-        let probes = ACCOUNT_DESK.probes, probing = ACCOUNT_DESK.probing
         for a in list {
-            switch probes[a.account] {
-            case .success(let n)?: who.append("\(a.account.id): \(n)")
-            case .failure(let e)?: errors.append("\(a.account.id): \(e.message)")
-            case nil:
-                if let e = ENV.error(a.account) { errors.append("\(a.account.id): \(e)") }
-                else if !probing.contains(a.account) { probe(a.account) }
+            switch a.state {
+            case "ok": who.append("\(a.account.id): \(a.user ?? "")")
+            case "failed": errors.append("\(a.account.id): \(a.error ?? "")")
+            default: if !form.checked.contains(a.id) { check(a.id) }
             }
         }
         let status: Pill
-        if list.contains(where: { probing.contains($0.account) }) { status = Pill(.running, text: "Testing") }
+        if list.contains(where: { form.checking.contains($0.id) }) { status = Pill(.running, text: "Testing") }
         else if !errors.isEmpty { status = Pill(.bad, text: list.count == 1 ? "Failed" : "\(errors.count) failed") }
         else if who.count == list.count { status = Pill(.ok, text: "OK") }
         else { status = Pill(.queued, text: "Not tested") }
         status.toolTip = (errors + who.map { "Connected as \($0)" }).joined(separator: "\n")
         if !errors.isEmpty { detail = [errors.joined(separator: " · ")] }
 
-        let edit: (AccountConfig) -> Void = { [weak self] a in
+        let edit: (VendorAccountRow) -> Void = { [weak self] a in
             guard let self else { return }
             self.form.close()
             self.form.layer = d.layer
             self.form.provider = d.id
-            self.form.editing = a.account
+            self.form.editing = a
             self.form.values = a.values
             self.reload()
         }
-        let remove: (AccountConfig) -> Void = { [weak self] a in self?.removeAccount(a, d) }
-        func pick(_ title: String, _ run: @escaping (AccountConfig) -> Void) -> NSView {
+        let remove: (VendorAccountRow) -> Void = { [weak self] a in self?.removeAccount(a, d) }
+        func pick(_ title: String, _ run: @escaping (VendorAccountRow) -> Void) -> NSView {
             if list.count == 1 { return ActionButton(title) { run(list[0]) } }
             return MenuChip(title + "…") { list.map { a in ClosureItem(a.account.id) { run(a) } } }
         }
         let actions: [NSView] = [
-            ActionButton("Test") { [weak self] in list.forEach { self?.probe($0.account) } },
+            ActionButton("Test") { [weak self] in
+                list.forEach { self?.check($0.id) }
+                self?.reload()
+            },
             pick("Edit", edit), pick("Remove", remove),
             ActionButton("Add account", style: .link) { [weak self] in
                 self?.openForm(d.layer, provider: d.id)
@@ -226,28 +264,14 @@ extension SettingsPage {
         return "Polls every \(pollMinutes) min"
     }
 
-    private func probe(_ id: AccountID) {
-        guard !ACCOUNT_DESK.probing.contains(id) else { return }
-        ACCOUNT_DESK.markChecking(id)
-        Task { @MainActor [weak self] in
-            _ = await ACCOUNT_DESK.check(AccountDesk.name(id))
-            self?.reloadSoon()
-        }
-    }
-
-    private func removeAccount(_ a: AccountConfig, _ d: ProviderDescriptor) {
+    private func removeAccount(_ a: VendorAccountRow, _ d: ProviderDescriptor) {
         let r = AlertConfirm.run(.init(title: "Remove the \(d.displayName) account \(a.account.id)?",
                                        info: d.layer == .codeHost || d.layer == .ci
                                            ? "OverSire stops to track the repos of \(a.account.id), for GitHub and GitHub Actions."
                                            : "OverSire deletes its secrets from the Keychain and stops to read this account.",
                                        buttons: ["Remove", "Cancel"]))
         guard r.button == 0 else { return }
-        Task { @MainActor [weak self] in
-            if case .failure(let e) = await ACCOUNT_DESK.remove(AccountDesk.name(a.account), actor: .user) {
-                AlertConfirm.tell("Remove did not work", info: e.message, in: NSApp.keyWindow)
-            }
-            self?.reload()
-        }
+        data.actions.click("vendorAccount.remove", ["account": .string(a.id)], in: view.window, asked: true) { [weak self] _ in self?.readAccounts() }
     }
 
     // MARK: Form
@@ -269,7 +293,7 @@ extension SettingsPage {
         }
         guard let d = all.first(where: { $0.id == form.provider }) else { return out }
         form.fields = [:]
-        let head = form.editing.map { "Edit \(d.displayName) · \($0.id)" } ?? "New \(d.displayName) account"
+        let head = form.editing.map { "Edit \(d.displayName) · \($0.account.id)" } ?? "New \(d.displayName) account"
         out.append(NSStackView(h: [Glyph(d.symbol, size: 14), NSTextField.text(head, size: 13, weight: .semibold), Spacer()], spacing: 6))
         for f in d.fields { out.append(fieldRow(f)) }
         var acts: [NSView] = [
@@ -294,7 +318,8 @@ extension SettingsPage {
             control = p
         case .secret:
             let s = NSSecureTextField()
-            s.placeholderString = form.editing == nil ? "" : "Unchanged"
+            s.placeholderString = form.editing == nil || form.editing?.secret == "missing" ? "" : "Unchanged"
+            s.stringValue = value
             control = s
         case .text, .url:
             let t = NSTextField()
@@ -312,24 +337,27 @@ extension SettingsPage {
 
     private func submit(_ d: ProviderDescriptor) {
         form.keep()
-        let secretFields = d.fields.filter { $0.kind == .secret }.map(\.key)
-        let plainFields = d.fields.filter { $0.kind != .secret }.map(\.key)
-        let draft = VendorAccountDraft(provider: d.id, values: form.values.filter { plainFields.contains($0.key) },
-                                       secrets: form.values.filter { secretFields.contains($0.key) },
-                                       replace: form.editing != nil, replacing: form.editing)
+        var values: [String: String] = [:]
+        var token: String?
+        for f in d.fields {
+            // The token leaves the form here: the field is empty after the call.
+            if f.kind == .secret { token = form.values.removeValue(forKey: f.key) }
+            else { values[f.key] = form.values[f.key] }
+        }
+        let args = VendorAccountAddArgs(provider: d.id.rawValue, values: values, token: token.flatMap { $0.isEmpty ? nil : $0 },
+                                        replacing: form.editing?.id)
         form.testing = true
         form.status = ("Testing…", false)
         reload()
-        Task { @MainActor [weak self] in
+        data.actions.run("vendorAccount.add", JSONValue(encoding: args)?.object ?? [:]) { [weak self] r in
             let f = SettingsPage.providersForm
-            let r = await ACCOUNT_DESK.add(draft, actor: .user)
             f.testing = false
             switch r {
-            case .success: f.close()
-            case .failure(.probe(let e)): f.status = ("\(e.message). Nothing was saved.", true)
-            case .failure(let e): f.status = (e.message, true)
+            case .ok: f.close()
+            case .failed(let m), .notAllowed(let m): f.status = (m, true)
             }
             self?.reload()
+            self?.readAccounts()
         }
     }
 }

@@ -284,9 +284,7 @@ final class MapMenu: NSObject, NSMenuDelegate {
         case .planTogether(let keys): MapMany.planTogether.map { $0(keys, snap.summary, snap, window) } ?? unavailable(anchor)
         case .pin(let keys):
             guard let k = keys.first else { return }
-            data.actions.click("queue.pin", ["key": .string(k), "off": .bool(false)], in: window, done: { r in
-                if case .ok = r { self.toast(r.summary, in: window) }
-            })
+            data.actions.click("queue.pin", ["key": .string(k), "off": .bool(false)], in: window)
         case .selectChains(let keys):
             var s = selection()
             for k in keys { s.add(chain(of: k)) }
@@ -347,7 +345,7 @@ final class MapMenu: NSObject, NSMenuDelegate {
     /// "Plan" and "Ship": the runbook of the project on the item, as on the item page. An unplanned item gets the ship gate.
     private func run(_ book: Runbook, _ key: String, anchor: NSView) {
         guard let host, let found = item(key) else { return }
-        SessionStartMenu(host.data).runbook(book, found, snap: snap, at: anchor) { [weak self] _ in
+        SessionStartMenu(host.data).runbook(book, found, snap: snap, at: anchor) { [weak self] in
             self?.toast("\(book.name) runs on \(key)", action: ("Open", { [weak host] in host?.go(.item(key, .runbook)) }), in: anchor.window)
         }
     }

@@ -1,22 +1,9 @@
-import OverSireAssistant
 import OverSireCore
-import OverSireTestKit
 import XCTest
 @testable import OverSireApp
 
 /// A client reads code host data through the home (OVERSIRE-538).
 final class RepoClientHomeTests: XCTestCase {
-    private final class NoAccounts: RepoAccounts {
-        func codeHost(owner: String) -> (any CodeHost)? { nil }
-        func ci(owner: String) -> (any CIProvider)? { nil }
-    }
-
-    private final class FakeAccounts: RepoAccounts {
-        let host = FakeCodeHost(), fakeCI = FakeCI()
-        func codeHost(owner: String) -> (any CodeHost)? { host }
-        func ci(owner: String) -> (any CIProvider)? { fakeCI }
-    }
-
     private final class Calls: @unchecked Sendable {
         private let lock = NSLock()
         private var list: [(what: String, args: [String: JSONValue])] = []
@@ -52,14 +39,14 @@ final class RepoClientHomeTests: XCTestCase {
     func testJobsReadThroughTheHome() async {
         let calls = Calls()
         home([job("7")], calls: calls)
-        let jobs = await RepoClient(accounts: NoAccounts()).jobs("o/r", runId: "9")
+        let jobs = await RepoClient().jobs("o/r", runId: "9")
         XCTAssertEqual(jobs?.map(\.id), ["7"])
         XCTAssertEqual(calls.all.map(\.what), ["jobs"])
         XCTAssertEqual(calls.all.first?.args, ["repo": .string("o/r"), "runId": .string("9")])
     }
 
-    func testCommitMessageFailuresAndLogReadThroughTheHome() async throws {
-        let client = RepoClient(accounts: NoAccounts())
+    func testEachReadGoesThroughTheHome() async throws {
+        let client = RepoClient()
         let calls = Calls()
         home("Fix the thing", calls: calls)
         let message = await client.commitMessage("o/r", sha: "abc")
@@ -73,19 +60,27 @@ final class RepoClientHomeTests: XCTestCase {
         XCTAssertEqual(calls.all[2].args["jobs"]?.array?.count, 1, "the jobs go to the home")
         XCTAssertEqual(calls.all[0].args["sha"], .string("abc"))
         XCTAssertEqual(calls.all[1].args["jobId"], .string("7"))
+
+        home([ChangeFile(path: "a.swift", status: .added, added: 1, removed: 0)], calls: calls)
+        let files = try await client.files("o/r", number: 3)
+        XCTAssertEqual(files.map(\.path), ["a.swift"])
+        _ = await client.run("o/r", id: "9")
+        XCTAssertEqual(calls.all.suffix(2).map(\.what), ["changeFiles", "run"])
+        XCTAssertEqual(calls.all[3].args["number"], .int(3))
+        XCTAssertEqual(calls.all[4].args["runId"], .string("9"))
     }
 
     func testAnEmptyCommitMessageGivesNil() async {
         home("", calls: Calls())
-        let message = await RepoClient(accounts: NoAccounts()).commitMessage("o/r", sha: "abc")
+        let message = await RepoClient().commitMessage("o/r", sha: "abc")
         XCTAssertNil(message)
-        let none = await RepoClient(accounts: NoAccounts()).commitMessage("o/r", sha: "")
+        let none = await RepoClient().commitMessage("o/r", sha: "")
         XCTAssertNil(none, "no sha, no call")
     }
 
     func testAFailedHomeGivesNilAndEmpty() async {
         RepoClient.home = { _, _ in throw ProviderError.transport("offline") }
-        let client = RepoClient(accounts: FakeAccounts())
+        let client = RepoClient()
         let jobs = await client.jobs("fake/app", runId: "1")
         XCTAssertNil(jobs, "no local read after a failed home read")
         let failures = await client.failures("fake/app", runId: "1", jobs: [])
@@ -95,87 +90,12 @@ final class RepoClientHomeTests: XCTestCase {
         let message = await client.commitMessage("fake/app", sha: "abc")
         XCTAssertNil(message)
     }
-
-    func testWithoutAHomeTheClientReadsLocally() async {
-        let jobs = await RepoClient(accounts: FakeAccounts()).jobs("fake/app", runId: "1")
-        XCTAssertEqual(jobs?.map(\.id), ["1-build"])
-    }
-
-    // The home answers `mirror.read` with its own accounts.
-    func testMirrorReadGivesRunDetails() async throws {
-        let rig = try await EpicRig(items: 0, epics: [])
-        REPO_CLIENT = RepoClient(accounts: FakeAccounts())
-        REPOS = ["fake/app"]
-        func read(_ args: [String: JSONValue]) async -> ActionResult {
-            await rig.d.actions.run("mirror.read", ActionArgs(.object(args)))
-        }
-        let repo: JSONValue = .string("fake/app")
-        let r = await read(["what": .string("jobs"), "repo": repo, "runId": .string("1")])
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
-        let jobs = try MirrorCodec.value(MirrorRows<[Job]>.self, from: data).rows
-        XCTAssertEqual(jobs.map(\.id), ["1-build"])
-        let f = await read(["what": .string("failures"), "repo": repo, "runId": .string("1"), "jobs": try JSONValue.encoded(jobs)])
-        guard case .ok(_, let failed?, _) = f else { return XCTFail("\(f)") }
-        XCTAssertEqual(try MirrorCodec.value(MirrorRows<[Failure]>.self, from: failed).rows.map(\.job), ["build"])
-        let c = await read(["what": .string("commitMessage"), "repo": repo, "sha": .string("abc1234")])
-        guard case .ok(_, let message?, _) = c else { return XCTFail("\(c)") }
-        XCTAssertEqual(try MirrorCodec.value(MirrorRows<String>.self, from: message).rows, "Commit abc1234")
-        let l = await read(["what": .string("jobLog"), "repo": repo, "jobId": .string("1-build")])
-        guard case .ok(_, let logged?, _) = l else { return XCTFail("\(l)") }
-        XCTAssertTrue(try MirrorCodec.value(MirrorRows<String>.self, from: logged).rows.contains("error: the fake failed"))
-    }
-
-    func testMirrorReadRefusesARepoThatIsNotSelected() async throws {
-        let rig = try await EpicRig(items: 0, epics: [])
-        REPO_CLIENT = RepoClient(accounts: FakeAccounts())
-        REPOS = ["fake/app"]
-        for what in ["jobs", "jobLog", "commitMessage"] {
-            let r = await rig.d.actions.run("mirror.read", ActionArgs(.object(["what": .string(what), "repo": .string("other/app"), "runId": .string("1"),
-                                                                              "jobId": .string("1"), "sha": .string("abc")])))
-            XCTAssertEqual(r, .notAllowed("other/app is not a repo of OverSire."), what)
-        }
-        let bad = await rig.d.actions.run("mirror.read", ActionArgs(.object(["what": .string("jobs"), "repo": .string("fake/app --flag"), "runId": .string("1")])))
-        XCTAssertEqual(bad, .notAllowed("fake/app --flag is not a repo of OverSire."))
-        let failures = await rig.d.actions.run("mirror.read", ActionArgs(.object(["what": .string("failures"), "repo": .string("fake/app"), "runId": .string("1")])))
-        XCTAssertEqual(failures, .notAllowed("Give the jobs."))
-    }
-
-    // The home gives no answer when the run is unknown.
-    func testMirrorReadFailsForAnUnknownRun() async throws {
-        let rig = try await EpicRig(items: 0, epics: [])
-        REPO_CLIENT = RepoClient(accounts: FakeAccounts())
-        REPOS = ["fake/app"]
-        let r = await rig.d.actions.run("mirror.read", ActionArgs(.object(["what": .string("jobs"), "repo": .string("fake/app"), "runId": .string("404")])))
-        guard case .failed = r else { return XCTFail("\(r)") }
-    }
-
-    func testRepoCatalogRefreshRuns() async throws {
-        let accounts = FakeAccounts()
-        REPO_CLIENT = RepoClient(accounts: accounts)
-        let d = TestAppData()
-        RepoCatalogCache(user: "me", owners: [RepoOwner(login: "fake", repos: [], fetchedAt: nil)], fetchedAt: Date()).write(atPath: d.tmp + "/repo-cache.json", makeDir: true)
-        let r = await d.actions.run("repo.catalogRefresh", ActionArgs(.object(["owner": .string("fake")])))
-        guard case .ok = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(d.repoCatalog.repos(of: "fake"), ["fake/app"])
-        let bad = await d.actions.run("repo.catalogRefresh", ActionArgs(.object(["owner": .string("nope")])))
-        XCTAssertEqual(bad, .notAllowed("No owner nope."))
-    }
-
-    func testRepoCatalogRefreshFailureShows() async throws {
-        REPO_CLIENT = RepoClient(accounts: NoAccounts())
-        let d = TestAppData()
-        RepoCatalogCache(user: "me", owners: [RepoOwner(login: "fake", repos: [], fetchedAt: nil)], fetchedAt: Date()).write(atPath: d.tmp + "/repo-cache.json", makeDir: true)
-        let r = await d.actions.run("repo.catalogRefresh", ActionArgs(.object(["owner": .string("fake")])))
-        guard case .failed(let m) = r else { return XCTFail("\(r)") }
-        XCTAssertFalse(m.isEmpty)
-        XCTAssertEqual(try XCTUnwrap(d.repoCatalog.mirrorRepos().owners.first).error, m)
-    }
 }
 
 /// A client picks repos from the catalog of the home (OVERSIRE-538).
 final class RepoCatalogClientTests: XCTestCase {
     private func client(_ repos: CatalogRepos?) -> RepoCatalog {
-        let c = RepoCatalog(path: NSTemporaryDirectory() + "repo-cache-\(UUID().uuidString).json")
+        let c = RepoCatalog()
         c.mirrored = repos
         return c
     }
@@ -233,7 +153,7 @@ final class RepoCatalogClientTests: XCTestCase {
         XCTAssertTrue(c.fetch("me").isIdle)
     }
 
-    func testClientRefreshAllForwardsOnceAndDoesNotRefreshByAge() {
+    func testClientRefreshAllForwardsOnce() {
         let c = client(sample)
         var asked: [String?] = []
         var finish: ((String?) -> Void)?
@@ -241,8 +161,6 @@ final class RepoCatalogClientTests: XCTestCase {
             asked.append(owner)
             finish = done
         }
-        c.refreshIfStale()
-        XCTAssertEqual(asked, [], "the home refreshes by age")
         c.refreshAll()
         c.refreshAll()
         XCTAssertEqual(asked, [nil], "a running refresh blocks the next")
@@ -261,12 +179,5 @@ final class RepoCatalogClientTests: XCTestCase {
         guard case .loading = c.fetch("acme") else { return XCTFail("the other refresh still runs") }
         finish[1](nil)
         XCTAssertFalse(c.refreshing)
-    }
-
-    func testTheHomeMirrorsItsOwners() {
-        let path = NSTemporaryDirectory() + "repo-cache-\(UUID().uuidString).json"
-        RepoCatalogCache(user: "me", owners: [RepoOwner(login: "me", repos: ["me/a"], fetchedAt: Date(timeIntervalSince1970: 5))], fetchedAt: Date()).write(atPath: path, makeDir: true)
-        let c = RepoCatalog(path: path)
-        XCTAssertEqual(c.mirrorRepos(), CatalogRepos(user: "me", owners: [CatalogRepoOwner(login: "me", repos: ["me/a"], fetchedAt: Date(timeIntervalSince1970: 5))]))
     }
 }

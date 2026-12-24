@@ -1,27 +1,18 @@
 import Foundation
 import OverSireCore
-import OverSireAssistant
 
 // ─── Work context ────────────────────────────────────────────────────────────
-// The facts of one work item from the data that the app holds. The item page and the read actions use it,
-// so they show the same facts. `facts` reads on the main thread and makes no calls.
-// `load` adds the tracker timeline and the failed jobs of failed runs.
+// The facts of one work item from the data that the app holds, for the item page.
+// `facts` reads on the main thread and makes no calls.
 
 struct WorkContext {
     let data: AppData
     var machines: () -> MachinesSnapshot = { MachinesController.shared.snapshot }
     /// The cloud work orders. Empty without a cloud account.
     var orders: (AppData) -> [WorkOrder] = { $0.relay.canRun ? CloudAIRecords.load(STORE_WRITES).orders : [] }
-    var jobs: (_ repo: String, _ runId: String) async -> [Job]? = { await WorkContext.readJobs($0, $1) }
-
-    /// The job read of `load` and run.get. Tests replace it.
-    static var readJobs: (_ repo: String, _ runId: String) async -> [Job]? = { await REPO_CLIENT.jobs($0, runId: $1) }
-
     static let maxBody = 4_000
     static let maxText = 300
     static let maxActivity = 10
-    /// `load` reads the jobs of at most this many failed runs.
-    static let maxJobRuns = 3
 
     init(_ data: AppData) { self.data = data }
 
@@ -70,7 +61,7 @@ struct WorkContext {
 
     private func itemFacts(_ f: inout WorkFacts, pk: String, snap: ProjectSnapshot, item: Item) {
         let store = data.projectStore
-        f.item = Self.itemFacts(item, snap: snap, maxBody: Self.maxBody)
+        f.item = Self.itemFacts(item, snap: snap)
         let kids = snap.children(of: item.id)
         f.subItems = kids.map { WorkFacts.SubItem(key: $0.key, title: $0.title, status: snap.statusName($0.statusOptionId), done: snap.isFinished($0)) }
         let p = snap.progress(of: item.id)
@@ -162,43 +153,12 @@ struct WorkContext {
         return WorkFacts.Queue(project: lane.identifier, position: i + 1, length: lane.entries.count, condition: e.condition.rawValue, waits: why)
     }
 
-    // MARK: Load
-
-    /// The facts plus the tracker timeline and the failed jobs. At most `maxJobRuns` job calls.
-    func load(key: String) async -> WorkFacts {
-        let data = data
-        await data.projectStore.relations.loaded(key)
-        var f = await MainActor.run { facts(key) }
-        let timeline: [ActivityEntry] = await withCheckedContinuation { c in
-            DispatchQueue.main.async {
-                guard let found = data.projectStore.item(key: key) else { c.resume(returning: []); return }
-                data.projectStore.timeline(itemId: found.item.id) { c.resume(returning: $0) }
-            }
-        }
-        if !timeline.isEmpty {
-            f.activity = timeline.sorted { $0.at > $1.at }.prefix(Self.maxActivity).map { e in
-                if case .comments(_, let c) = e.change {
-                    return WorkFacts.Activity(at: c.createdAt, text: "Comment: " + Self.short(c.body ?? ""), actor: c.author)
-                }
-                return WorkFacts.Activity(at: e.at, text: e.text, actor: e.actor)
-            }
-        }
-        for i in f.runs.indices.filter({ f.runs[$0].failed && f.runs[$0].failedJobs == nil }).prefix(Self.maxJobRuns) {
-            let r = f.runs[i]
-            guard let list = await jobs(r.repo, r.id) else { f.notes.append("The jobs of run \(r.id) did not load."); continue }
-            f.runs[i].failedJobs = Self.failed(list)
-            await MainActor.run { jobsCache[r.id] = (r.updatedAt, list) }
-        }
-        return f
-    }
-
     // MARK: Helpers
 
-    /// `maxBody` 0: no body. Nil: the whole body.
-    static func itemFacts(_ item: Item, snap: ProjectSnapshot, maxBody: Int?) -> WorkFacts.ItemFacts {
+    static func itemFacts(_ item: Item, snap: ProjectSnapshot) -> WorkFacts.ItemFacts {
         let opt = snap.option(item.statusOptionId)
         var body = (item.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if let m = maxBody, body.count > m { body = m == 0 ? "" : String(body.prefix(m)) + "…" }
+        if body.count > maxBody { body = String(body.prefix(maxBody)) + "…" }
         return WorkFacts.ItemFacts(key: item.key, title: item.title, url: item.url, project: snap.summary.identifier, status: opt?.name,
                                    group: (opt?.category ?? .todo).rawValue, priority: item.fields["Priority"], assignees: item.assignees,
                                    labels: item.labels, parent: item.parentId.flatMap { p in snap.items.first { $0.id == p }?.key },

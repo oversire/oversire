@@ -271,7 +271,7 @@ final class LimitsBook {
         return fail("Changed on the home daemon. Look again.")
     }
 
-    /// The held autopilot steps of each account, from `pilot.held` through the agents of each account. A step counts one time.
+    /// The held autopilot steps of each account, from the status of the home through the agents of each account. A step counts one time.
     var held: @MainActor () -> [AgentAccountID: Int] = { [:] }
 
     /// The automatic work that runs now: all of it, or on one account.

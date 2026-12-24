@@ -3,10 +3,8 @@ import OverSireCore
 import OverSireAI
 
 // ─── Session status ──────────────────────────────────────────────────────────
-// The Status of a session comes from its history (a SessionDigest), the item and the screen.
-// Triggers: a turn end (once for each agent message), N min idle (each screen change starts the
-// wait again), a decision of the user after the status (OVERSIRE-410), and Refresh. The same screen gets no second call. Without AI, only the blocked
-// heuristics of BlockedText run, at a turn end.
+// The home daemon writes the Status of a session with AI (OVERSIRE-1187), and Refresh asks it.
+// Without AI, the blocked heuristics of BlockedText run in the app, at a turn end.
 
 struct SessionStatus: Codable, Equatable {
     enum Trigger: String, Codable { case turnEnd, idle, manual, decision }
@@ -59,19 +57,6 @@ struct SessionStatus: Codable, Equatable {
         var lines = ["Manual check: \(passed) of \(reply.needsYou.count) pass."]
         for (i, s) in reply.needsYou.enumerated() { lines.append("- [\(ticks.indices.contains(i) && ticks[i] ? "x" : " ")] \(s.text)") }
         return lines.joined(separator: "\n")
-    }
-
-    /// "Read 3 turns, 3 closing messages and the description".
-    static func readText(_ d: SessionDigest?, description: Bool, screen: Bool) -> String {
-        var parts: [String] = []
-        if let d {
-            if !d.last.isEmpty { parts.append("\(d.last.count) turn\(d.last.count == 1 ? "" : "s")") }
-            if !d.earlier.isEmpty { parts.append("\(d.earlier.count) closing message\(d.earlier.count == 1 ? "" : "s")") }
-        }
-        if screen || d == nil { parts.append("the screen") }
-        if description { parts.append("the description") }
-        guard let last = parts.popLast() else { return "Read nothing" }
-        return "Read " + (parts.isEmpty ? last : parts.joined(separator: ", ") + " and " + last)
     }
 }
 
@@ -146,15 +131,14 @@ final class StatusJob {
     private(set) var statuses: [SessionStatus] = []
     private(set) var reading: Set<String> = []     // keys with a read that runs
     private(set) var errors: [String: String] = [:]
-    private var tried: [String: String] = [:]      // key → the screen and message of the last call
     private let path: String
     let agents: AgentIndex
     private let queue: WorkQueue
     private var world: (workstreams: WorkstreamIndex, store: ProjectStore)?
     var now: () -> Date = Date.init
     var ai: () -> AIClient? = { AIClient.current }
-    /// False when another app owns the automations (AutomationOwner).
-    var mayAct: () -> Bool = { true }
+    /// The call to the home daemon. Nil: this Mac has none.
+    var daemon: (MemberCallRequest) async throws -> AppCallResult? = { _ in nil }
     /// The event rows of the item tree. The decisions of the user come from them.
     var rows: (String) -> [Event]? = { JOURNAL.rows($0) }
     /// The statuses that the Macs of the user share. The ticks, holds and snoozes stay on each Mac.
@@ -240,39 +224,45 @@ final class StatusJob {
 
     // MARK: Triggers
 
-    /// Reads each session that is due: once at a turn end, once after a decision, then after N min with the same screen.
+    /// Without AI, reads the last message of each turn end for blocked steps. With AI, the home daemon reads.
     func tick(workstreams: WorkstreamIndex, store: ProjectStore) {
         world = (workstreams, store)
-        guard mayAct() else { return }
-        for (key, a) in agents.agents where !reading.contains(key) {
-            guard let st = agents.state(key), st != .closed, st != .limited, !store.isDone(key: key), let w = agents.watch(key) else { continue }
-            let fresh = status(key).flatMap { decided(after: $0) }
-            guard tried[key] != mark(key, a, w),
-                  fresh != nil || status(key).map({ $0.screen != w.fingerprint || $0.message != a.messageHash }) ?? true else { continue }
-            let ended = (a.phase == .done || a.phase == .waiting) && w.readAt >= a.since
-            if ended && status(key)?.message != a.messageHash {
-                run(key, trigger: .turnEnd)
-            } else if on, fresh != nil {
-                run(key, trigger: .decision)
-            } else if on, now().timeIntervalSince(w.changedAt) >= AGENTS.quietMinutes * 60 {
-                run(key, trigger: .idle)
+        guard !on || ai() == nil else { return }
+        for (key, a) in agents.agents where a.phase == .done || a.phase == .waiting {
+            guard let st = agents.state(key), st != .closed, st != .limited, !store.isDone(key: key), let w = agents.watch(key),
+                  w.readAt >= a.since, status(key)?.message != a.messageHash else { continue }
+            let status = store.item(key: key).flatMap { $0.snap.option($0.item.statusOptionId)?.category }
+            guard let b = BlockedText.read(message: a.message ?? "", turn: w.turn, recap: w.recap, status: status, key: key) else { continue }
+            let r = StatusReply(state: .blocked, headline: w.recap ?? "The agent waits for steps that only you can do.",
+                                needsYou: b.steps, blockedBy: b.blockedBy)
+            // A read of the same steps keeps their ticks.
+            let old = self.status(key)
+            let ticks = r.needsYou.map { s in
+                old.flatMap { o in o.reply.needsYou.firstIndex(of: s).flatMap { o.ticks.indices.contains($0) ? o.ticks[$0] : nil } } ?? false
             }
+            statuses.insert(SessionStatus(id: UUID().uuidString, key: key, reply: r, ticks: ticks, at: now(), trigger: .turnEnd, byAI: false,
+                                          phase: st, screen: w.fingerprint, message: a.messageHash, since: w.changedAt,
+                                          read: "Read the last agent message"), at: 0)
+            save()
         }
     }
 
-    /// Refresh: polls the daemon runtimes, reads the screens, then reads each session at once, also while it works.
+    /// Refresh: the home daemon reads each session at once, also while it works.
     func refresh(keys: [String]) {
-        let ks = keys.map { $0.uppercased() }.filter { agents.agent($0) != nil && !reading.contains($0) }
+        let ks = keys.map { $0.uppercased() }.filter { !reading.contains($0) }
         guard !ks.isEmpty else { return }
         reading.formUnion(ks)
         changed()
-        agents.poll { [weak self] in
-            for k in ks {
-                self?.agents.read(k) { _ in
-                    self?.reading.remove(k)
-                    self?.run(k, trigger: .manual)
-                }
-            }
+        Task { @MainActor in
+            var failed: String?
+            do {
+                let r = try await daemon(MemberCallRequest(action: "status.refresh", args: .object(["keys": .array(ks.map { .string($0) })])))
+                absorb(answer: r?.data)
+                failed = r.map { $0.status == .ok ? nil : $0.summary } ?? "No home daemon."
+            } catch { failed = error.localizedDescription }
+            for k in ks { errors[k] = failed }
+            reading.subtract(ks)
+            changed()
         }
     }
 
@@ -281,92 +271,6 @@ final class StatusJob {
         agents.agents.keys.filter { k in
             agents.state(k).map { $0 != .closed && $0 != .limited } ?? false && world?.store.isDone(key: k) != true
         }.sorted()
-    }
-
-    // MARK: Read
-
-    /// The facts of the last call: the screen, the agent message and the last decision.
-    private func mark(_ key: String, _ a: AgentSession, _ w: SessionWatch) -> String {
-        w.fingerprint + "|" + a.messageHash + "|" + (decisions(key).last?.id ?? "")
-    }
-
-    private func run(_ key: String, trigger: SessionStatus.Trigger) {
-        guard let a = agents.agent(key), let st = agents.state(key), st != .limited, let w = agents.watch(key) else { changed(); return }
-        tried[key] = mark(key, a, w)
-        let found = world?.store.item(key: key)
-        let status = found.flatMap { $0.snap.option($0.item.statusOptionId)?.category }
-        let facts = { (r: StatusReply, byAI: Bool, read: String) -> SessionStatus in
-            let old = self.status(key)
-            // A read of the same steps keeps their ticks.
-            let ticks = r.needsYou.map { s in
-                old.flatMap { o in o.reply.needsYou.firstIndex(of: s).flatMap { o.ticks.indices.contains($0) ? o.ticks[$0] : nil } } ?? false
-            }
-            return SessionStatus(id: UUID().uuidString, key: key, reply: r, ticks: ticks, at: self.now(), trigger: trigger, byAI: byAI,
-                                 phase: st, screen: w.fingerprint, message: a.messageHash, since: w.changedAt, read: read,
-                                 snoozedUntil: old?.message == a.messageHash ? old?.snoozedUntil : nil)
-        }
-        guard on, let ai = ai() else {
-            if trigger == .turnEnd, let b = BlockedText.read(message: a.message ?? "", turn: w.turn, recap: w.recap, status: status, key: key) {
-                let r = StatusReply(state: .blocked, headline: w.recap ?? "The agent waits for steps that only you can do.",
-                                    needsYou: b.steps, blockedBy: b.blockedBy)
-                put(facts(r, false, "Read the last agent message"))
-            }
-            changed()
-            return
-        }
-        reading.insert(key)
-        changed()
-        agents.history(key) { [weak self] r in
-            guard let self else { return }
-            var digest: SessionDigest?
-            var partial: String?
-            switch r {
-            case .success(let d): digest = d
-            case .failure(.unsupported): break
-            case .failure(let e):
-                log.info("Status: no history for \(key, privacy: .public): \(e.message, privacy: .public)")
-                partial = "The history read failed: \(e.message)"
-            }
-            let live = [.working, .longCommand, .background].contains(st) || digest == nil
-            let ws = self.world?.workstreams.stream(key)
-            let pr = ws?.prs.first.map { "#\($0.pr.number) \($0.pr.state.lowercased())" } ?? "none"
-            let body = found?.item.body ?? ""
-            let input = AgentPrompts.statusInput(
-                key: key, title: found?.item.title ?? "", status: status?.label ?? "unknown", description: body, digest: digest,
-                screen: live ? w.turn : "", state: st.label, idleMinutes: Int(self.now().timeIntervalSince(w.changedAt) / 60),
-                ci: ws?.ci?.word ?? "none", pr: pr, previous: self.status(key)?.reply.headline ?? "",
-                decisions: self.decisions(key).map { "\(dayTime($0.at, now: self.now())): \($0.summary)" })
-            let read = SessionStatus.readText(digest, description: !body.isEmpty, screen: live)
-            ai.run(.status, input, id: "status:\(key)", subject: found.flatMap { f in f.item.ref(in: f.snap.summary.ref).map { .item($0) } }) { [weak self] r in
-                guard let self else { return }
-                self.reading.remove(key)
-                switch r {
-                case .success(let text):
-                    if let reply = AgentPrompts.parseStatus(text, key: key) {
-                        self.errors[key] = nil
-                        var s = facts(reply, true, read)
-                        s.partial = partial
-                        self.put(s)
-                    } else {
-                        self.errors[key] = "The AI reply had no status"
-                    }
-                case .failure(let e):
-                    self.errors[key] = e.localizedDescription
-                }
-                self.changed()
-            }
-        }
-    }
-
-    private func put(_ s: SessionStatus) {
-        var s = s
-        if AGENTS.aiMode == .auto && StatusJob.frees(s) && s.phase == .quiet {
-            s.handled = .approved
-            queue.release(s.key)
-        }
-        statuses.insert(s, at: 0)
-        if s.byAI { outputs?.put(.sessionStatus, s.key, hash: s.message ?? "", s, at: s.at, keep: 200) }
-        save()
     }
 
     // At the first start the newest local status of each key goes to the store. Then the file is a cache only.
@@ -382,13 +286,32 @@ final class StatusJob {
         absorb()
     }
 
-    // A newer shared status of a key goes first.
     private func absorb() {
         guard let outputs else { return }
+        absorb(outputs.all(.sessionStatus, as: SessionStatus.self).map(\.value))
+    }
+
+    /// Takes the records of an answer of the daemon: one of a status action, or the list of a refresh.
+    func absorb(answer: JSONValue?) {
+        guard let answer, let d = try? JSONSerialization.data(withJSONObject: (answer.array.map(JSONValue.array) ?? .array([answer])).any),
+              let records = try? DaemonClient.decoder.decode([SessionStatus].self, from: d) else { return }
+        absorb(records)
+    }
+
+    // A newer shared status of a key goes first. A known one takes what the daemon did with it.
+    private func absorb(_ records: [SessionStatus]) {
         var changed = false
-        for r in outputs.all(.sessionStatus, as: SessionStatus.self) where (status(r.subject)?.at ?? .distantPast) < r.value.at
-            && !statuses.contains(where: { $0.id == r.value.id }) {
-            statuses.insert(r.value, at: 0)
+        for s in records {
+            if let i = statuses.firstIndex(where: { $0.id == s.id }) {
+                var old = statuses[i]
+                if s.handled != .open { old.handled = s.handled }
+                old.snoozedUntil = s.snoozedUntil ?? old.snoozedUntil
+                if s.reply.state == .blocked && old.reply.state != .blocked { (old.reply, old.ticks) = (s.reply, s.ticks) }
+                if old != statuses[i] { (statuses[i], changed) = (old, true) }
+                continue
+            }
+            guard (status(s.key)?.at ?? .distantPast) < s.at else { continue }
+            statuses.insert(s, at: 0)
             changed = true
         }
         guard changed else { return }
@@ -399,57 +322,26 @@ final class StatusJob {
 
     // MARK: Actions
 
+    /// The call with the result that it names, when this Mac made it with no AI: the daemon has no record of it.
+    func withResult(_ request: MemberCallRequest) -> MemberCallRequest {
+        guard request.action.hasPrefix("status."), request.action != "status.refresh", var args = request.args.object,
+              let s = args["id"]?.string.flatMap({ id in statuses.first { $0.id == id } }) ?? args["key"]?.string.flatMap({ status($0) }),
+              !s.byAI, let result = JSONValue(encoding: s) else { return request }
+        args["result"] = result
+        return MemberCallRequest(action: request.action, args: .object(args))
+    }
+
     private func update(_ id: String, _ body: (inout SessionStatus) -> Void) {
         guard let i = statuses.firstIndex(where: { $0.id == id }) else { return }
         body(&statuses[i])
         save()
     }
 
-    /// Looks done: frees the slot. Looks stuck: sends the nudge.
-    /// A failed nudge keeps the status open and gives the error to done.
-    func approve(_ id: String, done: ((ProviderError?) -> Void)? = nil) {
-        guard let s = statuses.first(where: { $0.id == id }) else { done?(nil); return }
-        if s.state == .stuck, !s.reply.nudge.isEmpty {
-            agents.send(s.key, text: s.reply.nudge) { [weak self] err in
-                if err == nil { self?.update(id) { $0.handled = .approved } }
-                done?(err)
-            }
-            return
-        }
-        if s.state == .done, StatusJob.frees(s) { queue.release(s.key) }
-        update(id) { $0.handled = .approved }
-        done?(nil)
-    }
-
-    func approve(all ids: [String]) { ids.forEach { approve($0) } }
-
     /// Frees the slot instead of a nudge.
     func release(_ id: String) {
         guard let s = statuses.first(where: { $0.id == id }) else { return }
         queue.release(s.key)
         update(id) { $0.handled = .approved }
-    }
-
-    func hold(_ id: String) { update(id) { $0.handled = .held } }
-
-    /// Not finished: the developer says that the session waits for them.
-    func markBlocked(_ id: String) {
-        update(id) { s in
-            s.reply.state = .blocked
-            if s.reply.needsYou.isEmpty { s.reply.needsYou = s.reply.next.map { StatusReply.Step(text: $0) } }
-            s.ticks = s.reply.needsYou.map { _ in false }
-        }
-    }
-
-    /// Not finished: asks the agent to go on with the open steps.
-    func ask(_ id: String, done: ((ProviderError?) -> Void)? = nil) {
-        guard let s = statuses.first(where: { $0.id == id }) else { done?(nil); return }
-        let open = s.reply.next.map { "- " + $0 }.joined(separator: "\n")
-        agents.send(s.key, text: open.isEmpty ? "The goal of \(s.key) is not met yet. Continue." :
-                        "The goal of \(s.key) is not met yet. Continue with:\n" + open) { [weak self] err in
-            if err == nil { self?.update(id) { $0.handled = .approved } }
-            done?(err)
-        }
     }
 
     /// Ticks or clears one step. The ticks stay on this Mac.
@@ -469,8 +361,6 @@ final class StatusJob {
             done(err)
         }
     }
-
-    func snooze(_ id: String, for t: TimeInterval = 86400) { update(id) { $0.snoozedUntil = self.now().addingTimeInterval(t) } }
 
     /// For `--uishots`.
     func seed(_ s: SessionStatus) { statuses.insert(s, at: 0) }

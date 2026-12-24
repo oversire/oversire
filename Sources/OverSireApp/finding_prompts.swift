@@ -1,8 +1,8 @@
 import Foundation
 import OverSireCore
 
-/// The fix prompt of a finding, one template for each detector. Copy prompt, the Fix runbook (through the item body)
-/// and Ask the assistant use the same text.
+/// The fix prompt of a finding, one template for each detector. Copy prompt and the Fix runbook (through the item
+/// body) use the same text.
 enum FindingPrompt {
     static let templates: [String: String] = [
         "passedInputs": "Make {workflow} in {repo} skip a run on a tree that already passed. Use a path filter or a check of the tree id. Evidence: {evidence}.",

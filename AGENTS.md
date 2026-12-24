@@ -11,7 +11,7 @@ CLI parity: The app catalog gets no new `ActionSpec`. Each `ActionSpec` has one 
 ## Build and test
 
 - Run only the impacted tests: the tests of the code that you change, of the direct callers of a changed exported name, and of the readers of a changed shared file (a contract, a schema, a fixture). They must cover each changed behavior. Do not run all tests. CI runs them.
-- Use `swift test --filter <TestTarget>`, for example `OverSireAppTests` or `TrackerPlaneTests`. A test class name is faster.
+- Use `swift test --filter <TestTarget>`, for example `OverSireAppTests` or `ContractTests`. A test class name is faster.
 - Do not run `swift build` before `swift test`. `swift test` builds the code that it needs.
 - Do not use `swift test --parallel`.
 - For the selftest and `--uishots`, use the debug bundle: `CONFIG=debug NO_RESTART=1 ./build.sh`, then `OverSire.app/Contents/MacOS/oversire --selftest`. Markdown views need the bundle.

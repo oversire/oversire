@@ -11,13 +11,13 @@ final class FooterTests: XCTestCase {
     func testAutopilotLineAddsARow() {
         let plain = Footer(660, updated: Date())
         XCTAssertEqual(plain.frame.height, FTR_H, "no line: the height stays")
-        XCTAssertEqual(buttons(plain), ["Refresh", "Ask", "Button", "Quit"], "the settings gear has the default title")
+        XCTAssertEqual(buttons(plain), ["Refresh", "Button", "Quit"], "the settings gear has the default title")
 
         let on = AutopilotPauseAll.Line(text: "● Autopilot on in 2 projects · 3 running", paused: false, label: "Autopilot is on in 2 projects, 3 running")
         let withLine = Footer(660, updated: Date(), autopilot: on)
         XCTAssertEqual(withLine.frame.height, FTR_H + Footer.problemH, "a line adds one row")
         XCTAssertTrue(texts(withLine).contains { $0.contains("Autopilot on in 2 projects · 3 running") }, "the line has the text")
-        XCTAssertEqual(buttons(withLine), ["Pause all ▾", "Refresh", "Ask", "Button", "Quit"], "Pause all opens the pause menu")
+        XCTAssertEqual(buttons(withLine), ["Pause all ▾", "Refresh", "Button", "Quit"], "Pause all opens the pause menu")
 
         let paused = AutopilotPauseAll.Line(text: "‖ All paused until Mon 09:00", paused: true, label: "All projects are paused until Mon 09:00")
         let both = Footer(660, updated: Date(), problems: [Problem(key: "k", area: .sync, job: "HTTP", host: nil, subject: nil, message: "timeout", count: 1,

@@ -2,21 +2,15 @@ import OverSireCore
 import XCTest
 @testable import OverSireApp
 
-/// A client picks projects from the catalog of the home (OVERSIRE-534).
+/// The app picks projects from the catalog of the home (OVERSIRE-534).
 final class ProjectCatalogClientTests: XCTestCase {
-    private final class Dir: TrackerDirectory {
-        var trackerIds: [String] { [] }
-        func tracker(_ id: String) -> (any Tracker)? { nil }
-        func trackerError(_ id: String) -> String? { nil }
-    }
-
     private func summary(_ n: Int, ws: String = "w1", closed: Bool = false) -> ProjectSummary {
         ProjectSummary(ref: ProjectRef(account: AccountID(provider: "plane", id: ws), id: "p\(n)", key: "P\(n)"), identifier: "P\(n)",
                        title: "Project \(n)", url: "https://x/P\(n)", closed: closed)
     }
 
     private func client(allOf: [String] = [], workspaces: [CatalogWorkspace]?) -> ProjectCatalog {
-        let c = ProjectCatalog(trackers: Dir(), path: NSTemporaryDirectory() + "plane-cache-\(UUID().uuidString).json")
+        let c = ProjectCatalog()
         c.mirrored = ClientCatalog(projects: [], capabilities: [:], trackers: ["w1"], workspaces: workspaces)
         return c
     }
@@ -77,34 +71,32 @@ final class ProjectCatalogClientTests: XCTestCase {
             asked.append(w)
             finish = done
         }
-        c.refresh("w1", force: true)
+        c.refresh("w1")
         XCTAssertEqual(asked, ["w1"])
         guard case .loading = c.fetch("w1") else { return XCTFail("the refresh runs") }
         XCTAssertTrue(c.refreshing)
         finish?("Plane is offline")
         guard case .failed("Plane is offline") = c.fetch("w1") else { return XCTFail("the failure shows") }
-        c.refresh("w1", force: true)
+        c.refresh("w1")
         finish?(nil)
         XCTAssertTrue(c.fetch("w1").isIdle)
     }
 
-    func testClientRefreshAllAndLookUpForwardOnce() {
+    func testLookUpForwardsOnce() {
         let c = client(workspaces: [CatalogWorkspace(id: "w1", projects: []), CatalogWorkspace(id: "w2", projects: [])])
         var asked: [String?] = []
         c.forwardRefresh = { w, _ in asked.append(w) }
-        c.refreshAll(force: true)
-        XCTAssertEqual(asked, [nil])
         XCTAssertTrue(c.lookUp("NEW"))
         XCTAssertFalse(c.lookUp("new"))
-        XCTAssertEqual(asked, [nil, nil])
+        XCTAssertEqual(asked, [nil])
     }
 
     func testAnOldRefreshAnswerDoesNotOverrideANewerOne() {
         let c = client(workspaces: [CatalogWorkspace(id: "w1", projects: [])])
         var finish: [(String?) -> Void] = []
         c.forwardRefresh = { _, done in finish.append(done) }
-        c.refresh("w1", force: true)
-        c.refresh("w1", force: true)
+        c.refresh("w1")
+        c.refresh("w1")
         finish[0]("old")
         guard case .loading = c.fetch("w1") else { return XCTFail("the newer refresh still runs") }
         finish[1](nil)

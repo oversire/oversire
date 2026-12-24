@@ -156,29 +156,6 @@ final class DaemonSourceTests: XCTestCase {
         }
     }
 
-    private func canonicalJSON(_ data: Data) throws -> String {
-        let obj = try JSONSerialization.jsonObject(with: data)
-        return String(decoding: try JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
-    }
-
-    func testMirrorPutSendsJSON() async throws {
-        let batch = try contractFixture("mirror-put", "batch")
-        let head = try String(decoding: contractFixture("mirror-head", "live"), as: UTF8.self)
-        let canned = Canned(200, Data(#"{"head":\#(head),"applied":2,"same":1}"#.utf8))
-        let client = DaemonClient(base: URL(string: "http://mbp:7690")!, token: "osd1.x", http: canned)
-        let put: MirrorPut = try contract(MirrorPut.self, "mirror-put", "batch")
-        let res = try await client.mirrorPut(put)
-        XCTAssertEqual(res.applied, 2)
-        XCTAssertEqual(res.same, 1)
-        XCTAssertEqual(res.head.head, 14)
-        let r = try XCTUnwrap(canned.requests.get().last)
-        XCTAssertEqual(r.httpMethod, "PUT")
-        XCTAssertEqual(r.url?.path, "/v1/mirror/docs")
-        XCTAssertEqual(r.value(forHTTPHeaderField: "Content-Type"), "application/json")
-        XCTAssertEqual(r.value(forHTTPHeaderField: "Authorization"), "Bearer osd1.x")
-        XCTAssertEqual(try canonicalJSON(try XCTUnwrap(r.httpBody)), try canonicalJSON(batch))
-    }
-
     func testMirrorReadsSendTheCursorAndDecode() async throws {
         let canned = Canned(200, try contractFixture("mirror-page", "page"))
         let client = DaemonClient(base: URL(string: "http://mbp:7690")!, token: nil, http: canned)
@@ -197,20 +174,6 @@ final class DaemonSourceTests: XCTestCase {
         let head = try await DaemonClient(base: URL(string: "http://mbp:7690")!, token: nil, http: Canned(200, try contractFixture("mirror-head", "no-source"))).mirrorHead()
         XCTAssertEqual(head.head, 0)
         XCTAssertNil(head.source)
-        let index = try await DaemonClient(base: URL(string: "http://mbp:7690")!, token: nil, http: Canned(200, try contractFixture("mirror-index", "index"))).mirrorIndex()
-        XCTAssertEqual(index.docs.map(\.kind), [.catalog, .item])
-    }
-
-    func testMirrorIndexWithCI() async throws {
-        let canned = Canned(200, try contractFixture("mirror-index", "with-ci"))
-        let client = DaemonClient(base: URL(string: "http://mbp:7690")!, token: nil, http: canned)
-        let index = try await client.mirrorIndex(withCI: true)
-        XCTAssertEqual(index.docs.map(\.kind), [.catalog, .ciState, .ciJobs, .ciChecks])
-        let r = try XCTUnwrap(canned.requests.get().last)
-        XCTAssertEqual(r.url?.path, "/v1/mirror/index")
-        XCTAssertEqual(r.url?.query, "with=ci")
-        _ = try await client.mirrorIndex()
-        XCTAssertNil(canned.requests.get().last?.url?.query)
     }
 
     func testMirrorNotHomeGivesStoreNotHome() async throws {
@@ -224,7 +187,7 @@ final class DaemonSourceTests: XCTestCase {
     func testMirrorMapsTheOtherErrors() async throws {
         func call(_ status: Int, _ body: String) async -> Error? {
             let client = DaemonClient(base: URL(string: "http://mbp:7690")!, token: nil, http: Canned(status, Data(body.utf8)))
-            do { _ = try await client.mirrorPut(MirrorPut(epoch: "e", source: "app-1", sourceName: "mbp", appVersion: "1", docs: [])); return nil } catch { return error }
+            do { _ = try await client.mirrorHead(); return nil } catch { return error }
         }
         let epoch = await call(409, #"{"error":"The mirror changed. Send all again.","epoch":"e2"}"#)
         XCTAssertEqual(epoch as? ProviderError, .vendor(code: "409", message: "The mirror changed. Send all again."))

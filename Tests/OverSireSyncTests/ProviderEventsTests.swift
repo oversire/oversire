@@ -71,31 +71,6 @@ final class ProviderEventsTests: XCTestCase {
         XCTAssertEqual(rows.map(\.kind), [.ciQueued])
     }
 
-    func testActedIds() {
-        let m = CIEvents(source: "gha", provider: "github")
-        let r = run("completed", "failure", attempt: 2)
-        let agent = EventActor(type: .agent, name: "codex", via: "cli@mba")
-        let cancel = m.acted(.ciCancelled, verb: "cancelled", repo: "oversire/cli", run: r, attempt: 2, actor: agent, machine: "mba", now: now, extra: [:])
-        XCTAssertEqual(cancel.id, "gha:812:2:cancelled")
-        XCTAssertEqual(cancel.actorType, .agent)
-        XCTAssertEqual(cancel.via, "cli@mba")
-        XCTAssertEqual(cancel.payload?["run"], .int(2243))
-        let approve = m.acted(.ciApproved, verb: "approved:1,2", repo: "oversire/cli", run: r, attempt: 2, actor: agent, machine: "mba", now: now,
-                              extra: ["environments": .array([.string("prod"), .string("stage")])])
-        XCTAssertEqual(approve.id, "gha:812:2:approved:1,2")
-        XCTAssertEqual(approve.payload?["environments"], .array([.string("prod"), .string("stage")]))
-        let extra: [String: JSONValue] = ["workflow": .string("test"), "ref": .string("main"), "inputKeys": .array([.string("env")])]
-        let withRun = m.acted(.ciDispatched, verb: "dispatched", repo: "oversire/cli", run: r, attempt: 1, actor: agent, machine: "mba", now: now, extra: extra)
-        XCTAssertEqual(withRun.id, "gha:dispatch:812")
-        XCTAssertEqual(withRun.payload?["inputKeys"], .array([.string("env")]))
-        XCTAssertNil(withRun.payload?["inputs"])
-        XCTAssertNil(withRun.payload?["branch"], "a dispatch payload has no branch")
-        let bare = m.acted(.ciDispatched, verb: "dispatched", repo: "oversire/cli", run: nil, attempt: 1, actor: agent, machine: "mba", now: now, extra: extra)
-        XCTAssertEqual(bare.id, "gha:dispatch:oversire/cli:test:\(Int64(now.timeIntervalSince1970 * 1000))")
-        XCTAssertNil(bare.payload?["run"])
-        for d in [cancel, approve, withRun, bare] { XCTAssertEqual(EventCatalog.repo.problems(d), [], d.id) }
-    }
-
     func testFailThenRerunPasses() {
         var m = CIEvents(source: "gha", provider: "github")
         XCTAssertEqual(ci(&m, [run("in_progress", updated: "2026-10-29T15:20:00Z")]).map(\.id), ["gha:812:1:started"])
@@ -150,32 +125,6 @@ final class ProviderEventsTests: XCTestCase {
         XCTAssertEqual(merged?.id, "gh-pr:oversire/cli#9:merged")
         XCTAssertEqual(merged?.payload?["mergeSha"], .string("ccc1234567"))
         for d in opened.drafts + updated.drafts + [merged!] { XCTAssertEqual(EventCatalog.repo.problems(d), [], d.id) }
-    }
-
-    func testAgentPRRowsHaveThePollIds() {
-        var m = ChangeEvents(source: "gh-pr", provider: "github")
-        let agent = EventActor(type: .agent, name: "claude", via: "cli@mba")
-        let c = pr(9, sha: "aaa")
-        let opened = m.acted(.prOpened, repo: "oversire/cli", c, actor: agent, machine: "mba", now: now, item: "OVERSIRE-374")
-        let poll = m.drafts(repo: "oversire/cli", open: [c], machine: "mba") { _ in "OVERSIRE-374" }.drafts
-        XCTAssertEqual(opened.id, poll.first?.id)
-        XCTAssertEqual(opened.id, "gh-pr:oversire/cli#9:opened")
-        XCTAssertEqual(opened.actorType, .agent)
-        XCTAssertEqual(opened.actor, "claude")
-        XCTAssertEqual(opened.via, "cli@mba")
-        XCTAssertEqual(opened.item, "OVERSIRE-374")
-        let moved = pr(9, sha: "bbb")
-        let updated = m.acted(.prUpdated, repo: "oversire/cli", moved, actor: agent, machine: "mba", now: now, item: nil)
-        XCTAssertEqual(updated.id, m.drafts(repo: "oversire/cli", open: [moved], machine: "mba") { _ in nil }.drafts.first?.id)
-        XCTAssertEqual(updated.id, "gh-pr:oversire/cli#9:updated:bbb")
-        let done = pr(9, sha: "bbb", state: "MERGED", merge: "ccc1234567")
-        let merged = m.acted(.prMerged, repo: "oversire/cli", done, actor: agent, machine: "mba", now: now, item: "OVERSIRE-374")
-        XCTAssertEqual(merged.id, m.ended(repo: "oversire/cli", done, machine: "mba", item: nil)?.id)
-        XCTAssertEqual(merged.id, "gh-pr:oversire/cli#9:merged")
-        XCTAssertEqual(merged.payload?["mergeSha"], .string("ccc1234567"))
-        for d in [opened, updated, merged] { XCTAssertEqual(EventCatalog.repo.problems(d), [], d.id) }
-        let app = m.acted(.prOpened, repo: "oversire/cli", c, actor: EventActor(type: .agent, name: "claude"), machine: "mba", now: now, item: nil)
-        XCTAssertEqual(app.via, "app@mba")
     }
 
     func item(_ id: String, _ key: String, state: String, at: Date, parent: String? = nil) -> Item {

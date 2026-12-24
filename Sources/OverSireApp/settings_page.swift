@@ -1,5 +1,4 @@
 import Cocoa
-import OverSireAssistant
 import OverSireCore
 
 // A switch with a title and a note. It saves the config when it flips.
@@ -69,11 +68,7 @@ final class SettingsPage: Page, NSTextFieldDelegate {
     var anchor: String? { if case .settings(_, _, let a) = route { return a }; return nil }
     var app: GHActionsBar? { NSApp.delegate as? GHActionsBar }
 
-    // Text in the assistant panel is not an edit of the page: a change of the assistant shows at once.
-    override var isEditing: Bool {
-        let inPage = (view.window?.firstResponder as? NSView)?.isDescendant(of: view) ?? false
-        return super.isEditing && inPage || promptDirty || groomDirty
-    }
+    override var isEditing: Bool { super.isEditing || promptDirty || groomDirty }
     override var watches: DataDomains { [.config, .connection] }
 
     override func build(_ col: NSStackView) {
@@ -107,7 +102,13 @@ final class SettingsPage: Page, NSTextFieldDelegate {
             case .projects: projects(body)
             case .repos:
                 let filters: [String: RepoListModel.Filter] = ["tracked": .tracked, "problems": .problems]
-                let repos = RepoListView(catalog: data.repoCatalog, setup: data.cloudSetup, filter: anchor.flatMap { filters[$0] } ?? .all) { [weak self] f in
+                // The hooks count only with the cloud.
+                let repos = RepoListView(catalog: data.repoCatalog, hooks: data.relay.cloudSignedIn ? data.relay.daemonHooks : nil,
+                                         filter: anchor.flatMap { filters[$0] } ?? .all, onFix: { [weak self] repo, button in
+                    guard let self else { return }
+                    button?.busy("Fixing…")
+                    self.data.actions.click("cloud.repairHooks", ["targets": .array([.string(repo)])], in: self.view.window) { [weak button] _ in button?.done() }
+                }) { [weak self] f in
                     self?.go(.settings(.projects, tab: .repos, anchor: filters.first { $0.value == f }?.key))
                 }
                 repos.identifier = SettingsAnchor.repos.id
@@ -196,7 +197,7 @@ final class SettingsPage: Page, NSTextFieldDelegate {
 
     /// The conflict or the failure of the last change to a shared section.
     private func clientBanner() -> NSView? {
-        guard MODE == .client, Self.sharedPages.contains(page) else { return nil }
+        guard Self.sharedPages.contains(page) else { return nil }
         let name = data.clientName
         if let l = offlineLink, let b = l.settingsBanner { return b }
         switch ClientSettings.shared.state {
@@ -270,19 +271,14 @@ final class SettingsPage: Page, NSTextFieldDelegate {
         return true
     }
 
-    override var context: PageContext {
-        guard page == .runbooks else { return super.context }
-        return Self.runbookEditor.context(route: route, projects: data.projectStore.tracked.map(\.identifier))
-    }
-
     /// A settings row id is a section anchor.
     override func reveal(_ id: String) -> Bool { reveal(id, flash: nil) }
 
     // A titled card. A route anchor and the search scroll to it.
-    func section(_ anchor: SettingsAnchor, _ rows: [NSView]) -> NSView {
+    func section(_ anchor: SettingsAnchor, _ rows: [NSView], title: String? = nil) -> NSView {
         let c = ListCard()
         rows.forEach { c.add($0) }
-        let v = NSStackView(v: [SectionTitle(anchor.title)], spacing: 6)
+        let v = NSStackView(v: [SectionTitle(title ?? anchor.title)], spacing: 6)
         v.addFull(c)
         v.identifier = anchor.id
         return v

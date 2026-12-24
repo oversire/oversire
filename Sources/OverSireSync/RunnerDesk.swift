@@ -137,7 +137,7 @@ public final class RunnerDesk: RunnerAnswerSending, @unchecked Sendable {
     }
 
     /// Sends one order to the daemon of the machine and keeps it in the store. A failed send stays as a failed order.
-    /// `suggestion` is empty for an order without a suggestion, for example from the assistant.
+    /// `suggestion` is empty for an order without a suggestion.
     public func send(_ draft: WorkOrderDraft, on link: MachineLink, suggestion: String = "") async throws -> WorkOrder {
         var d = draft
         d.order = d.order.onTarget

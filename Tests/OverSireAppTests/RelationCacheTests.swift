@@ -4,6 +4,19 @@ import OverSireTestKit
 import XCTest
 @testable import OverSireApp
 
+extension RelationCache {
+    /// A cache whose daemon reads and writes `fake`.
+    convenience init(fake: FakeTracker, ref: @escaping (String) -> ItemRef?, now: @escaping () -> Date = Date.init,
+                     schedule: @escaping (TimeInterval, @escaping () -> Void) -> Void = ChangeBus.mainAfter,
+                     disk: RelationDisk? = nil, project: @escaping (String) -> String? = { _ in nil },
+                     updatedAt: @escaping (String) -> Date? = { _ in nil }) {
+        self.init(read: { key, _ in
+            let found = await MainActor.run { ref(key) }
+            return try await fake.relations(of: found!)
+        }, supports: { _ in true }, writer: { _ in fake }, ref: ref, now: now, schedule: schedule, disk: disk, project: project, updatedAt: updatedAt)
+    }
+}
+
 final class RelationCacheTests: XCTestCase {
     private func wait(_ cache: RelationCache, until ok: @escaping () -> Bool) {
         let e = expectation(description: "relations")
@@ -18,7 +31,7 @@ final class RelationCacheTests: XCTestCase {
                         id: "a", key: "TREBI-12", url: URL(string: "https://x/a")!)
         let b = ItemRef(project: ProjectRef(account: AccountID(provider: "bigtimer", id: "w2"), id: "p2", key: "BT"),
                         id: "b", key: "BT-4", url: URL(string: "https://x/b")!)
-        let cache = RelationCache(tracker: { _ in fake }, ref: { $0 == a.key ? a : b })
+        let cache = RelationCache(fake: fake, ref: { $0 == a.key ? a : b })
         var err: String?? = .none
         cache.apply(RelationPatch(add: [ItemRelation(kind: .blockedBy, item: b)]), to: a.key) { err = .some($0) }
         XCTAssertEqual(err, .some("Relations work only inside one tracker workspace. TREBI-12 is in plane:ocral, BT-4 is in bigtimer:w2."))
@@ -37,7 +50,7 @@ final class RelationCacheTests: XCTestCase {
         wait(for: [e], timeout: 5)
         let (a, b) = (made[0], made[1])
         let refs = [a.key: a, b.key: b]
-        let cache = RelationCache(tracker: { _ in fake }, ref: { refs[$0] })
+        let cache = RelationCache(fake: fake, ref: { refs[$0] })
         XCTAssertTrue(cache.supports(a.key))
         var err: String?? = .none
         cache.apply(RelationPatch(add: [ItemRelation(kind: .blockedBy, item: b)]), to: a.key) { err = .some($0) }
@@ -79,7 +92,7 @@ final class RelationCacheTests: XCTestCase {
         let fake = FakeTracker()
         let a = try await fake.create(ItemDraft(title: "Queue gate"), in: fake.project)
         let clock = ManualSchedule()
-        let cache = RelationCache(tracker: { _ in fake }, ref: { $0 == a.key ? a : nil }, schedule: clock.schedule)
+        let cache = RelationCache(fake: fake, ref: { $0 == a.key ? a : nil }, schedule: clock.schedule)
         return Rig(fake: fake, cache: cache, ref: a, clock: clock)
     }
 
@@ -208,7 +221,7 @@ final class RelationCacheTests: XCTestCase {
         var updated: [String: Date] = [:]
         var now = Date(timeIntervalSince1970: 1_800_000_000)
         lazy var disk = RelationDisk(folder: folder)
-        lazy var cache = RelationCache(tracker: { [fake] _ in fake }, ref: { [unowned self] in refs[$0] },
+        lazy var cache = RelationCache(fake: fake, ref: { [unowned self] in refs[$0] },
                                        now: { [unowned self] in now }, schedule: clock.schedule,
                                        disk: disk, project: { [unowned self] in refs[$0] == nil ? nil : project },
                                        updatedAt: { [unowned self] in updated[$0] })
@@ -360,7 +373,7 @@ final class RelationCacheTests: XCTestCase {
         let p = fake.project.storeKey
         var refs = [a.key.uppercased(): a, b.key.uppercased(): b]
         let clock = ManualSchedule()
-        let cache = RelationCache(tracker: { _ in fake }, ref: { refs[$0.uppercased()] }, schedule: clock.schedule, disk: disk, project: { _ in p })
+        let cache = RelationCache(fake: fake, ref: { refs[$0.uppercased()] }, schedule: clock.schedule, disk: disk, project: { _ in p })
         cache.load([a.key, b.key])
         await cache.read(a.key)?.settled()
         await cache.read(b.key)?.settled()
@@ -381,7 +394,7 @@ final class RelationCacheTests: XCTestCase {
         let a = try await fake.create(ItemDraft(title: "Moves"), in: fake.project)
         let b = try await fake.create(ItemDraft(title: "Waits"), in: fake.project)
         try await fake.apply(RelationPatch(add: [ItemRelation(kind: .blockedBy, item: a)]), to: b)
-        let cache = RelationCache(tracker: { _ in fake }, ref: { $0.uppercased() == b.key.uppercased() ? b : nil })
+        let cache = RelationCache(fake: fake, ref: { $0.uppercased() == b.key.uppercased() ? b : nil })
         cache.load([b.key])
         await cache.read(b.key)?.settled()
         XCTAssertEqual(cache.relations(b.key)?.map(\.item.key), [a.key])
@@ -395,16 +408,5 @@ final class RelationCacheTests: XCTestCase {
         cache.refresh(changed: ["DCE-9"], ids: [a.id])
         await cache.read(b.key)?.settled()
         XCTAssertEqual(cache.relations(b.key)?.map(\.item.key), ["DCE-9"])
-    }
-
-    @MainActor
-    func testLoadedReadsAMissingKey() async throws {
-        let r = try await rig()
-        XCTAssertNil(r.cache.relations(r.key))
-        await r.cache.loaded(r.key)
-        XCTAssertEqual(r.cache.relations(r.key)?.isEmpty, true)
-        let reads = r.fake.relationReads
-        await r.cache.loaded(r.key)
-        XCTAssertEqual(r.fake.relationReads, reads, "a loaded key does not read again")
     }
 }

@@ -1,49 +1,46 @@
 import Cocoa
 import OverSireCore
 import OverSireAI
-import OverSireAssistant
 
-// The actions of the app. Buttons, row menus, the ⌘K palette and the assistant run them here.
+// The actions of the app. Buttons, row menus, the ⌘K palette and the commands run them here.
 // The specs call the same models as the pages. The models live on the main thread.
 final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
     let link: ActionLink
     let all: [ActionSpec]
     private let byId: [String: ActionSpec]
 
-    let people: AppPeople
-
-    init(data: AppData, people: AppPeople? = nil, ci: CIOps? = nil, extra: [ActionSpec] = []) {
+    init(data: AppData, extra: [ActionSpec] = []) {
         let link = ActionLink(data)
-        let people = people ?? AppPeople.live(data)
         self.link = link
-        self.people = people
-        let ops = ci ?? CIOps(accounts: REPO_CLIENT.accounts, rights: { AGENTS.ci }, tracked: { Set(REPOS) }, desk: { EVENTS },
-                              refresh: { repo in _ = await link.main(false) { d, done in d.ciRefresh(repo, done: done) } })
-        all = ItemActions(link: link).specs + SessionActions(link: link).specs + QueueActions(link: link).specs + RunbookActions(link: link).specs
-            + RepoActions(link: link, ci: ops).specs + IntakeActions(link: link).specs + GroomActions(link: link).specs + MachineActions(link: link).specs
-            + EpicActions(link: link).specs + ProjectActions(link: link).specs + ReviewPRActions(link: link).specs
-            + CIActions(link: link, jobs: { await MainActor.run { link.data?.ciJobs } }, reader: REPO_CLIENT, ops: ops).specs + FindingActions(link: link).specs
-            + MemberActions(link: link).specs + AppStartupActions(link: link).specs + SettingsActions(link: link).specs + ReadActions(link: link).specs + AlertActions(link: link).specs + PageActions(link: link).specs + PeopleActions(link: link, people: people).specs
-            + LimitActions(link: link).specs + PriceActions(link: link).specs + AgentActions(link: link).specs + TimeActions(link: link).specs
-            + AutopilotActions(link: link).specs + ConductActions(link: link).specs
-            + VendorAccountActions(link: link, desk: { ACCOUNT_DESK }).specs + CloudActions(link: link, control: { CLOUD_CONTROL }).specs + extra
+        all = ItemActions(link: link).specs + SessionActions.specs + QueueActions.specs + RunbookActions().specs
+            + RepoActions().specs + IntakeActions().specs + MachineActions(link: link).specs
+            + EpicActions.specs + ProjectActions(link: link).specs
+            + CIActions.specs + FindingActions().specs
+            + MemberActions().specs + AppStartupActions(link: link).specs + AlertActions().specs
+            + AutopilotActions.specs + ConductActions(link: link).specs
+            + VendorAccountActions().specs + CloudActions().specs + extra
         byId = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
     func spec(_ id: String) -> ActionSpec? { byId[id] }
 
-    /// Set on a client. It sends an action to the source app and gives its result. Nil in Full mode.
+    /// Sends an action to the home daemon. The daemon runs it, or sends it to the source app.
     var forward: (@Sendable (MemberCallRequest) async throws -> AppCallResult)?
+    /// True in Full mode. The app then sends only the actions with no body.
+    var full = false
     /// The name of the machine of the source app.
     var sourceName: @Sendable () -> String = { "home" }
-    /// Runs after a forwarded action that worked. A client pulls the mirror then.
-    var forwarded: (@Sendable () -> Void)?
+    /// Runs after a forwarded action that worked, with its id and data. The app pulls the mirror then.
+    var forwarded: (@Sendable (String, JSONValue?) -> Void)?
 
     /// The link state of a client, for any thread. Nil in Full mode.
     var linkState: @Sendable () -> ClientLink? = { nil }
 
-    /// True when a client sends the action to the source app.
-    func forwards(_ id: String) -> Bool { forward != nil && byId[id] != nil && !MemberCalls.local.contains(id) }
+    /// True when the app sends the action: it has no body, or a client does not run it on its own Mac.
+    func forwards(_ id: String) -> Bool {
+        guard forward != nil, let spec = byId[id] else { return false }
+        return spec.perform == nil || (!full && !MemberCalls.local.contains(id))
+    }
 
     /// Why a client cannot run the action now, or nil. Only a forwarded action that changes something waits for the link.
     func refusal(_ id: String) -> String? {
@@ -57,13 +54,15 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
     /// The link of a client changed. Off controls look again.
     static let availabilityChanged = Notification.Name("ActionAvailabilityChanged")
 
-    /// The busy text of a button on a client, or nil when the action runs here.
-    func sentText(_ id: String) -> String? { forwards(id) ? "Sent to \(sourceName())…" : nil }
+    /// The busy text of a button on a client, or nil when the action runs on this Mac or in Full mode.
+    func sentText(_ id: String) -> String? { !full && forwards(id) ? "Sent to \(sourceName())…" : nil }
+
+    static let noDaemon = "The OverSire daemon does not answer. Open Settings › Machines."
 
     /// A live read of a client: `mirror.read` on the source app. It gives the `data` of the answer.
     func read(_ values: [String: JSONValue]) async throws -> JSONValue {
         switch await run("mirror.read", ActionArgs(.object(values))) {
-        case .ok(_, let data, _):
+        case .ok(_, let data):
             guard let data else { throw ProviderError.decoding("The source app sent no data.") }
             return data
         case .failed(let m), .notAllowed(let m): throw ProviderError.vendor(code: "read", message: m)
@@ -78,18 +77,39 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
         return old ? "Update OverSire on \(sourceName()) to use this." : refusal
     }
 
+    /// Runs a daemon action that has no entry here, as the catalog is frozen.
+    func daemon(_ id: String, _ values: [String: JSONValue]) async -> ActionResult {
+        guard let forward else { return .notAllowed(Self.noDaemon) }
+        return await send(id, ActionArgs(.object(values)), via: forward)
+    }
+
+    /// `daemon` with a toast that shows the answer. `done` runs on the main thread.
+    func daemonCall(_ id: String, _ values: [String: JSONValue], done: @escaping (ActionResult) -> Void = { _ in }) {
+        guard forward != nil else { return }
+        Task {
+            let r = await daemon(id, values)
+            await MainActor.run {
+                switch r {
+                case .ok(let m, _): ClickToast.show(m, bad: false)
+                case .failed(let m), .notAllowed(let m): ClickToast.show(m, bad: true)
+                }
+                done(r)
+            }
+        }
+    }
+
     private func send(_ id: String, _ args: ActionArgs, via forward: @Sendable (MemberCallRequest) async throws -> AppCallResult) async -> ActionResult {
         do {
             let r = try await forward(MemberCallRequest(action: id, args: args.values))
             switch r.status {
             case .ok:
-                forwarded?()
+                forwarded?(id, r.data)
                 return .ok(summary: r.summary, data: r.data)
             case .failed: return .failed(r.summary)
             case .notAllowed: return .notAllowed(oldHome(r.summary, action: id))
             }
         } catch let e as ProviderError {
-            if case .transport = e { return .failed("\(sourceName()) is offline. Try again when it is back.") }
+            if case .transport = e { return .failed(full ? Self.noDaemon : "\(sourceName()) is offline. Try again when it is back.") }
             return .failed(e.message)
         } catch let e as StoreNotHome {
             return .failed(e.message)
@@ -98,8 +118,8 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
         }
     }
 
-    /// The page does not filter: the assistant sees all actions that a provider supports.
-    func specs(for page: PageContext?) async -> [ActionSpec] {
+    /// All actions that a provider supports.
+    func specs() async -> [ActionSpec] {
         await link.main([]) { d, done in done(self.supported(d)) }
     }
 
@@ -107,7 +127,8 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
         guard let spec = byId[id] else { return .notAllowed("No action \(id).") }
         if let text = refusal(id) { return .notAllowed(text) }
         if let forward, forwards(id) { return await send(id, args, via: forward) }
-        return await spec.perform(args)
+        guard let perform = spec.perform else { return .notAllowed(Self.noDaemon) }
+        return await perform(args)
     }
 
     /// For a click. `done` runs on the main thread.
@@ -134,7 +155,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
             let sent = self.forwards(id)
             self.run(id, values) { r in
                 switch r {
-                case .ok(let m, _, _): if sent { MainActor.assumeIsolated { ClickToast.show(m, bad: false) } }
+                case .ok(let m, _): if sent { MainActor.assumeIsolated { ClickToast.show(m, bad: false) } }
                 case .failed(let m), .notAllowed(let m):
                     if sent { MainActor.assumeIsolated { ClickToast.show(m, bad: true) } } else { AlertConfirm.tell("\(spec.title) did not work", info: m, in: window) }
                 }
@@ -242,9 +263,6 @@ extension Route {
 /// The way from an action to the app. It holds the app weakly.
 final class ActionLink: @unchecked Sendable {
     weak var data: AppData?
-    /// True when the chat moves the window: Follow along. The assistant sets it.
-    var follows: @Sendable (String) async -> Bool = { _ in true }
-
     init(_ data: AppData) { self.data = data }
 
     /// Runs `body` on the main thread and waits for its answer. A second answer is dropped.

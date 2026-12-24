@@ -5,11 +5,13 @@ import OverSireCore
 // The key holds the attempt, so a re-run that fails again shows red again.
 // A run that has not completed (a stuck run) gets its own key, so the ignore does not hide a later failure.
 final class IgnoredFailures {
-    static let limit = 500
     private let writes: StoreWrites
-    private var keys: [String: Date]
+    /// The daemon writes the records. Only the selftest sets a key here.
+    var keys: [String: Date]
 
     private var observer: NSObjectProtocol?
+    /// A record changed in the store of the daemon.
+    var changed: (() -> Void)?
 
     init(writes: StoreWrites) {
         self.writes = writes
@@ -17,6 +19,7 @@ final class IgnoredFailures {
         observer = NotificationCenter.default.addObserver(forName: StoreWrites.remoteChanged, object: writes, queue: .main) { [weak self] n in
             guard let self, n.userInfo?["collection"] as? String == IgnoredFailure.collection else { return }
             self.keys = Dictionary(self.writes.load(IgnoredFailure.self).map { ($0.id, $0.at) }, uniquingKeysWith: max)
+            self.changed?()
         }
     }
 
@@ -25,22 +28,6 @@ final class IgnoredFailures {
     }
 
     func contains(_ r: Run) -> Bool { keys[IgnoredFailures.key(r)] != nil }
-
-    func set(_ runs: [Run], ignored: Bool) {
-        let now = Date()
-        for k in runs.map(IgnoredFailures.key) {
-            if ignored {
-                keys[k] = now
-                writes.put(IgnoredFailure(id: k, at: now))
-            } else if keys.removeValue(forKey: k) != nil {
-                writes.delete(IgnoredFailure.self, id: k)
-            }
-        }
-        for (k, _) in keys.sorted(by: { $0.value < $1.value }).dropLast(IgnoredFailures.limit) {
-            keys[k] = nil
-            writes.delete(IgnoredFailure.self, id: k)
-        }
-    }
 }
 
 let IGNORED = IgnoredFailures(writes: STORE_WRITES)
@@ -252,12 +239,5 @@ func sortedByRecent(_ g: [(String, [Run])]) -> [(String, [Run])] {
         if a.active != b.active { return a.active }
         return a.latest > b.latest
     }.map { $0.repo }
-}
-
-// Replaces the entries of the refreshed repos and keeps the order of `order`.
-func mergeGrouped<T>(_ old: [(String, [T])], _ fresh: [(String, [T])], order: [String]) -> [(String, [T])] {
-    var byRepo = Dictionary(old.map { ($0.0, $0.1) }, uniquingKeysWith: { a, _ in a })
-    for (repo, items) in fresh { byRepo[repo] = items }
-    return order.map { ($0, byRepo[$0] ?? []) }
 }
 

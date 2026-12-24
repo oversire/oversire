@@ -1,6 +1,5 @@
 import Cocoa
 import OverSireCore
-import OverSireAssistant
 import OverSireAI
 
 // Draft text of an item in edit mode. The window keeps it, so a rebuild does not lose it.
@@ -875,7 +874,14 @@ final class ItemWindow: NSWindowController, NSWindowDelegate, NSTextFieldDelegat
         guard let id = itemId, let url = store.item(id)?.item.url else { return }
         RowActions.copy(url)
     }
-    @objc private func markRead() { if let id = itemId { store.markRead(itemId: id) } }
+    @objc private func markRead() {
+        guard let id = itemId, let key = store.item(id)?.item.key else { return }
+        store.seen(itemId: id)   // The notices of the item go at once.
+        run("item.markRead", ["key": .string(key)]) { [weak self] ok, e in
+            self?.error = ok ? nil : e
+            self?.rebuild()
+        }
+    }
 
     @objc private func sendComment() {
         guard let id = itemId, let key = store.item(id)?.item.key else { return }

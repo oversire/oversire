@@ -139,7 +139,7 @@ final class ProjectStoreRemoteTests: XCTestCase {
             store = ProjectStore(trackers: Trackers(fake), notifier: ProjectNotifier(post: { self.posted.append($0.id) }),
                                  statePath: dir.path + "/state.json", activityPath: dir.path + "/activity.jsonl")
             store.events = EventDesk(outlet: outlet)
-            store.after = timers.after
+            store.after = { [timers] in timers.after($0, false, $1) }
             store.now = { self.clock }
             store.daemonRead = { r in
                 await MainActor.run { self.asked.append(r); return self.answer }
@@ -181,23 +181,11 @@ final class ProjectStoreRemoteTests: XCTestCase {
     func testReceived() async throws {
         typealias Case = (name: String, run: @MainActor (Home) async throws -> Void)
         let cases: [Case] = [
-            ("an older copy keeps the click", { h in
+            ("a mark ends with the first read that started after the write", { h in
                 await h.click()
                 h.store.received(h.copy(after: -30))
-                XCTAssertEqual(h.status(), h.done)
-            }),
-            ("a newer copy shows the value of the service", { h in
-                await h.click()
-                let other = h.states[1].id
-                h.store.received(h.copy([h.item(1, status: other)], after: 1))
-                XCTAssertEqual(h.status(), other)
-            }),
-            ("a newer copy with no item change ends the write", { h in
-                await h.click()
-                h.store.received(h.copy(after: -30))
-                h.store.received(h.copy(after: -20))
+                XCTAssertEqual(h.store.writeMarks(h.key).map(\.id), [h.item(1).id])
                 h.store.received(h.copy(after: 1))
-                XCTAssertEqual(h.status(), h.todo, "the base never had the click in it")
                 XCTAssertTrue(h.store.writeMarks(h.key).isEmpty)
             }),
             ("items with no project doc wait for it", { h in
@@ -209,11 +197,10 @@ final class ProjectStoreRemoteTests: XCTestCase {
                 h.store.received(h.copy())
                 XCTAssertEqual(h.store.snapshots[h.key]?.items.map(\.id), [h.item(1).id, h.item(3).id])
             }),
-            ("a click does not end by time", { h in
-                await h.click()
-                h.clock += 3600
-                h.store.poll()
-                XCTAssertEqual(h.status(), h.done)
+            ("after a long break, a change tells nothing", { h in
+                h.clock += 2 * 86400
+                h.store.received(h.copy([h.item(3)], after: 1))
+                XCTAssertEqual(h.posted, [])
             }),
             ("a reset with no doc for a project keeps its snapshot", { h in
                 var d = MirrorDelta()
@@ -260,11 +247,11 @@ final class ProjectStoreRemoteTests: XCTestCase {
             h.seed()
             let new = NewItem(projectKey: h.key, title: "New", body: "", fieldOptions: [:])
             let made = try await withCheckedThrowingContinuation { c in h.store.create(new) { c.resume(with: $0) } }
-            let count = { h.store.snapshots[h.key]?.items.filter { $0.id == made.ref.id }.map { $0.pending ?? false } }
+            let count = { h.store.snapshots[h.key]?.items.filter { $0.id == made.id }.map { $0.pending ?? false } }
             XCTAssertEqual(count(), [true])
             if comes {
                 var item = h.item(9)
-                item = Item(id: made.ref.id, key: made.ref.key, title: "New", url: item.url, statusOptionId: h.todo, fields: [:], assignees: [],
+                item = Item(id: made.id, key: made.key, title: "New", url: item.url, statusOptionId: h.todo, fields: [:], assignees: [],
                             labels: [], author: "me", updatedBy: nil, updatedAt: item.updatedAt, activityAt: item.activityAt, commentCount: 0,
                             lastComment: nil, mentionsMe: false, parentId: nil)
                 h.posted = []
@@ -272,8 +259,10 @@ final class ProjectStoreRemoteTests: XCTestCase {
                 XCTAssertEqual(count(), [false])
                 XCTAssertEqual(h.posted, [])
             } else {
+                h.store.received(h.copy(after: 1))
+                XCTAssertEqual(count(), [true], "a read without the item keeps the stub")
                 h.clock += h.store.madeKeep
-                h.store.poll()
+                h.timers.fireAll()
                 XCTAssertEqual(count(), [])
             }
         }
@@ -282,9 +271,6 @@ final class ProjectStoreRemoteTests: XCTestCase {
     func testWriteMarks() async throws {
         let agent = EventActor(type: .agent, name: "codex", via: "cli@mba")
         typealias Case = (name: String, run: @MainActor (Home) async throws -> [VendorMark])
-        func ok(_ call: (@escaping (Bool) -> Void) -> Void) async {
-            _ = await withCheckedContinuation { c in call { c.resume(returning: $0) } }
-        }
         let cases: [Case] = [
             ("no open write", { _ in [] }),
             ("a status of a person", { h in
@@ -294,24 +280,6 @@ final class ProjectStoreRemoteTests: XCTestCase {
             ("a status of an agent", { h in
                 await h.click(by: agent)
                 return [VendorMark(kind: .item, id: h.item(1).id, status: h.done, actor: agent)]
-            }),
-            ("a title of an agent", { h in
-                await ok { h.store.edit(itemId: h.item(1).id, ItemPatch(title: "T"), by: agent, done: $0) }
-                return [VendorMark(kind: .item, id: h.item(1).id, actor: agent)]
-            }),
-            ("closed sub-items", { h in
-                await ok { h.store.closeSubItems([h.item(2).id], parentId: h.item(1).id, done: $0) }
-                return [VendorMark(kind: .item, id: h.item(2).id, status: h.done, actor: .user)]
-            }),
-            ("an epic", { h in
-                let epic: Epic = try await withCheckedThrowingContinuation { c in
-                    h.store.createEpic(EpicDraft(title: "E"), projectKey: h.key, by: agent) { c.resume(with: $0) }
-                }
-                return [VendorMark(kind: .epic, id: epic.id.rawValue, actor: agent)]
-            }),
-            ("a comment of an agent", { h in
-                await ok { h.store.comment(itemId: h.item(1).id, body: "b", by: agent, done: $0) }
-                return [VendorMark(kind: .item, id: h.item(1).id, actor: agent)]
             }),
         ]
         for c in cases {
@@ -326,35 +294,24 @@ final class ProjectStoreRemoteTests: XCTestCase {
         let h = try await Home()
         h.seed()
         let place = h.key
-        func refresh(force: Bool) async -> Bool {
-            await withCheckedContinuation { c in h.store.refresh([place], force: force) { c.resume(returning: $0) } }
+        func refresh() async -> Bool {
+            await withCheckedContinuation { c in h.store.refresh([place]) { c.resume(returning: $0) } }
         }
-        let polled = await refresh(force: false)
-        XCTAssertTrue(polled)
-        XCTAssertTrue(h.asked.isEmpty, "a poll asks for nothing")
-
-        let good = await refresh(force: true)
+        let good = await refresh()
         XCTAssertTrue(good)
         XCTAssertEqual(h.asked.last?.projects?.map(\.storeKey), [place])
         XCTAssertEqual(h.asked.last?.wait, 20)
         XCTAssertNil(h.store.errors[place])
 
         h.answer = VendorRefreshAnswer(done: true, failed: [VendorFailure(place: place, error: "no token")])
-        let bad = await refresh(force: true)
+        let bad = await refresh()
         XCTAssertFalse(bad)
         XCTAssertEqual(h.store.errors[place], "no token")
 
         h.answer = VendorRefreshAnswer(done: false)
-        let late = await refresh(force: true)
+        let late = await refresh()
         XCTAssertFalse(late, "the wait ended first")
         XCTAssertNil(h.store.errors[place])
-
-        h.answer = VendorRefreshAnswer(done: true, failed: [VendorFailure(place: place, error: "no token")])
-        let asked = h.asked.count, timers = h.timers.pending
-        let written = await withCheckedContinuation { c in h.store.refreshAfterWrite(place) { c.resume(returning: $0) } }
-        XCTAssertFalse(written)
-        XCTAssertEqual(h.asked.count, asked + 1)
-        XCTAssertEqual(h.timers.pending, timers, "no retry plan")
 
         _ = await withCheckedContinuation { c in
             h.store.refreshForEvents([(h.summary.ref.account.id, h.summary.ref.id)]) { c.resume(returning: $0) }

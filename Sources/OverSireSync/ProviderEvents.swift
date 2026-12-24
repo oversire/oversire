@@ -99,38 +99,6 @@ public struct CIEvents: Sendable {
         return out
     }
 
-    /// A row for a CI write of the app: ci.cancelled, ci.dispatched, ci.approved.
-    /// `verb` ends the id: "cancelled", or "approved:<gate ids>". A dispatch row has no verb in its id.
-    public func acted(_ kind: Event.Kind, verb: String, repo: String, run: Run?, attempt: Int, actor: EventActor,
-                      machine: String, now: Date, extra: [String: JSONValue]) -> EventDraft {
-        let ms = Int64(now.timeIntervalSince1970 * 1000)
-        let workflow = extra["workflow"]?.string ?? run?.workflowName ?? run?.name ?? ""
-        let name = run.map { "\(Self.short(repo)) \($0.workflowName ?? $0.name) #\($0.number)" } ?? "\(Self.short(repo)) \(workflow)"
-        var p: [String: JSONValue]
-        var id: String
-        var summary: String
-        if kind == .ciDispatched {
-            p = extra
-            if let run {
-                p["run"] = .int(run.number)
-                p["attempt"] = .int(attempt)
-                p["url"] = .string(run.url)
-            }
-            id = run.map { "\(source):dispatch:\($0.id)" } ?? "\(source):dispatch:\(repo):\(workflow):\(ms)"
-            summary = "\(name) dispatched on \(extra["ref"]?.string ?? "")"
-        } else {
-            p = run.map { Self.payload($0, attempt: attempt) } ?? [:]
-            p.merge(extra) { _, b in b }
-            id = run.map { "\(source):\($0.id):\(attempt):\(verb)" } ?? "\(source):\(repo):\(verb):\(ms)"
-            summary = "\(name) \(kind == .ciCancelled ? "cancelled" : "approved")"
-            if kind == .ciApproved, case .array(let envs)? = extra["environments"] {
-                summary += " for " + envs.compactMap(\.string).joined(separator: ", ")
-            }
-        }
-        return EventDraft(id: id, at: now, kind: kind, item: nil, repo: repo, machine: machine, provider: provider, actorType: actor.type,
-                          actor: actor.name ?? actor.type.rawValue, via: actor.via ?? "app@\(machine)", summary: EventDraft.clip(summary), payload: p)
-    }
-
     /// A ci.completed row with the first failed jobs and steps.
     public static func withFailures(_ d: EventDraft, _ f: [Failure]) -> EventDraft {
         guard d.kind == .ciCompleted, !f.isEmpty else { return d }
@@ -227,42 +195,15 @@ public struct ChangeEvents: Sendable {
         }
     }
 
-    /// The row of a PR write of the app: pr.opened, pr.updated, pr.merged or pr.closed. The id is the id of the poll row of the same change,
-    /// so the later poll row is a repeat. `c` is the PR after the write.
-    public func acted(_ kind: Event.Kind, repo: String, _ c: ChangeRequest, actor: EventActor, machine: String, now: Date = Date(),
-                      item: String?) -> EventDraft {
-        let verb: String
-        let summary: String
-        switch kind {
-        case .prOpened:
-            verb = "opened"
-            summary = "#\(c.number) \(c.title)"
-        case .prUpdated:
-            verb = "updated:\(c.headSha ?? "")"
-            summary = "#\(c.number) new head \((c.headSha ?? "").prefix(7))"
-        case .prMerged:
-            verb = "merged"
-            summary = "#\(c.number) merged" + (c.mergeSha.map { " as \($0.prefix(7))" } ?? "")
-        case .prClosed:
-            verb = "closed"
-            summary = "#\(c.number) closed"
-        default:
-            verb = kind.rawValue
-            summary = "#\(c.number) \(c.title)"
-        }
-        return row(kind, verb, c, repo: repo, machine: machine, at: now, summary, item: item, actorType: actor.type,
-                   actor: actor.name ?? actor.type.rawValue, via: actor.via ?? "app@\(machine)")
-    }
-
     private func row(_ kind: Event.Kind, _ verb: String, _ c: ChangeRequest, repo: String, machine: String, at: Date, _ summary: String,
-                     item: String?, actorType: ActorType = .human, actor: String? = nil, via: String = "poll") -> EventDraft {
+                     item: String?, actorType: ActorType = .human, actor: String? = nil) -> EventDraft {
         var p: [String: JSONValue] = ["number": .int(c.number), "title": .string(c.title), "url": .string(c.url)]
         if !c.headRefName.isEmpty { p["branch"] = .string(c.headRefName) }
         if !c.baseRefName.isEmpty { p["base"] = .string(c.baseRefName) }
         if let s = c.headSha { p["headSha"] = .string(String(s.prefix(12))) }
         if let s = c.mergeSha { p["mergeSha"] = .string(String(s.prefix(12))) }
         return EventDraft(id: "\(source):\(repo)#\(c.number):\(verb)", at: at, kind: kind, item: item, repo: repo, machine: machine,
-                          provider: provider, actorType: actorType, actor: actor ?? c.author.login, via: via, summary: summary, payload: p)
+                          provider: provider, actorType: actorType, actor: actor ?? c.author.login, via: "poll", summary: summary, payload: p)
     }
 }
 

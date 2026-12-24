@@ -48,31 +48,32 @@ final class QueueManyTests: XCTestCase {
         QueueMany.installMenuHandlers(actions: { d.actions }, runbook: { p in ship ? PROJECTS_CFG.runbook(for: p.identifier, use: .ship) : nil }, tell: tell)
     }
 
-    func testShipInOrderUsesTheProjectShipRunbook() async throws {
+    func testHandlersAddTheKeysWithTheirRunbook() async throws {
+        final class Sent: @unchecked Sendable { var calls: [MemberCallRequest] = [] }
         let (d, project) = rig()
+        let sent = Sent()
+        d.actions.forward = { r in
+            sent.calls.append(r)
+            return AppCallResult(id: "m", status: .ok, summary: "", data: .object(["added": r.args["keys"] ?? .null]))
+        }
         install(d)
         try XCTUnwrap(MapMany.shipInOrder)(["CAR-2", "CAR-1", "CAR-3"], project, window)
         await until("the toast") { PageToast.current?.text == "3 items are in the queue of CAR with Ship CAR, in map order." }
         XCTAssertEqual(PageToast.current?.button?.title, "Open queue")
-        let lane = d.queue.lane(project.ref.storeKey)?.entries
-        XCTAssertEqual(lane?.map(\.key), ["CAR-2", "CAR-1", "CAR-3"], "the keys in map order")
-        XCTAssertEqual(lane?.map(\.runbook), ["car-ship", "car-ship", "car-ship"], "the Ship runbook of the project")
-    }
-
-    func testAddToQueueUsesNoRunbook() async throws {
-        let (d, project) = rig()
-        install(d)
         try XCTUnwrap(MapMany.addToQueue)(["CAR-4", "CAR-1"], project, window)
         await until("the toast") { PageToast.current?.text == "2 items are in the queue of CAR, in map order." }
-        XCTAssertEqual(PageToast.current?.button?.title, "Open queue")
-        let lane = d.queue.lane(project.ref.storeKey)?.entries
-        XCTAssertEqual(lane?.map(\.key), ["CAR-4", "CAR-1"], "the keys in map order")
-        XCTAssertEqual(lane?.map(\.runbook), [nil, nil], "one session, also when the project has a Ship runbook")
+        XCTAssertEqual(sent.calls.map(\.action), ["queue.add", "queue.add"])
+        XCTAssertEqual(sent.calls.map { $0.args["keys"]?.array?.compactMap(\.string) }, [["CAR-2", "CAR-1", "CAR-3"], ["CAR-4", "CAR-1"]], "the keys in map order")
+        XCTAssertEqual(sent.calls.map { $0.args["runbook"]?.string }, ["car-ship", nil], "one session, also when the project has a Ship runbook")
     }
 
     func testNoShipRunbookShowsAnAlert() throws {
         let (d, project) = rig()
         var told: [(title: String, info: String)] = []
+        d.actions.forward = { r in
+            XCTFail("nothing is added: \(r.action)")
+            return AppCallResult(id: "m", status: .ok, summary: "")
+        }
         install(d, ship: false, tell: { title, info, w in
             XCTAssertTrue(w === self.window, "the alert is a sheet of the window")
             told.append((title, info))
@@ -80,7 +81,6 @@ final class QueueManyTests: XCTestCase {
         try XCTUnwrap(MapMany.shipInOrder)(["CAR-1"], project, window)
         XCTAssertEqual(told.map(\.title), ["Ship in map order"])
         XCTAssertEqual(told.map(\.info), ["Pick a Ship runbook in the project settings first."])
-        XCTAssertEqual(d.queue.count, 0, "nothing is added")
         XCTAssertNil(PageToast.current)
     }
 

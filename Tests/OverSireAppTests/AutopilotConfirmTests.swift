@@ -29,6 +29,36 @@ final class AutopilotConfirmTests: XCTestCase {
                                      stops: ["A decision at a gate", "A failed test"], allPausedUntil: paused, forecastEnd: "2027-01-08")
     }
 
+    /// The daemon puts the ask in the switch record (OVERSIRE-1273). The app shows one sheet and sends your answer.
+    func testAnAskShowsOneSheetAndSendsTheAnswer() async throws {
+        let r = AutopilotTestRig()
+        defer { r.end() }
+        var sheets: [AutopilotConfirm.Content] = [], answers: [(Bool, Bool) -> Void] = []
+        let asks = AutopilotAsks(data: { r.d })
+        asks.present = { sheets.append($0); answers.append($1) }
+        func ask(_ state: QueueAutopilotStatus.Ask.State, after: TimeInterval) {
+            var rec = r.record(r.over, mode: .off, at: r.sunday)
+            rec.ask = QueueAutopilot.Ask(agent: "claude s1", at: r.sunday.addingTimeInterval(after), state: state, slots: 2)
+            r.d.pilot.seed(records: [rec])
+            asks.show()
+        }
+        ask(.waits, after: 0)
+        ask(.waits, after: 0)
+        XCTAssertEqual(sheets.map(\.title), ["Turn on autopilot for OverSire?"], "one sheet for one ask")
+        ask(.declined, after: 30)
+        ask(.waits, after: 60)
+        XCTAssertEqual(sheets.count, 2, "a new ask shows a new sheet")
+        guard answers.count == 2 else { return }
+        answers[0](true, false)
+        _ = await r.sent(1)
+        answers[0](true, true)
+        _ = await r.sent(2)
+        answers[1](false, true)
+        let sent = await r.sent(3)
+        XCTAssertEqual(sent.map(\.action), Array(repeating: "autopilot.answer", count: 3))
+        XCTAssertEqual(sent.map { $0.args["answer"]?.string }, ["yes", "always", "no"])
+    }
+
     func testContentLines() {
         let c = AutopilotConfirm.content(car, agent: "claude s1", preview: preview(), calendar: utc)
         XCTAssertEqual(c.project, "CAR")
@@ -40,7 +70,7 @@ final class AutopilotConfirmTests: XCTestCase {
         XCTAssertEqual(c.preview, ["2 slots, in the map order", "1. OVERSIRE-1101 · ship · critical · unblocks 3", "2. OVERSIRE-1102 · ship · 2 days of slack",
                                    "3. OVERSIRE-1103 · ship · pinned", "4. OVERSIRE-1104 · ship · pinned", "5. OVERSIRE-1105 · plan, then ship · pinned",
                                    "… and 6 more ready items now", "… and 23 more when their blockers merge", "Runbooks: Plan (4 steps), Ship (3 steps)",
-                                   "Merges to main (rebase), on this Mac", "Stops an item for: A decision at a gate; A failed test", "The order ends 2027-01-08"])
+                                   "Merges to main (rebase), on the home", "Stops an item for: A decision at a gate; A failed test", "The order ends 2027-01-08"])
         let review = AutopilotConfirm.content(car, agent: "codex s1", preview: preview(slots: 1, more: 0, later: 0, plans: .review), calendar: utc)
         XCTAssertEqual(review.lines, ["1 slot · 5 ready items now, 5 in all", "Plan, then Ship · merges to main (local)", "Plans stop for you",
                                       "No push · you can pause it or turn it off at any time"])

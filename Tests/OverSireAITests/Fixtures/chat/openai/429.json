@@ -1,1 +1,0 @@
-{"error": {"message": "Rate limit reached for gpt-5-mini.", "type": "requests", "param": null, "code": "rate_limit_exceeded"}}

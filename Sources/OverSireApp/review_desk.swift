@@ -1,5 +1,4 @@
 import Foundation
-import OverSireAssistant
 import OverSireCore
 
 /// The tracker writes of a review. The daemon has no tracker token, so the app writes (OVERSIRE-372).

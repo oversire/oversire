@@ -2,10 +2,10 @@ import Foundation
 import OverSireCore
 
 // ─── AI work ─────────────────────────────────────────────────────────────────
-// An AITask is one unit of AI work. An AIEngine runs it. AIRouter picks the engine.
+// An AITask is one unit of AI work. The engine of the home daemon runs it.
 // Contract/schema/ai-task.json has the JSON form of AITask and AIResult.
 
-/// Open set. Today: the API key of the user and the local CLI (AgentBinder). Later: cloud credits.
+/// Open set. Today: the API key of the user and an agent CLI of the home. Later: cloud credits.
 public struct EngineID: RawRepresentable, Hashable, Sendable, Codable, ExpressibleByStringLiteral, CustomStringConvertible {
     public let rawValue: String
     public init(rawValue: String) { self.rawValue = rawValue }
@@ -50,8 +50,6 @@ public struct AITaskKind: RawRepresentable, Hashable, Sendable, Codable, Express
     public static let testMap: AITaskKind = "testMap"
     public static let findingRank: AITaskKind = "findingRank"
     public static let ciNote: AITaskKind = "ciNote"
-    /// The system prompt of the assistant chat. Not a job: ChatEngine runs it.
-    public static let assistant: AITaskKind = "assistant"
 }
 
 public struct AIInput: Hashable, Sendable, Codable {
@@ -101,10 +99,30 @@ public struct AITask: Hashable, Sendable, Codable {
     }
 }
 
-/// The reply of an engine. The store keeps the last results.
-public struct AIResult: StoreRecord {
-    public static let collection = "ai-results"
+/// Tokens of one call. Contract: ai-task.json AIUsage.
+public struct AIUsage: Hashable, Sendable, Codable {
+    public var input: Int
+    public var output: Int
+    public var cached: Int?
+    public var costUSD: Double?
 
+    public init(input: Int, output: Int, cached: Int? = nil, costUSD: Double? = nil) {
+        self.input = input
+        self.output = output
+        self.cached = cached
+        self.costUSD = costUSD
+    }
+
+    public static func + (a: AIUsage, b: AIUsage) -> AIUsage {
+        let cached = (a.cached ?? 0) + (b.cached ?? 0)
+        let cost = (a.costUSD ?? 0) + (b.costUSD ?? 0)
+        return AIUsage(input: a.input + b.input, output: a.output + b.output, cached: cached == 0 ? nil : cached,
+                       costUSD: a.costUSD == nil && b.costUSD == nil ? nil : cost)
+    }
+}
+
+/// The reply of an engine.
+public struct AIResult: Hashable, Sendable, Codable {
     public var schema: Int
     public var task: String
     public var engine: EngineID
@@ -120,13 +138,11 @@ public struct AIResult: StoreRecord {
         self.at = at
         self.usage = usage
     }
-
-    public var id: String { task }
 }
 
 public enum AIError: Error, Equatable, Sendable {
     case notConfigured
-    /// The engine cannot run now. The router tries the next engine.
+    /// The engine cannot run now.
     case unavailable(String)
     case unsupported(AITaskKind)
     case http(Int, String)
@@ -147,12 +163,26 @@ public enum AIError: Error, Equatable, Sendable {
     }
 }
 
-public protocol AIEngine: Sendable {
-    var id: EngineID { get }
-    /// False when the engine has no setup or no credit. The router then tries the next engine.
-    func available() async -> Bool
-    /// The reply text. Throw AIError.unavailable to give the task to the next engine.
-    func run(_ task: AITask) async throws -> String
+public enum AIFormat: String, Codable, Sendable { case openai, anthropic }
+
+/// The body of PUT /v1/ai/key on the daemon of this Mac. An empty key deletes the key.
+/// `format` and `baseURL` come together: the pair that a person tested.
+public struct AIKeySet: Hashable, Sendable, Codable {
+    public var key: String
+    public var format: AIFormat?
+    public var baseURL: String?
+
+    public init(key: String, format: AIFormat? = nil, baseURL: String? = nil) {
+        self.key = key
+        self.format = format
+        self.baseURL = baseURL
+    }
+}
+
+extension DaemonClient {
+    public func setAIKey(_ k: AIKeySet) async throws {
+        _ = try await send(json("PUT", "/v1/ai/key", k))
+    }
 }
 
 // ─── Cloud routes ────────────────────────────────────────────────────────────

@@ -8,7 +8,8 @@ final class RepoListView: NSStackView, NSSearchFieldDelegate {
     static var limits: [String: Int] = [:]
 
     private let catalog: RepoCatalog
-    private let setup: CloudSetup
+    private let hooks: [HookStatus]?
+    private let onFix: (String, ActionButton?) -> Void
     private let filter: RepoListModel.Filter
     private let onFilter: (RepoListModel.Filter) -> Void
     private var model: RepoListModel
@@ -19,9 +20,11 @@ final class RepoListView: NSStackView, NSSearchFieldDelegate {
     private var observer: Any?
     private var applyQueued = false
 
-    init(catalog: RepoCatalog, setup: CloudSetup, filter: RepoListModel.Filter, onFilter: @escaping (RepoListModel.Filter) -> Void) {
+    init(catalog: RepoCatalog, hooks: [HookStatus]?, filter: RepoListModel.Filter, onFix: @escaping (String, ActionButton?) -> Void,
+         onFilter: @escaping (RepoListModel.Filter) -> Void) {
         self.catalog = catalog
-        self.setup = setup
+        self.hooks = hooks
+        self.onFix = onFix
         self.filter = filter
         self.onFilter = onFilter
         model = RepoListModel(catalog: [], picked: [], orgs: [], hooks: nil)
@@ -41,7 +44,6 @@ final class RepoListView: NSStackView, NSSearchFieldDelegate {
         refresh.onClick = { [weak self] in self?.catalog.refreshAll() }
         observer = NotificationCenter.default.addObserver(forName: RepoCatalog.changed, object: catalog, queue: .main) { [weak self] _ in self?.update() }
         update()
-        if NSApp.delegate is GHActionsBar { catalog.refreshIfStale() }
     }
     required init(coder: NSCoder) { fatalError() }
     deinit { observer.map(NotificationCenter.default.removeObserver) }
@@ -52,10 +54,10 @@ final class RepoListView: NSStackView, NSSearchFieldDelegate {
         render()
     }
 
-    // A new model from the catalog, the saved picks and the hooks. The hooks count only with the cloud on.
+    // A new model from the catalog, the saved picks and the hooks.
     private func update() {
         model = RepoListModel(catalog: catalog.owners.map { ($0.login, $0.repos) }, picked: Set(PICKED_REPOS), orgs: Set(PICKED_ORGS),
-                              hooks: setup.state.joined ? setup.hooks.statuses : nil)
+                              hooks: hooks.map { Dictionary($0.map { ($0.target, $0) }, uniquingKeysWith: { a, _ in a }) })
         model.text = Self.text
         model.filter = filter
         model.limits = Self.limits
@@ -96,7 +98,8 @@ final class RepoListView: NSStackView, NSSearchFieldDelegate {
             let text: String
             if !model.text.isEmpty || filter != .all { text = filter == .problems ? "No problems." : "No repo matches." }
             else if catalog.refreshing { text = "Loading repos…" }
-            else { text = catalog.authChecked && catalog.user == nil ? "Login to see your repos" : "No repos found" }
+            else if !catalog.authChecked { text = "Waiting for \(ClientWords.source?() ?? "the daemon")." }
+            else { text = catalog.user == nil ? "Login to see your repos" : "No repos found" }
             card.add(Padded(EmptyNote(text, symbol: filter == .problems ? "checkmark.circle" : "tray")))
         }
     }
@@ -137,7 +140,6 @@ final class RepoListView: NSStackView, NSSearchFieldDelegate {
             let pill: Pill
             switch b {
             case .webhook: pill = Pill(.ok, text: "Webhook")
-            case .missing: pill = Pill(.warning, text: "No webhook · polls")
             case .pollingOnly(let d):
                 pill = Pill(.warning, text: "No webhook · polls")
                 pill.toolTip = "Needs an admin of the repo: \(d)"
@@ -145,8 +147,8 @@ final class RepoListView: NSStackView, NSSearchFieldDelegate {
             }
             views.append(pill)
             if b.fixable {
-                let fix = ActionButton("Fix") { [weak self] in self?.fix(r.name) }
-                fix.isEnabled = setup.busy == nil
+                let fix = ActionButton("Fix")
+                fix.onClick = { [weak self, weak fix] in self?.onFix(r.name, fix) }
                 views.append(fix)
             }
         }
@@ -178,14 +180,6 @@ final class RepoListView: NSStackView, NSSearchFieldDelegate {
         search.stringValue = ""
         model.text = ""
         save()
-    }
-
-    private func fix(_ repo: String) {
-        let s = setup
-        s.perform("Install the webhook of \(repo)", { s.installHooks(repos: [repo]) }) { [weak self] _ in
-            s.checkHooks(repos: [repo])
-            self?.update()
-        }
     }
 
     // Saves at once, and applies the picks once after a burst of clicks.

@@ -3,6 +3,33 @@ import OverSireCore
 import OverSireSync
 @testable import OverSireApp
 
+extension ProjectStore {
+    /// Tracks the projects with a home daemon: a read takes each project from its tracker and gives one delta, as the mirror does.
+    /// It reads one time, as the first poll does.
+    @MainActor func trackByDaemon(_ projects: [ProjectSummary], trackers: TrackerDirectory) {
+        daemonRead = { [weak self] r in
+            var failed: [VendorFailure] = []
+            for ref in r.projects ?? [] {
+                guard let self, let p = self.tracked.first(where: { $0.ref.storeKey == ref.storeKey }) else { continue }
+                do {
+                    guard let t = trackers.tracker(ref.account.id) else { throw ProviderError.unauthorized }
+                    let snap = try await UIShots.snapshot(t, p)
+                    var d = MirrorDelta()
+                    d.reset = true
+                    d.projects[ref.storeKey] = ProjectStore.withItems(snap, [])
+                    d.items[ref.storeKey] = snap.items
+                    self.received(d)
+                } catch {
+                    failed.append(VendorFailure(place: ref.storeKey, error: (error as? ProviderError)?.message ?? error.localizedDescription))
+                }
+            }
+            return VendorRefreshAnswer(done: true, failed: failed)
+        }
+        track(projects, live: [])
+        refresh(projects.map(\.ref.storeKey))
+    }
+}
+
 /// A manual clock for the bus and the gate. `run()` fires the due calls.
 final class ManualSchedule {
     private var calls: [(at: TimeInterval, f: () -> Void)] = []
@@ -28,26 +55,27 @@ final class TestAppData: AppData {
     lazy var writes = StoreWrites(store: LocalStore(dir: URL(fileURLWithPath: tmp + "/store")))
     /// The trackers of the project store. Nil: the global ENV.
     let trackers: TrackerDirectory?
-    lazy var projectStore = ProjectStore(trackers: trackers ?? ENV, notifier: ProjectNotifier(),
-                                         statePath: tmp + "/state.json", activityPath: tmp + "/activity.jsonl")
+    lazy var projectStore: ProjectStore = {
+        let s = ProjectStore(trackers: trackers ?? ENV, notifier: ProjectNotifier(),
+                             statePath: tmp + "/state.json", activityPath: tmp + "/activity.jsonl")
+        s.remote = FakeHomeReads(store: s, trackers: trackers ?? ENV).read
+        return s
+    }()
     lazy var agentIndex = AgentIndex(writes: writes)
     let workstreams = WorkstreamIndex()
-    let cleaner = Cleaner(defaults: UserDefaults(suiteName: "oversire-tests")!)
+    let cleaner = Cleaner()
     lazy var queue = WorkQueue(writes: writes, store: projectStore, agents: agentIndex)
     lazy var reviews = ReviewBook(sources: { [] }, bus: bus)
-    lazy var pilot = QueuePilot(writes: writes, store: projectStore, queue: queue, reviews: reviews, agents: agentIndex, events: projectStore.events)
+    lazy var pilot = QueuePilot(writes: writes, store: projectStore, agents: agentIndex)
     lazy var queueLog: QueueLogBook = {
         let b = QueueLogBook(bus: bus)
         b.reads = false
         return b
     }()
     lazy var memory = ProjectMemory(writes: writes)
-    lazy var prLanding = MainActor.assumeIsolated { PRLanding(store: projectStore, events: projectStore.events) }
-    lazy var epicAutoClose = EpicAutoClose(path: nil, store: projectStore)
     lazy var updater = Updater()
-    lazy var cloudSetup = CloudSetup()
-    lazy var repoCatalog = RepoCatalog(path: tmp + "/repo-cache.json")
-    lazy var projectCatalog = ProjectCatalog(trackers: trackers ?? ENV, path: tmp + "/plane-cache.json")
+    lazy var repoCatalog = RepoCatalog()
+    lazy var projectCatalog = ProjectCatalog()
     lazy var agentCatalog: AgentCatalog = {
         let c = AgentCatalog(home: { .failure(.noHome) })
         c.record = { _, _, _, _ in }
@@ -58,25 +86,19 @@ final class TestAppData: AppData {
     var agentPlaces = AgentPlaces(this: "mbp")
     lazy var areas = ItemAreaBook(writes: writes)
     lazy var bindings = WorktreeBindingBook(writes: writes)
-    /// The sessions machine and the root of each project for the binder.
-    var bindMachine: String? = "mbp"
-    var bindRoot: String? = "/w"
-    lazy var binder = WorktreeBinder(book: bindings, store: projectStore, events: projectStore.events,
-                                     machine: { [unowned self] in self.bindMachine }, root: { [unowned self] _ in self.bindRoot })
     lazy var worktreeScan: WorktreeScanBook = {
-        let b = WorktreeScanBook(sources: { [] }, bindings: bindings, binder: binder, known: { [unowned self] in self.projectStore.item(key: $0) != nil })
+        let b = WorktreeScanBook(sources: { [] }, bindings: bindings)
         b.reads = false
         return b
     }()
     lazy var suggestions = SuggestionBook(writes: writes)
     lazy var planner = PlannerBook(writes: writes)
-    lazy var enhanceAgent = EnhanceAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, actions: actions)
-    lazy var groomAgent = GroomAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, queue: queue,
-                                     enhance: enhanceAgent, journal: GroomJournal(store: writes.store), actions: actions)
+    lazy var enhanceAgent = EnhanceAgent(store: projectStore, questions: questions, agents: agentIndex, actions: actions)
+    lazy var groomAgent = GroomAgent(store: projectStore, questions: questions, agents: agentIndex, queue: queue,
+                                     enhance: enhanceAgent, actions: actions)
     lazy var attachments = MainActor.assumeIsolated { AttachmentBook(store: projectStore) }
     let descriptionDrafts = DescriptionDrafts()
-    lazy var sessions = SessionNotes(path: tmp + "/sessions.json", agents: agentIndex, store: projectStore,
-                                     writeBack: PlaneWriteBack(path: tmp + "/wb.json", store: projectStore, trackers: ENV))
+    lazy var sessions = SessionNotes(path: tmp + "/sessions.json", agents: agentIndex, store: projectStore)
     let busy = BusyTracker()
     lazy var ciAssist = CIAssist(path: tmp + "/ci.json")
     lazy var questions = QuestionHub(agents: agentIndex, writes: writes)
@@ -86,17 +108,9 @@ final class TestAppData: AppData {
     var logs: LogStore? { nil }
     var caps: Set<Capability> = []
     lazy var actions = AppActionCatalog(data: self)
-    let ciReader = FakeCIReader()
     lazy var ciJobs: CIJobsKeeper = MainActor.assumeIsolated {
-        CIJobsKeeper(reader: ciReader, quota: CITestQuota.make(), store: URL(fileURLWithPath: tmp + "/ci-jobs.json"), touch: { _ in }, saveDelay: 0)
+        CIJobsKeeper(store: URL(fileURLWithPath: tmp + "/ci-jobs.json"), saveDelay: 0)
     }
-    /// The repos that `ciRefresh` got.
-    var ciRefreshed: [String] = []
-    func ciRefresh(_ repo: String, done: @escaping (Bool) -> Void) {
-        ciRefreshed.append(repo)
-        done(true)
-    }
-    var assistant: AssistantController? { nil }
     lazy var verify = VerifyBook(bus: bus)
     var insights: InsightsData { verify }
 
@@ -108,7 +122,7 @@ final class TestAppData: AppData {
 
     func has(_ c: Capability) -> Bool { caps.contains(c) }
     func rerun(repo: String, runs: [Run], failedOnly: Bool) {}
-    func setIgnored(_ runs: [Run], ignored: Bool) {}
+    func setIgnored(repo: String, runs: [Run], ignored: Bool) {}
     /// The count of forced data refreshes.
     var forcedRefreshes = 0
     func refresh(force: Bool, completion: (() -> Void)?) {

@@ -181,7 +181,7 @@ final class CloudSourceTests: XCTestCase {
         let cloud = CloudSource(base: base, token: "t-1", http: FakeCloud(), socket: socket,
                                 cursors: CursorStore(url: nil), clock: ManualClock())
         let seen = Locked<[SourceHealth]>([])
-        let merger = EventMerger(polling: nil, cloud: cloud, onCloudHealth: { h in seen.with { $0.append(h) } })
+        let merger = EventMerger(cloud: cloud, onCloudHealth: { h in seen.with { $0.append(h) } })
         let stream = merger.events()
         await eventually("failed") { seen.get().last == .failed("The cloud rejected this Mac's token") }
         await merger.stop()
@@ -202,23 +202,6 @@ final class CloudSourceTests: XCTestCase {
         XCTAssertEqual(resyncs.get(), [nil])
         XCTAssertEqual(cursors["cloud"]?.rawValue, "1")
         await source.stop()
-    }
-
-    func testMergerSlowsPollingWhileTheCloudIsLive() async throws {
-        let clock = ManualClock()
-        let conn = FakeConnection()
-        let source = CloudSource(base: base, token: "t-1", http: FakeCloud(), socket: FakeSocket([.success(conn)]),
-                                 cursors: CursorStore(url: nil), clock: clock)
-        let polling = PollingSource(providers: [], cursors: CursorStore(url: nil), clock: clock)
-        let merger = EventMerger(polling: polling, cloud: source)
-        let stream = merger.events()
-        await eventually("cloud live") { await polling.isCloudLive }
-        let h = await merger.health()
-        XCTAssertEqual(h, .live)
-        conn.drop()
-        await eventually("cloud down") { await !polling.isCloudLive }
-        await merger.stop()
-        _ = stream
     }
 
     func testLegacyEventMapping() {

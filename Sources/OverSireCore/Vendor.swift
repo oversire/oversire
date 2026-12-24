@@ -41,6 +41,15 @@ public struct VendorRunOutput: Codable, Hashable, Sendable {
     }
 }
 
+/// Where the binary comes from: the OverSire copy, or the PATH folders.
+public enum VendorSource: String, Codable, Hashable, Sendable {
+    case oversire, path
+}
+
+public enum VendorState: String, Codable, Hashable, Sendable {
+    case ok, old, missing
+}
+
 /// One row of the data of vendor.list. `path` is the binary that vendor.run runs. No state: an app before OVERSIRE-580.
 public struct VendorCLIRow: Codable, Hashable, Sendable {
     public var provider: String
@@ -114,14 +123,17 @@ public struct VendorAccountRow: Codable, Hashable, Sendable {
 public struct VendorAccountAddArgs: Codable, Hashable, Sendable {
     public var provider: String
     public var values: [String: String]
-    public var token: String
+    public var token: String?
     public var replace: Bool?
+    /// The account that the edit form changes, as <provider>:<id>.
+    public var replacing: String?
 
-    public init(provider: String, values: [String: String], token: String, replace: Bool? = nil) {
+    public init(provider: String, values: [String: String], token: String? = nil, replace: Bool? = nil, replacing: String? = nil) {
         self.provider = provider
         self.values = values
         self.token = token
         self.replace = replace
+        self.replacing = replacing
     }
 }
 

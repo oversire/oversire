@@ -1,5 +1,4 @@
 import Cocoa
-import OverSireAssistant
 import OverSireCore
 
 // "New epic": a sheet over epic.create. It shows only the fields that the tracker gives to an epic.
@@ -107,7 +106,7 @@ final class NewEpicSheet: NSObject, NSTextFieldDelegate {
         let key = snap.summary.ref.storeKey, mine = snap.meId
         Task { [data] in
             let r = await data.actions.run("people.list", ActionArgs(.object(["project": .string(key)])))
-            guard case .ok(_, let rows?, _) = r, let list = try? JSONDecoder().decode([PersonDetail].self, from: JSONEncoder().encode(rows)) else { return }
+            guard case .ok(_, let rows?) = r, let list = try? JSONDecoder().decode([PersonDetail].self, from: JSONEncoder().encode(rows)) else { return }
             await MainActor.run { [weak self] in
                 guard let self else { return }
                 for p in list where p.id != mine && self.lead.itemArray.allSatisfy({ ($0.representedObject as? String) != p.id }) {
@@ -151,7 +150,7 @@ final class NewEpicSheet: NSObject, NSTextFieldDelegate {
         let button = sheet.primaryButton
         data.actions.click("epic.create", args, in: sheet, asked: true, started: { button?.busy("Creating…") }) { [weak self] r in
             button?.done()
-            guard let self, case .ok(_, let result, _) = r else { return }
+            guard let self, case .ok(_, let result) = r else { return }
             self.sheet.dismiss()
             if let id = result?["id"]?.string { self.finished?(EpicID(rawValue: id)) }
         }

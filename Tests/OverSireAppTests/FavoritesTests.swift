@@ -48,35 +48,25 @@ final class FavoritesTests: XCTestCase {
 
     func testAFavoriteSyncsToTheOtherMac() async throws {
         let mba = try store("mba"), mini = try store("mini")
-        let a = Favorites(writes: StoreWrites(store: mba)), bw = StoreWrites(store: mini), b = Favorites(writes: bw)
+        let aw = StoreWrites(store: mba), bw = StoreWrites(store: mini), b = Favorites(writes: bw)
         var notes = 0
         let o = NotificationCenter.default.addObserver(forName: Favorites.changed, object: b, queue: .main) { _ in notes += 1 }
         defer { NotificationCenter.default.removeObserver(o) }
 
-        XCTAssertTrue(a.set(ref("a-7"), on: true, now: now))
-        XCTAssertTrue(a.contains("A-7"), "the key is not case-sensitive")
-        XCTAssertFalse(a.set(ref("A-7"), on: true), "a second add changes nothing")
+        aw.put(Pin(id: "item:A-7", subject: .item(ref("a-7")), at: now))   // as the daemon writes it
 
         for _ in 0..<100 where !b.contains("A-7") {
             await mba.sync(); await mini.sync()
             bw.changed(Pin.collection)
             try await Task.sleep(nanoseconds: 10_000_000)
         }
-        XCTAssertEqual(b.keys, ["A-7"])
+        XCTAssertEqual(b.keys, ["A-7"], "the key is not case-sensitive")
         XCTAssertEqual(notes, 1)
-        let pin = try XCTUnwrap(bw.load(Pin.self).first)
-        XCTAssertEqual(pin.id, "item:A-7")
-        XCTAssertEqual(pin.subject, .item(ref("a-7")))
-
-        XCTAssertTrue(b.set(ref("A-7"), on: false))
-        XCTAssertFalse(b.contains("A-7"))
-        XCTAssertFalse(b.set(ref("A-7"), on: false), "a second remove changes nothing")
     }
 
     func testFirstSplitsAndKeepsTheOrder() throws {
         let f = Favorites(writes: StoreWrites(store: try store("mba")))
-        f.set(ref("A-2"), on: true)
-        f.set(ref("A-4"), on: true)
+        f.seed(["A-2", "a-4"])
         let split = f.first(["A-1", "A-2", "A-3", "A-4"]) { $0 }
         XCTAssertEqual(split.favorites, ["A-2", "A-4"])
         XCTAssertEqual(split.rest, ["A-1", "A-3"])
@@ -114,7 +104,7 @@ final class FavoritesTests: XCTestCase {
     func testTheRowMenuAddsAndRemoves() throws {
         let f = Favorites(writes: StoreWrites(store: try store("mba")))
         XCTAssertEqual(RowMenu.favorite("A-1", favorites: f), .action("Add to Favorites", .favorite(key: "A-1", true)))
-        f.set(ref("A-1"), on: true)
+        f.seed(["A-1"])
         XCTAssertEqual(RowMenu.favorite("A-1", favorites: f), .action("Remove from Favorites", .favorite(key: "A-1", false)))
         let a = try XCTUnwrap(RowCommand.favorite(key: "A-1", false).action { _ in nil })
         XCTAssertEqual(a.id, "item.favorite")

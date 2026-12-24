@@ -201,7 +201,6 @@ extension UIShots {
         guard let snap = projectStore.snapshot("OVERSIRE") else { print("UISHOTS no OVERSIRE project"); return }
         let pk = snap.summary.ref.storeKey, now = Date()
         let on = p.hasSuffix("-on") || p.hasSuffix("-pause-menu") || p.hasSuffix("-paused") || p.hasSuffix("-all-paused") || p.hasSuffix("map-autopilot")
-        pilot.mayAct = { false }
         var rec = QueueAutopilot(project: pk, identifier: "OVERSIRE", mode: on ? .on : .off, agentsMay: true, since: now.addingTimeInterval(-3 * 3600), by: "human", updatedAt: now)
         var items: [QueueAutopilotItem] = on ? [
             QueueAutopilotItem(key: "OVERSIRE-425", project: pk, step: .ship, state: .running, startedAt: now.addingTimeInterval(-95 * 60), updatedAt: now),
@@ -220,7 +219,10 @@ extension UIShots {
         if p.hasSuffix("-all-paused") { global = QueueAutopilotGlobal(pausedUntil: Self.mondayNine, spec: "until mon", by: "human", updatedAt: now) }
         pilot.seed(records: on ? [rec] : [], items: p.hasSuffix("map-autopilot") ? [items[0]] : items, global: global)
         // One agent at its limit while autopilot runs.
-        pilot.limits = { on ? [QueueAutopilotLimit(agent: "claude-max", resetsAt: Date().addingTimeInterval(110 * 60))] : [] }
+        pilot.read = { _ in
+            QueueAutopilotStatus(project: "OVERSIRE", state: .on, slots: 2,
+                                 limited: on ? [.init(agent: "claude-max", resetsAt: Date().addingTimeInterval(110 * 60))] : [])
+        }
     }
 
     /// After the Queue scene (uishots_plan_queue.swift): two slots, a Ship run for the second item of a slot, the autopilot
@@ -293,14 +295,13 @@ extension UIShots {
     /// work-pause-all: "Pause all ▾" in the header of Work › Items. work-all-paused: the global pause and "Resume all".
     func workAutopilotScene(_ p: String, in w: AppWindow) {
         let s = Self.shotSwitches(p == "work-all-paused", at: Date())
-        pilot.mayAct = { false }
         pilot.seed(records: s.records, items: s.items, global: s.global)
         w.router.go(.work(.items))
     }
 
     /// The autopilot line of the popover footer, from a pilot seeded in memory. The pilot of the shots stays as it was.
     func popoverAutopilotLine(allPaused: Bool) -> AutopilotPauseAll.Line? {
-        let pilot = QueuePilot(writes: writes, store: projectStore, queue: queue, reviews: REVIEWS, agents: agentIndex, events: projectStore.events)
+        let pilot = QueuePilot(writes: writes, store: projectStore, agents: agentIndex)
         let s = Self.shotSwitches(allPaused, at: Date())
         pilot.seed(records: s.records, items: s.items, global: s.global)
         return AutopilotPauseAll.line(pilot, now: Date(), calendar: pilot.calendar)
@@ -310,7 +311,6 @@ extension UIShots {
     func projectSettingsAutopilotScene(in w: AppWindow) {
         guard let snap = projectStore.snapshot("OVERSIRE") else { print("UISHOTS no OVERSIRE project"); return }
         let now = Date(), pk = snap.summary.ref.storeKey
-        pilot.mayAct = { false }
         pilot.seed(records: [QueueAutopilot(project: pk, identifier: "OVERSIRE", mode: .on, agentsMay: true, since: now, by: "human", updatedAt: now)],
                    items: [QueueAutopilotItem(key: "OVERSIRE-425", project: pk, step: .ship, state: .running, startedAt: now, updatedAt: now)])
         w.router.go(.projectSettings("OVERSIRE", .sessions))
@@ -344,8 +344,7 @@ extension UIShots {
     /// Ends the scenes of autopilot: the pilot of the shots is as it was.
     func endAutopilotScene() {
         pilot.seed(records: [], items: [], global: nil)
-        pilot.mayAct = { true }
-        pilot.limits = { MainActor.assumeIsolated { QueuePilot.limits(page: LIMITS.page) } }
+        pilot.read = { _ in throw ProviderError.transport("No daemon is live.") }
         pilot.order = { _ in nil }
         pilot.planEnd = { _ in nil }
     }
