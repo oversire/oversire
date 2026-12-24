@@ -311,7 +311,7 @@ struct ProjectsConfig: Codable {
     var itemsPerProject = 10          // 0 = all
     var hideDoneAfterDays = 1         // 0 = never hide, -1 = always hide
     var showSubItems = false          // also list sub-items as rows. An open item always shows its sub-items
-    var reopenOpenParents = true      // ParentGuard: a Done parent with open sub-items goes back to an open state
+    var reopenOpenParents = true      // The daemon: a Done parent with open sub-items goes back to an open state
     var defaultView = ProjectView.board
     var menuDot = true
     var showTab = true
@@ -1384,8 +1384,6 @@ let PROJECT_STATE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("plane-
 let HOME_DEFS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("home-defs.json")
 let QUEUE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("queue.json")
 let WRITEBACK_PATH = (CONFIG_DIR as NSString).appendingPathComponent("writeback.json")
-let PARENT_GUARD_PATH = (CONFIG_DIR as NSString).appendingPathComponent("parent-guard.json")
-let EPIC_AUTOCLOSE_PATH = (CONFIG_DIR as NSString).appendingPathComponent("epic-autoclose.json")
 let STATUS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("session-status.json")
 let SESSIONS_PATH = (CONFIG_DIR as NSString).appendingPathComponent("sessions.json")
 let CI_ASSIST_PATH = (CONFIG_DIR as NSString).appendingPathComponent("ci-assist.json")

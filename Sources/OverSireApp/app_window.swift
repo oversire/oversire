@@ -32,7 +32,6 @@ protocol AppData: AnyObject {
     var sessions: SessionNotes { get }
     var questions: QuestionHub { get }
     var ciAssist: CIAssist { get }
-    var epicAutoClose: EpicAutoClose { get }
     var ciJobs: CIJobsKeeper { get }
     var stats: WorkStats { get }
     var busy: BusyTracker { get }

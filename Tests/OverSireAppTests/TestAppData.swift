@@ -73,7 +73,6 @@ final class TestAppData: AppData {
         return b
     }()
     lazy var memory = ProjectMemory(writes: writes)
-    lazy var epicAutoClose = EpicAutoClose(path: nil, store: projectStore)
     lazy var updater = Updater()
     lazy var repoCatalog = RepoCatalog()
     lazy var projectCatalog = ProjectCatalog()

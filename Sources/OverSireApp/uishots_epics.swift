@@ -95,9 +95,19 @@ extension UIShots {
         let long = Epic(id: "c0ffee00-5a1d-4f3e-9b2a-77d0c1e4a9b3", title: "Unify the review desk, the plan view and the diff reader into one page with a very long title",
                         state: .planned, nativeState: "planned", lead: snap.me, url: "https://plane.example/ocral/projects/oversire/modules/c0ffee00",
                         project: ref, createdAt: Date().addingTimeInterval(-86_400 * 3), updatedAt: Date().addingTimeInterval(-86_400))
+        // The daemon closed "Contract v2" two hours ago.
+        JOURNAL.reads = false
+        let closedAt = Date().addingTimeInterval(-2 * 3600)
+        var seeded = epics + [long]
+        if let i = seeded.firstIndex(where: { $0.id == "e3c2a9d4-1b6f-4a58-8c07-2f9d4e6a31c8" }) {
+            seeded[i].updatedAt = closedAt
+            let key = seeded[i].eventKey
+            JOURNAL.seed(key, [Event(seq: 1, seenAt: closedAt, draft: EventDraft(
+                id: "uishots-auto-close", at: closedAt, kind: .epicClosed, item: key, project: "oversire", provider: "plane",
+                actorType: .system, actor: "epic-auto-close", via: "plane", summary: "Contract v2 closed"))])
+        }
         projectStore.seed(ProjectSnapshot(summary: snap.summary, statusOptions: snap.statusOptions, items: snap.items, fetchedAt: snap.fetchedAt,
-                                          fields: snap.fields, me: snap.me, meId: snap.meId, index: snap.index, intake: snap.intake, epics: epics + [long]))
-        epicAutoClose.seed("\(ref.storeKey)/e3c2a9d4-1b6f-4a58-8c07-2f9d4e6a31c8", at: Date().addingTimeInterval(-2 * 3600))
+                                          fields: snap.fields, me: snap.me, meId: snap.meId, index: snap.index, intake: snap.intake, epics: seeded))
         w.router.go(.work(.epics))
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { (w.page as? EpicsPage)?.show(project: "OVERSIRE") }
     }

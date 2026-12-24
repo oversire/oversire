@@ -11,7 +11,7 @@ Client mode lets a Mac show the data of another Mac. The other Mac is the home. 
 
 ## How it works
 
-- The app on the home Mac holds the lease `automations`. It is the source. Only that app can hold the lease. It sends its data to the mirror feed on the home daemon.
+- The daemon of the home is the source. It holds the lease `automations` and fills the mirror feed.
 - A client reads the feed. It pulls at the start, on each `mirror` frame, and each minute.
 - A click that changes data goes to the source app as a member call. The source runs it. The client then pulls the new data.
 - The client keeps the last data in a cache. It shows this data in each state.
@@ -36,7 +36,6 @@ The app on the home Mac gives its vendor accounts and their tokens to the daemon
 | Update needed | The feed has a newer version than this app reads. | On |
 | Home offline | The WebSocket is down and the pull fails for 30 s. | Off |
 | App closed | The home answers, but the OverSire app of the source is not open. | Off |
-| No source | The app on the home Mac is closed. Nobody holds the lease `automations`. | Off |
 | Moving | The home moved. The client reads from the new home. | Off |
 
 A short drop of the network does not change the state. The state "Home offline" starts only after 30 s.

@@ -66,28 +66,6 @@ final class AutomationGatesTests: XCTestCase {
         XCTAssertEqual(asked, 1)
     }
 
-    func testEpicAutoCloseAsksBeforeItCloses() {
-        let c = EpicAutoClose(path: nil, store: projects)
-        c.enabled = { _ in true }
-        c.mayAct = { [unowned self] in self.no() }
-        c.check([Self.readyEpicSnapshot()])
-        XCTAssertEqual(asked, 1)
-        XCTAssertTrue(c.memory.closed.isEmpty)
-        XCTAssertTrue(c.inFlight.isEmpty)
-    }
-
-    /// One epic with one done item.
-    private static func readyEpicSnapshot() -> ProjectSnapshot {
-        let ref = ProjectRef(workspace: "w", id: "p")
-        let item = Item(id: "i1", key: "ENG-1", title: "One", url: "u", statusOptionId: "d", fields: [:], assignees: [], labels: [], author: nil,
-                        updatedBy: nil, updatedAt: Date(), activityAt: Date(), commentCount: 0, lastComment: nil, mentionsMe: false, body: nil,
-                        parentId: nil, epicId: "e1", otherEpicIds: nil)
-        return ProjectSnapshot(summary: ProjectSummary(ref: ref, identifier: "ENG", title: "Board", url: "", closed: false),
-                               statusOptions: [StatusOption(id: "d", name: "Done", color: "", group: "completed")],
-                               items: [item], fetchedAt: Date(),
-                               epics: [Epic(id: "e1", title: "Epic", state: .active, url: "u", project: ref)])
-    }
-
     func testCleanerAsksBeforeItRemoves() {
         AGENTS.cleanup.auto = true
         let c = Cleaner(defaults: UserDefaults(suiteName: "oversire-tests")!)
@@ -140,12 +118,7 @@ final class AutomationGatesTests: XCTestCase {
         let w = PlaneWriteBack(path: dir.path + "/writeback.json", store: projects, trackers: ENV)
         w.mayAct = { [unowned self] in self.asked += 1; return gate() }
         w.sync([])
-        let e = EpicAutoClose(path: nil, store: projects)
-        e.enabled = { _ in true }
-        e.mayAct = { [unowned self] in self.asked += 1; return gate() }
-        e.check([Self.readyEpicSnapshot()])
-        XCTAssertEqual(asked, 5)
-        XCTAssertTrue(e.inFlight.isEmpty)
+        XCTAssertEqual(asked, 4)
         XCTAssertTrue(c.running.isEmpty)
     }
 }

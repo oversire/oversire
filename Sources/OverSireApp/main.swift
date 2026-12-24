@@ -311,16 +311,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         w.binding = { [weak self] in self?.bindings.binding($0) }
         return w
     }()
-    lazy var parentGuard: ParentGuard = {
-        let g = ParentGuard(path: PARENT_GUARD_PATH, store: projectStore)
-        g.onError = { log.error("\($0)") }
-        return g
-    }()
-    lazy var epicAutoClose: EpicAutoClose = {
-        let c = EpicAutoClose(path: EPIC_AUTOCLOSE_PATH, store: projectStore)
-        c.onError = { log.error("\($0)") }
-        return c
-    }()
     lazy var enhanceAgent = EnhanceAgent(store: projectStore, questions: questions, agents: agentIndex, actions: actions)
     lazy var groomAgent: GroomAgent = {
         let g = GroomAgent(store: projectStore, memory: memory, questions: questions, agents: agentIndex, queue: queue, enhance: enhanceAgent,
@@ -1181,8 +1171,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         pilot.mayAct = may
         cleaner.mayAct = may
         writeBack.mayAct = may
-        parentGuard.mayAct = may
-        epicAutoClose.mayAct = may
         sessions.mayAct = may
         ciAssist.mayAct = may
         VERIFY.rank = (may, { [weak self] in
@@ -1333,8 +1321,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         statusJob.tick(workstreams: workstreams, store: projectStore)
         sessions.tick()
         writeBack.sync(Array(workstreams.streams.values))
-        parentGuard.check(Array(projectStore.snapshots.values))
-        epicAutoClose.check(Array(projectStore.snapshots.values))
         var c = change ?? DataChange([], origin: origin)
         let runs = RunDiff.repos(postedRuns, grouped), prs = RunDiff.repos(postedPRs, prGrouped)
         postedRuns = grouped

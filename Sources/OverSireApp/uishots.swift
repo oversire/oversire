@@ -48,7 +48,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
     }()
     lazy var actions = AppActionCatalog(data: self)
     lazy var memory = ProjectMemory(writes: writes)
-    lazy var epicAutoClose = EpicAutoClose(path: nil, store: projectStore)
     lazy var updater = Updater()
     /// The catalog that the home mirror holds, for the shots.
     private let homeCatalog = MirrorCache(dir: HOME_MIRROR_DIR).catalog()
@@ -2113,17 +2112,17 @@ extension UIShots {
 
 extension MachinesSnapshot {
     static let scenes: Set<String> = ["machines-loading", "machines-empty", "machines-found", "machines-group", "join-waiting", "approve-dialog", "add-machine",
-                                         "machines-auto-owner", "machines-auto-other", "machines-auto-home-closed", "machines-auto-paused", "machines-app-only",
+                                         "machines-auto-owner", "machines-auto-other", "machines-auto-paused", "machines-app-only",
                                          "machines-mode-full", "machines-mode-disabled", "machines-mode-confirm", "machines-mode-client",
-                                         "machines-auto-client", "machines-auto-client-none", "machines-client-offline", "machines-two-clients",
+                                         "machines-auto-client", "machines-client-offline", "machines-two-clients",
                                          "machines-verify", "machines-verify-full", "machines-verify-hooks", "machines-stale-copy", "machines-update-failed",
                                          "machines-devices", "machines-arbor"]
 
     /// The scenes where this Mac is a client of mbp, as mba.
-    static let clientScenes: Set<String> = ["machines-mode-client", "machines-auto-client", "machines-auto-client-none", "machines-client-offline"]
+    static let clientScenes: Set<String> = ["machines-mode-client", "machines-auto-client", "machines-client-offline"]
 
-    /// The scenes where this Mac is mba in Full mode, a worker of the home mbp. Only the app on mbp runs the automations (OVERSIRE-1023).
-    static let workerScenes: Set<String> = ["machines-auto-other", "machines-auto-home-closed"]
+    /// The scenes where this Mac is mba in Full mode, a worker of the home mbp. The daemon on mbp runs the automations.
+    static let workerScenes: Set<String> = ["machines-auto-other"]
 
     /// mbp is this Mac. mba and devbox are members, or found on the tailnet when this Mac is alone.
     static func sample(_ scene: String, now: Date = Date()) -> MachinesSnapshot {
@@ -2202,7 +2201,7 @@ extension MachinesSnapshot {
         ]
         s.runtimes["mba"] = [DaemonRuntime(id: "orca", name: "Orca", installed: true, reachable: false, error: "Orca is not running.")]
         if scene.hasPrefix("machines-mode-") || Self.clientScenes.contains(scene) || Self.workerScenes.contains(scene) {
-            // This Mac is mba, a worker of the home mbp. The app on mbp runs the automations, or it is closed.
+            // This Mac is mba, a worker of the home mbp.
             let old = [DaemonInfo.launchEnv, DaemonInfo.agentSecrets]
             let ready = scene != "machines-mode-disabled" ? old + [DaemonInfo.appCalls, DaemonInfo.mirror, DaemonInfo.memberCalls] : old
             s.info = info("mba", "100.71.4.12", roles: ["serve"])
@@ -2214,21 +2213,12 @@ extension MachinesSnapshot {
                                       member("mba", "100.71.4.12", roles: ["serve"], seen: 0), member("devbox", "100.88.20.3", roles: ["serve", "runner"], seen: 7300)], devices: [])
             s.health = ["mbp": scene == "machines-client-offline" ? .failed("no answer") : .live, "devbox": .failed("no answer")]
             s.sessions["mba"] = []
-            switch scene {
-            // The app on the home is closed: the automations pause.
-            case "machines-auto-client-none", "machines-auto-home-closed": s.automations = .away(home: "mbp", holder: nil)
-            default: s.automations = .away(home: "mbp", holder: "mbp")
-            }
             return s
         }
         if scene.hasPrefix("machines-verify") { s.addVerify(full: scene == "machines-verify-full", hooks: scene == "machines-verify-hooks", now: now) }
         switch scene {
-        case "machines-auto-owner":
-            // This Mac is mbp, the home. Its app holds the lease.
-            s.automations = .owner(Lease(name: AutomationOwner.leaseName, holder: "app-mbp", holderName: "mbp", epoch: 3, until: now.addingTimeInterval(60)))
         case "machines-auto-paused":
             s.group?.home = "devbox"
-            s.automations = .paused("devbox")
         case "machines-update-failed":
             // This Mac and mini cannot write in their binary folders (fix: move). This Mac moves; mini needs its own app.
             s.info?.update = DaemonUpdate(checkedAt: now.addingTimeInterval(-600), latest: "0.4.1",
@@ -2500,7 +2490,6 @@ extension UIShots {
         KEPT_ACCOUNTS = MODE == .client ? [account, AccountConfig(account: AccountID(provider: ProviderID(rawValue: "github"), id: "ocral")),
                                            AccountConfig(account: AccountID(provider: ProviderID(rawValue: "github"), id: "flarco"))] : []
         c.config = { MachinesConfig(sessions: "mbp", hooksConsent: true) }
-        c.owner = { nil }
         c.installed = { scene != "machines-empty" && scene != "machines-app-only" }
         c.use(MachinesSnapshot.sample(scene), loaded: scene != "machines-loading")
         w.router.go(.settings(.general))   // a fresh page, so the pane takes the new height

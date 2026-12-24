@@ -628,7 +628,7 @@ final class ActionCatalogTests: XCTestCase {
         var sw = ModeSwitch()
         sw.write = { _ in XCTFail("the home does not change its mode") }
         sw.relaunch = { XCTFail("the home does not restart") }
-        sw.state = { MachinesModel.Mode(mode: .full, home: "mbp", enabled: false, reason: MachinesModel.homeReason, holder: nil, keptAccounts: 0) }
+        sw.state = { MachinesModel.Mode(mode: .full, home: "mbp", enabled: false, reason: MachinesModel.homeReason, keptAccounts: 0) }
         let r = await sw.run(ActionArgs(.object(["mode": .string("client")])))
         XCTAssertEqual(r, .notAllowed("This Mac is the home. The home runs in Full mode."))
     }
@@ -672,7 +672,7 @@ final class ActionCatalogTests: XCTestCase {
         let outlet = Outlet(), calls = Calls()
         let desk = EventDesk(outlet: outlet)
         desk.machine = { "mba" }
-        let mode = MachinesModel.Mode(mode: .full, home: "mbp", enabled: true, reason: nil, holder: "mbp", keptAccounts: 2)
+        let mode = MachinesModel.Mode(mode: .full, home: "mbp", enabled: true, reason: nil, keptAccounts: 2)
         var sw = ModeSwitch(state: { mode }, write: { calls.written.append($0) }, desk: { desk }, relaunch: { calls.relaunches += 1 }, settle: {})
         let client = ActionArgs(.object(["mode": .string("client")]))
 
@@ -693,13 +693,13 @@ final class ActionCatalogTests: XCTestCase {
         XCTAssertEqual(rows.first?.payload?["mode"], .string("client"))
         XCTAssertEqual(rows.first?.payload?["home"], .string("mbp"))
 
-        let off = MachinesModel.Mode(mode: .full, home: nil, enabled: false, reason: "Join a group to use client mode.", holder: nil, keptAccounts: 0)
+        let off = MachinesModel.Mode(mode: .full, home: nil, enabled: false, reason: "Join a group to use client mode.", keptAccounts: 0)
         sw.state = { off }
         let blocked = await sw.run(client)
         XCTAssertEqual(blocked, .notAllowed("Join a group to use client mode."))
         XCTAssertEqual(calls.written, [.client], "a disabled switch writes nothing")
 
-        let back = MachinesModel.Mode(mode: .client, home: "mbp", enabled: false, reason: "x", holder: nil, keptAccounts: 2)
+        let back = MachinesModel.Mode(mode: .client, home: "mbp", enabled: false, reason: "x", keptAccounts: 2)
         sw.state = { back }
         let full = await sw.run(ActionArgs(.object(["mode": .string("full")])))
         guard case .ok = full else { return XCTFail("\(full)") }

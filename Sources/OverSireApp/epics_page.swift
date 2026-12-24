@@ -18,7 +18,7 @@ final class EpicsPage: Page {
     ]
     private let table = ColumnLayout(id: "epics-1", columns: EpicsPage.columns)
 
-    override var watches: DataDomains { [.projects, .agents, .runs, .queue, .summaries, .planner, .config, .reviews, .questions, .relations] }
+    override var watches: DataDomains { [.projects, .agents, .runs, .queue, .summaries, .planner, .config, .reviews, .questions, .relations, .events] }
     override var parts: [PagePart] { [data.projectStore.plane] }
 
     /// What the tracker calls an epic, with its name: "Plane module". Nil when the tracker has no noun.
@@ -70,7 +70,7 @@ final class EpicsPage: Page {
             return (questions.count(key: key) > 0 || attention == 0, attention == 3)
         }, blocked: { snap in
             Set(snap.items.filter { $0.epicId != nil && !store.blockers(of: $0.key).isEmpty }.map(\.id))
-        }, autoClosed: { [weak self] e in self?.autoClosed(e, snaps) }, now: Date())
+        }, autoClosed: { [weak self] e in self?.autoClosed(e) }, now: Date())
         let shown = groups.reduce(0) { $0 + $1.1.count }
         let ids = store.epicShortIDs
         let f = filter
@@ -100,15 +100,12 @@ final class EpicsPage: Page {
         return [PageSection("top", pinned: true, rows: top), PageSection("epics", rows: [PageRow.list("table", rows: rows) { StickyListCard.table(table) }])]
     }
 
-    /// When OverSire closed the epic. The Mac with the automations knows it exactly. Another Mac guesses:
-    /// the epic is closed today and has items, and all are done.
-    private func autoClosed(_ e: Epic, _ snaps: [ProjectSnapshot]) -> Date? {
-        let auto = data.epicAutoClose
-        if auto.mayAct() { return auto.closed(on: Date())["\(e.project.storeKey)/\(e.id.rawValue)"] }
-        guard let at = e.updatedAt, Calendar.current.isDateInToday(at),
-              let snap = snaps.first(where: { $0.summary.ref.storeKey == e.project.storeKey }) else { return nil }
-        let r = snap.rollup(e)
-        return r.total > 0 && r.open == 0 ? at : nil
+    /// When OverSire closed the epic: its `epic.closed` row of today with the actor of the auto-close.
+    private func autoClosed(_ e: Epic) -> Date? {
+        let day = Calendar.current
+        guard e.state.isClosed, let at = e.updatedAt, day.isDateInToday(at) else { return nil }
+        JOURNAL.load(e.eventKey)
+        return JOURNAL.rows(e.eventKey)?.last { $0.kind == .epicClosed && $0.actor == "epic-auto-close" && day.isDateInToday($0.at) }?.at
     }
 
     private func line(_ r: EpicBoard.Row, shortID: String) -> PageRow {
