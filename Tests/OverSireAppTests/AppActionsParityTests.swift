@@ -1,5 +1,4 @@
 import OverSireAI
-import OverSireAssistant
 import OverSireCore
 import XCTest
 @testable import OverSireApp

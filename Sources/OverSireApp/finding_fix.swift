@@ -36,7 +36,7 @@ final class FindingFixer {
     var review: (ProjectSummary) -> ProjectReview? = { PROJECTS_CFG.review(of: $0) }
     var runbook: () -> Runbook? = { PROJECTS_CFG.runtime.runbook(Runbook.fixID) }
     var clock: () -> Date = Date.init
-    /// `agent` when the assistant asks.
+    /// `agent` when an action asks.
     var by: VerifyChangedBy = .human
     /// The actor of the item create.
     var actor: EventActor = .user
@@ -109,16 +109,5 @@ final class FindingFixer {
             guard let item = store.item(key: m.ref.key)?.item else { throw FindingFixError.home("\(m.ref.key) is made, but it is not loaded yet.") }
             return item
         }
-    }
-}
-
-extension AppWindow {
-    /// Opens a new chat with the finding attached and the cursor in the composer. It sends nothing.
-    func ask(about f: VerifyFinding) {
-        showAssistant()
-        guard let p = assistantPanel else { return }
-        p.newChat()
-        p.composer.add(AssistantAttachment(kind: .finding(f)))
-        p.focusComposer()
     }
 }

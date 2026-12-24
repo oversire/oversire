@@ -29,7 +29,7 @@ enum QueueMany {
         if let runbook { args["runbook"] = .string(runbook.id) }
         let id = project.identifier
         actions?.click("queue.add", args, in: window, done: { r in
-            guard case .ok(let summary, let data, _) = r else { return }
+            guard case .ok(let summary, let data) = r else { return }
             let text = toast(data, summary: summary, project: id, runbook: runbook?.name)
             // `done` runs on the main thread.
             _ = MainActor.assumeIsolated { PageToast.show(text, action: ("Open queue", { openQueue(window) }), in: window) }

@@ -9,7 +9,7 @@ enum SettingsAnchor: String, CaseIterable {
     case approvals, alwaysAsk = "always-ask", keepGoing = "keep-going", afterLimit = "after-limit"
     case pacing, paceAccounts = "pace-accounts"
     case mode, thisMac = "this-mac", joinOnly = "join-only", found, machines, devices, verify, runtimes, hooks, daemon
-    case engine, localCLI = "local-cli", apiKey = "api-key", use, assistant, cloudAI = "cloud-ai"
+    case engine, localCLI = "local-cli", apiKey = "api-key", use, cloudAI = "cloud-ai"
     case cloudAlerts = "cloud-alerts", alertChannels = "alert-channels", recentAlerts = "recent-alerts"
     case ci, tracker, mentions, oversire, overrides
     case problems, log, logSettings = "log-settings"
@@ -62,7 +62,6 @@ enum SettingsAnchor: String, CaseIterable {
         case .localCLI: return "Local CLI"
         case .apiKey: return "API key"
         case .use: return "Use AI for"
-        case .assistant: return "Assistant"
         case .cloudAI: return "Cloud AI"
         case .cloudAlerts: return "Cloud alerts"
         case .alertChannels: return "Channels"
@@ -87,7 +86,7 @@ enum SettingsAnchor: String, CaseIterable {
              .pacing, .paceAccounts: return .agents
         case .runbooks: return .runbooks
         case .mode, .thisMac, .joinOnly, .found, .machines, .devices, .verify, .runtimes, .hooks, .daemon: return .machines
-        case .engine, .localCLI, .apiKey, .use, .assistant, .cloudAI: return .ai
+        case .engine, .localCLI, .apiKey, .use, .cloudAI: return .ai
         case .cloudAlerts, .alertChannels, .recentAlerts, .ci, .tracker, .mentions, .oversire, .overrides: return .notifications
         case .problems, .log, .logSettings: return .logs
         }
@@ -262,12 +261,6 @@ struct SettingsIndex {
         Entry("Title and fields", .use, "new item size priority"),
         Entry("Tidy the text", .use, "rewrite description"),
         Entry("Pick the project", .use, "new item"),
-        Entry("Assistant source", .assistant, "chat engine ask"),
-        Entry("Read tools", .assistant, "chat permissions allow"),
-        Entry("Change tools", .assistant, "chat permissions approve"),
-        Entry("Follow along", .assistant, "chat navigate pages"),
-        Entry("Assistant shortcut", .assistant, "chat hotkey ⌘J"),
-        Entry("Keep chats", .assistant, "chat retention history delete"),
         Entry("Credits", .cloudAI, "usage cloud"),
         Entry("Send cloud alerts", .cloudAlerts, "phone discord paid plan alert waiting session"),
         Entry("Alert after", .cloudAlerts, "alert after delay minutes wait"),

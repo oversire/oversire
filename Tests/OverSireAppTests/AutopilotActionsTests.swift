@@ -1,5 +1,4 @@
 import OverSireCore
-import OverSireAssistant
 import OverSireSync
 import OverSireTestKit
 import XCTest
@@ -132,7 +131,7 @@ final class AutopilotActionsTests: XCTestCase {
     }
 
     private func data(_ r: ActionResult) throws -> JSONValue {
-        guard case .ok(_, let data?, _) = r else { throw NotOK(result: r) }
+        guard case .ok(_, let data?) = r else { throw NotOK(result: r) }
         return data
     }
 
@@ -313,14 +312,6 @@ final class AutopilotActionsTests: XCTestCase {
         let again = await run("autopilot.set", ["project": .string("OVERSIRE"), "on": .bool(true)], caller: .cli(agent: "codex"))
         XCTAssertEqual(again.summary, "Autopilot of OverSire is on.")
         XCTAssertEqual(shown.count, 1)
-    }
-
-    func testTheAssistantAsksToo() async throws {
-        let t = await asking(caller: .assistant(thread: "t1"))
-        XCTAssertEqual(shown[0].from, "The Assistant session in OverSire asks for it.")
-        answer(false)
-        let r = await t.value
-        XCTAssertEqual(r, .notAllowed("You said no in OverSire."))
     }
 
     func testSetRefusesEpicWithKeys() async {

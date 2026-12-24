@@ -1,4 +1,3 @@
-import OverSireAssistant
 import OverSireCore
 import OverSireSync
 import OverSireTestKit
@@ -36,7 +35,7 @@ final class ProjectArtifactsActionTests: XCTestCase {
     func testSetArtifactsSavesLabelsAndWritesTheRow() async throws {
         let rig = try await EpicRig()
         let r = await call(rig, "project.setArtifacts", ["project": .string("FAKE"), "to": .string("claude:btd")], caller: .cli(agent: "codex s1"))
-        guard case .ok(let summary, let data, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(let summary, let data) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(PROJECTS_CFG.local("FAKE").artifacts, "claude:btd")
         XCTAssertEqual(PROJECTS_CFG.claudeAccount(of: "FAKE-12"), "btd")
         XCTAssertEqual(data?["target"], .string("claude:btd"))

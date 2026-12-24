@@ -1,5 +1,4 @@
 import Cocoa
-import OverSireAssistant
 import OverSireCore
 import QuartzCore
 import UserNotifications
@@ -133,7 +132,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     var catalogTimer: Timer?
     var captureHotKey: GlobalHotKey?
     var windowHotKey: GlobalHotKey?
-    var assistantHotKey: GlobalHotKey?
     lazy var snap = SnapController(projects: { [weak self] in self?.projectStore.tracked ?? [] },
                                    filing: .catalog(actions, store: projectStore))
     lazy var newSession = NewSessionController(projects: { [weak self] in self?.projectStore.tracked ?? [] },
@@ -376,9 +374,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     var clientName: String { MainActor.assumeIsolated { clientMirror?.name ?? "home" } }
     var clientCounts: (items: Int, repos: Int) { MainActor.assumeIsolated { clientMirror?.counts() ?? (0, 0) } }
     var pages: AppWindow? { appWindow }
-    lazy var assistantRoot = AssistantRoot(app: self)
-    /// Nil: the panel links to Settings › AI.
-    var assistant: AssistantController? { assistantRoot.controller }
     lazy var memory = ProjectMemory(writes: STORE_WRITES)
     lazy var prLanding = MainActor.assumeIsolated { PRLanding(store: projectStore, events: EVENTS) }
     lazy var areas = ItemAreaBook(writes: STORE_WRITES)
@@ -837,7 +832,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         if MODE == .full { projectCatalog.refreshIfStale() }
         applyCaptureHotKey()
         applyWindowHotKey()
-        applyAssistantHotKey()
         snap.applyHotKeys()
         snap.restore()
         newSession.applyHotKey()
@@ -1043,8 +1037,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             mi("Toggle Sidebar", #selector(AppWindow.toggleSidebarNow(_:)), "s", [.command, .control]),
             mi("Refresh", #selector(AppWindow.refreshNow), "r"),
             mi("Refresh Everything", #selector(AppWindow.refreshEverything), "r", [.command, .option]),
-            .separator(),
-            mi("Ask the Assistant", #selector(toggleAssistant), "j", target: self),
         ])
         let pages: [(String, String)] = [("Home", "home"), ("Inbox", "inbox"), ("My items", "mine"), ("Sessions", "sessions"),
                                          ("Queue", "queue"), ("Runs", "runs"), ("Pull requests", "prs"), ("Insights", "insights"), ("Artifacts", "artifacts")]
@@ -1080,17 +1072,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         windowHotKey = GlobalHotKey(keyCode: k.keyCode, modifiers: k.modifiers) { [weak self] in self?.toggleWindow() }
         if windowHotKey == nil { log.warning("Window shortcut \(k.shortcutLabel) is not available") }
         return windowHotKey != nil
-    }
-
-    @discardableResult
-    func applyAssistantHotKey() -> Bool {
-        assistantHotKey?.unregister()
-        assistantHotKey = nil
-        let k = AI_CFG.assistant.hotkey
-        guard k.hasShortcut else { return true }
-        assistantHotKey = GlobalHotKey(keyCode: k.keyCode, modifiers: k.modifiers) { [weak self] in self?.askAssistant() }
-        if assistantHotKey == nil { log.warning("Assistant shortcut \(k.shortcutLabel) is not available") }
-        return assistantHotKey != nil
     }
 
     func toggleWindow() {
@@ -1132,18 +1113,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         PresenceReporter(links: { [weak self] in self?.machineHub.active ?? [] }) { l, p in
             try await l.client(http: DaemonTransport.shared).presence(p)
         }
-    }
-
-    /// ⌘J: shows or hides the assistant panel. A hidden window shows with the panel.
-    @objc func toggleAssistant() {
-        if appWindow.window?.isKeyWindow == true { appWindow.toggleAssistant(nil) } else { askAssistant() }
-    }
-
-    /// The Ask buttons of the menu bar panels: the window with the assistant.
-    @objc func askAssistant() {
-        if popover?.isShown == true { popover.close() }
-        appWindow.show()
-        appWindow.showAssistant()
     }
 
     @objc func openPath(_ sender: NSMenuItem) {

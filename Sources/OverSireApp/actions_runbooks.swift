@@ -1,7 +1,6 @@
 import Foundation
 import OverSireCore
 import OverSireAI
-import OverSireAssistant
 
 // The runbook actions: the runbooks of config.json (RunbookUndo) and the runs on the sessions machine (RunbookBook).
 struct RunbookActions {
@@ -161,7 +160,7 @@ struct RunbookActions {
 
     private var undoLast: ActionSpec {
         let link = link, undo = undo
-        return ActionSpec(id: "runbook.undo", title: "Undo runbook change", help: "Reverts the last runbook change of the editor or of the assistant.",
+        return ActionSpec(id: "runbook.undo", title: "Undo runbook change", help: "Reverts the last runbook change.",
                           kind: .change) { a in
             await link.run { _, done in
                 guard let label = undo.undo(by: a.caller.actor) else { done(.notAllowed("There is no runbook change to undo.")); return }

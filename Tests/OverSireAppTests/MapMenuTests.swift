@@ -1,5 +1,4 @@
 import AppKit
-import OverSireAssistant
 import OverSireCore
 import OverSireSync
 import OverSireTestKit

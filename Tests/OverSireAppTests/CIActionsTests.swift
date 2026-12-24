@@ -1,6 +1,5 @@
 import XCTest
 import OverSireAI
-import OverSireAssistant
 import OverSireCore
 import OverSireTestKit
 @testable import OverSireApp
@@ -41,7 +40,7 @@ final class CIActionsTests: XCTestCase {
     func testCINoopIsOk() async {
         rig.fake.put(FakeCI.run(id: "1", status: "in_progress", conclusion: nil, attempt: 2))
         let r = await spec["ci.rerun"]!.perform(ActionArgs(.object(["repo": .string("fake/app"), "run": .string("1")]), caller: .cli(agent: nil)))
-        guard case .ok(let summary, let body?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(let summary, let body?) = r else { return XCTFail("\(r)") }
         XCTAssertTrue(summary.contains("No new rerun"), summary)
         XCTAssertEqual(body.object?["noop"]?.bool, true)
     }
@@ -63,7 +62,7 @@ final class CIActionsTests: XCTestCase {
     func testLogAnswersView() async throws {
         data.ciReader.setLog("77", (1...300).map { "line \($0)" }.joined(separator: "\n"))
         let r = await run("ci.log", ["repo": .string("o/r"), "jobId": .string("77"), "lines": .int(50)])
-        guard case .ok(_, let body?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let body?) = r else { return XCTFail("\(r)") }
         let view = try MirrorCodec.value(CILogView.self, from: body)
         XCTAssertEqual(view.lines.count, 50)
         XCTAssertEqual(view.lines.last, "line 300")
@@ -79,7 +78,7 @@ final class CIActionsTests: XCTestCase {
         data.ciJobs.observe([("o/r", [.ci(5, updated: Self.recent)])])
         await settle { data.ciJobs.doc(repo: "o/r", run: "5", attempt: 1) != nil }
         let r = await run("ci.log", ["repo": .string("o/r"), "jobId": .string("78")])
-        guard case .ok(_, let body?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let body?) = r else { return XCTFail("\(r)") }
         let view = try MirrorCodec.value(CILogView.self, from: body)
         XCTAssertEqual(view.lines, ["a", "b", "c"])
         XCTAssertFalse(view.truncated)
@@ -95,7 +94,7 @@ final class CIActionsTests: XCTestCase {
     func testLogLinesAreClamped() async throws {
         data.ciReader.setLog("79", (1...5).map { "l\($0)" }.joined(separator: "\n"))
         let r = await run("ci.log", ["repo": .string("o/r"), "jobId": .string("79"), "lines": .int(0)])
-        guard case .ok(_, let body?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let body?) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(try MirrorCodec.value(CILogView.self, from: body).lines, ["l5"])
     }
 
@@ -108,7 +107,7 @@ final class CIActionsTests: XCTestCase {
         XCTAssertEqual(data.ciReader.count("jobs"), 1)
 
         let held = await run("ci.jobs", ["repo": .string("o/r"), "runId": .string("9")])
-        guard case .ok(_, let body?, _) = held else { return XCTFail("\(held)") }
+        guard case .ok(_, let body?) = held else { return XCTFail("\(held)") }
         XCTAssertEqual(try MirrorCodec.value(CIJobsDoc.self, from: body).jobs.count, 1)
         XCTAssertEqual(data.ciReader.count("jobs"), 1, "no reader call")
 
@@ -121,7 +120,7 @@ final class CIActionsTests: XCTestCase {
         data.ciReader.setJobs("o/r", run: "12", [.sample("121"), .sample("122")])
         data.grouped = [("o/r", [.ci(12, updated: Self.recent)])]
         let r = await run("ci.jobs", ["repo": .string("o/r"), "runId": .string("12")])
-        guard case .ok(_, let body?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let body?) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(try MirrorCodec.value(CIJobsDoc.self, from: body).jobs.count, 2)
     }
 
@@ -152,7 +151,7 @@ final class CIActionsTests: XCTestCase {
     }
 
     private func explained(_ r: ActionResult) throws -> CIExplanation {
-        guard case .ok(_, let body?, _) = r else { throw XCTSkip("\(r)") }
+        guard case .ok(_, let body?) = r else { throw XCTSkip("\(r)") }
         return try MirrorCodec.value(CIExplanation.self, from: body)
     }
 
@@ -242,7 +241,7 @@ final class CIActionsTests: XCTestCase {
         let engine = withEngine()
         failedRun()
         let r = await run("run.explain", ["repo": .string("o/r"), "runId": .string("30")])
-        guard case .ok(let summary, _, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(let summary, _) = r else { return XCTFail("\(r)") }
         XCTAssertTrue(summary.hasPrefix("Cause: lint found an unused import."), summary)
         XCTAssertEqual(engine.tasks.count, 1)
     }

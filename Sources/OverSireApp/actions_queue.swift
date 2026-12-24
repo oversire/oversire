@@ -1,7 +1,6 @@
 import Foundation
 import OverSireCore
 import OverSireAI
-import OverSireAssistant
 
 // The queue and Planner actions: WorkQueue and SuggestionBook.
 struct QueueActions {

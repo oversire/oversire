@@ -1,6 +1,5 @@
 import Foundation
 import OverSireCore
-import OverSireAssistant
 
 // The autopilot actions (OVERSIRE-1100): the switch of each project, through QueuePilot. A person turns autopilot on at
 // once. An agent gets a question (AutopilotAsks) unless "Let agents" is on for the project. Off, pause, resume and the

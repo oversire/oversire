@@ -1,6 +1,5 @@
 import Cocoa
 import OverSireCore
-import OverSireAssistant
 
 // The settings action. Only a client uses it, through a member call (OVERSIRE-529).
 // The source app checks the hash of the section, changes the config and writes the event.

@@ -1,7 +1,6 @@
 import Foundation
 import OverSireCore
 import OverSireAI
-import OverSireAssistant
 
 // The agent session actions: AgentIndex, StatusJob, QuestionHub and Cleaner.
 struct SessionActions {

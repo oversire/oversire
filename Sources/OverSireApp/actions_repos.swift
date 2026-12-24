@@ -2,7 +2,6 @@ import Foundation
 import OverSireCore
 import GitHubKit
 import OverSireAI
-import OverSireAssistant
 
 // The CI and PR actions. The run writes go through CIOps. The PR actions go through REPO_CLIENT, then reload the repos.
 struct RepoActions {

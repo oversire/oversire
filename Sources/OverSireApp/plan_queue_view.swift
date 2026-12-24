@@ -1,6 +1,5 @@
 import Cocoa
 import OverSireCore
-import OverSireAssistant
 
 // ─── Queue segment of the Plan tab (OVERSIRE-1094) ───────────────────────────
 // The page of the queue of one project: a status strip, RUNNING and UP NEXT · MAP ORDER on the left, NEEDS YOU,

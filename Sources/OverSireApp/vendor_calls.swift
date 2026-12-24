@@ -1,8 +1,7 @@
 import Foundation
-import OverSireAssistant
 import OverSireCore
 
-// The vendor CLI pass-through of `oversire vendor` (OVERSIRE-567). Only AppCalls calls it. Thus the assistant, the ⌘K
+// The vendor CLI pass-through of `oversire vendor` (OVERSIRE-567). Only AppCalls calls it. Thus the ⌘K
 // palette, the member calls and the forwards of a client app never reach it: the local daemon is the only caller.
 // A paired CLI on another Mac also comes through the local daemon. Its rows name that Mac, and it gives no folder.
 // The token goes to the child in its environment, never in argv, and the app removes it from the output.

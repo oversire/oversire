@@ -1,5 +1,4 @@
 import AppKit
-import OverSireAssistant
 import OverSireCore
 import XCTest
 @testable import OverSireApp
@@ -57,7 +56,7 @@ final class EpicScopeActionTests: XCTestCase {
     func testEpicScopeOfAnEpicAndOfAParent() async throws {
         let d = rig()
         let epic = await d.actions.run("epic.scope", args(["epic": .string("Run scope")]))
-        guard case .ok(let summary, let data?, _) = epic else { return XCTFail("\(epic)") }
+        guard case .ok(let summary, let data?) = epic else { return XCTFail("\(epic)") }
         XCTAssertEqual(summary, "Run scope: 2 leaf tickets, 1 with a blocker. Relations 4 of 7 loaded: the order can change.")
         XCTAssertEqual(data["kind"], .string("epic"))
         XCTAssertEqual(data["project"], .string("OVERSIRE"))
@@ -76,7 +75,7 @@ final class EpicScopeActionTests: XCTestCase {
         XCTAssertEqual(data["parents"], .array([.object(["key": .string("OVERSIRE-2"), "title": .string("Item OVERSIRE-2")])]))
 
         let parent = await d.actions.run("epic.scope", args(["key": .string("oversire-5")]))
-        guard case .ok(let parentSummary, let under?, _) = parent else { return XCTFail("\(parent)") }
+        guard case .ok(let parentSummary, let under?) = parent else { return XCTFail("\(parent)") }
         XCTAssertEqual(parentSummary, "OVERSIRE-5 Item OVERSIRE-5: 2 leaf tickets, 1 with a blocker. Relations 2 of 4 loaded: the order can change.")
         XCTAssertEqual(under["kind"], .string("parent"))
         XCTAssertEqual(under["key"], .string("OVERSIRE-5"))
@@ -114,7 +113,7 @@ final class EpicScopeActionTests: XCTestCase {
         d.projectStore.seed(Self.snapshot("PROJ", items, [epic]))
         Self.seedRelations(d, ["PROJ-5": [], "PROJ-6": []])
         let byKey = await d.actions.run("epic.scope", args(["key": .string("proj-5")]))
-        guard case .ok(_, let data?, _) = byKey else { return XCTFail("\(byKey)") }
+        guard case .ok(_, let data?) = byKey else { return XCTFail("\(byKey)") }
         XCTAssertEqual(data["kind"], .string("epic"), "a key that names an epic is that epic, not the item of the same key")
         XCTAssertEqual(data["epic"], .string("e2"))
         XCTAssertEqual(data["shortId"], .string("PROJ-5"))

@@ -1,5 +1,4 @@
 import Cocoa
-import OverSireAssistant
 import OverSireCore
 
 // A switch with a title and a note. It saves the config when it flips.
@@ -69,11 +68,7 @@ final class SettingsPage: Page, NSTextFieldDelegate {
     var anchor: String? { if case .settings(_, _, let a) = route { return a }; return nil }
     var app: GHActionsBar? { NSApp.delegate as? GHActionsBar }
 
-    // Text in the assistant panel is not an edit of the page: a change of the assistant shows at once.
-    override var isEditing: Bool {
-        let inPage = (view.window?.firstResponder as? NSView)?.isDescendant(of: view) ?? false
-        return super.isEditing && inPage || promptDirty || groomDirty
-    }
+    override var isEditing: Bool { super.isEditing || promptDirty || groomDirty }
     override var watches: DataDomains { [.config, .connection] }
 
     override func build(_ col: NSStackView) {
@@ -268,11 +263,6 @@ final class SettingsPage: Page, NSTextFieldDelegate {
         scroll.reveal(target ?? section, top: section)
         (target ?? (flash != nil ? section.descendant { $0 is ListCard } as? Box : nil))?.flash()
         return true
-    }
-
-    override var context: PageContext {
-        guard page == .runbooks else { return super.context }
-        return Self.runbookEditor.context(route: route, projects: data.projectStore.tracked.map(\.identifier))
     }
 
     /// A settings row id is a section anchor.

@@ -1,5 +1,4 @@
 import XCTest
-import OverSireAssistant
 import OverSireCore
 import OverSireTestKit
 @testable import OverSireApp
@@ -37,7 +36,7 @@ final class AgentActionsTests: XCTestCase {
     }
 
     private func ok(_ r: ActionResult, line: UInt = #line) -> (summary: String, data: JSONValue?) {
-        guard case .ok(let s, let d, _) = r else { XCTFail("\(r)", line: line); return ("", nil) }
+        guard case .ok(let s, let d) = r else { XCTFail("\(r)", line: line); return ("", nil) }
         return (s, d)
     }
 

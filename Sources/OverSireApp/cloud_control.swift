@@ -1,5 +1,4 @@
 import Cocoa
-import OverSireAssistant
 import OverSireCore
 
 // The cloud connection of this Mac (OVERSIRE-889): login, logout and live updates on or off, with no UI.

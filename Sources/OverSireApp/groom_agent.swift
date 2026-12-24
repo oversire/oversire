@@ -1,7 +1,6 @@
 import Cocoa
 import OverSireCore
 import OverSireAI
-import OverSireAssistant
 
 // ─── Groom ───────────────────────────────────────────────────────────────────
 // One read-only session for each project (start key `groom:<PROJECT>`) reads the open items from a file on the daemon,
@@ -593,7 +592,7 @@ final class GroomAgent {
         Task { [before] in
             let r = await self.actions.run("groom.apply", ActionArgs(.object(args)))
             await MainActor.run {
-                guard case .ok(_, let data?, _) = r, let raw = data["outcome"], let out = try? MirrorCodec.value(GroomOutcome.self, from: raw) else {
+                guard case .ok(_, let data?) = r, let raw = data["outcome"], let out = try? MirrorCodec.value(GroomOutcome.self, from: raw) else {
                     // The review stays in the book: a later change of the book shows it again.
                     var why = ""
                     if case .failed(let m) = r { why = m } else if case .notAllowed(let m) = r { why = m }
@@ -655,7 +654,7 @@ final class GroomAgent {
             await MainActor.run {
                 var out = GroomJournal.UndoOutcome()
                 switch r {
-                case .ok(_, let data?, _): out = (try? MirrorCodec.value(GroomJournal.UndoOutcome.self, from: data)) ?? out
+                case .ok(_, let data?): out = (try? MirrorCodec.value(GroomJournal.UndoOutcome.self, from: data)) ?? out
                 case .failed(let m), .notAllowed(let m): out.failed[pk] = m
                 default: break
                 }

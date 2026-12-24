@@ -1,6 +1,5 @@
 import Foundation
 import OverSireCore
-import OverSireAssistant
 
 // The price actions (OVERSIRE-902). Each one calls the home daemon through PriceBook.
 // The CLI has its own commands: `oversire agent prices ...` and `oversire agent account price`.
@@ -75,7 +74,6 @@ struct PriceActions {
                           help: "Removes a rate card. The built-in card resets to its prices. Only a person runs it. Home refuses when an account uses the card.",
                           kind: .settings, input: ActionSpec.args(["card": Self.cardID], required: ["card"])) { a in
             if case .cli(let agent?) = a.caller { _ = agent; return .notAllowed("Only a person removes a rate card.") }
-            if case .assistant = a.caller { return .notAllowed("Only a person removes a rate card.") }
             guard let id = a.string("card"), !id.isEmpty else { return .notAllowed("Give the id of the rate card.") }
             let b = await MainActor.run { book() }
             do {

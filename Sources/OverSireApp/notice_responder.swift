@@ -1,6 +1,5 @@
 import Foundation
 import OverSireCore
-import OverSireAssistant
 
 /// Does the button of a notice. Each change goes through the action catalog, so it writes the same rows as the button in the app,
 /// and a client sends it to the source app.

@@ -1,4 +1,3 @@
-import OverSireAssistant
 import OverSireCore
 import XCTest
 @testable import OverSireApp
@@ -54,11 +53,11 @@ final class PricesAgentsTests: XCTestCase {
     func testActionsListAndCard() async throws {
         let f = try PricesFixture()
         let list = await spec("prices.list", f).perform(ActionArgs())
-        guard case .ok(let s, let data, _) = list else { return XCTFail("\(list)") }
+        guard case .ok(let s, let data) = list else { return XCTFail("\(list)") }
         XCTAssertTrue(s.hasPrefix("2 rate cards, 7 accounts"), s)
         XCTAssertNotNil(data?["accounts"])
         let card = await spec("prices.card", f).perform(ActionArgs(.object(["card": .string("zai")])))
-        guard case .ok(_, let d, _) = card else { return XCTFail("\(card)") }
+        guard case .ok(_, let d) = card else { return XCTFail("\(card)") }
         XCTAssertEqual(d?["card"]?["id"]?.string, "zai")
     }
 

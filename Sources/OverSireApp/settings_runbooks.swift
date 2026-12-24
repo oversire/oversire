@@ -1,5 +1,4 @@
 import Cocoa
-import OverSireAssistant
 import OverSireCore
 
 /// The model of Settings › Runbooks. Each edit saves at once through RunbookUndo, as runbook.update does.
@@ -71,8 +70,8 @@ final class RunbookEditor {
         return "↻ fix \(fix) · \(r.rounds) round\(r.rounds == 1 ? "" : "s")"
     }
 
-    /// Marks the steps that the last change added, from the page or from the assistant. Call it before each build.
-    /// A runbook that the assistant adds shows at once.
+    /// Marks the steps that the last change added, from the page or from a command. Call it before each build.
+    /// A new runbook shows at once.
     func follow() {
         let ids = Set(runbooks.map(\.id))
         if !known.isEmpty, let new = runbooks.first(where: { !known.contains($0.id) }) { select(new.id) }
@@ -210,32 +209,6 @@ final class RunbookEditor {
     /// The label of the change that it reverted.
     func undoLast() -> String? { undo.undo() }
 
-    // MARK: Assistant
-
-    /// What the assistant sees: each runbook, the steps of the selected one and the check line.
-    func context(route: Route, projects: [String]) -> PageContext {
-        var rows = runbooks.map { b in
-            let uses = self.uses(b, of: projects)
-            return PageContext.Row(id: "runbook:\(b.id)", text: "\(b.name) · \(b.steps.count) steps" + (uses.isEmpty ? "" : " · used by " + uses.text))
-        }
-        if let b = runbook {
-            for (i, s) in b.steps.enumerated() {
-                var t = "\(i + 1). \(s.name) · agent \(s.agent) · model \(modelText(s))"
-                if s.pauses { t += " · pause before" }
-                if let r = s.review { t += " · review: fix \(r.fix), \(r.rounds) round\(r.rounds == 1 ? "" : "s")" }
-                rows.append(PageContext.Row(id: "step:\(s.id)", text: t))
-            }
-            // "! " is an error, "▲ " a warning. The fixes follow.
-            let text = problems.isEmpty ? valid : problems.map { p in
-                let labels = self.fixes(p).map(\.label)
-                return (p.level == .error ? "! " : "▲ ") + p.text + (labels.isEmpty ? "" : " Fix: " + labels.joined(separator: ", "))
-            }.joined(separator: " ")
-            rows.append(PageContext.Row(id: "check", text: text))
-        }
-        let sel = [runbook.map { "runbook:\($0.id)" }, open.map { "step:\($0)" }].compactMap { $0 }
-        return PageContext(route: route.path, title: "Settings › Runbooks", rows: rows, selection: sel)
-    }
-
     /// `base`, else `base-2`, `base-3`, …
     static func free(_ base: String, in ids: Set<String>) -> String {
         guard ids.contains(base) else { return base }
@@ -298,7 +271,6 @@ final class RunbookStepRow: Row {
 }
 
 /// Settings › Runbooks: the list, the step table with agent, model, gate and review, the check line with Fix, and Undo.
-/// The assistant panel of the window sees the runbook (RunbookEditor.context).
 final class RunbookEditorView: NSStackView {
     /// The control that had the focus before a rebuild. The new view gives it back.
     private static var focus: String?
@@ -306,18 +278,16 @@ final class RunbookEditorView: NSStackView {
     private let editor: RunbookEditor
     private let projects: [String]
     private let refusal: (Runbook) -> String?
-    private let ask: () -> Void
     /// Runs a fix of a problem with the index of the fix in the fixes of the problem.
     private let fix: (RunbookProblem, Int) -> Void
     private var stepRows: [(id: String, row: NSView)] = []
     private var targets: [ClosureTarget] = []
 
-    init(editor: RunbookEditor, projects: [String], refusal: @escaping (Runbook) -> String?, ask: @escaping () -> Void,
+    init(editor: RunbookEditor, projects: [String], refusal: @escaping (Runbook) -> String?,
          fix: @escaping (RunbookProblem, Int) -> Void = { _, _ in }) {
         self.editor = editor
         self.projects = projects
         self.refusal = refusal
-        self.ask = ask
         self.fix = fix
         super.init(frame: .zero)
         orientation = .vertical
@@ -332,9 +302,7 @@ final class RunbookEditorView: NSStackView {
 
     private func render() {
         let add = ActionButton("Add runbook", symbol: "plus", style: .primary) { [weak self] in self?.editor.addRunbook() }
-        let assistant = ActionButton("Ask the assistant", symbol: "sparkles") { [weak self] in self?.ask() }
-        assistant.toolTip = "The assistant sees this runbook. It can change it, check it and start it."
-        let head = NSStackView(h: [NSTextField.text("Runbooks", size: 15, weight: .semibold), Spacer(), assistant, add], spacing: 8)
+        let head = NSStackView(h: [NSTextField.text("Runbooks", size: 15, weight: .semibold), Spacer(), add], spacing: 8)
         head.distribution = .fill
         addFull(head)
         addFull(NSTextField.text("A runbook takes an item from plan to merge in fixed steps. Each step is a fresh agent session. "
@@ -355,12 +323,12 @@ final class RunbookEditorView: NSStackView {
         addFull(checkLine())
         addFull(undoRow())
         addFull(NSTextField.text("Click a step to edit its name and prompt. The Agent list is Settings › Agents. Drag a step or press ⌥↑ ⌥↓ to move it. "
-                                 + "Each change saves at once. Undo reverts the last change, also a change of the assistant.", size: 11.5, color: Palette.dim, lines: 3))
+                                 + "Each change saves at once. Undo reverts the last change.", size: 11.5, color: Palette.dim, lines: 3))
     }
 
     private func empty() {
         let card = ListCard()
-        card.add(EmptyNote("There are no runbooks. Add one, or ask the assistant to make one.", symbol: "list.number"))
+        card.add(EmptyNote("There are no runbooks. Add one.", symbol: "list.number"))
         card.add(Row([Spacer(), ActionButton("Add Plan and Ship") { [weak self] in self?.editor.restoreDefaults() }], height: 40))
         addFull(card)
     }
@@ -698,7 +666,6 @@ extension SettingsPage {
         let book = RUNBOOKS, queue = data.queue
         b.addFull(RunbookEditorView(editor: Self.runbookEditor, projects: data.projectStore.tracked.map(\.identifier),
                                     refusal: { RunbookActions.deleteRefusal($0, book: book, queue: queue) },
-                                    ask: { [weak self] in (self?.view.window?.windowController as? AppWindow)?.showAssistant() },
                                     fix: { [weak self] p, pick in self?.fix(p, pick: pick) }))
     }
 

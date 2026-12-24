@@ -1,6 +1,5 @@
 import Cocoa
 import OverSireCore
-import OverSireAssistant
 
 // Review requests and my open PRs, with the linked item and the CI of the branch.
 final class PRsPage: Page {

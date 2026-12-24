@@ -1,12 +1,10 @@
-import OverSireAI
-import OverSireAssistant
 import OverSireCore
 import OverSireTestKit
 import XCTest
 @testable import OverSireApp
 
 private extension ActionResult {
-    var data: JSONValue? { if case .ok(_, let d, _) = self { return d }; return nil }
+    var data: JSONValue? { if case .ok(_, let d) = self { return d }; return nil }
 }
 
 final class RunbookActionsTests: XCTestCase {
@@ -419,7 +417,7 @@ final class RunbookActionsTests: XCTestCase {
         for s in actions.specs { XCTAssertEqual(s.capability, run.contains(s.id) ? .runbooks : nil, s.id) }
         let kinds = Dictionary(uniqueKeysWithValues: actions.specs.map { ($0.id, $0.kind) })
         XCTAssertEqual(kinds.filter { $0.value == .outward }.keys.sorted(), ["runbook.delete", "runbook.start", "runbook.stop"])
-        XCTAssertFalse(kinds.values.contains(.settings), "the assistant does not see settings actions")
+        XCTAssertFalse(kinds.values.contains(.settings), "no runbook action changes a setting")
     }
 
     func testTheItemPaletteHasTheRunActions() {
@@ -428,33 +426,5 @@ final class RunbookActionsTests: XCTestCase {
         XCTAssertTrue(ids.contains("runbook.start"))
         XCTAssertTrue(ids.contains("runbook.approve"))
         XCTAssertFalse(ids.contains("runbook.status"), "a read is not a palette entry")
-    }
-
-    // MARK: Assistant
-
-    func testTheAssistantChangesARunbook() async throws {
-        let e = FakeChatEngine()
-        e.reply(.toolCall(ToolCall(id: "c1", tool: "runbook_update", args: .object([
-            "id": .string("full"), "patch": .array([.object(["op": .string("set"), "step": .string("implement"), "pauseBefore": .bool(false)])]),
-        ]))))
-        e.reply(.textDelta("Implement does not pause now."))
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("runbook-assistant-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let loop = AssistantLoop(router: ChatRouter(engines: [e]), catalog: ActionList(actions.specs), policy: RuleConfirmPolicy { AssistantPermissions() },
-                                 store: ThreadStore(store: MemoryStore(), blobDir: dir), system: { _, _ in "system" },
-                                 redactor: { Redactor(secrets: []) }, log: { _ in }, turnLog: { _ in })
-        var seen: [DataChange] = []
-        let watch = d.bus.observe { seen.append($0) }
-        let t = AssistantThread(id: "t-1", title: ThreadStore.newTitle, createdAt: Date(timeIntervalSince1970: 0), engine: "fake-chat")
-        var events: [ChatEvent] = []
-        for await ev in await loop.send([.text("Do not pause before Implement in Full.")], in: t) {
-            events.append(ev)
-            if case .approvalNeeded(let c, _) = ev { await loop.answer(c.id, .approve) }
-        }
-        XCTAssertEqual(events.last, .end(.done))
-        XCTAssertEqual(PROJECTS_CFG.runtime.runbook("full")?.step("implement")?.pauses, false)
-        await MainActor.run { d.clock.advance(1) }
-        XCTAssertTrue(seen.contains { $0.domains.contains(.config) }, "the pages get the config change")
-        watch.cancel()
     }
 }

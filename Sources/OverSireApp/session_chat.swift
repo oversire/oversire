@@ -1,7 +1,6 @@
 import Cocoa
 import OverSireCore
 import OverSireSync
-import OverSireAssistant
 
 // ─── Session chat ────────────────────────────────────────────────────────────
 // The chat view of an `oversire` runtime session through the daemon of its machine (OVERSIRE-286).
@@ -14,7 +13,6 @@ final class SessionChatCard: Card, LiveSessionCard, NSTextFieldDelegate {
     let sessionID: String
     private let agent: String
     private let stream: SessionStream
-    private let ctx = StreamContext()
     private let chips = NSStackView(h: [], spacing: 6)
     private var headChips: [NSView] = []
     private var since: Date?
@@ -179,7 +177,7 @@ final class SessionChatCard: Card, LiveSessionCard, NSTextFieldDelegate {
             text.isSelectable = true
             content = text
         case .assistant:
-            let md = MarkdownBlock(ctx: ctx)
+            let md = MarkdownBlock()
             md.show(t.text)
             content = md
         case .tool:
@@ -296,6 +294,26 @@ final class SessionChatCard: Card, LiveSessionCard, NSTextFieldDelegate {
         super.viewDidMoveToWindow()
         refresh()
     }
+}
+
+/// Markdown text that grows to its content.
+private final class MarkdownBlock: NSView {
+    private let md = MarkdownView(width: 360)
+    private var height: NSLayoutConstraint!
+
+    init() {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        addSubview(md)
+        md.autoresizingMask = [.width, .height]
+        md.frame = bounds
+        height = heightAnchor.constraint(equalToConstant: 18)
+        height.isActive = true
+        md.onHeight = { [weak self] h in self?.height.constant = max(18, h) }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ text: String) { md.show(text, mode: .rendered) }
 }
 
 /// One tool call of the agent: status, name and input, and the start of the result on the right.

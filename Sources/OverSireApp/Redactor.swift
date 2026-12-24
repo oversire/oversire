@@ -3,8 +3,8 @@ import OverSireCore
 
 /// Removes secrets from tool results before they go to the model, and from the args in the log.
 /// It replaces the known secret values (the Keychain) and the token shapes of the vendors.
-public struct Redactor: Sendable {
-    public static let mask = "[secret]"
+struct Redactor: Sendable {
+    static let mask = "[secret]"
 
     // GitHub, OpenAI and Anthropic, Plane, Slack, and a bearer header.
     static let shapes: [String] = [
@@ -18,13 +18,13 @@ public struct Redactor: Sendable {
     private static let regexes: [NSRegularExpression] = shapes.compactMap { try? NSRegularExpression(pattern: $0) }
 
     /// Values shorter than 8 characters are not secrets: a mask of them breaks plain words.
-    public let secrets: [String]
+    let secrets: [String]
 
-    public init(secrets: [String] = []) {
+    init(secrets: [String] = []) {
         self.secrets = Set(secrets.filter { $0.count >= 8 }).sorted { $0.count > $1.count }
     }
 
-    public func redact(_ s: String) -> String {
+    func redact(_ s: String) -> String {
         var out = s
         for v in secrets where out.contains(v) { out = out.replacingOccurrences(of: v, with: Self.mask) }
         for re in Self.regexes {
@@ -33,7 +33,7 @@ public struct Redactor: Sendable {
         return out
     }
 
-    public func redact(_ v: JSONValue) -> JSONValue {
+    func redact(_ v: JSONValue) -> JSONValue {
         switch v {
         case .string(let s): return .string(redact(s))
         case .array(let a): return .array(a.map(redact))

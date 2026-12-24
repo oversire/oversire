@@ -1,5 +1,4 @@
 import Foundation
-import OverSireAssistant
 import OverSireCore
 
 // The vendor account actions (OVERSIRE-889). They call AccountDesk, as Settings › Accounts and sync does.
@@ -10,7 +9,7 @@ struct VendorAccountActions {
 
     var specs: [ActionSpec] { [list, check, add, remove] }
 
-    /// Only a person on this Mac changes an account. An agent, a member Mac and the assistant do not.
+    /// Only a person on this Mac changes an account. An agent and a member Mac do not.
     private static func person(_ a: ActionArgs) -> Bool {
         switch a.caller {
         case .user, .cli(agent: nil): return true

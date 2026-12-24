@@ -82,7 +82,7 @@ final class RunbookEditorTests: XCTestCase {
     func testAddedStepsHaveAMarkUntilTheNextChange() {
         var c = PROJECTS_CFG
         c.runtime.runbooks[0].steps.insert(RunbookStep(id: "tests", name: "Write Tests", agent: "codex", prompt: "{done}"), at: 4)
-        PROJECTS_CFG = c   // as the assistant does it
+        PROJECTS_CFG = c   // as a command does it
         e.follow()
         XCTAssertEqual(e.added, ["tests"])
         e.follow()
@@ -92,7 +92,7 @@ final class RunbookEditorTests: XCTestCase {
         XCTAssertEqual(e.added, [])
     }
 
-    func testARunbookOfTheAssistantShowsAtOnce() {
+    func testARunbookFromACommandShowsAtOnce() {
         PROJECTS_CFG.runtime.runbooks.append(Runbook(id: "docs", name: "Docs", steps: []))
         e.follow()
         XCTAssertEqual(e.runbook?.id, "docs")
@@ -168,22 +168,11 @@ final class RunbookEditorTests: XCTestCase {
         XCTAssertEqual(e.problems, [])
     }
 
-    func testTheAssistantSeesTheRunbook() {
-        e.open = "implement"
-        let c = e.context(route: .settings(.runbooks), projects: ["SLING"])
-        XCTAssertEqual(c.route, "settings/runbooks")
-        XCTAssertEqual(c.title, "Settings › Runbooks")
-        XCTAssertEqual(c.selection, ["runbook:full", "step:implement"])
-        XCTAssertEqual(c.rows.first?.text, "Full · 6 steps · used by SLING (to ship)")
-        XCTAssertEqual(c.rows.first { $0.id == "step:implement" }?.text, "4. Implement · agent claude · model default · pause before")
-        XCTAssertEqual(c.rows.last?.id, "check")
-    }
-
     func testEditorViewBuildsWithDefaultsAndWithNoRunbooks() {
-        let v = RunbookEditorView(editor: e, projects: [], refusal: { _ in nil }, ask: {})
+        let v = RunbookEditorView(editor: e, projects: [], refusal: { _ in nil })
         XCTAssertEqual(v.identifier, SettingsAnchor.runbooks.id)
         PROJECTS_CFG.runtime.runbooks = []
-        _ = RunbookEditorView(editor: e, projects: [], refusal: { _ in nil }, ask: {})
+        _ = RunbookEditorView(editor: e, projects: [], refusal: { _ in nil })
     }
 
     // OVERSIRE-1081: the Runbooks page shows who uses a runbook, the model of each step, and a Fix button for each fix.
@@ -221,7 +210,7 @@ final class RunbookEditorTests: XCTestCase {
         e.select("plan")
         XCTAssertEqual(e.problems.map(\.step), ["plan", "plan-fixes"])
         var picks: [Int] = []
-        let v = RunbookEditorView(editor: e, projects: [], refusal: { _ in nil }, ask: {}, fix: { p, i in
+        let v = RunbookEditorView(editor: e, projects: [], refusal: { _ in nil }, fix: { p, i in
             picks.append(i)
             XCTAssertEqual(p.step, "plan")
         })
@@ -240,7 +229,7 @@ final class RunbookEditorTests: XCTestCase {
         PROJECTS_CFG.runtime.runbooks[0].steps[1].prompt = "Review the plan of {key}."
         e.select("plan")
         XCTAssertEqual(e.problems.map(\.level), [.warning, .error, .warning])
-        let v = RunbookEditorView(editor: e, projects: [], refusal: { _ in nil }, ask: {})
+        let v = RunbookEditorView(editor: e, projects: [], refusal: { _ in nil })
         func line(_ level: String) -> Row? { v.descendant { ($0.accessibilityLabel() ?? "").hasPrefix(level) } as? Row }
         let warning = try XCTUnwrap(line("Warning:"), "a warning starts with Warning:")
         let problem = try XCTUnwrap(line("Problem:"), "an error starts with Problem:")
@@ -248,9 +237,5 @@ final class RunbookEditorTests: XCTestCase {
         XCTAssertEqual(problem.accessibilityLabel(), "Problem: Review Plan: the prompt has no {done}.")
         XCTAssertNotNil(v.descendant { $0.identifier?.rawValue == "rb-fix-plan-0" }, "the warning has its fixes")
         XCTAssertNil(v.descendant { $0.identifier?.rawValue == "rb-fix-review-plan-0" }, "an error has no fix")
-        let check = e.context(route: .settings(.runbooks), projects: []).rows.last?.text
-        XCTAssertEqual(check, "▲ Plan: there is no agent claude-max. The step runs claude, the default. Fix: Make claude-max (opus · max), Use claude"
-            + " ! Review Plan: the prompt has no {done}."
-            + " ▲ Implement Plan Fixes: there is no agent claude-max. The step runs claude, the default. Fix: Make claude-max (opus · max), Use claude")
     }
 }

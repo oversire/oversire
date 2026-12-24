@@ -1,5 +1,4 @@
 import Foundation
-import OverSireAssistant
 import OverSireCore
 
 // The clicks of a client (app-call.json MemberCall). The home daemon sends each call on the WebSocket of the source app.
@@ -12,7 +11,7 @@ struct MemberCalls {
     /// Actions that run on the Mac where you click. A client never sends them.
     /// They change this Mac, read the mirror that this Mac holds, or read the daemons directly.
     static let local: Set<String> = [
-        "page.current", "page.navigate", "machine.list", "machine.mode", "cloud.status",
+        "machine.list", "machine.mode", "cloud.status",
         "session.list", "session.history", "session.tail", "session.reveal", "item.favorite", "item.markRead",
         "item.get", "item.list", "activity.list", "pr.get", "pr.list", "run.get", "run.list", "insights.summary",
         "app.loginItem", "app.setLoginItem",
@@ -45,7 +44,7 @@ struct MemberCalls {
         let r = await actions.run(c.action, ActionArgs(c.args, caller: caller))
         let out: AppCallResult
         switch r {
-        case .ok(let summary, let data, _): out = AppCallResult(id: c.id, status: .ok, summary: summary, data: data)
+        case .ok(let summary, let data): out = AppCallResult(id: c.id, status: .ok, summary: summary, data: data)
         case .failed(let m):
             let conflict = c.action == "settings.patch" && m.hasPrefix("Changed on ")
             out = AppCallResult(id: c.id, status: .failed, summary: m, data: conflict ? .object(["conflict": .bool(true)]) : nil)

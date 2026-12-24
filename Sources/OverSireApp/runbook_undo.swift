@@ -45,7 +45,7 @@ struct RunbookEvent {
     }
 }
 
-/// The runbook changes of the editor and of the assistant. Each change keeps a copy of the runbooks and of the
+/// The runbook changes of the editor and of the commands. Each change keeps a copy of the runbooks and of the
 /// project defaults before it, so Undo reverts it. It keeps at most 20 copies.
 /// Use it on the main thread.
 final class RunbookUndo {

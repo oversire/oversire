@@ -2,12 +2,11 @@ import XCTest
 import OverSireCore
 import OverSireSync
 import OverSireAI
-import OverSireAssistant
 import OverSireTestKit
 @testable import OverSireApp
 
-/// The people, search and machine tools of the assistant.
-final class AssistantToolsTests: XCTestCase {
+/// The people, search, machine and finding actions.
+final class PeopleActionsTests: XCTestCase {
     // MARK: People
 
     func testOnePersonInPlaneAndGitHubIsOneEntry() async throws {
@@ -56,7 +55,7 @@ final class AssistantToolsTests: XCTestCase {
         data.grouped = [("o/a", [Run(id: "7", name: "CI", displayTitle: "Login tests", status: "completed", conclusion: "failure", headBranch: "login",
                                      headSha: "x", event: "push", url: "", updatedAt: "", createdAt: "", startedAt: "", number: 7, workflowName: "CI", actorLogin: nil)])]
         let r = await data.actions.run("search.all", ActionArgs(.object(["query": .string("login")])))
-        guard case .ok(_, let d?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let d?) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(d["items"]?.array?.first?["key"]?.string, "ENG-1")
         XCTAssertEqual(d["runs"]?.array?.first?["id"]?.string, "7")
         XCTAssertEqual(d["prs"]?.array?.count, 0)
@@ -108,14 +107,13 @@ final class AssistantToolsTests: XCTestCase {
     }
 
     @MainActor
-    func testOfflineMachineGivesANotice() async {
+    func testOfflineMachineTellsWhy() async {
         let saved = MachinesController.shared.snapshot
         defer { MachinesController.shared.use(saved) }
         _ = machines(FakeDaemon(machine: "studio"))
         let r = await TestAppData().actions.run("machine.sessions", ActionArgs(.object(["machine": .string("mbp")])))
-        guard case .ok(let summary, _, let parts) = r else { return XCTFail("\(r)") }
+        guard case .ok(let summary, _) = r else { return XCTFail("\(r)") }
         XCTAssertTrue(summary.hasPrefix("mbp is offline. Last seen"), summary)
-        XCTAssertEqual(parts.count, 1)
         let other = await TestAppData().actions.run("machine.sessions", ActionArgs(.object(["machine": .string("nope")])))
         XCTAssertEqual(other.summary, "nope is not in the group.")
     }
@@ -129,7 +127,7 @@ final class AssistantToolsTests: XCTestCase {
                                     stateSince: now, updatedAt: now, sources: ["hook"])]
         _ = machines(d)
         let r = await TestAppData().actions.run("machine.sessions", ActionArgs(.object(["machine": .string("studio")])))
-        guard case .ok(let summary, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(let summary, let data?) = r else { return XCTFail("\(r)") }
         XCTAssertEqual(summary, "1 session.")
         XCTAssertEqual(data.array?.first?["id"]?.string, "cli:1")
     }
@@ -157,7 +155,7 @@ final class AssistantToolsTests: XCTestCase {
     func testFindingIgnoreNeedsReason() async throws {
         let rig = try await EpicRig(items: 0, epics: [], tracking: false)
         let spec = FindingActions(link: ActionLink(rig.d), client: { nil }).specs.first { $0.id == "finding.ignore" }!
-        let r = await spec.perform(ActionArgs(.object(["id": .string("f1"), "reason": .string("  ")]), caller: .assistant(thread: "t")))
+        let r = await spec.perform(ActionArgs(.object(["id": .string("f1"), "reason": .string("  ")]), caller: .cli(agent: "claude s1")))
         XCTAssertEqual(r, .notAllowed("Give the reason."))
         let days = await spec.perform(ActionArgs(.object(["id": .string("f1"), "reason": .string("Known."), "days": .int(7)])))
         XCTAssertEqual(days, .notAllowed("`days` must be 30, or none for always."))

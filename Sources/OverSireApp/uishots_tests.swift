@@ -16,7 +16,6 @@ extension UIShots {
             ("OverSireSyncTests", ["Tests/OverSireSyncTests", "Sources/OverSireSync", "Sources/OverSireCore"], 2),
             ("OverSireAITests", ["Tests/OverSireAITests", "Sources/OverSireAI", "Sources/OverSireCore", "Contract/prompts"], 2),
             ("OverSireAppTests", ["Tests/OverSireAppTests", "Sources/OverSireApp", "Sources/OverSireSync", "Sources/OverSireAI", "Sources/Providers"], 9),
-            ("OverSireAssistantTests", ["Tests/OverSireAssistantTests", "Sources/OverSireAssistant"], 3),
             ("OverSireTestKitTests", ["Tests/OverSireTestKitTests", "Sources/OverSireTestKit"], 2),
             ("GitHubKitTests", ["Tests/GitHubKitTests", "Sources/GitHubKit"], 1),
             ("TrackerPlaneTests", ["Tests/TrackerPlaneTests", "Sources/Providers/TrackerPlane"], 3),

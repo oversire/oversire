@@ -1,11 +1,8 @@
 import Foundation
 import OverSireCore
 
-/// The text of a finding for the assistant, for the item body and for the prompts. Summaries only: no log lines.
+/// The text of a finding for the item body and for the prompts. Summaries only: no log lines.
 enum FindingText {
-    /// The composer chip: "◆ Finding: Many second attempts · trebi-ai/trebi".
-    static func chip(_ f: VerifyFinding) -> String { "◆ Finding: \(f.title) · \(f.repo)" }
-
     static func itemTitle(_ f: VerifyFinding) -> String { "Fix CI waste: \(f.title) (\(f.repo))" }
 
     /// "2,552 min in 30 days", or nil.
@@ -24,14 +21,6 @@ enum FindingText {
             out.append("\(name)\(min): \(r.url)")
         }
         return out
-    }
-
-    static func markdown(_ f: VerifyFinding) -> String {
-        var s = "# Finding: \(f.title)\n\n"
-        s += facts(f).map { "- \($0)\n" }.joined()
-        s += "\n## Evidence\n\n" + evidence(f).map { "- \($0)\n" }.joined()
-        s += ai(f)
-        return s
     }
 
     static func itemBody(_ f: VerifyFinding, review: ProjectReview?) -> String {

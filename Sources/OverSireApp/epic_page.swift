@@ -1,6 +1,5 @@
 import AppKit
 import OverSireCore
-import OverSireAssistant
 
 // The page of one epic: the goal, the steps in order, the items, the progress with the burn-up chart, the sessions and the recent activity.
 final class EpicPage: Page {

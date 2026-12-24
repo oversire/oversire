@@ -96,7 +96,6 @@ final class TestAppData: AppData {
         ciRefreshed.append(repo)
         done(true)
     }
-    var assistant: AssistantController? { nil }
     lazy var verify = VerifyBook(bus: bus)
     var insights: InsightsData { verify }
 

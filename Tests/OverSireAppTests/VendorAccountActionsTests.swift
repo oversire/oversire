@@ -1,4 +1,3 @@
-import OverSireAssistant
 import OverSireCore
 import XCTest
 @testable import OverSireApp
@@ -27,9 +26,9 @@ final class VendorAccountActionsTests: XCTestCase {
         XCTAssertEqual(specs.map(\.kind), [.read, .read, .settings, .settings])
     }
 
-    func testAddRefusesMemberRemoteCLIAssistantAndAgent() async {
+    func testAddRefusesMemberRemoteCLIAndAgent() async {
         let callers: [ActionCaller] = [.member(machine: "m2", name: "Ada"), .remoteCLI(machine: "m2", agent: nil), .remoteCLI(machine: "m2", agent: "claude s1"),
-                                       .assistant(thread: "t"), .cli(agent: "claude s1")]
+                                       .cli(agent: "claude s1")]
         for c in callers {
             let r = await run("vendorAccount.add", add, as: c)
             guard case .notAllowed = r else { XCTFail("\(c): \(r)"); continue }
@@ -44,7 +43,7 @@ final class VendorAccountActionsTests: XCTestCase {
         for caller in [ActionCaller.user, .cli(agent: nil)] {
             rig.state.accounts = []
             let r = await run("vendorAccount.add", add, as: caller)
-            guard case .ok(let summary, let data, _) = r else { XCTFail("\(r)"); continue }
+            guard case .ok(let summary, let data) = r else { XCTFail("\(r)"); continue }
             XCTAssertEqual(summary, "Account plane:acme added. Connected as Ada.")
             XCTAssertEqual(data?["id"], .string("plane:acme"))
             XCTAssertFalse("\(r)".contains("sekret-1"))
@@ -73,7 +72,7 @@ final class VendorAccountActionsTests: XCTestCase {
     func testListAndCheck() async {
         rig.state.accounts = [AccountDeskRig.acme]
         let list = await run("vendorAccount.list", [:], as: .cli(agent: "claude s1"))
-        guard case .ok(let s, let data, _) = list else { return XCTFail("\(list)") }
+        guard case .ok(let s, let data) = list else { return XCTFail("\(list)") }
         XCTAssertEqual(s, "1 vendor account.")
         XCTAssertEqual(data?.array?.first?["id"], .string("plane:acme"))
         let check = await run("vendorAccount.check", ["account": .string("acme")], as: .cli(agent: "claude s1"))

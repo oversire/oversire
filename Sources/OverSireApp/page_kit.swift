@@ -2554,7 +2554,7 @@ final class IconButton: NSButton {
 }
 
 // ─── Reveal ──────────────────────────────────────────────────────────────────
-// A link, a search or the assistant scrolls a row into view and flashes it.
+// A link or a search scrolls a row into view and flashes it.
 
 extension NSView {
     func descendant(_ match: (NSView) -> Bool) -> NSView? {
@@ -2578,22 +2578,6 @@ extension NSView {
             c.duration = 1
             o.animator().alphaValue = 0
         }, completionHandler: { o.removeFromSuperview() })
-    }
-}
-
-extension NSView {
-    /// The text of a row on one line: its accessibility label, else its labels.
-    var oneLine: String {
-        if let l = accessibilityLabel(), !l.isEmpty { return l }
-        var parts: [String] = []
-        func walk(_ v: NSView) {
-            guard parts.count < 6, !v.isHidden else { return }
-            if let t = v as? NSTextField, !t.stringValue.isEmpty { parts.append(t.stringValue) }
-            v.subviews.forEach(walk)
-        }
-        walk(self)
-        let s = parts.joined(separator: " · ").replacingOccurrences(of: "\n", with: " ")
-        return s.count > 160 ? String(s.prefix(159)) + "…" : s
     }
 }
 

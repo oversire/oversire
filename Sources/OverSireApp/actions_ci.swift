@@ -1,7 +1,6 @@
 import Foundation
 import OverSireAI
 import OverSireCore
-import OverSireAssistant
 
 // The CI actions for agents (ci.json). The reads use the keeper docs, and the vendor only when they must. The writes go through CIOps.
 struct CIActions {

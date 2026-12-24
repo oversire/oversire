@@ -1,4 +1,3 @@
-import OverSireAssistant
 import OverSireCore
 import OverSireTestKit
 import XCTest
@@ -111,17 +110,17 @@ final class RepoClientHomeTests: XCTestCase {
         }
         let repo: JSONValue = .string("fake/app")
         let r = await read(["what": .string("jobs"), "repo": repo, "runId": .string("1")])
-        guard case .ok(_, let data?, _) = r else { return XCTFail("\(r)") }
+        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         let jobs = try MirrorCodec.value(MirrorRows<[Job]>.self, from: data).rows
         XCTAssertEqual(jobs.map(\.id), ["1-build"])
         let f = await read(["what": .string("failures"), "repo": repo, "runId": .string("1"), "jobs": try JSONValue.encoded(jobs)])
-        guard case .ok(_, let failed?, _) = f else { return XCTFail("\(f)") }
+        guard case .ok(_, let failed?) = f else { return XCTFail("\(f)") }
         XCTAssertEqual(try MirrorCodec.value(MirrorRows<[Failure]>.self, from: failed).rows.map(\.job), ["build"])
         let c = await read(["what": .string("commitMessage"), "repo": repo, "sha": .string("abc1234")])
-        guard case .ok(_, let message?, _) = c else { return XCTFail("\(c)") }
+        guard case .ok(_, let message?) = c else { return XCTFail("\(c)") }
         XCTAssertEqual(try MirrorCodec.value(MirrorRows<String>.self, from: message).rows, "Commit abc1234")
         let l = await read(["what": .string("jobLog"), "repo": repo, "jobId": .string("1-build")])
-        guard case .ok(_, let logged?, _) = l else { return XCTFail("\(l)") }
+        guard case .ok(_, let logged?) = l else { return XCTFail("\(l)") }
         XCTAssertTrue(try MirrorCodec.value(MirrorRows<String>.self, from: logged).rows.contains("error: the fake failed"))
     }
 

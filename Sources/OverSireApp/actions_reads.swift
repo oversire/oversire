@@ -1,9 +1,8 @@
 import Foundation
 import OverSireCore
 import OverSireAI
-import OverSireAssistant
 
-// The read actions of the assistant. They read what the app holds and make no tracker or code host calls,
+// The read actions. They read what the app holds and make no tracker or code host calls,
 // except the jobs of one run and the comment read of item.get. Each result has a short summary and JSON data of at most `JSONValue.readLimit` bytes.
 struct ReadActions {
     let link: ActionLink

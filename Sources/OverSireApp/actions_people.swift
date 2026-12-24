@@ -1,9 +1,8 @@
 import Foundation
 import OverSireCore
 import OverSireAI
-import OverSireAssistant
 
-// The people and search actions of the assistant.
+// The people and search actions.
 struct PeopleActions {
     let link: ActionLink
     let people: AppPeople

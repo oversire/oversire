@@ -1,6 +1,5 @@
 import Foundation
 import OverSireCore
-import OverSireAssistant
 
 // The `oversire` commands that the app runs (app-call.json). The local daemon sends each call on its WebSocket.
 // The app runs only the actions of `allowed` and `humanOnly`, with no confirm. The event rows name the agent as the actor.
@@ -87,8 +86,6 @@ final class AppCalls: @unchecked Sendable {
         "mirror.read": "member only: a client app reads the mirror of the home app",
         "settings.patch": "member only: a client app sends its settings to the home app",
         "machine.mode": "UI only: it restarts the app and refuses all callers but the user",
-        "page.navigate": "UI only: it moves the page of the window (`oversire open` opens a page)",
-        "page.current": "UI only: it reads the page of the window (`oversire open` opens a page)",
         "project.catalogRefresh": "UI only: it fills the project pickers of a client",
         "repo.catalogRefresh": "UI only: it fills the repo pickers of a client",
         "groom.apply": "UI only: its input is the lines of the Groom review page. Agents use `item` commands and `ticket applied groom`",
@@ -194,7 +191,7 @@ final class AppCalls: @unchecked Sendable {
             return await vendor.handle(call)
         }
         switch await catalog.run(call.action, ActionArgs(call.args, caller: caller)) {
-        case .ok(let summary, let data, _): return AppCallResult(id: call.id, status: .ok, summary: summary, data: data)
+        case .ok(let summary, let data): return AppCallResult(id: call.id, status: .ok, summary: summary, data: data)
         case .failed(let m): return AppCallResult(id: call.id, status: .failed, summary: m)
         case .notAllowed(let m): return AppCallResult(id: call.id, status: .notAllowed, summary: m)
         }

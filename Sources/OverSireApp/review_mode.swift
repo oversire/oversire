@@ -1,5 +1,4 @@
 import Foundation
-import OverSireAssistant
 import OverSireCore
 
 /// What the review setting needs from the disk of this Mac. Tests give their own.
@@ -126,7 +125,7 @@ enum HomeReview: Equatable {
     /// The state that an answer of `project.review` or `project.setReview` gives.
     static func from(_ r: ActionResult, home: String) -> HomeReview {
         switch r {
-        case .ok(_, let data?, _):
+        case .ok(_, let data?):
             if let review = ProjectActions.review(from: data) { return .loaded(review) }
         case .failed(let m), .notAllowed(let m): return .failed(m)
         case .ok: break

@@ -1,4 +1,3 @@
-import OverSireAssistant
 import OverSireCore
 import OverSireSync
 import OverSireTestKit
@@ -45,7 +44,7 @@ final class ReviewPRActionsTests: XCTestCase {
     func testOpensANewPR() async throws {
         let r = try await make()
         let res = await r.call("review.openPR", open())
-        guard case .ok(let summary, let data, _) = res else { return XCTFail("\(res)") }
+        guard case .ok(let summary, let data) = res else { return XCTFail("\(res)") }
         XCTAssertTrue(summary.hasPrefix("PR #2 is open"), summary)
         XCTAssertEqual(r.host.opened.count, 1)
         XCTAssertEqual(r.host.opened.first?.head, "FAKE-1/work")
@@ -79,7 +78,7 @@ final class ReviewPRActionsTests: XCTestCase {
         let r = try await make()
         _ = await r.call("review.openPR", open())
         let again = await r.call("review.openPR", open(["title": .string("New title"), "headSha": .string("def456")]))
-        guard case .ok(_, let data, _) = again else { return XCTFail("\(again)") }
+        guard case .ok(_, let data) = again else { return XCTFail("\(again)") }
         XCTAssertEqual(r.host.opened.count, 1, "no second PR")
         XCTAssertEqual(r.host.updated.map(\.number), [2])
         XCTAssertEqual(r.host.updated.first?.draft.title, "New title")
@@ -93,10 +92,10 @@ final class ReviewPRActionsTests: XCTestCase {
     func testOpenKeepsThePushedHead() async throws {
         let r = try await make()
         let res = await r.call("review.openPR", open())
-        guard case .ok(_, let data, _) = res else { return XCTFail("\(res)") }
+        guard case .ok(_, let data) = res else { return XCTFail("\(res)") }
         XCTAssertEqual(data?["headSha"]?.string, "abc123", "GitHub answers with head fake2, the push is abc123")
         let again = await r.call("review.openPR", open(["headSha": .string("def456")]))
-        guard case .ok(_, let next, _) = again else { return XCTFail("\(again)") }
+        guard case .ok(_, let next) = again else { return XCTFail("\(again)") }
         XCTAssertEqual(next?["headSha"]?.string, "def456", "the update answer keeps the old head")
     }
 
@@ -106,7 +105,7 @@ final class ReviewPRActionsTests: XCTestCase {
         try await r.host.perform(.merge(.merge), on: ChangeRef(repo: r.host.repo, number: 2, url: r.host.repo.url))
         let links = r.rig.fake.addedLinks.count
         let res = await r.call("review.openPR", open(["headSha": .string("fake2")]))
-        guard case .ok(let summary, let data, _) = res else { return XCTFail("\(res)") }
+        guard case .ok(let summary, let data) = res else { return XCTFail("\(res)") }
         XCTAssertEqual(summary, "PR #2 of fake/app is merged already.")
         XCTAssertEqual(data?["number"]?.int, 2)
         XCTAssertEqual(data?["state"]?.string, "merged")
@@ -120,7 +119,7 @@ final class ReviewPRActionsTests: XCTestCase {
         _ = await r.call("review.openPR", open(["headSha": .string("fake2")]))
         try await r.host.perform(.merge(.merge), on: ChangeRef(repo: r.host.repo, number: 2, url: r.host.repo.url))
         let res = await r.call("review.openPR", open(["headSha": .string("new777")]))
-        guard case .ok(let summary, let data, _) = res else { return XCTFail("\(res)") }
+        guard case .ok(let summary, let data) = res else { return XCTFail("\(res)") }
         XCTAssertTrue(summary.hasPrefix("PR #3 is open"), summary)
         XCTAssertEqual(data?["state"]?.string, "open")
         XCTAssertEqual(data?["headSha"]?.string, "new777")
@@ -169,7 +168,7 @@ final class ReviewPRActionsTests: XCTestCase {
         let (r, pr) = try await makeWithPR(review: s)
         await MainActor.run { r.rig.d.prLanding.mayAct = { true } }
         let res = await r.call("review.mergePR", merge(pr))
-        guard case .ok(let summary, let data, _) = res else { return XCTFail("\(res)") }
+        guard case .ok(let summary, let data) = res else { return XCTFail("\(res)") }
         XCTAssertEqual(summary, "PR #2 of fake/app is merged (rebase).")
         XCTAssertEqual(r.host.performed.map(\.0), [.merge(.rebase)])
         XCTAssertEqual(data?["merged"]?.bool, true)

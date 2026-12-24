@@ -1,6 +1,5 @@
 import Foundation
 import OverSireAI
-import OverSireAssistant
 import OverSireCore
 
 // The Groom writes. They run on the home, because the journal lives there (OVERSIRE-537).

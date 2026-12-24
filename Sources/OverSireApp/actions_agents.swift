@@ -1,6 +1,5 @@
 import Foundation
 import OverSireCore
-import OverSireAssistant
 
 // The agent and account actions (OVERSIRE-887). The list, get, save and remove actions use AgentCatalog and AccountCatalog,
 // which read and write the home daemon (OVERSIRE-937).
@@ -183,7 +182,7 @@ struct AgentActions {
                     return .ok(summary: def.id)
                 }
             }
-            guard case .ok(let id, _, _) = removed else { return removed }
+            guard case .ok(let id, _) = removed else { return removed }
             do { try await secrets()?.drop(account: id) } catch {
                 return .ok(summary: "Account \(id) removed. Its secrets stay on home: \(error.localizedDescription)")
             }

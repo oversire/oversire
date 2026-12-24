@@ -1,6 +1,5 @@
 import Foundation
 import OverSireCore
-import OverSireAssistant
 
 // The cloud alert actions (OVERSIRE-839): `oversire alerts`. Each one calls the cloud through CloudAlerts.
 // The webhook URL comes in the call args (the JSON of the daemon socket), never in argv.

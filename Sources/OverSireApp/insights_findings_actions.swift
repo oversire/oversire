@@ -4,7 +4,7 @@ import OverSireCore
 /// The `finding.actions` row of the finding detail.
 enum FindingButtons {
     enum Action: Equatable {
-        case fix, ask, makeItem, copy, ignore, openMap
+        case fix, makeItem, copy, ignore, openMap
         case openItem(String)
         case openURL(String)
     }
@@ -38,14 +38,13 @@ enum FindingButtons {
                 views.append(chip)
             }
             if let key = f.item { views.append(ActionButton("Open item", style: .primary) { act(.openItem(key)) }) }
-            views.append(ActionButton("Ask the assistant") { act(.ask) })
         } else {
             let primary = f.fix == .mapChange ? ActionButton("Open the test map", style: .primary) { act(.openMap) }
                 : ActionButton("Fix in a session", style: .primary) { act(.fix) }
             primary.keyEquivalent = "\r"
             primary.keyEquivalentModifierMask = [.command]
             primary.toolTip = "⌘Return"
-            views += [primary, ActionButton("Ask the assistant") { act(.ask) }]
+            views.append(primary)
             if [.new, .open].contains(f.state) { views.append(ActionButton("Make item only") { act(.makeItem) }) }
             views.append(ActionButton("Copy prompt") { act(.copy) })
             if f.state != .ignored { views.append(ActionButton("Ignore…") { act(.ignore) }) }
@@ -136,7 +135,6 @@ final class FindingFlow {
         switch a {
         case .fix: project(for: f) { [weak self] p in self?.confirmFix(f, project: p) }
         case .makeItem: project(for: f) { [weak self] p in self?.work(f, "Make item") { _ = try await $0.makeItem(f, project: p) } }
-        case .ask: (window?.windowController as? AppWindow)?.ask(about: f)
         case .copy: fixer.copyPrompt(f); UILog.write("Copy", "prompt of \(f.id)")
         case .ignore:
             let sheet = IgnoreFindingSheet(f) { [weak self] reason, days in

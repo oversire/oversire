@@ -1,6 +1,5 @@
 import Cocoa
 import OverSireCore
-import OverSireAssistant
 
 /// A status change from the UI. A close of a parent with open sub-items asks first (OVERSIRE-396).
 struct CloseGuard {

@@ -3,7 +3,6 @@ import AgentBinder
 import OverSireCore
 import OverSireAI
 import OverSireSync
-import OverSireAssistant
 import RuntimeDaemon
 
 // `oversire --uishots <dir> [path …]` opens the window with real data, read only, and saves
@@ -103,10 +102,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         return s
     }()
     lazy var statusJob = StatusJob(path: UIShots.tmp + "/session-status.json", agents: agentIndex, queue: queue)
-    /// Scripted engines and sample tools. Nil while a shot shows the panel with no assistant.
-    lazy var shotAssistant = makeAssistant()
-    var assistantOff = false
-    var assistant: AssistantController? { assistantOff ? nil : shotAssistant }
     let relay = LiveSync(secrets: SecretStore(service: "com.oversire.app.cloud"), cursors: CursorStore(url: nil))
     private let dir: String
     /// The output folder, for a scene in another file.
@@ -391,7 +386,7 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             return StepRun(step: id, round: round, state: state, session: ws, daemonSession: "tab1:leaf\(n)", terminal: ws.id, note: note,
                            started: at(from), ended: to.map(at))
         }
-        var steps = [step("plan", 1, .done, 0, 27, "9 sub-items: contract, engine, routes, app model, tab, assistant, editor, cards, docs."),
+        var steps = [step("plan", 1, .done, 0, 27, "9 sub-items: contract, engine, routes, app model, tab, editor, cards, docs."),
                      step("review-plan", 1, .gaps, 28, 34, "352 has no test for a daemon restart in a live step."),
                      step("plan-fixes", 1, .done, 35, 46, "Added the restart test to 352."),
                      step("review-plan", 2, .pass, 47, 50, "Each sub-item has files, flow and tests.")]
@@ -1217,8 +1212,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
                 }
                 steps.append { self.shootStep(p, theme: theme, in: w) }
                 // The chat views and the Markdown web views need time.
-                if p.hasPrefix("assistant:") { steps += Array(repeating: {}, count: 4) }
-                if p == "runbooks:assistant" { steps += Array(repeating: {}, count: 8) }
                 if UIShots.description == "spec", p.hasPrefix("item/") { steps += Array(repeating: {}, count: 6) }
                 if p.hasPrefix("artifact-viewer") { steps += Array(repeating: {}, count: 4) }
                 if UIShots.stream != nil, p.hasPrefix("chat:") || p.hasPrefix("stream:") { steps += Array(repeating: {}, count: 6) }
@@ -1391,8 +1384,6 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
             self.glance = UIShots.questionsSample(String(p.dropFirst(10)))
         } else if p.hasPrefix("palette:") {
             CommandPalette.show(over: w, query: String(p.dropFirst("palette:".count)))
-        } else if p.hasPrefix("assistant:") {
-            self.assistantState(String(p.dropFirst(10)), in: w)
         } else if p.hasPrefix("runbooks:") {
             self.runbooksState(String(p.dropFirst(9)), in: w)
         } else if p.hasPrefix("runbook:") {
@@ -2535,177 +2526,7 @@ extension UIShots {
     }
 }
 
-// MARK: Assistant samples
-
-/// A chat engine for the shots. A script belongs to one user text and has one step list for each turn.
-final class ShotChatEngine: ChatEngine, @unchecked Sendable {
-    enum Step {
-        case event(ChatEvent)
-        case wait(Double)
-        case fail(AIError)
-    }
-
-    let id: EngineID
-    private let lock = NSLock()
-    private var scripts: [String: [[Step]]] = [:]
-    private var turns: [String: Int] = [:]
-
-    init(id: EngineID) { self.id = id }
-
-    func script(_ user: String, _ turns: [[Step]]) { lock.withLock { scripts[user] = turns } }
-
-    func available() async -> Bool { true }
-
-    func turn(_ r: ChatRequest) -> AsyncThrowingStream<ChatEvent, Error> {
-        let user = r.messages.last { $0.role == .user }?.parts.compactMap { p -> String? in
-            if case .text(let t) = p { return t }
-            return nil
-        }.joined() ?? ""
-        let steps: [Step] = lock.withLock {
-            let key = r.thread + "|" + user
-            let n = turns[key, default: 0]
-            turns[key] = n + 1
-            guard let list = scripts[user], n < list.count else { return [.event(.textDelta("Done.")), .event(.end(.done))] }
-            return list[n]
-        }
-        return AsyncThrowingStream { out in
-            let task = Task {
-                for s in steps {
-                    switch s {
-                    case .event(let e): out.yield(e)
-                    case .wait(let d): try? await Task.sleep(for: .seconds(d))
-                    case .fail(let e): out.finish(throwing: e); return
-                    }
-                }
-                out.finish()
-            }
-            out.onTermination = { _ in task.cancel() }
-        }
-    }
-}
-
 extension UIShots {
-    static let assistantPrompts = [
-        "working": "Why is the CI of #212 red, and is OVERSIRE-141 stuck?",
-        "nav": "Show me the session of FRITZ-17.",
-        "approve": "Merge #212 when CI is green.",
-        "machines": "What does the agent on studio-mini do now?",
-        "problems": "Rerun the Linux tests of SLING-88 on studio-mini.",
-        "runbooks": "Add a step after Implement that writes the missing tests with codex.",
-        "finding": "Why does trebi run so many second attempts? Propose a fix.",
-    ]
-
-    func makeAssistant() -> AssistantController? {
-        let dir = URL(fileURLWithPath: UIShots.tmp + "/assistant")
-        try? FileManager.default.removeItem(at: dir)
-        let store = ThreadStore(store: LocalStore(dir: dir.appendingPathComponent("store")), blobDir: dir.appendingPathComponent("blobs"))
-        let cli = ShotChatEngine(id: .localCLI)
-        let key = ShotChatEngine(id: .apiKey)
-        Self.script(cli, key)
-        let loop = AssistantLoop(router: ChatRouter(engines: [cli, key]), catalog: ActionList(Self.shotActions()),
-                                 policy: RuleConfirmPolicy(), store: store, system: { _, _ in "You are the OverSire assistant." })
-        return MainActor.assumeIsolated {
-            AssistantController(loop: loop, engines: [AssistantEngine(id: .localCLI, label: "Claude Code · this Mac"),
-                                                      AssistantEngine(id: .apiKey, label: "API key · Anthropic")],
-                                page: { [weak self] in self?.window?.pageContext })
-        }
-    }
-
-    private static func shotActions() -> [ActionSpec] {
-        func spec(_ id: String, _ title: String, _ kind: ActionKind, _ perform: @escaping @Sendable (ActionArgs) async -> ActionResult) -> ActionSpec {
-            ActionSpec(id: id, title: title, help: title, kind: kind, perform: perform)
-        }
-        return [
-            spec("item.context", "Read the item", .read) { a in .ok(summary: "\(a.string("key") ?? "Item") · In progress · 3 comments") },
-            spec("pr.status", "Read the PR", .read) { _ in .ok(summary: "#212 · CI green · 2 approvals") },
-            spec("run.log", "Read the CI log", .read) { _ in .ok(summary: "swift test failed: 2 tests in RouterTests") },
-            spec("session.tail", "Read the session", .read) { a in
-                if a.string("machine") == "studio-mini" { return .ok(summary: "SLING-88 · Claude Code · runs the tests") }
-                try? await Task.sleep(for: .seconds(600))
-                return .ok(summary: "The agent runs swift test again")
-            },
-            spec("machine.sessions", "List the sessions", .read) { a in .ok(summary: "\(a.string("machine") ?? "This Mac") · 2 sessions") },
-            spec("machine.status", "Read the machine", .read) { a in .failed("\(a.string("machine") ?? "The Mac") does not answer.") },
-            spec("queue.list", "Read the queue", .read) { _ in .ok(summary: "4 items wait") },
-            spec("pr.merge", "Merge the PR", .outward) { _ in .ok(summary: "#212 is merged") },
-            spec("finding.get", "Read CI finding", .read) { _ in .ok(summary: "Many second attempts · trebi-ai/trebi · 43 of 114 runs") },
-            spec("ci.jobs", "CI jobs", .read) { _ in .ok(summary: "43 runs of dispatch · notify-pro failed in 38") },
-            // A shot never runs it: the card waits for the approval.
-            spec("finding.fix", "Fix CI finding", .outward) { _ in .ok(summary: "TREBI-412 · Fix runbook started") },
-            // Read kind: the shot shows the change, not the approval card.
-            spec("runbook.update", "Change runbook", .read) { a in
-                await MainActor.run {
-                    let step = RunbookStep(id: "tests", name: "Write Tests", agent: "codex",
-                                           prompt: "Write the missing tests for {key} in {group}. Then run {done} --verdict done --note \"<one line>\".")
-                    RUNBOOK_UNDO.change("Change Ship") { c in
-                        guard let i = c.runtime.runbooks.firstIndex(where: { $0.id == a.string("id") }) else { return }
-                        c.runtime.runbooks[i].steps.insert(step, at: 1)
-                    }
-                }
-                return .ok(summary: "Ship is saved: Implement → Write Tests → Review Implementation → Implement Fixes.")
-            },
-            spec("ui.show", "Show a page", .read) { a in
-                let route = a.string("route") ?? "home"
-                return .ok(summary: "Shows \(route)", parts: [.navigation(route: route, focus: nil, from: "home")])
-            },
-        ]
-    }
-
-    private static func script(_ cli: ShotChatEngine, _ key: ShotChatEngine) {
-        typealias S = ShotChatEngine.Step
-        func call(_ id: String, _ tool: String, _ args: [String: JSONValue] = [:]) -> S { .event(.toolCall(ToolCall(id: id, tool: tool, args: .object(args)))) }
-        func text(_ t: String) -> S { .event(.textDelta(t)) }
-        let end: S = .event(.end(.done))
-        let usage: S = .event(.usage(AIUsage(input: 4200, output: 380)))
-        let p = assistantPrompts
-        cli.script(p["working"]!, [[
-            .event(.thoughtDelta("The user asks two things. First I read the PR and its failed run. Then I look at the session of the item.", signature: nil)),
-            text("I read the PR, the failed run and the session."),
-            call("w1", "item_context", ["key": .string("OVERSIRE-141")]),
-            call("w2", "pr_status", ["number": .int(212)]),
-            call("w3", "run_log", ["run": .string("9123")]),
-            call("w4", "session_tail", ["key": .string("OVERSIRE-141")]),
-            call("w5", "queue_list"),
-            usage, end,
-        ]])
-        cli.script(p["nav"]!, [
-            [call("n1", "ui_show", ["route": .string("item/FRITZ-17/session")]), usage, end],
-            [text("This is the session of **FRITZ-17**. The agent waits for your answer about the test plan.\n\nReplies: Answer it | Open the terminal"), usage, end],
-        ])
-        cli.script(p["approve"]!, [
-            [call("a1", "pr_status", ["number": .int(212)]), usage, end],
-            [text("CI is green and #212 has 2 approvals. I merge it with a squash."),
-             call("a2", "pr_merge", ["number": .int(212), "method": .string("squash")]), usage, end],
-        ])
-        cli.script(p["machines"]!, [
-            [call("m1", "machine_sessions", ["machine": .string("studio-mini")]),
-             call("m2", "session_tail", ["machine": .string("studio-mini")]), usage, end],
-            [text("On **studio-mini**, Claude Code works on SLING-88. It runs the Linux tests again after a fix in the parser.\n\n"
-                  + "- Started 12 min ago\n- 3 of 5 steps done\n\nReplies: Show the session | Ask it for a status"), usage, end],
-        ])
-        cli.script(p["finding"]!, [
-            [call("f1", "finding_get", ["id": .string(UIShots.rerunsID)]),
-             call("f2", "ci_jobs", ["repo": .string("trebi-ai/trebi"), "workflow": .string("dispatch")]), usage, end],
-            [text("Most second attempts are manual reruns of `dispatch` after the `notify-pro` job fails with HTTP 502 from the GitHub API. "
-                  + "The code passes each time. The job has no retry.\n\nI propose a retry with backoff in `notify-pro`, and a limit: "
-                  + "send the dispatch only when `go.mod` or `api/` changed. The limit also stops many trebi-pro runs."),
-             call("f3", "finding_fix", ["id": .string(UIShots.rerunsID), "project": .string("TREBI"), "mode": .string("session")]), usage, end],
-        ])
-        cli.script(p["runbooks"]!, [
-            [call("r1", "runbook_update", ["id": .string("ship"), "patch": .array([.object([
-                "op": .string("add"), "after": .string("implement"),
-                "step": .object(["name": .string("Write Tests"), "agent": .string("codex")]),
-            ])])]), usage, end],
-            [text("I added **Write Tests** as step 2, after Implement. It runs codex. The check is green: 4 steps.\n\nUndo on the page reverts it."), usage, end],
-        ])
-        cli.script(p["problems"]!, [[.fail(.unavailable("Claude Code reached its usage limit."))]])
-        key.script(p["problems"]!, [
-            [text("First I check that studio-mini is on."),
-             call("p1", "machine_status", ["machine": .string("studio-mini")]), usage, end],
-            [.event(.error(code: "offline", message: "studio-mini does not answer.")), end],
-        ])
-    }
-
     /// The agent claude-max of the config, while a scene hides it (`runbooks:fix`, `start:*`).
     private static var hiddenStrong: (command: String?, profile: AgentProfile?, def: AgentDef?)?
 
@@ -2728,7 +2549,7 @@ extension UIShots {
     }
 
     /// runbooks:<state>: list, open (the Implement step), problem (an error and a warning on the check line), fix (unknown agent
-    /// names with Fix buttons) or assistant (an assistant change). Each state starts from the default runbooks.
+    /// names with Fix buttons). Each state starts from the default runbooks.
     func runbooksState(_ state: String, in w: AppWindow) {
         if state != "fix" { restoreStrongAgent() }
         PROJECTS_CFG.runtime.runbooks = PROJECTS_CFG.runtime.defaultRunbooks
@@ -2762,21 +2583,12 @@ extension UIShots {
             }
             PROJECTS_CFG = c
             e.orcaAgents = { ["claude", "opencode", "omp"] }
-        case "assistant":
-            break
         default:
             print("UISHOTS bad runbooks state \(state)")
         }
         w.router.go(.settings(.runbooks))
         bus.post(.config())
         w.gate.flushNow()
-        guard state == "assistant" else { w.hideAssistant(); return }
-        w.showAssistant()
-        guard let p = w.assistantPanel, p.controller != nil else { return }
-        p.composer.clear()
-        p.newChat()
-        p.composer.textView.string = Self.assistantPrompts["runbooks"]!
-        p.composer.submit()
     }
 
     /// The config before a `start:*` scene changed it. `shootReset` puts it back.
@@ -2811,78 +2623,6 @@ extension UIShots {
         PROJECTS_CFG.setOrcaRoot(car, "/Users/fritz/Projects/carromator")
         w.router.go(.item(item.key, .overview))
         StartDialog(data: self, item: item, snap: snap, run: pick).show(in: w.window)
-    }
-
-    /// assistant:<state>: closed, setup, new, attach, working, nav, approve, machines, chats, problems.
-    func assistantState(_ state: String, in w: AppWindow) {
-        assistantOff = state == "setup"
-        if let p = w.assistantPanel, (p.controller == nil) != assistantOff { w.resetAssistant() }
-        if state == "closed" { w.hideAssistant(); return }
-        let route: Route = state == "finding" ? .insights(.findings, focus: UIShots.rerunsID) : .home
-        if w.router.current != route { w.router.go(route) }
-        w.showAssistant()
-        guard let p = w.assistantPanel, let c = p.controller else { return }
-        MainActor.assumeIsolated { if c.isRunning { c.stop() } }
-        p.composer.clear()
-        p.composer.showDrop(false)
-        p.newChat()
-        switch state {
-        case "new":
-            break
-        case "attach":
-            p.composer.textView.string = "The page is blank after the sign-in. Compare it with the log."
-            p.composer.add(AssistantAttachment(kind: .image(Self.sampleImage())))
-            p.composer.add(AssistantAttachment(kind: .file(name: "callback.log", data: Data(repeating: 65, count: 18_400))))
-            if let found = projectStore.item(key: "FRITZ-17"), let ref = found.item.ref(in: found.snap.summary.ref) {
-                p.composer.add(AssistantAttachment(kind: .mention(.item(ref), key: ref.key)))
-            }
-            p.composer.showDrop(true)
-        case "finding":
-            // The flow of "Ask the assistant", then the question.
-            guard let f = insights.findings.first(where: { $0.id == UIShots.rerunsID }) else { return }
-            w.ask(about: f)
-            p.composer.textView.string = Self.assistantPrompts[state]!
-            p.composer.submit()
-        case "chats":
-            let store = c.loop.store
-            Task { @MainActor in
-                for t in Self.sampleThreads() { try? await store.save(t) }
-                p.showChats(true)
-            }
-        default:
-            guard let text = Self.assistantPrompts[state] else { print("UISHOTS bad assistant state \(state)"); return }
-            p.composer.textView.string = text
-            p.composer.submit()
-        }
-    }
-
-    private static func sampleThreads() -> [AssistantThread] {
-        let now = Date()
-        let day: TimeInterval = 86_400
-        let plane = ProjectRef(account: AccountID(provider: "plane", id: "ocral"), id: "p1", key: "SLING")
-        let item = ItemRef(project: plane, id: "i88", key: "SLING-88", url: URL(string: "https://plane.so/ocral/SLING-88")!)
-        return [
-            AssistantThread(title: "Release checklist for v1.4", createdAt: now - 6 * day, updatedAt: now - 2 * day, engine: .localCLI, pinned: true),
-            AssistantThread(title: "Why do the Linux tests of SLING-88 fail?", createdAt: now - day - 3600, updatedAt: now - day,
-                            engine: .localCLI, subjects: [.item(item)], machines: ["studio-mini"]),
-            AssistantThread(title: "Sort the intake of this week", createdAt: now - day - 7200, updatedAt: now - day - 5000, engine: .apiKey),
-            AssistantThread(title: "Plan the cloud relay work", createdAt: now - 9 * day, updatedAt: now - 8 * day, engine: .localCLI),
-        ]
-    }
-
-    /// A small screenshot for the image chip.
-    private static func sampleImage() -> Data {
-        let img = NSImage(size: NSSize(width: 320, height: 200), flipped: false) { r in
-            NSColor(srgbRed: 0.95, green: 0.95, blue: 0.97, alpha: 1).setFill()
-            r.fill()
-            NSColor(srgbRed: 0.34, green: 0.71, blue: 0.91, alpha: 1).setFill()
-            NSRect(x: 0, y: 170, width: 320, height: 30).fill()
-            NSColor(srgbRed: 0.8, green: 0.8, blue: 0.84, alpha: 1).setFill()
-            for i in 0..<4 { NSRect(x: 24, y: 120 - CGFloat(i) * 26, width: CGFloat(220 - i * 30), height: 12).fill() }
-            return true
-        }
-        guard let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return Data() }
-        return rep.representation(using: .png, properties: [:]) ?? Data()
     }
 }
 
