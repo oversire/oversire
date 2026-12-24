@@ -3,12 +3,10 @@ import OverSireCore
 import XCTest
 @testable import OverSireApp
 
-/// The read epic.scope on a snapshot in memory. 1 is a leaf of the epic and 3 (Backlog) is a leaf under the parent 2 of the epic.
+/// The run scope that a conductor run reads, on a snapshot in memory. 1 is a leaf of the epic and 3 (Backlog) is a leaf under the parent 2 of the epic.
 /// 5 is a parent with no epic: the child parent 6 has the Backlog leaf 7 and the leaf 8. 9 is one leaf.
 /// 3 waits on 7. 7 waits on 1 and on 8.
 final class EpicScopeActionTests: XCTestCase {
-    private func args(_ o: [String: JSONValue]) -> ActionArgs { ActionArgs(.object(o)) }
-
     private static let ref = ProjectRef(workspace: "w", id: "oversire")
     private static let todo = StatusOption(id: "todo", name: "Todo", color: "", group: "unstarted")
     private static let backlog = StatusOption(id: "backlog", name: "Backlog", color: "", group: "backlog")
@@ -53,9 +51,13 @@ final class EpicScopeActionTests: XCTestCase {
         return d
     }
 
+    private func scope(_ d: TestAppData, epic: String = "", key: String = "") async -> ActionResult {
+        await MainActor.run { EpicActions.runScope(d, epic: epic, key: key, project: nil) }
+    }
+
     func testEpicScopeOfAnEpicAndOfAParent() async throws {
         let d = rig()
-        let epic = await d.actions.run("epic.scope", args(["epic": .string("Run scope")]))
+        let epic = await scope(d, epic: "Run scope")
         guard case .ok(let summary, let data?) = epic else { return XCTFail("\(epic)") }
         XCTAssertEqual(summary, "Run scope: 2 leaf tickets, 1 with a blocker. Relations 4 of 7 loaded: the order can change.")
         XCTAssertEqual(data["kind"], .string("epic"))
@@ -74,7 +76,7 @@ final class EpicScopeActionTests: XCTestCase {
         ]), "the done leaf 4 is out. 7 is outside the epic.")
         XCTAssertEqual(data["parents"], .array([.object(["key": .string("OVERSIRE-2"), "title": .string("Item OVERSIRE-2")])]))
 
-        let parent = await d.actions.run("epic.scope", args(["key": .string("oversire-5")]))
+        let parent = await scope(d, key: "oversire-5")
         guard case .ok(let parentSummary, let under?) = parent else { return XCTFail("\(parent)") }
         XCTAssertEqual(parentSummary, "OVERSIRE-5 Item OVERSIRE-5: 2 leaf tickets, 1 with a blocker. Relations 2 of 4 loaded: the order can change.")
         XCTAssertEqual(under["kind"], .string("parent"))
@@ -91,15 +93,15 @@ final class EpicScopeActionTests: XCTestCase {
         ]), "the Backlog leaf is in the scope. 1 is outside it.")
         XCTAssertEqual(under["parents"], .array([.object(["key": .string("OVERSIRE-6"), "title": .string("Item OVERSIRE-6")])]))
 
-        let leaf = await d.actions.run("epic.scope", args(["key": .string("OVERSIRE-9")]))
+        let leaf = await scope(d, key: "OVERSIRE-9")
         XCTAssertEqual(leaf, .notAllowed("OVERSIRE-9 is one ticket. A run of one ticket is a Ship."))
-        let none = await d.actions.run("epic.scope", args([:]))
+        let none = await scope(d)
         XCTAssertEqual(none, .notAllowed("Give an epic or the key of a parent item."))
-        let both = await d.actions.run("epic.scope", args(["epic": .string("Run scope"), "key": .string("OVERSIRE-5")]))
+        let both = await scope(d, epic: "Run scope", key: "OVERSIRE-5")
         XCTAssertEqual(both, .notAllowed("Give an epic or a key, not both."))
-        let unknownItem = await d.actions.run("epic.scope", args(["key": .string("OVERSIRE-99")]))
+        let unknownItem = await scope(d, key: "OVERSIRE-99")
         XCTAssertEqual(unknownItem, .notAllowed("OverSire has no loaded item OVERSIRE-99."))
-        let unknownEpic = await d.actions.run("epic.scope", args(["epic": .string("Nope")]))
+        let unknownEpic = await scope(d, epic: "Nope")
         XCTAssertEqual(unknownEpic, .notAllowed("No loaded project has an epic Nope."))
     }
 
@@ -112,14 +114,14 @@ final class EpicScopeActionTests: XCTestCase {
         let items = [Self.item("PROJ-5", Self.todo, epic: "e2"), Self.item("PROJ-6", Self.todo, epic: "e2")]
         d.projectStore.seed(Self.snapshot("PROJ", items, [epic]))
         Self.seedRelations(d, ["PROJ-5": [], "PROJ-6": []])
-        let byKey = await d.actions.run("epic.scope", args(["key": .string("proj-5")]))
+        let byKey = await scope(d, key: "proj-5")
         guard case .ok(_, let data?) = byKey else { return XCTFail("\(byKey)") }
         XCTAssertEqual(data["kind"], .string("epic"), "a key that names an epic is that epic, not the item of the same key")
         XCTAssertEqual(data["epic"], .string("e2"))
         XCTAssertEqual(data["shortId"], .string("PROJ-5"))
         XCTAssertEqual(data["item"], .string("PROJ-5"))
         XCTAssertEqual(data["leaves"]?.array?.compactMap { $0["key"]?.string }, ["PROJ-5", "PROJ-6"])
-        let byEpic = await d.actions.run("epic.scope", args(["epic": .string("PROJ-5")]))
+        let byEpic = await scope(d, epic: "PROJ-5")
         XCTAssertEqual(byEpic, byKey)
     }
 }

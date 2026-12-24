@@ -18,57 +18,27 @@ final class EpicShortIDActionTests: XCTestCase {
     private let desk = "4dc93800-c1e5-4c38-9cb2-49b367bec97f"
     private let docs = "7a1f0c52-3d84-4e0b-9a67-5e2d1a212937"
 
-    func testEpicShowByShortIDWithoutProject() async throws {
-        let d = TestAppData()
-        d.caps = [.epics]
-        seed(d, "ENG", [(desk, "Review desk"), (docs, "Vendor CLIs")])
-        let r = await d.actions.run("epic.show", args(["epic": .string("bec97f")]))
-        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(data["shortId"], .string("bec97f"))
-        XCTAssertEqual(data["id"], .string(desk))
-    }
-
     func testEpicLookupRefusesAmbiguousAcrossProjects() async throws {
         let d = TestAppData()
         d.caps = [.epics]
         seed(d, "ENG", [(desk, "Review desk")])
         seed(d, "OPS", [(docs, "Review desk")])
-        let r = await d.actions.run("epic.show", args(["epic": .string("review desk")]))
+        let r = await d.actions.run("epic.close", args(["epic": .string("review desk")]))
         guard case .notAllowed(let why) = r else { return XCTFail("\(r)") }
         XCTAssertTrue(why.contains("matches 2 epics"), why)
         XCTAssertTrue(why.contains("ENG bec97f Review desk") && why.contains("OPS 212937 Review desk"), why)
-        let scoped = await d.actions.run("epic.show", args(["project": .string("OPS"), "epic": .string("review desk")]))
-        guard case .ok(_, let data?) = scoped else { return XCTFail("\(scoped)") }
-        XCTAssertEqual(data["project"], .string("OPS"))
     }
 
     func testEpicLookupMessages() async throws {
         let d = TestAppData()
         d.caps = [.epics]
         seed(d, "ENG", [(desk, "Review desk"), (docs, "Vendor CLIs")])
-        let one = await d.actions.run("epic.show", args(["project": .string("ENG"), "epic": .string("Nope")]))
+        let one = await d.actions.run("epic.close", args(["project": .string("ENG"), "epic": .string("Nope")]))
         XCTAssertEqual(one, .notAllowed("ENG has no epic Nope. It has: bec97f Review desk, 212937 Vendor CLIs."))
-        let all = await d.actions.run("epic.show", args(["epic": .string("Nope")]))
+        let all = await d.actions.run("epic.close", args(["epic": .string("Nope")]))
         XCTAssertEqual(all, .notAllowed("No loaded project has an epic Nope."))
-        let project = await d.actions.run("epic.show", args(["project": .string("XYZ"), "epic": .string("Nope")]))
+        let project = await d.actions.run("epic.close", args(["project": .string("XYZ"), "epic": .string("Nope")]))
         XCTAssertEqual(project, .notAllowed("OverSire has no loaded project XYZ."))
-    }
-
-    func testEpicListHasShortId() async throws {
-        let rig = try await EpicRig()
-        let r = await rig.d.actions.run("epic.list", args([:]))
-        guard case .ok(_, let data?) = r, let rows = data.array else { return XCTFail("\(r)") }
-        XCTAssertFalse(rows.isEmpty)
-        for row in rows { XCTAssertNotNil(row["shortId"]?.string) }
-    }
-
-    func testEpicPlanNeedsProjectOrEpic() async throws {
-        let rig = try await EpicRig()
-        let r = await rig.d.actions.run("epic.plan", args([:]))
-        XCTAssertEqual(r, .notAllowed("Give the project or an epic."))
-        let byEpic = await rig.d.actions.run("epic.plan", args(["epic": .string(rig.epic.id.rawValue)]))
-        guard case .ok(_, let data?) = byEpic else { return XCTFail("\(byEpic)") }
-        XCTAssertNotNil(data["epics"]?.array?.first?["shortId"]?.string)
     }
 
     func testEpicCreateGivesShortId() async throws {

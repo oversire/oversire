@@ -21,76 +21,13 @@ final class IntakeCliActionsTests: XCTestCase {
         await rig.d.actions.run(id, ActionArgs(.object(args), caller: caller))
     }
 
-    func rows(_ r: ActionResult) -> [JSONValue] {
-        guard case .ok(_, let data) = r, case .array(let items)? = data?["items"] else { return [] }
-        return items
-    }
-
     func assertNotAllowed(_ r: ActionResult, _ text: String, file: StaticString = #filePath, line: UInt = #line) {
         guard case .notAllowed(let m) = r else { return XCTFail("not a refusal: \(r)", file: file, line: line) }
         XCTAssertTrue(m.contains(text), m, file: file, line: line)
     }
 
-    // MARK: List
-
-    func testIntakeListPendingWithKeys() async throws {
-        let (rig, made) = try await makeRig()
-        let r = await run(rig, "intake.list", ["project": .string("FAKE")])
-        let list = rows(r)
-        XCTAssertEqual(list.count, 2)
-        XCTAssertEqual(list.compactMap { $0["key"]?.string }, ["FAKE-1", "FAKE-2"])
-        XCTAssertEqual(list.first?["id"]?.string, made[0].id)
-        XCTAssertEqual(list.first?["workItemId"]?.string, made[0].workItemId)
-        XCTAssertEqual(list.first?["status"]?.string, "pending")
-        XCTAssertEqual(list.first?["title"]?.string, "Add export")
-        XCTAssertEqual(r.summary, "2 intake items.")
-    }
-
-    func testIntakeListSnoozedReadsTheTracker() async throws {
-        let (rig, made) = try await makeRig()
-        try await rig.fake.triage(made[0], in: rig.fake.project, .snooze(until: Date().addingTimeInterval(86400)))
-        await rig.reload()
-        let snoozed = rows(await run(rig, "intake.list", ["project": .string("FAKE"), "status": .string("snoozed")]))
-        XCTAssertEqual(snoozed.count, 1)
-        XCTAssertEqual(snoozed.first?["key"]?.string, "FAKE-1")
-        XCTAssertEqual(snoozed.first?["status"]?.string, "snoozed")
-        XCTAssertNotNil(snoozed.first?["snoozedUntil"]?.string)
-        let pending = rows(await run(rig, "intake.list", ["project": .string("FAKE")]))
-        XCTAssertEqual(pending.compactMap { $0["title"]?.string }, ["Fix login"])
-    }
-
-    func testIntakeListAllIsPendingAndSnoozed() async throws {
-        let (rig, made) = try await makeRig()
-        try await rig.fake.triage(made[0], in: rig.fake.project, .snooze(until: Date().addingTimeInterval(86400)))
-        let r = await run(rig, "intake.list", ["status": .string("all")])
-        XCTAssertEqual(rows(r).compactMap { $0["status"]?.string }.sorted(), ["pending", "snoozed"])
-        guard case .ok(_, let data) = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(data?["total"], .int(2))
-        let limited = await run(rig, "intake.list", ["status": .string("all"), "limit": .int(1)])
-        XCTAssertEqual(rows(limited).count, 1)
-    }
-
-    func testIntakeListBadStatus() async throws {
-        let (rig, _) = try await makeRig()
-        assertNotAllowed(await run(rig, "intake.list", ["status": .string("done")]), "No intake status done. Use: pending, snoozed or all.")
-    }
-
-    func testIntakeListDetailHasBodyAndLabels() async throws {
-        let (rig, _) = try await makeRig()
-        let r = await run(rig, "intake.list", ["project": .string("FAKE"), "id": .string("FAKE-2"), "detail": .bool(true)])
-        let list = rows(r)
-        XCTAssertEqual(list.count, 1)
-        XCTAssertEqual(list.first?["title"]?.string, "Fix login")
-        XCTAssertNotNil(list.first?["body"]?.string)
-        XCTAssertNotNil(list.first?["labels"])
-        let none = await run(rig, "intake.list", ["project": .string("FAKE"), "id": .string("FAKE-9")])
-        assertNotAllowed(none, "No intake item FAKE-9 in FAKE.")
-    }
-
     func testIntakeHasNoIntakeOnATrackerWithoutIt() async throws {
         let rig = try await EpicRig(capabilities: [.epics])
-        assertNotAllowed(await run(rig, "intake.list", ["project": .string("FAKE")]), "has no intake.")
-        assertNotAllowed(await run(rig, "intake.list", [:]), "has no intake.")
         assertNotAllowed(await run(rig, "intake.accept", ["project": .string("FAKE"), "id": .string("FAKE-1")]), "has no intake.")
     }
 
@@ -202,7 +139,10 @@ final class IntakeCliActionsTests: XCTestCase {
 
     func testUITriageKeepsHuman() async throws {
         let (rig, made) = try await makeRig()
-        _ = await run(rig, "intake.list", ["project": .string("FAKE")])   // the intake page has the keys loaded
+        let project = try await rig.summary.ref.storeKey
+        await withCheckedContinuation { c in   // the intake page has the keys loaded
+            DispatchQueue.main.async { rig.d.projectStore.fillIntakeKeys(projectKey: project, for: made) { c.resume() } }
+        }
         let r = await run(rig, "intake.accept", ["project": .string("FAKE"), "id": .string(made[0].id), "of": .string(made[0].workItemId)], caller: .user)
         guard case .ok = r else { return XCTFail("\(r)") }
         let row = await rig.row(.intakeAccepted)

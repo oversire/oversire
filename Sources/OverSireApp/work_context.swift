@@ -69,7 +69,7 @@ struct WorkContext {
 
     private func itemFacts(_ f: inout WorkFacts, pk: String, snap: ProjectSnapshot, item: Item) {
         let store = data.projectStore
-        f.item = Self.itemFacts(item, snap: snap, maxBody: Self.maxBody)
+        f.item = Self.itemFacts(item, snap: snap)
         let kids = snap.children(of: item.id)
         f.subItems = kids.map { WorkFacts.SubItem(key: $0.key, title: $0.title, status: snap.statusName($0.statusOptionId), done: snap.isFinished($0)) }
         let p = snap.progress(of: item.id)
@@ -193,11 +193,10 @@ struct WorkContext {
 
     // MARK: Helpers
 
-    /// `maxBody` 0: no body. Nil: the whole body.
-    static func itemFacts(_ item: Item, snap: ProjectSnapshot, maxBody: Int?) -> WorkFacts.ItemFacts {
+    static func itemFacts(_ item: Item, snap: ProjectSnapshot) -> WorkFacts.ItemFacts {
         let opt = snap.option(item.statusOptionId)
         var body = (item.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if let m = maxBody, body.count > m { body = m == 0 ? "" : String(body.prefix(m)) + "…" }
+        if body.count > maxBody { body = String(body.prefix(maxBody)) + "…" }
         return WorkFacts.ItemFacts(key: item.key, title: item.title, url: item.url, project: snap.summary.identifier, status: opt?.name,
                                    group: (opt?.category ?? .todo).rawValue, priority: item.fields["Priority"], assignees: item.assignees,
                                    labels: item.labels, parent: item.parentId.flatMap { p in snap.items.first { $0.id == p }?.key },
