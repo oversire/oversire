@@ -23,24 +23,5 @@ enum SessionTab {
         "\(key) · " + (OrcaAgentName.id(agent.profile) ?? agent.profile)
     }
 
-    /// The `in` arg of runbook.start. Nil: the project setting. A failure gives the reason.
-    static func place(_ raw: String?) -> Result<SessionPlace?, PlaceArgError> {
-        guard let raw, !raw.isEmpty else { return .success(nil) }
-        guard let place = SessionPlace(rawValue: raw.lowercased()) else { return .failure(PlaceArgError()) }
-        return .success(place)
-    }
-
-    /// The note for a daemon with no feature launch-tabs. The session opens in an own workspace.
-    static let noTabsNote: (String) -> Void = { machine in
-        MainActor.assumeIsolated {
-            ClickToast.show("\(machine) does not know tabs: the session opens in an own workspace. Update oversire on \(machine).", bad: true)
-        }
-    }
-
     static func cut(_ title: String) -> String { String(title.prefix(maxTitle)) }
-}
-
-/// The `in` arg of a start is not tab or workspace.
-struct PlaceArgError: Error, Equatable {
-    let message = "in is tab or workspace."
 }

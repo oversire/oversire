@@ -40,6 +40,9 @@ final class MapMenuTests: XCTestCase {
     private var savedMachines: MachineHub?
     private var hub: MachineHub?
     private var daemon: FakeDaemon?
+    private final class Sent: @unchecked Sendable { var calls: [MemberCallRequest] = [] }
+    private var sent: Sent?
+    private var savedForward: (@Sendable (MemberCallRequest) async throws -> AppCallResult)?
 
     /// The app, one window and the sample cost half a second the first time. They come here, so no test pays for them.
     override class func setUp() {
@@ -76,10 +79,16 @@ final class MapMenuTests: XCTestCase {
         MapMany.planTogether = nil
         MapMany.shipInOrder = nil
         MapMany.addToQueue = nil
-        if let saved { ENV.machines = savedMachines; PROJECTS_CFG = saved; RUNBOOKS.set([]) }
+        if let saved {
+            ENV.machines = savedMachines
+            PROJECTS_CFG = saved
+            RUNBOOKS.set([])
+            host.data.actions.forward = savedForward
+        }
         self.saved = nil
         hub = nil
         daemon = nil
+        sent = nil
         super.tearDown()
     }
 
@@ -348,13 +357,11 @@ final class MapMenuTests: XCTestCase {
     func testPlanRunsThePlanRunbookOfTheProject() async throws {
         try await useDaemon()
         menu.perform(.plan("OVERSIRE-431"), anchor: map)
-        let fake = try XCTUnwrap(daemon)
-        let started = await Wait.until { fake.runbooks.all.count == 1 }
+        let sent = try XCTUnwrap(sent)
+        let started = await Wait.until { !sent.calls.isEmpty }
         XCTAssertTrue(started, "the daemon got the start")
-        let run = try XCTUnwrap(fake.runbooks.all.first)
-        XCTAssertEqual(run.runbook.id, "plan", "the Plan runbook of the project")
-        XCTAssertEqual(run.item.key, "OVERSIRE-431")
-        XCTAssertEqual(run.repo, "/src/oversire")
+        XCTAssertEqual(sent.calls.map(\.action), ["runbook.start"])
+        XCTAssertEqual(sent.calls.first?.args, .object(["key": .string("OVERSIRE-431"), "id": .string("plan")]), "the Plan runbook of the project")
         let shown = await Wait.until { await MainActor.run { PageToast.current?.text == "Plan runs on OVERSIRE-431" } }
         XCTAssertTrue(shown, "the start shows a toast")
         let toast = try XCTUnwrap(PageToast.current)
@@ -367,12 +374,10 @@ final class MapMenuTests: XCTestCase {
     func testShipRunsTheShipRunbookOfTheProject() async throws {
         try await useDaemon()
         menu.perform(.ship("OVERSIRE-431"), anchor: map)
-        let fake = try XCTUnwrap(daemon)
-        let started = await Wait.until { fake.runbooks.all.count == 1 }
+        let sent = try XCTUnwrap(sent)
+        let started = await Wait.until { !sent.calls.isEmpty }
         XCTAssertTrue(started, "the daemon got the start")
-        let run = try XCTUnwrap(fake.runbooks.all.first)
-        XCTAssertEqual(run.runbook.id, "ship", "the Ship runbook of the project")
-        XCTAssertEqual(run.item.key, "OVERSIRE-431")
+        XCTAssertEqual(sent.calls.first?.args, .object(["key": .string("OVERSIRE-431"), "id": .string("ship")]), "the Ship runbook of the project")
         let shown = await Wait.until { await MainActor.run { PageToast.current?.text == "Ship runs on OVERSIRE-431" } }
         XCTAssertTrue(shown, "the start shows a toast")
     }
@@ -478,6 +483,13 @@ final class MapMenuTests: XCTestCase {
         ENV.machines = hub
         daemon = fake
         self.hub = hub
+        let sent = Sent()
+        self.sent = sent
+        savedForward = host.data.actions.forward
+        host.data.actions.forward = { r in
+            sent.calls.append(r)
+            return AppCallResult(id: "m", status: .ok, summary: "")
+        }
         try await hub.runtime("mba")?.refresh()
     }
 

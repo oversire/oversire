@@ -17,12 +17,6 @@ final class ClaudeAccountLaunchTests: XCTestCase {
         return cfg
     }
 
-    private func starter(_ cfg: ProjectsConfig) -> RunbookStarter {
-        var s = RunbookStarter()
-        s.cfg = { cfg }
-        return s
-    }
-
     // MARK: AgentLaunch.withArtifactAccount
 
     func testAClaudeAgentWithNoAccountTakesTheTargetAccount() {
@@ -85,19 +79,19 @@ final class ClaudeAccountLaunchTests: XCTestCase {
         XCTAssertNil(config().launch(for: other).agent.definedAccount)
     }
 
-    // MARK: RunbookStarter.spec
+    // MARK: ProjectsConfig.stepLaunch
 
     func testTheRunbookSpecCarriesTheAccount() throws {
-        let s = try starter(config()).spec("claude", key: item.key, title: item.title)
+        let s = try config().stepLaunch("claude", key: item.key, title: item.title)
         XCTAssertEqual(s.definedAccount, "claude:btd")
-        let plain = try starter(ProjectsConfig()).spec("claude", key: item.key, title: item.title)
+        let plain = try ProjectsConfig().stepLaunch("claude", key: item.key, title: item.title)
         XCTAssertNil(plain.definedAccount)
         XCTAssertEqual(s.env, plain.env, "the env does not change")
         XCTAssertEqual(s.envSecrets, plain.envSecrets, "the secrets do not change")
     }
 
     func testTheRunbookSpecOfAnotherCLI() throws {
-        let s = try starter(config()).spec("codex", key: item.key, title: item.title)
+        let s = try config().stepLaunch("codex", key: item.key, title: item.title)
         XCTAssertNil(s.definedAccount, "the account is for the claude CLI")
     }
 }

@@ -41,6 +41,21 @@ struct StepMark: Equatable {
     }
 }
 
+extension ProjectsConfig {
+    /// The launch spec of a new agent of a step, as the daemon resolves it for a start of the item: the command name is the
+    /// item key. An agent kind of Orca starts itself (OVERSIRE-1077), so the spec has no command.
+    func stepLaunch(_ name: String, key: String, title: String) throws -> AgentLaunchSpec {
+        let project = key.split(separator: "-").dropLast().joined(separator: "-")
+        let l = runtime.launch(name, name: key, key: key, title: title).withArtifactAccount(artifactTarget(project)?.raw)
+        if OrcaAgentName.id(name) != nil { return l.spec(command: nil) }
+        let command: String
+        do { command = try runtime.command(for: name).resolve(name: key, key: key, title: title) } catch {
+            throw SessionStartError.badCommand(String(describing: error))
+        }
+        return l.spec(command: command)
+    }
+}
+
 /// The Runbook tab of an item page: the run head, the step list and the detail of one step (OVERSIRE-349).
 /// Use it on the main thread.
 final class RunbookTab {
@@ -48,7 +63,6 @@ final class RunbookTab {
     var window: () -> NSWindow? = { nil }
     var go: (Route) -> Void = { _ in }
     var runtime: () -> (any RunbookRunning)? = { ENV.runtime as? any RunbookRunning }
-    var starter = RunbookStarter()
 
     // The picks and the histories are the same in each window. The history of a round does not change.
     private static var picked: [RunbookRunID: String] = [:]
@@ -427,7 +441,7 @@ final class RunbookTab {
         if let a = p.agent {
             guard a != step.agent else { return }
             if r.agents[a] == nil {
-                do { p.launch = try starter.spec(a, key: item.key, title: item.title) } catch {
+                do { p.launch = try PROJECTS_CFG.stepLaunch(a, key: item.key, title: item.title) } catch {
                     AlertConfirm.tell("The step did not change", info: error.localizedDescription, in: window())
                     return
                 }

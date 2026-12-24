@@ -118,7 +118,7 @@ struct SessionStartMenu {
 
     /// "Run a runbook": the Plan runbook of the project first, then its Ship runbook, then the other runbooks, and "Start at a step".
     /// The marks "(plans)" and "(ships)" tell the two roles of a project (OVERSIRE-1079).
-    func runbooks(into menu: NSMenu, _ item: Item, snap: ProjectSnapshot, at anchor: NSView, started: @escaping (RunbookRun) -> Void) {
+    func runbooks(into menu: NSMenu, _ item: Item, snap: ProjectSnapshot, at anchor: NSView, started: @escaping () -> Void) {
         let books = PROJECTS_CFG.runtime.runbooks
         guard !books.isEmpty else { return }
         let plan = PROJECTS_CFG.runbook(for: snap.summary.identifier, use: .plan)?.id
@@ -154,11 +154,11 @@ struct SessionStartMenu {
         menu.addItem(at)
     }
 
-    /// Starts a runbook on the sessions machine. Without a saved Orca workspace, a menu at `anchor` asks for it.
+    /// The daemon starts a runbook on the sessions machine. Without a saved Orca workspace, a menu at `anchor` asks for it.
     /// A runbook other than Plan asks first when the item is not planned. A start at a later step does not ask.
     /// `place` nil takes the setting of the project (OVERSIRE-1073).
     func runbook(_ book: Runbook, _ item: Item, snap: ProjectSnapshot, at anchor: NSView, step: String? = nil, asked: Bool = false,
-                 place: SessionPlace? = nil, started: @escaping (RunbookRun) -> Void) {
+                 place: SessionPlace? = nil, started: @escaping () -> Void) {
         let window = anchor.window
         guard asked || book.id == Runbook.planID || step != nil || snap.unplanned(item) == nil else {
             shipGate(item, snap: snap, in: window) { [weak anchor] in
@@ -168,15 +168,19 @@ struct SessionStartMenu {
             return
         }
         pickRoot(snap, at: anchor, key: item.key) { root in
-            var s = RunbookStarter()
-            if let root { s.root = { _ in root } }
+            var args: [String: JSONValue] = ["key": .string(item.key), "id": .string(book.id)]
+            if let step { args["at"] = .string(step) }
+            if let place { args["in"] = .string(place.rawValue) }
+            if let root { args["root"] = .string(root) }
+            let actions = self.data.actions
             Task {
-                do {
-                    let run = try await s.start(book, item: item, in: snap.summary, at: step, place: place, snap: snap)
-                    await MainActor.run { started(run) }
-                } catch {
-                    let info = (error as? ProviderError)?.message ?? error.localizedDescription
-                    await MainActor.run { AlertConfirm.tell("\(book.name) did not start on \(item.key)", info: info, in: window) }
+                let r = await actions.daemon("runbook.start", args)
+                if case .ok = r { await RUNBOOKS.refresh() }
+                await MainActor.run {
+                    switch r {
+                    case .ok: started()
+                    case .failed(let why), .notAllowed(let why): AlertConfirm.tell("\(book.name) did not start on \(item.key)", info: why, in: window)
+                    }
                 }
             }
         }

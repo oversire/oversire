@@ -48,13 +48,4 @@ final class SessionTabTests: XCTestCase {
         orphan.parentId = item("CAR-1", 1).id
         XCTAssertEqual(SessionTab.of(orphan, in: snap([item("CAR-1", 1)])), LaunchTab(key: "item:CAR-1", title: "CAR-1 · Add the adapter"), "no epic known, the parent counts")
     }
-
-    /// The `in` arg of runbook.start.
-    func testPlaceArg() {
-        XCTAssertEqual(SessionTab.place(nil), .success(nil))
-        XCTAssertEqual(SessionTab.place(""), .success(nil), "empty takes the project setting")
-        XCTAssertEqual(SessionTab.place("tab"), .success(.tab))
-        XCTAssertEqual(SessionTab.place("Workspace"), .success(.workspace))
-        XCTAssertEqual(SessionTab.place("card"), .failure(PlaceArgError()))
-    }
 }

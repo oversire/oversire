@@ -345,7 +345,7 @@ final class MapMenu: NSObject, NSMenuDelegate {
     /// "Plan" and "Ship": the runbook of the project on the item, as on the item page. An unplanned item gets the ship gate.
     private func run(_ book: Runbook, _ key: String, anchor: NSView) {
         guard let host, let found = item(key) else { return }
-        SessionStartMenu(host.data).runbook(book, found, snap: snap, at: anchor) { [weak self] _ in
+        SessionStartMenu(host.data).runbook(book, found, snap: snap, at: anchor) { [weak self] in
             self?.toast("\(book.name) runs on \(key)", action: ("Open", { [weak host] in host?.go(.item(key, .runbook)) }), in: anchor.window)
         }
     }

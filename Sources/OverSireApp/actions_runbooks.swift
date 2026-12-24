@@ -1,6 +1,5 @@
 import Foundation
 import OverSireCore
-import OverSireAI
 
 // The runbook actions. The daemon runs them (OVERSIRE-1277, 1272): they have no body.
 struct RunbookActions {
@@ -77,26 +76,6 @@ struct RunbookActions {
         props["patch"] = .object(patch)
         o["properties"] = .object(props)
         return .object(o)
-    }
-
-    static func unknown(_ id: String?) -> ActionResult {
-        .notAllowed("There is no runbook \(id ?? ""). The runbooks: \(PROJECTS_CFG.runtime.runbooks.map(\.id).joined(separator: ", ")).")
-    }
-
-    static func why(_ e: Error) -> String {
-        switch e {
-        case let r as RunbookRefusal: return ([r.message] + r.problems.map { "! \($0.text)" }).joined(separator: "\n")
-        case let p as ProviderError: return p.message
-        case let d as DecodingError:
-            switch d {
-            case .keyNotFound(let k, let c): return "The runbook has no \((c.codingPath.map(\.stringValue) + [k.stringValue]).joined(separator: "."))."
-            case .typeMismatch(_, let c), .valueNotFound(_, let c), .dataCorrupted(let c):
-                return "The runbook JSON is not valid at \(c.codingPath.map(\.stringValue).joined(separator: "."))."
-            @unknown default: return "The runbook JSON is not valid."
-            }
-        case let a as ActionError: return a.text
-        default: return e.localizedDescription
-        }
     }
 }
 
