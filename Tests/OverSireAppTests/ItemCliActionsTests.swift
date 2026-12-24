@@ -16,16 +16,10 @@ final class ItemCliActionsTests: XCTestCase {
         await rig.d.actions.run(id, ActionArgs(.object(args), caller: .cli(agent: agent)))
     }
 
-    func item(_ rig: EpicRig, _ n: Int = 0) async -> Item? {
-        await MainActor.run { rig.d.projectStore.item(key: rig.items[n].key)?.item }
-    }
-
     func assertNotAllowed(_ r: ActionResult, _ tail: String, file: StaticString = #filePath, line: UInt = #line) {
         guard case .notAllowed(let m) = r else { return XCTFail("not a refusal: \(r)", file: file, line: line) }
         XCTAssertTrue(m.hasSuffix(tail) || m.contains(tail), m, file: file, line: line)
     }
-
-    // MARK: Links and attachments
 
     // MARK: Options
 
@@ -38,100 +32,7 @@ final class ItemCliActionsTests: XCTestCase {
         XCTAssertTrue(options.members.isEmpty)
     }
 
-    // MARK: Writes
-
-    func testCreateWithLabelsAndParent() async throws {
-        let rig = try await EpicRig()
-        rig.fake.freezeList()
-        let r = await run(rig, "item.create", ["project": .string("FAKE"), "title": .string("Child"), "labels": .array([.string("BUG")]),
-                                               "parent": .string(rig.items[0].key)])
-        guard case .ok(let summary, let data) = r, let key = data?["key"]?.string else { return XCTFail("\(r)") }
-        XCTAssertEqual(summary, "\(key) is made under \(rig.items[0].key).")
-        let stub = await MainActor.run { rig.d.projectStore.item(key: key)?.item }
-        XCTAssertEqual(stub?.pending, true)
-        XCTAssertEqual(stub?.labels, ["bug"], "the stub has the label names")
-        rig.fake.thawList()
-        await rig.reload()
-        await until("a read holds the item") { await rig.d.projectStore.item(key: key)?.item.pending == nil }
-        let made = await MainActor.run { rig.d.projectStore.item(key: key)?.item }
-        XCTAssertEqual(made?.labels, ["l-bug"])
-        XCTAssertEqual(made?.parentId, rig.items[0].id)
-    }
-
-    /// A refresh that misses the new item must not fail the call (OVERSIRE-540).
-    func testCreateAnswersWhenTheRefreshMissesTheItem() async throws {
-        let rig = try await EpicRig()
-        rig.fake.freezeList()
-        let r = await run(rig, "item.create", ["project": .string("FAKE"), "title": .string("Late")])
-        guard case .ok(_, let data) = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(data?["key"]?.string, "FAKE-4")
-        XCTAssertEqual(data?["id"]?.string, "i4")
-        XCTAssertEqual(data?["url"]?.string, "https://tracker.fake/FAKE-4")
-    }
-
-    func testCreateWithEpicSetsTheEpicBeforeTheAnswer() async throws {
-        let rig = try await EpicRig()
-        let r = await run(rig, "item.create", ["project": .string("FAKE"), "title": .string("In epic"), "epic": .string("Review desk")])
-        guard case .ok(let summary, let data) = r, let id = data?["id"]?.string else { return XCTFail("\(r)") }
-        XCTAssertEqual(summary, "FAKE-4 is made in Review desk.")
-        let epics = try await rig.fake.items(rig.fake.project, since: nil, limit: 50)
-        XCTAssertEqual(epics.first { $0.id == id }?.epicId, rig.epic.id)
-    }
-
-    func testCreateEpicFailureStillMakesTheItem() async throws {
-        let rig = try await EpicRig()
-        rig.fake.failWrites(to: "i4")
-        let r = await run(rig, "item.create", ["project": .string("FAKE"), "title": .string("Not in epic"), "epic": .string("Review desk")])
-        guard case .ok(let summary, let data) = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(data?["key"]?.string, "FAKE-4")
-        XCTAssertTrue(summary.hasPrefix("FAKE-4 is made. It is not in Review desk:"), summary)
-    }
-
-    func testCreateBadLabel() async throws {
-        let rig = try await EpicRig()
-        let r = await run(rig, "item.create", ["project": .string("FAKE"), "title": .string("Child"), "labels": .array([.string("nope")])])
-        assertNotAllowed(r, "No label nope. Use: bug.")
-        let all = await MainActor.run { rig.d.projectStore.snapshot("FAKE")?.items.count }
-        XCTAssertEqual(all, 3)
-    }
-
-    func testCreateUnknownParentMakesNothing() async throws {
-        let rig = try await EpicRig()
-        let r = await run(rig, "item.create", ["project": .string("FAKE"), "title": .string("Child"), "parent": .string("FAKE-99")])
-        assertNotAllowed(r, "OverSire has no loaded item FAKE-99.")
-        let count = try await rig.fake.items(rig.fake.project, since: nil, limit: 50).count
-        XCTAssertEqual(count, 3)
-    }
-
-    func testCreateParentUnsupported() async throws {
-        let rig = try await EpicRig(capabilities: [.epics])
-        let r = await run(rig, "item.create", ["project": .string("FAKE"), "title": .string("Child"), "parent": .string(rig.items[0].key)])
-        assertNotAllowed(r, "has no sub-items.")
-        let count = try await rig.fake.items(rig.fake.project, since: nil, limit: 50).count
-        XCTAssertEqual(count, 3)
-    }
-
-    // MARK: Dates
-
-    func testCreateBadDate() async throws {
-        let rig = try await EpicRig()
-        for bad in ["tomorrow", "2026-02-30", "26-1-1"] {
-            let r = await run(rig, "item.create", ["project": .string("FAKE"), "title": .string("T"), "dueDate": .string(bad)])
-            assertNotAllowed(r, "dueDate must be a date as YYYY-MM-DD.")
-        }
-        let count = try await rig.fake.items(rig.fake.project, since: nil, limit: 50).count
-        XCTAssertEqual(count, 3)
-    }
-
-    func testCreateWithDates() async throws {
-        let rig = try await EpicRig()
-        let r = await run(rig, "item.create", ["project": .string("FAKE"), "title": .string("T"), "startDate": .string("2026-12-01"), "estimate": .string("L")])
-        guard case .ok = r else { return XCTFail("\(r)") }
-        let all = try await rig.fake.items(rig.fake.project, since: nil, limit: 50)
-        let made = all.first { $0.title == "T" }
-        XCTAssertEqual(made?.startDate, "2026-12-01")
-        XCTAssertEqual(made?.estimate, "L")
-    }
+    // MARK: Search
 
     func testSearchAllProject() async throws {
         let rig = try await EpicRig()
@@ -152,21 +53,7 @@ final class ItemCliActionsTests: XCTestCase {
         await rig.reload()
     }
 
-    func testCreateRowNamesAgent() async throws {
-        let rig = try await EpicRig()
-        let r = await run(rig, "item.create", ["project": .string("FAKE"), "title": .string("Made by an agent")])
-        guard case .ok(_, let data) = r, let key = data?["key"]?.string else { return XCTFail("\(r)") }
-        let made = await MainActor.run { rig.d.projectStore.item(key: key)?.item.id }
-        let mark = await rig.mark(try XCTUnwrap(made))
-        XCTAssertEqual(mark?.actorType, .agent)
-        XCTAssertEqual(mark?.actor, "codex s1")
-    }
-
-    // MARK: Labels, areas, sub-items
-
-    func labelNames(_ rig: EpicRig) async -> [String] {
-        await MainActor.run { rig.d.projectStore.item(key: rig.items[0].key)?.item.labels ?? [] }
-    }
+    // MARK: Labels
 
     func testAddLabelWritesAgentRow() async throws {
         let rig = try await EpicRig()

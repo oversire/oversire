@@ -21,44 +21,6 @@ struct ItemActions {
     static let branchArg = ("string", "The planned branch. Default: the branch template of the project.")
     static let shareArg = ("boolean", "True: the sub-item works in the group of its parent.")
 
-    static func bindRequest(_ a: ActionArgs) -> BindRequest {
-        BindRequest(worktree: a.string("worktree"), machine: a.string("machine"), branch: a.string("branch"), shareParentGroup: a.bool("shareParentGroup") == true)
-    }
-
-    /// The day as YYYY-MM-DD. `none` and an empty text give an empty text, which removes the date. A bad day gives nil.
-    static func day(_ text: String) -> String? {
-        let t = text.trimmingCharacters(in: .whitespaces)
-        if t.isEmpty || t.lowercased() == "none" { return "" }
-        let n = t.split(separator: "-", omittingEmptySubsequences: false).compactMap { Int($0) }
-        guard t.count == 10, n.count == 3, let date = Calendar.current.date(from: DateComponents(year: n[0], month: n[1], day: n[2])) else { return nil }
-        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
-        return c.year == n[0] && c.month == n[1] && c.day == n[2] ? t : nil
-    }
-
-    struct Schedule {
-        var startDate: String?
-        var dueDate: String?
-        var estimate: String?
-        var isEmpty: Bool { startDate == nil && dueDate == nil && estimate == nil }
-    }
-
-    /// The `startDate`, `dueDate` and `estimate` args. A bad value or a tracker with no support gives the refusal.
-    static func schedule(_ a: ActionArgs, _ d: AppData, _ snap: ProjectSnapshot) -> (Schedule, ActionResult?) {
-        var out = Schedule()
-        for name in ["startDate", "dueDate"] {
-            guard let text = a.string(name) else { continue }
-            guard let day = Self.day(text) else { return (out, .notAllowed("\(name) must be a date as YYYY-MM-DD.")) }
-            guard d.projectStore.has(.dates, in: snap) else { return (out, ActionLink.unsupported(snap, "dates")) }
-            if name == "startDate" { out.startDate = day } else { out.dueDate = day }
-        }
-        if let text = a.string("estimate") {
-            guard d.projectStore.has(.estimate, in: snap) else { return (out, ActionLink.unsupported(snap, "estimates")) }
-            let t = text.trimmingCharacters(in: .whitespaces)
-            out.estimate = t.lowercased() == "none" ? "" : t
-        }
-        return (out, nil)
-    }
-
     var specs: [ActionSpec] {
         let link = link
         return [
@@ -110,87 +72,10 @@ struct ItemActions {
                                                "startDate": Self.startArg, "dueDate": Self.dueArg, "estimate": Self.estimateArg,
                                                "worktree": Self.worktreeArg, "machine": Self.machineArg, "branch": Self.branchArg,
                                                "shareParentGroup": Self.shareArg],
-                                              required: ["project", "title"])) { a in
-                await link.run { d, done in
-                    guard let snap = d.projectStore.snapshot(a.string("project") ?? "") else { done(.notAllowed("OverSire has no loaded project \(a.string("project") ?? "").")); return }
-                    var options: [String: String] = [:]
-                    if let s = a.string("status") {
-                        guard let o = snap.status(named: s) else { done(.notAllowed("No status \(s). Use: \(snap.statusOptions.names).")); return }
-                        options[ProjectSnapshot.statusFieldId] = o.id
-                    }
-                    if let p = a.string("priority") {
-                        guard snap.hasPriority else { done(.notAllowed("\(ENV.trackerName(snap.summary.ref.account)) has no priority.")); return }
-                        let list = snap.fields.first { $0.id == ProjectSnapshot.priorityFieldId }?.options ?? []
-                        guard let o = list.find(p) else { done(.notAllowed("No priority \(p). Use: \(list.names).")); return }
-                        options[ProjectSnapshot.priorityFieldId] = o.id
-                    }
-                    var parent: Item?
-                    if let p = a.string("parent"), !p.isEmpty {
-                        guard d.projectStore.has(.subItems, in: snap) else { done(ActionLink.unsupported(snap, "sub-items")); return }
-                        guard let found = d.projectStore.item(key: p) else { done(.notAllowed("OverSire has no loaded item \(p).")); return }
-                        parent = found.item
-                    }
-                    var epic: Epic?
-                    if let text = a.string("epic") {
-                        guard d.has(.epics) else { done(.notAllowed("\(snap.summary.identifier) has no epics.")); return }
-                        switch d.projectStore.lookUpEpic(text, project: snap.summary.ref.storeKey) {
-                        case .refused(let why): done(.notAllowed(why)); return
-                        case .found(_, let e): epic = e
-                        }
-                    }
-                    let names = a.list("labels")
-                    if !names.isEmpty, !d.projectStore.has(.labels, in: snap) { done(ActionLink.unsupported(snap, "labels")); return }
-                    let (when, refusal) = Self.schedule(a, d, snap)
-                    if let refusal { done(refusal); return }
-                    let make = { (labelIds: [String], labelNames: [String]) in
-                        let new = NewItem(projectKey: snap.summary.ref.storeKey, title: a.string("title") ?? "", body: a.string("body") ?? "",
-                                          fieldOptions: options, labels: labelIds, parent: parent?.id, epic: epic?.id,
-                                          startDate: when.startDate.flatMap { $0.isEmpty ? nil : $0 }, dueDate: when.dueDate.flatMap { $0.isEmpty ? nil : $0 },
-                                          estimate: when.estimate.flatMap { $0.isEmpty ? nil : $0 }, labelNames: labelNames)
-                        d.projectStore.create(new, by: a.caller.actor) { r in
-                            switch r {
-                            case .failure(let e): done(.failed(e.message))
-                            case .success(let m):
-                                let note = parent.map { " under \($0.key)" } ?? ""
-                                var data: [String: JSONValue] = ["key": .string(m.ref.key), "id": .string(m.ref.id), "url": .string(m.ref.url.absoluteString)]
-                                var tail = ""
-                                if let epic { tail = m.epicError.map { ". It is not in \(epic.title): \($0)" } ?? " in \(epic.title)" }
-                                switch d.binder.bind(key: m.ref.key, title: a.string("title") ?? "", parent: parent?.key, project: snap.summary,
-                                                     Self.bindRequest(a), source: .create, actor: a.caller.actor) {
-                                case .success(let b): data["worktree"] = b.json
-                                case .failure(let e): tail += ". No worktree binding: \(e.message.dropLast())"
-                                }
-                                done(.ok(summary: "\(m.ref.key) is made\(note)\(tail).", data: .object(data)))
-                            }
-                        }
-                    }
-                    guard !names.isEmpty else { make([], []); return }
-                    d.projectStore.labels(projectKey: snap.summary.ref.storeKey) { r in
-                        switch r {
-                        case .failure(let e): done(.failed(e.message))
-                        case .success(let all):
-                            var ids: [String] = [], found: [String] = []
-                            for n in names {
-                                guard let l = all.find(n) else { done(.notAllowed("No label \(n). Use: \(all.names).")); return }
-                                if !ids.contains(l.id) { ids.append(l.id); found.append(l.name) }
-                            }
-                            make(ids, found)
-                        }
-                    }
-                }
-            },
+                                              required: ["project", "title"])),
             ActionSpec(id: "item.bindWorktree", title: "Bind worktree", help: "Sets the fixed worktree folder of an item. The daemon finds its review through it.",
                        kind: .change, input: ActionSpec.args(["key": Self.key, "worktree": Self.worktreeArg, "machine": Self.machineArg, "branch": Self.branchArg,
-                                                             "shareParentGroup": Self.shareArg], required: ["key"])) { a in
-                await link.item(a) { d, f, done in
-                    let parent = f.item.parentId.flatMap { pid in f.snap.items.first { $0.id == pid }?.key }
-                    switch d.binder.bind(key: f.item.key, title: f.item.title, parent: parent, project: f.snap.summary, Self.bindRequest(a),
-                                         source: .link, actor: a.caller.actor) {
-                    case .success(let b): done(.ok(summary: "\(f.item.key) works in \(b.group) on \(b.machine).", data: .object(["key": .string(f.item.key), "worktree": b.json])))
-                    case .failure(let e): done(.notAllowed("No worktree binding for \(f.item.key): \(e.message)"))
-                    }
-                }
-            },
+                                                             "shareParentGroup": Self.shareArg], required: ["key"])),
             ActionSpec(id: "item.relate", title: "Relate items", help: "Adds or removes a relation: blockedBy, blocks, relatesTo or duplicate. Both items must be in one tracker workspace.", kind: .change,
                        input: ActionSpec.args(["key": Self.key, "kind": ("string", "blockedBy, blocks, relatesTo or duplicate."),
                                                "other": ("string", "The key of the other item. It can be in a project that OverSire does not watch, in the same tracker workspace."),

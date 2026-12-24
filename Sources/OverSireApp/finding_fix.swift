@@ -102,11 +102,11 @@ final class FindingFixer {
         }
         let new = NewItem(projectKey: key, title: FindingText.itemTitle(f), body: FindingText.itemBody(f, review: review(snap.summary)),
                           fieldOptions: [:], labels: labels.ids, parent: nil, labelNames: labels.names)
-        let made: Result<MadeItem, ProviderError> = await withCheckedContinuation { c in store.create(new, by: actor) { c.resume(returning: $0) } }
+        let made: Result<ItemRef, ProviderError> = await withCheckedContinuation { c in store.create(new, by: actor) { c.resume(returning: $0) } }
         switch made {
         case .failure(let e): throw e
         case .success(let m):
-            guard let item = store.item(key: m.ref.key)?.item else { throw FindingFixError.home("\(m.ref.key) is made, but it is not loaded yet.") }
+            guard let item = store.item(key: m.key)?.item else { throw FindingFixError.home("\(m.key) is made, but it is not loaded yet.") }
             return item
         }
     }

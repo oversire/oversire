@@ -494,20 +494,6 @@ final class ActionCatalogTests: XCTestCase {
         XCTAssertEqual(snap?.epic(rig.epic.id)?.state, .done)
     }
 
-    func testCreateItemWithEpic() async throws {
-        let rig = try await EpicRig()
-        let r = await rig.d.actions.run("item.create", args(["project": .string("FAKE"), "title": .string("New one"), "epic": .string("Review desk")]))
-        guard case .ok(let summary, let data) = r else { return XCTFail("\(r)") }
-        XCTAssertTrue(summary.hasSuffix(" in Review desk."), summary)
-        let key = try XCTUnwrap(data?["key"]?.string)
-        await until("the snapshot has the item") { await rig.snapshot()?.items.contains { $0.key == key } == true }
-        let snap = await rig.snapshot()
-        let made = try XCTUnwrap(snap?.items.first { $0.key == key })
-        XCTAssertEqual(made.epicId, rig.epic.id)
-        let bad = await rig.d.actions.run("item.create", args(["project": .string("FAKE"), "title": .string("Two"), "epic": .string("Nope")]))
-        XCTAssertEqual(bad, .notAllowed("FAKE has no epic Nope. It has: e1 Review desk."))
-    }
-
     func testEpicListCreateUpdateAndAddItems() async throws {
         let rig = try await EpicRig()
         let make = await rig.d.actions.run("epic.create", args(["project": .string("FAKE"), "title": .string("Billing"), "targetDate": .string("2030-01-31")]))
@@ -813,17 +799,6 @@ final class ActionCatalogTests: XCTestCase {
         d.actions.forward = { _ in AppCallResult(id: "m", status: .notAllowed, summary: MemberCalls.localRefusal("machine.mode")) }
         let f = await d.actions.run("project.review", ActionArgs(.object([:])))
         XCTAssertEqual(f, .notAllowed("machine.mode runs only on the Mac where you click it."))
-    }
-
-    // OVERSIRE-536
-    func testItemCreateGivesIdAndURL() async throws {
-        let rig = try await EpicRig(items: 0, epics: [])
-        let r = await rig.d.actions.run("item.create", ActionArgs(.object(["project": .string("FAKE"), "title": .string("Made")])))
-        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
-        let items = try await rig.fake.items(rig.fake.project, since: nil, limit: 10)
-        XCTAssertEqual(data["key"]?.string, items.first?.key)
-        XCTAssertEqual(data["id"]?.string, items.first?.id)
-        XCTAssertEqual(data["url"]?.string, items.first?.url)
     }
 
     /// The new item sheet makes items through the catalog. A direct `store.create(` fails on a client.

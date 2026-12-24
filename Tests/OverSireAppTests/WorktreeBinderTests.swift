@@ -45,36 +45,6 @@ final class WorktreeBinderTests: XCTestCase {
         let bad = try await bind(rig, "X-3", BindRequest(worktree: "../out"))
         XCTAssertEqual(bad, .failure(.badPath("../out")))
     }
-
-    func testCreateWithNoRootStillMakesTheItemAndWarns() async throws {
-        let rig = try await EpicRig()
-        rig.d.bindRoot = nil
-        let r = await rig.d.actions.run("item.create", ActionArgs(.object(["project": .string("FAKE"), "title": .string("No root")]), caller: .cli(agent: "codex s1")))
-        guard case .ok(let summary, let data) = r else { return XCTFail("\(r)") }
-        XCTAssertTrue(summary.hasPrefix("FAKE-4 is made. No worktree binding: the project"), summary)
-        XCTAssertNil(data?["worktree"])
-    }
-
-    func testCreateAnswersTheWorktree() async throws {
-        let rig = try await EpicRig()
-        let r = await rig.d.actions.run("item.create", ActionArgs(.object(["project": .string("FAKE"), "title": .string("Child"),
-                                                                           "parent": .string(rig.items[0].key), "worktree": .string("/tmp/{key}")]),
-                                                                caller: .cli(agent: "codex s1")))
-        guard case .ok(let summary, let data) = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(summary, "FAKE-4 is made under \(rig.items[0].key).")
-        XCTAssertEqual(data?["worktree"]?["dir"]?.string, "/tmp/fake-4")
-        XCTAssertEqual(data?["worktree"]?["parent"]?.string, rig.items[0].key)
-    }
-
-    func testBindWorktreeRefusesATakenFolder() async throws {
-        let rig = try await EpicRig()
-        let k0 = rig.items[0].key, k1 = rig.items[1].key
-        let args = { (k: String) in ActionArgs(.object(["key": .string(k), "worktree": .string(".wt/shared")]), caller: .cli(agent: "codex s1")) }
-        guard case .ok = await rig.d.actions.run("item.bindWorktree", args(k0)) else { return XCTFail() }
-        let r = await rig.d.actions.run("item.bindWorktree", args(k1))
-        guard case .notAllowed(let m) = r else { return XCTFail("\(r)") }
-        XCTAssertTrue(m.contains("\(k0) has the folder /w/.wt/shared"), m)
-    }
 }
 
 final class WorktreeBindingBookTests: XCTestCase {
@@ -94,37 +64,6 @@ final class WorktreeBindingBookTests: XCTestCase {
         XCTAssertEqual(b?.dir, "/src/.wt/\(child.key.lowercased())")
         XCTAssertEqual(b?.source, .auto)
         XCTAssertNil(other, "an item with no parent keeps no binding")
-    }
-
-    func testThePushSendsTheBindingsOnceAndRetriesAnOldDaemon() async throws {
-        let d = TestAppData()
-        d.bindings.save(b("P-2", parent: "P"))
-        let http = RecordedHTTP()
-        let url = "http://127.0.0.1:7690/v1/worktree-bindings"
-        http.on("PUT", url, 404)
-        let push = await MainActor.run {
-            BindingPush(book: d.bindings, clients: { [DaemonClient(base: DaemonClient.loopback, token: nil, http: http)] }, triggers: [])
-        }
-        func run() async { await withCheckedContinuation { c in DispatchQueue.main.async { push.push { c.resume() } } } }
-        await run()
-        http.on("PUT", url, 204)
-        await run()
-        await run()
-        XCTAssertEqual(http.requests.count, 2, "a refusal gets a retry; a daemon with the same bindings gets no second push")
-        let page: WorktreeBindingsPage = try DaemonClient.decode(http.requests[1].httpBody ?? Data())
-        XCTAssertEqual(page.bindings.map(\.parent), ["P"])
-    }
-
-    func testAClientDoesNotPush() async throws {
-        let d = TestAppData()
-        let http = RecordedHTTP()
-        http.on("PUT", "http://127.0.0.1:7690/v1/worktree-bindings", 204)
-        let push = await MainActor.run {
-            BindingPush(book: d.bindings, clients: { [DaemonClient(base: DaemonClient.loopback, token: nil, http: http)] }, triggers: [])
-        }
-        push.owner = { false }
-        await withCheckedContinuation { c in DispatchQueue.main.async { push.push { c.resume() } } }
-        XCTAssertTrue(http.requests.isEmpty, "the empty push of a client removes the bindings of the daemon")
     }
 
     func testChildrenOfAParentAreSortedByKey() {

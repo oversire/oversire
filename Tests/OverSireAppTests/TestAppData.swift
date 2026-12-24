@@ -84,11 +84,10 @@ final class TestAppData: AppData {
     var agentPlaces = AgentPlaces(this: "mbp")
     lazy var areas = ItemAreaBook(writes: writes)
     lazy var bindings = WorktreeBindingBook(writes: writes)
-    /// The sessions machine and the root of each project for the binder.
+    /// The sessions machine for the binder.
     var bindMachine: String? = "mbp"
-    var bindRoot: String? = "/w"
     lazy var binder = WorktreeBinder(book: bindings, store: projectStore, events: projectStore.events,
-                                     machine: { [unowned self] in self.bindMachine }, root: { [unowned self] _ in self.bindRoot })
+                                     machine: { [unowned self] in self.bindMachine }, root: { _ in "/w" })
     lazy var worktreeScan: WorktreeScanBook = {
         let b = WorktreeScanBook(sources: { [] }, bindings: bindings, binder: binder, known: { [unowned self] in self.projectStore.item(key: $0) != nil })
         b.reads = false

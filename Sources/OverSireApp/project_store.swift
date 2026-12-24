@@ -9,17 +9,7 @@ struct NewItem {
     var fieldOptions: [String: String]      // field id ("state", "priority") → option id
     var labels: [String] = []               // label ids
     var parent: String?                     // item id
-    var epic: EpicID? = nil
-    var startDate: String? = nil            // "YYYY-MM-DD"
-    var dueDate: String? = nil
-    var estimate: String? = nil
     var labelNames: [String] = []           // the names of `labels`, for the stub
-}
-
-/// What `create` made. `epicError` is nil when there is no epic step or the step worked.
-struct MadeItem {
-    let ref: ItemRef
-    let epicError: String?
 }
 
 /// One field change of an item that the tracker took and that no read shows yet.
@@ -839,27 +829,17 @@ final class ProjectStore {
     }
 
     /// Answers when the tracker has made the item. The view holds a stub of it. The refresh runs after the answer.
-    func create(_ new: NewItem, by actor: EventActor = .user, done: @escaping (Result<MadeItem, ProviderError>) -> Void) {
+    func create(_ new: NewItem, by actor: EventActor = .user, done: @escaping (Result<ItemRef, ProviderError>) -> Void) {
         guard let snap = snapshots[new.projectKey], let client = trackers.tracker(snap.summary.ref.workspace) else {
             done(.failure(.vendor(code: "store", message: "The project is not loaded yet"))); return
         }
         let draft = ItemDraft(title: new.title, bodyMarkdown: new.body.trimmingCharacters(in: .whitespacesAndNewlines),
                               status: new.fieldOptions[ProjectSnapshot.statusFieldId],
                               priority: snap.hasPriority ? new.fieldOptions[ProjectSnapshot.priorityFieldId] : nil,
-                              labels: new.labels, parent: new.parent, startDate: new.startDate, dueDate: new.dueDate, estimate: new.estimate)
+                              labels: new.labels, parent: new.parent)
         let project = snap.summary.ref
         CallPriority.task(.user) { [weak self] in
-            let added = await Result(awaiting: { () async throws -> MadeItem in
-                let ref = try await client.create(draft, in: project)
-                guard let epic = new.epic else { return MadeItem(ref: ref, epicError: nil) }
-                do {
-                    guard let t = client as? any EpicTracking else { throw ProviderError.unsupported(.epics) }
-                    try await t.setEpic(epic, for: ref)
-                    return MadeItem(ref: ref, epicError: nil)
-                } catch {
-                    return MadeItem(ref: ref, epicError: (error as? ProviderError)?.message ?? error.localizedDescription)
-                }
-            })
+            let added = await Result(awaiting: { try await client.create(draft, in: project) })
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 switch added {
@@ -867,10 +847,9 @@ final class ProjectStore {
                     self.lastError = e.message
                     done(.failure(e))
                 case .success(let made):
-                    let id = made.ref.id
+                    let id = made.id
                     self.suppressNotify.insert(id)
-                    let marked = actor.type != .human || new.epic != nil
-                    if marked { self.record(LocalWrite(project: new.projectKey, at: self.now(), marks: [id], items: [:], epics: []), by: actor) }
+                    if actor.type != .human { self.record(LocalWrite(project: new.projectKey, at: self.now(), marks: [id], items: [:], epics: []), by: actor) }
                     self.madeItems[id] = (new.projectKey, self.stub(of: new, made, in: snap), self.now())
                     self.rebuild(new.projectKey)
                     self.publish(DataChange(.projects, projects: [new.projectKey], origin: .user))
@@ -883,18 +862,15 @@ final class ProjectStore {
     }
 
     /// The item as the view shows it until a read holds it.
-    private func stub(of new: NewItem, _ made: MadeItem, in snap: ProjectSnapshot) -> Item {
+    private func stub(of new: NewItem, _ made: ItemRef, in snap: ProjectSnapshot) -> Item {
         let at = now()
         var fields: [String: String] = [:]
         if snap.hasPriority, let id = new.fieldOptions[ProjectSnapshot.priorityFieldId], id != "none",
            let o = StatusOption.priorities.first(where: { $0.id == id }) { fields["Priority"] = o.name }
-        for (name, value) in [(Item.startField, new.startDate), (Item.dueField, new.dueDate), (Item.estimateField, new.estimate)] {
-            if let value { fields[name] = value }
-        }
-        return Item(id: made.ref.id, key: made.ref.key, title: new.title, url: made.ref.url.absoluteString,
+        return Item(id: made.id, key: made.key, title: new.title, url: made.url.absoluteString,
                     statusOptionId: new.fieldOptions[ProjectSnapshot.statusFieldId], fields: fields, assignees: [], labels: new.labelNames,
                     author: snap.me, updatedBy: nil, updatedAt: at, activityAt: at, commentCount: 0, lastComment: nil, mentionsMe: false,
-                    body: new.body, parentId: new.parent, epicId: made.epicError == nil ? new.epic : nil, createdAt: at, pending: true)
+                    body: new.body, parentId: new.parent, createdAt: at, pending: true)
     }
 
     // Runs one change off the main queue, then reloads the project. A change made here is not news.
