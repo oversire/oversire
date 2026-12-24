@@ -263,8 +263,15 @@ public struct ArtifactCreated: Codable, Hashable, Sendable {
 /// The answer of GET /v1/artifacts (artifact.json ArtifactsPage).
 public struct ArtifactsPage: Codable, Hashable, Sendable {
     public var artifacts: [ArtifactRow]
+    public var machines: [ArtifactsMachine]?
 
     public init(artifacts: [ArtifactRow]) { self.artifacts = artifacts }
+}
+
+/// One machine of an all=1 list (artifact.json ArtifactsMachine).
+public struct ArtifactsMachine: Codable, Hashable, Sendable {
+    public var machine: String
+    public var error: String?
 }
 
 /// One stored version of an artifact (artifact.json ArtifactVersion). label is how the version came:
