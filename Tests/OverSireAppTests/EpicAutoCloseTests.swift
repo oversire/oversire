@@ -183,7 +183,7 @@ final class EpicAutoCloseTests: XCTestCase {
 }
 
 /// A mutable value that a test closure writes and the test reads.
-private final class Box<T>: @unchecked Sendable {
+final class Box<T>: @unchecked Sendable {
     private let lock = NSLock()
     private var stored: T
     init(_ v: T) { stored = v }

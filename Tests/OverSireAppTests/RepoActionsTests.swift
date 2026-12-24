@@ -14,7 +14,7 @@ final class RepoActionsTests: XCTestCase {
 
     private var data: TestAppData!
     private var calls: Calls!
-    private var rights: CIOpsTests.Box<AgentPRRights>!
+    private var rights: Box<AgentPRRights>!
     private var specs: [String: ActionSpec] = [:]
     private var savedProjects: ProjectsConfig!
 
@@ -22,10 +22,10 @@ final class RepoActionsTests: XCTestCase {
         savedProjects = PROJECTS_CFG
         data = TestAppData()
         calls = Calls()
-        rights = CIOpsTests.Box(AgentPRRights())
+        rights = Box(AgentPRRights())
         data.prGrouped = [("o/r", [Self.change(5, branch: "OVERSIRE-660/x")])]
         let (calls, rights) = (calls!, rights!)
-        let actions = RepoActions(link: ActionLink(data), ci: CIOpsTests.Rig().ops, rights: { rights.get() },
+        let actions = RepoActions(link: ActionLink(data), rights: { rights.value },
                                   perform: { a, repo, n in calls.add(a, repo, n); return nil })
         specs = Dictionary(uniqueKeysWithValues: actions.specs.map { ($0.id, $0) })
     }
@@ -63,7 +63,7 @@ final class RepoActionsTests: XCTestCase {
         let r = await run("pr.comment", agent: "codex", ["body": .string("Looks good.")])
         guard case .ok = r else { return XCTFail("\(r)") }
         XCTAssertEqual(calls.all.map(\.0), [.comment("Looks good.")])
-        rights.set(AgentPRRights(comment: false))
+        rights.value = AgentPRRights(comment: false)
         let off = await run("pr.comment", agent: "codex", ["body": .string("Again.")])
         XCTAssertEqual(off, .notAllowed("Agents may not comment on pull requests. Turn it on in Settings › Agents › Pull requests."))
         XCTAssertEqual(calls.all.count, 1)
@@ -79,7 +79,7 @@ final class RepoActionsTests: XCTestCase {
     }
 
     func testAgentMergeNeedsShipMerges() async {
-        rights.set(AgentPRRights(merge: true))
+        rights.value = AgentPRRights(merge: true)
         var local = PROJECTS_CFG.local("OVERSIRE")
         local.review.shipMerges = false
         PROJECTS_CFG.setLocal("OVERSIRE", local)
@@ -105,7 +105,7 @@ final class RepoActionsTests: XCTestCase {
         let desk = EventDesk(outlet: outlet)
         desk.machine = { "mba" }
         data.projectStore.events = desk
-        rights.set(AgentPRRights(close: true))
+        rights.value = AgentPRRights(close: true)
         _ = await run("pr.close", agent: "codex")
         await desk.settled()
         let rows = await outlet.rows

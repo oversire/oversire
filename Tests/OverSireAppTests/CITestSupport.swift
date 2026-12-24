@@ -7,39 +7,14 @@ import OverSireTestKit
 final class FakeCIReader: CIDetailReading, @unchecked Sendable {
     private let lock = NSLock()
     private var _jobs: [String: [Job]] = [:]
-    private var _failures: [String: [Failure]] = [:]
     private var _logs: [String: String] = [:]
     private var _runs: [String: Run] = [:]
     private var _counts: [String: Int] = [:]
-    private var held = false
-    private var gate: [CheckedContinuation<Void, Never>] = []
 
     func setRun(_ repo: String, _ run: Run) { lock.withLock { _runs["\(repo)/\(run.id)"] = run } }
     func setJobs(_ repo: String, run: String, _ jobs: [Job]) { lock.withLock { _jobs["\(repo)/\(run)"] = jobs } }
-    func setFailures(_ repo: String, run: String, _ f: [Failure]) { lock.withLock { _failures["\(repo)/\(run)"] = f } }
     func setLog(_ job: String, _ text: String) { lock.withLock { _logs[job] = text } }
     func count(_ name: String) -> Int { lock.withLock { _counts[name] ?? 0 } }
-    /// The `jobs` calls wait until `release()`.
-    func hold() { lock.withLock { held = true } }
-
-    func release() {
-        let waiting = lock.withLock { () -> [CheckedContinuation<Void, Never>] in
-            held = false
-            defer { gate = [] }
-            return gate
-        }
-        waiting.forEach { $0.resume() }
-    }
-
-    private func passGate() async {
-        await withCheckedContinuation { c in
-            let open = lock.withLock { () -> Bool in
-                if held { gate.append(c) }
-                return !held
-            }
-            if open { c.resume() }
-        }
-    }
 
     private func hit(_ name: String) { lock.withLock { _counts[name, default: 0] += 1 } }
 
@@ -50,13 +25,7 @@ final class FakeCIReader: CIDetailReading, @unchecked Sendable {
 
     func jobs(_ repo: String, runId: String) async -> [Job]? {
         hit("jobs")
-        await passGate()
         return lock.withLock { _jobs["\(repo)/\(runId)"] }
-    }
-
-    func failures(_ repo: String, runId: String, jobs: [Job]) async -> [Failure] {
-        hit("failures")
-        return lock.withLock { _failures["\(repo)/\(runId)"] ?? [] }
     }
 
     func rawLog(_ repo: String, jobId: String) async -> String? {

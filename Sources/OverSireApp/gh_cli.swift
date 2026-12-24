@@ -48,11 +48,10 @@ protocol RepoAddressing: Provider { func repoRef(_ path: String) -> RepoRef }
 protocol KnownJobFailures: CIProvider { func failures(_ r: RunRef, jobs: [Job]) async throws -> [Failure] }
 protocol RawLogReading: CIProvider { func rawLog(_ j: JobRef) async throws -> String }
 
-/// The CI reads of the jobs keeper and the CI actions. RepoClient conforms.
+/// The CI reads of ci.explain. RepoClient conforms.
 protocol CIDetailReading: Sendable {
     func run(_ repo: String, id: String) async -> Run?
     func jobs(_ repo: String, runId: String) async -> [Job]?
-    func failures(_ repo: String, runId: String, jobs: [Job]) async -> [Failure]
     func rawLog(_ repo: String, jobId: String) async -> String?
 }
 
@@ -164,30 +163,6 @@ struct RepoClient {
             guard let l = c as? any LogReading else { throw ProviderError.unsupported(.logs) }
             return try await l.log(j, lines: 400).joined(separator: "\n")
         }).get()
-    }
-
-    func pipelines(_ repo: String) async throws -> [Pipeline] {
-        let c = try ci(repo)
-        return try await c.pipelines(Self.repoRef(c, repo))
-    }
-
-    /// nil on success, else the error text.
-    func perform(_ a: RunAction, repo: String, id: String) async -> String? {
-        if case .failure(let e) = await Result(awaiting: { let c = try ci(repo); try await c.perform(a, on: Self.runRef(c, repo, id: id)) }) {
-            return GitHubClient.hint(e)
-        }
-        return nil
-    }
-
-    /// nil on success, else the error text.
-    func rerunJob(repo: String, runId: String, jobId: String) async -> String? {
-        let r = await Result(awaiting: {
-            let c = try ci(repo)
-            guard let jr = c as? any JobRerunning else { throw ProviderError.unsupported(.rerunJob) }
-            try await jr.rerun(JobRef(run: Self.runRef(c, repo, id: runId), id: jobId))
-        })
-        if case .failure(let e) = r { return GitHubClient.hint(e) }
-        return nil
     }
 
     func changes(_ repo: String) async -> [ChangeRequest] {

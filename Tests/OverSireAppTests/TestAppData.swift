@@ -114,13 +114,7 @@ final class TestAppData: AppData {
     lazy var actions = AppActionCatalog(data: self)
     let ciReader = FakeCIReader()
     lazy var ciJobs: CIJobsKeeper = MainActor.assumeIsolated {
-        CIJobsKeeper(reader: ciReader, store: URL(fileURLWithPath: tmp + "/ci-jobs.json"), saveDelay: 0)
-    }
-    /// The repos that `ciRefresh` got.
-    var ciRefreshed: [String] = []
-    func ciRefresh(_ repo: String, done: @escaping (Bool) -> Void) {
-        ciRefreshed.append(repo)
-        done(true)
+        CIJobsKeeper(store: URL(fileURLWithPath: tmp + "/ci-jobs.json"), saveDelay: 0)
     }
     lazy var verify = VerifyBook(bus: bus)
     var insights: InsightsData { verify }
@@ -133,7 +127,7 @@ final class TestAppData: AppData {
 
     func has(_ c: Capability) -> Bool { caps.contains(c) }
     func rerun(repo: String, runs: [Run], failedOnly: Bool) {}
-    func setIgnored(_ runs: [Run], ignored: Bool) {}
+    func setIgnored(repo: String, runs: [Run], ignored: Bool) {}
     /// The count of forced data refreshes.
     var forcedRefreshes = 0
     func refresh(force: Bool, completion: (() -> Void)?) {

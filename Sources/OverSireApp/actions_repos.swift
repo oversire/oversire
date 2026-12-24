@@ -3,10 +3,9 @@ import OverSireCore
 import GitHubKit
 import OverSireAI
 
-// The CI and PR actions. The run writes go through CIOps. The PR actions go through REPO_CLIENT, then reload the repos.
+// The CI and PR actions. The daemon runs the run.* actions. The PR actions go through REPO_CLIENT, then reload the repos.
 struct RepoActions {
     let link: ActionLink
-    let ci: CIOps
     var rights: @Sendable () -> AgentPRRights = { AGENTS.pr }
     /// The PR write. Nil is success, else the error text.
     var perform: @Sendable (ChangeAction, String, Int) async -> String? = { await REPO_CLIENT.perform($0, repo: $1, number: $2) }
@@ -14,8 +13,6 @@ struct RepoActions {
     static let repo = ("string", "The repo, for example oversire/oversire.")
     static let runId = ("string", "The run id.")
     static let number = ("integer", "The PR number.")
-    /// A job log result keeps its last part.
-    static let maxLog = 24_000
 
     var specs: [ActionSpec] {
         let link = link
@@ -24,48 +21,19 @@ struct RepoActions {
             await refresh()
             return err.map { .failed($0) } ?? .ok(summary: ok)
         }
-        let ci = ci
-        // The summary of a run write, and a refusal as notAllowed.
-        let write: (() async throws -> CIActionResult) async -> ActionResult = { body in
-            do { return .ok(summary: try await body().summary) } catch CIOpError.vendor(let m) { return .failed(m) } catch let e as CIOpError { return .notAllowed(e.text) } catch { return .failed(error.localizedDescription) }
-        }
         return [
             ActionSpec(id: "run.rerun", title: "Re-run", help: "Runs a workflow run again. `failedOnly` runs only the failed jobs.", kind: .change,
                        input: ActionSpec.args(["repo": Self.repo, "runId": Self.runId, "failedOnly": ("boolean", "Only the failed jobs.")], required: ["repo", "runId"]),
-                       capability: .rerun) { a in
-                guard let repo = a.string("repo"), let id = a.string("runId") else { return .notAllowed("Give the repo and the run id.") }
-                return await write { try await ci.rerun(repo: repo, run: id, failedOnly: a.bool("failedOnly") == true, by: a.caller.actor) }
-            },
+                       capability: .rerun),
             ActionSpec(id: "run.cancel", title: "Cancel run", help: "Cancels a running workflow run.", kind: .change,
-                       input: ActionSpec.args(["repo": Self.repo, "runId": Self.runId], required: ["repo", "runId"]), capability: .cancel) { a in
-                guard let repo = a.string("repo"), let id = a.string("runId") else { return .notAllowed("Give the repo and the run id.") }
-                return await write { try await ci.cancel(repo: repo, run: id, by: a.caller.actor) }
-            },
+                       input: ActionSpec.args(["repo": Self.repo, "runId": Self.runId], required: ["repo", "runId"]), capability: .cancel),
             ActionSpec(id: "run.rerunJob", title: "Re-run job", help: "Runs one job of a run again.", kind: .change,
                        input: ActionSpec.args(["repo": Self.repo, "runId": Self.runId, "jobId": ("string", "The job id.")], required: ["repo", "runId", "jobId"]),
-                       capability: .rerunJob) { a in
-                guard let repo = a.string("repo"), let id = a.string("runId"), let job = a.string("jobId") else { return .notAllowed("Give the repo, the run id and the job id.") }
-                return await write { try await ci.rerunJob(repo: repo, run: id, job: job, by: a.caller.actor) }
-            },
+                       capability: .rerunJob),
             ActionSpec(id: "run.ignore", title: "Ignore run", help: "Hides a failed or stuck run from the status light, or shows it again.", kind: .change,
-                       input: ActionSpec.args(["repo": Self.repo, "runId": Self.runId, "on": ("boolean", "False shows the run again. Default true.")], required: ["repo", "runId"])) { a in
-                await link.run { d, done in
-                    guard let repo = a.string("repo"), let r = d.grouped.first(where: { $0.0 == repo })?.1.first(where: { $0.id == a.string("runId") }) else {
-                        done(.notAllowed("OverSire has no loaded run \(a.string("runId") ?? "") in \(a.string("repo") ?? "").")); return
-                    }
-                    let on = a.bool("on") ?? true
-                    d.setIgnored([r], ignored: on)
-                    let what = r.status == "completed" ? "the failure of run" : "the stuck run"
-                    done(.ok(summary: on ? "OverSire ignores \(what) \(r.id)." : "Run \(r.id) counts again."))
-                }
-            },
+                       input: ActionSpec.args(["repo": Self.repo, "runId": Self.runId, "on": ("boolean", "False shows the run again. Default true.")], required: ["repo", "runId"])),
             ActionSpec(id: "run.log", title: "Job log", help: "Reads the log of a job. Long logs give their last part.", kind: .read,
-                       input: ActionSpec.args(["repo": Self.repo, "jobId": ("string", "The job id.")], required: ["repo", "jobId"]), capability: .logs) { a in
-                guard let repo = a.string("repo"), let job = a.string("jobId") else { return .notAllowed("Give the repo and the job id.") }
-                guard let log = await REPO_CLIENT.rawLog(repo, jobId: job) else { return .failed("The log of job \(job) is not available.") }
-                let tail = log.count > Self.maxLog ? "…\n" + String(log.suffix(Self.maxLog)) : log
-                return .ok(summary: tail)
-            },
+                       input: ActionSpec.args(["repo": Self.repo, "jobId": ("string", "The job id.")], required: ["repo", "jobId"]), capability: .logs),
             ActionSpec(id: "repo.catalogRefresh", title: "Refresh the repo list",
                        help: "Fetches the repos of a GitHub owner again. A client app uses it for the repo picker.", kind: .change,
                        input: ActionSpec.args(["owner": ("string", "The owner login. Leave out to fetch the owner list and all repos.")])),

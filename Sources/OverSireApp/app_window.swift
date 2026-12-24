@@ -36,8 +36,6 @@ protocol AppData: AnyObject {
     var ciAssist: CIAssist { get }
     var epicAutoClose: EpicAutoClose { get }
     var ciJobs: CIJobsKeeper { get }
-    /// Fetches the runs and the PRs of one repo once. `done` gets false when the fetch failed.
-    func ciRefresh(_ repo: String, done: @escaping (Bool) -> Void)
     var stats: WorkStats { get }
     var busy: BusyTracker { get }
     var updater: Updater { get }
@@ -56,7 +54,7 @@ protocol AppData: AnyObject {
     /// The main window. Nil in tests.
     var pages: AppWindow? { get }
     func rerun(repo: String, runs: [Run], failedOnly: Bool)
-    func setIgnored(_ runs: [Run], ignored: Bool)
+    func setIgnored(repo: String, runs: [Run], ignored: Bool)
     func refresh(force: Bool, completion: (() -> Void)?)
     /// True when an account has the feature. Pages hide what no account has.
     func has(_ c: Capability) -> Bool

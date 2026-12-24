@@ -135,16 +135,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     /// The autopilot engine of each project (OVERSIRE-1099).
     lazy var pilot = QueuePilot(writes: STORE_WRITES, store: projectStore, queue: queue, reviews: REVIEWS, agents: agentIndex, events: EVENTS)
     lazy var queueLog = QueueLogBook()
-    lazy var ciOps = CIOps(accounts: ENV, rights: { AGENTS.ci }, tracked: { Set(REPOS) }, desk: { EVENTS },
-                           refresh: { [weak self] repo in
-                               await withCheckedContinuation { (c: CheckedContinuation<Void, Never>) in
-                                   DispatchQueue.main.async {
-                                       guard let self else { c.resume(); return }
-                                       self.ciRefresh(repo) { _ in c.resume() }
-                                   }
-                               }
-                           })
-    lazy var actions = AppActionCatalog(data: self, ci: ciOps)
+    lazy var actions = AppActionCatalog(data: self)
     /// One instance, so the per-account gate holds across calls.
     private var madePublisher: MirrorPublisher?
     /// Sends the settings and the catalog to the mirror of home. It runs only on the app that holds the automations lease.
@@ -295,7 +286,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             return
         }
         guard !repos.isEmpty else { done(true); return }
-        let request = VendorRefresh(repos: repos, wait: 20, marks: EVENTS.rerunMarks(repos))
+        let request = VendorRefresh(repos: repos, wait: 20)
         Task { @MainActor in
             let a = await vendorReader.read(request)
             done(a.done && !a.failed.contains { repos.contains($0.place) })
@@ -452,7 +443,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     }()
     let rateLimit = RateLimitMonitor()
     lazy var ciJobs: CIJobsKeeper = MainActor.assumeIsolated {
-        CIJobsKeeper(reader: REPO_CLIENT, store: URL(fileURLWithPath: CONFIG_DIR).appendingPathComponent("cache/ci-jobs.json"))
+        CIJobsKeeper(store: URL(fileURLWithPath: CONFIG_DIR).appendingPathComponent("cache/ci-jobs.json"))
     }
     let updater = Updater()
     lazy var relay: LiveSync = {
@@ -578,6 +569,12 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         popover.animates = true
         popover.delegate = self
         applySystemAppearance()   // pins NSApp.appearance + popover.appearance from defaults
+        IGNORED.changed = { [weak self] in
+            guard let self else { return }
+            updateIcon()
+            (popover.contentViewController as? TabVC)?.rebuildContent()
+            bus.post(DataChange(.runs, origin: .user))
+        }
 
         // System-wide light/dark toggle. NSApp.effectiveAppearance is unreliable for
         // .accessory apps, so we listen for the canonical distributed notification.
@@ -1201,32 +1198,32 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
 
     func rerun(repo: String, runs: [Run], failedOnly: Bool) {
         guard !runs.isEmpty else { return }
-        let action: RunAction = failedOnly ? .rerunFailed : .rerun
+        let actions = actions
         Task {
             var errors: [String] = []
             for r in runs {
-                if let e = await REPO_CLIENT.perform(action, repo: repo, id: r.id) { errors.append("\(r.workflowName ?? r.name): \(e)") }
+                let args: [String: JSONValue] = ["repo": .string(repo), "runId": .string(r.id), "failedOnly": .bool(failedOnly)]
+                switch await actions.run("run.rerun", ActionArgs(.object(args))) {
+                case .ok: break
+                case .failed(let e), .notAllowed(let e): errors.append("\(r.workflowName ?? r.name): \(e)")
+                }
             }
             DispatchQueue.main.async {
                 if errors.isEmpty {
-                    log.info("Re-run (\(action.rawValue)) requested for \(runs.count) run(s) in \(repo)")
+                    log.info("Re-run requested for \(runs.count) run(s) in \(repo)")
                 } else {
                     log.error("Re-run failed in \(repo): \(errors.joined(separator: "; "))")
                     self.notify(.rerunFailed(repo: repo, runs[0], errors: errors))
-                }
-                // GitHub queues the new attempt a moment after the request.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-                    self.readByDaemon([repo]) { _ in }
                 }
             }
         }
     }
 
-    func setIgnored(_ runs: [Run], ignored: Bool) {
-        IGNORED.set(runs, ignored: ignored)
-        updateIcon()
-        (popover.contentViewController as? TabVC)?.rebuildContent()
-        bus.post(DataChange(.runs, origin: .user))
+    func setIgnored(repo: String, runs: [Run], ignored: Bool) {
+        for r in runs {
+            actions.click("run.ignore", ["repo": .string(repo), "runId": .string(r.id), "on": .bool(ignored)], in: nil,
+                          done: { _ in STORE_WRITES.syncNow() })
+        }
     }
 
     // Git branch and HEAD of the worktrees. At most once a minute, or on demand.
@@ -1786,8 +1783,6 @@ extension GHActionsBar: ConfigApplying {
 }
 
 extension GHActionsBar: RelaySink {
-    func ciRefresh(_ repo: String, done: @escaping (Bool) -> Void) { readByDaemon([repo], done: done) }
-
     func relayRefresh(repos: [String], done: @escaping (Bool) -> Void) {
         if MODE == .client { readByDaemon(repos, done: done); return }
         hintDaemon(VendorRefresh(repos: repos, hint: true), done: done)

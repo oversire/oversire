@@ -2,13 +2,12 @@ import Foundation
 import OverSireCore
 import OverSireAI
 
-// The read actions. They read what the app holds and make no tracker or code host calls,
-// except the jobs of one run. Each result has a short summary and JSON data of at most `JSONValue.readLimit` bytes.
+// The read actions. They read what the app holds and make no tracker or code host calls. Each result has a short summary and JSON data of at most `JSONValue.readLimit` bytes.
 struct ReadActions {
     let link: ActionLink
 
     var specs: [ActionSpec] {
-        [workContext, prList, prGet, runList, runGet, sessionList, questionList, queueList, insightsSummary]
+        [workContext, prList, prGet, sessionList, questionList, queueList, insightsSummary]
     }
 
     private var workContext: ActionSpec {
@@ -63,63 +62,6 @@ struct ReadActions {
                 o["runs"] = .array(runs.map { Self.run(r, $0, d) })
                 done(Self.ok("\(r)#\(n) \(p.title) (\(p.state.lowercased())).", .object(o)))
             }
-        }
-    }
-
-    private var runList: ActionSpec {
-        let link = link
-        return ActionSpec(id: "run.list", title: "Runs", help: "Lists the loaded workflow runs, newest first, with their item key. `failed` true: only the failures that count "
-                   + "(the latest run of each workflow, not ignored). Returns {runs, total}.", kind: .read,
-                   input: ActionSpec.args(["repo": RepoActions.repo, "failed": ("boolean", "Only the failing runs."), "branch": ("string", "Only runs on this branch."),
-                                           "limit": ("integer", "Default 30, at most 200.")])) { a in
-            await link.run { d, done in
-                let only = a.string("repo").flatMap { $0.isEmpty ? nil : $0 }
-                let groups = d.grouped.filter { g in only.map { g.0.caseInsensitiveCompare($0) == .orderedSame } ?? true }
-                var list = a.bool("failed") == true ? failingRuns(groups) : groups.flatMap { g in g.1.map { (repo: g.0, run: $0) } }
-                if let b = a.string("branch"), !b.isEmpty { list = list.filter { $0.run.headBranch == b } }
-                list.sort { $0.run.lastActivity > $1.run.lastActivity }
-                let rows = list.prefix(Self.limit(a, 30)).map { Self.run($0.repo, $0.run, d) }
-                done(Self.ok("\(list.count) run\(list.count == 1 ? "" : "s")\(a.bool("failed") == true ? " failing" : "").",
-                             .object(["runs": .array(rows), "total": .int(list.count)])))
-            }
-        }
-    }
-
-    private var runGet: ActionSpec {
-        let link = link
-        return ActionSpec(id: "run.get", title: "Run", help: "Reads one loaded workflow run with its jobs, the failed steps of each job and the saved AI explanation. "
-                   + "Read a job log with run.log.", kind: .read,
-                   input: ActionSpec.args(["repo": RepoActions.repo, "runId": RepoActions.runId, "jobs": ("boolean", "Read the jobs. Default true.")], required: ["repo", "runId"])) { a in
-            guard let r = a.string("repo"), let id = a.string("runId") else { return .notAllowed("Give the repo and the run id.") }
-            let found: (JSONValue, Run, [Job]?)? = await link.main(nil) { d, done in
-                guard let run = d.grouped.first(where: { $0.0.caseInsensitiveCompare(r) == .orderedSame })?.1.first(where: { $0.id == id }) else { done(nil); return }
-                var o = Self.run(r, run, d).object ?? [:]
-                if let e = d.ciAssist.explanation(run) { o["explanation"] = .object(["cause": .string(e.cause), "fix": .string(e.fix), "confidence": .string("\(e.confidence)")]) }
-                done((.object(o), run, jobsCache[id].flatMap { $0.updatedAt == run.updatedAt ? $0.jobs : nil }))
-            }
-            guard let (base, run, cached) = found else { return .notAllowed("OverSire has no loaded run \(id) in \(r).") }
-            var o = base.object ?? [:]
-            if a.bool("jobs") ?? true {
-                var jobs = cached
-                if jobs == nil, let fetched = await WorkContext.readJobs(r, id) {
-                    jobs = fetched
-                    await MainActor.run { jobsCache[id] = (run.updatedAt, fetched) }
-                }
-                if let jobs {
-                    o["jobs"] = .array(jobs.map { j in
-                        var x: [String: JSONValue] = ["id": .string(j.id), "name": .string(j.name)]
-                        if let s = j.status { x["status"] = .string(s) }
-                        if let c = j.conclusion { x["conclusion"] = .string(c) }
-                        if let u = j.url { x["url"] = .string(u) }
-                        let bad = (j.steps ?? []).filter { $0.conclusion == "failure" }.map { JSONValue.string($0.name) }
-                        if !bad.isEmpty { x["failedSteps"] = .array(bad) }
-                        return .object(x)
-                    })
-                } else {
-                    o["notes"] = .array([.string("The jobs did not load.")])
-                }
-            }
-            return Self.ok("\(run.workflowName ?? run.name) #\(run.number): \(run.conclusion ?? run.status).", .object(o))
         }
     }
 
