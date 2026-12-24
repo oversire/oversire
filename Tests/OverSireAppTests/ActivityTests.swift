@@ -151,17 +151,6 @@ final class ActivityTests: XCTestCase {
     }
 
     @MainActor
-    func testUnreadCountFollowsTheReadMarks() {
-        let d = TestAppData()
-        receive(d, ActivityEntry.make(projectKey: ref.storeKey, itemId: "u-2", change: .added, actor: nil, url: "", at: Date(), itemKey: "OVERSIRE-2"))
-        XCTAssertEqual(d.projectStore.unreadCount(), 1)
-        XCTAssertTrue(d.projectStore.isUnread(itemId: "u-2"))
-        d.projectStore.markRead(itemId: "u-2")
-        XCTAssertEqual(d.projectStore.unreadCount(), 0)
-        XCTAssertFalse(d.projectStore.isUnread(itemId: "u-2"))
-    }
-
-    @MainActor
     func testAMarkOfTheOtherMacMakesTheItemRead() async throws {
         let d = TestAppData()
         let marks = ReadMarks(writes: d.writes)

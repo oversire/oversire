@@ -29,6 +29,32 @@ final class ForwardCalls: @unchecked Sendable {
     }
 }
 
+extension FakeTracker {
+    /// The daemon side of the actions that make an item and send a file (OVERSIRE-1264).
+    var daemon: @Sendable (MemberCallRequest) async throws -> AppCallResult {
+        { [self] r in
+            func text(_ k: String) -> String { r.args[k]?.string ?? "" }
+            do {
+                switch r.action {
+                case "item.create":
+                    let ref = try await create(ItemDraft(title: text("title"), bodyMarkdown: r.args["body"]?.string, status: r.args["status"]?.string), in: project)
+                    let data: JSONValue = .object(["key": .string(ref.key), "id": .string(ref.id), "url": .string(ref.url.absoluteString)])
+                    return AppCallResult(id: "m", status: .ok, summary: "\(ref.key) is made.", data: data)
+                case "item.attach":
+                    let ref = ItemRef(project: project, id: text("id"), key: text("key"), url: URL(string: text("url"))!)
+                    let file = AttachmentUpload(name: text("name"), mimeType: text("mimeType"), data: Data(base64Encoded: text("data")) ?? Data())
+                    let id = try await attach(file, to: ref)
+                    return AppCallResult(id: "m", status: .ok, summary: "attached", data: .object(["id": .string(id)]))
+                default:
+                    return AppCallResult(id: "m", status: .notAllowed, summary: "No action \(r.action).")
+                }
+            } catch {
+                return AppCallResult(id: "m", status: .failed, summary: error.localizedDescription)
+            }
+        }
+    }
+}
+
 final class SessionStarterTests: XCTestCase {
     private final class Terminal: AgentTerminal, @unchecked Sendable {
         var opened: [(path: String, title: String, command: String, prompt: String)] = []
@@ -65,6 +91,11 @@ final class SessionStarterTests: XCTestCase {
     private func starter(_ r: EpicRig? = nil, filing: ItemFiling? = nil) -> SessionStarter {
         let r = r ?? rig!
         let ref = r.fake.project, rt = runtime!, tm = term!, roots = self.roots, has = hasTerminal
+        // A client test sets its own `forward` before this.
+        if r.d.actions.forward == nil {
+            r.d.actions.full = true
+            r.d.actions.forward = r.fake.daemon
+        }
         return SessionStarter(project: { $0 == ref.storeKey ? ref : nil }, filing: filing ?? .catalog(r.d.actions, store: r.d.projectStore),
                               terminal: { has ? tm : nil }, hostFiles: { rt }, root: { roots[$0] })
     }

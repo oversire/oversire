@@ -265,11 +265,11 @@ final class ProjectStoreRemoteTests: XCTestCase {
             h.seed()
             let new = NewItem(projectKey: h.key, title: "New", body: "", fieldOptions: [:])
             let made = try await withCheckedThrowingContinuation { c in h.store.create(new) { c.resume(with: $0) } }
-            let count = { h.store.snapshots[h.key]?.items.filter { $0.id == made.ref.id }.map { $0.pending ?? false } }
+            let count = { h.store.snapshots[h.key]?.items.filter { $0.id == made.id }.map { $0.pending ?? false } }
             XCTAssertEqual(count(), [true])
             if comes {
                 var item = h.item(9)
-                item = Item(id: made.ref.id, key: made.ref.key, title: "New", url: item.url, statusOptionId: h.todo, fields: [:], assignees: [],
+                item = Item(id: made.id, key: made.key, title: "New", url: item.url, statusOptionId: h.todo, fields: [:], assignees: [],
                             labels: [], author: "me", updatedBy: nil, updatedAt: item.updatedAt, activityAt: item.activityAt, commentCount: 0,
                             lastComment: nil, mentionsMe: false, parentId: nil)
                 h.posted = []
@@ -301,14 +301,6 @@ final class ProjectStoreRemoteTests: XCTestCase {
             ("a status of an agent", { h in
                 await h.click(by: agent)
                 return [VendorMark(kind: .item, id: h.item(1).id, status: h.done, actor: agent)]
-            }),
-            ("a title of an agent", { h in
-                await ok { h.store.edit(itemId: h.item(1).id, ItemPatch(title: "T"), by: agent, done: $0) }
-                return [VendorMark(kind: .item, id: h.item(1).id, actor: agent)]
-            }),
-            ("closed sub-items", { h in
-                await ok { h.store.closeSubItems([h.item(2).id], parentId: h.item(1).id, done: $0) }
-                return [VendorMark(kind: .item, id: h.item(2).id, status: h.done, actor: .user)]
             }),
             ("an epic", { h in
                 let epic: Epic = try await withCheckedThrowingContinuation { c in

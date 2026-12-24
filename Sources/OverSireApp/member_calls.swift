@@ -12,7 +12,7 @@ struct MemberCalls {
     /// They change this Mac, read the mirror that this Mac holds, or read the daemons directly.
     static let local: Set<String> = [
         "machine.list", "machine.mode",
-        "session.list", "session.history", "session.tail", "session.reveal", "item.favorite", "item.markRead",
+        "session.list", "session.history", "session.tail", "session.reveal",
         "pr.get", "pr.list", "insights.summary",
         "app.loginItem", "app.setLoginItem",
         // They hold a token or change the Keychain of this Mac.

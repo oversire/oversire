@@ -341,18 +341,6 @@ final class AppCallsTests: XCTestCase {
         XCTAssertEqual(seen, [.cli(agent: "codex")])
     }
 
-    func testRunsItemCommentForCli() async throws {
-        let rig = try await EpicRig()
-        let item = rig.items[0]
-        let posted = Posted()
-        let calls = AppCalls(catalog: rig.d.actions) { await posted.add($0) }
-        await calls.handle(AppCall(id: "c5", action: "item.comment", args: .object(["key": .string(item.key), "body": .string("Done in the CLI.")]), agent: "codex"))
-        let r = await posted.results
-        XCTAssertEqual(r.first?.status, .ok, r.first?.summary ?? "")
-        let comments = try await rig.fake.comments(item)
-        XCTAssertEqual(comments.map(\.body), ["Done in the CLI."])
-    }
-
     func testMemberActorVia() {
         let c = ActionCaller.member(machine: "mba", name: "Fritz")
         XCTAssertEqual(c.actor, EventActor(type: .human, name: nil, via: "app@mba"))

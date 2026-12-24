@@ -32,16 +32,6 @@ final class ItemAreaBook {
         return records.values.first { $0.item.key.uppercased() == k }?.areas ?? []
     }
 
-    /// Saves the clean tags with source user and gives them back. No tags keeps a record: the user chose none.
-    @discardableResult
-    func save(_ tags: [String], for ref: ItemRef, now: Date = Date()) -> [String] {
-        let r = ItemAreas(item: ref, areas: ItemAreas.clean(tags), source: .user, updatedAt: now)
-        records[r.id] = r
-        writes.put(r)
-        NotificationCenter.default.post(name: Self.changed, object: self)
-        return r.areas
-    }
-
     /// Area → the first running key that has it.
     func busy(running keys: [String]) -> [String: String] {
         var out: [String: String] = [:]

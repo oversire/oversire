@@ -14,15 +14,6 @@ final class ProjectStoreSeenTests: XCTestCase {
         return d.projectStore
     }
 
-    func testMarkReadCallsOnSeenTwice() {
-        let s = store()
-        var seen: [String] = []
-        s.onSeen = { id, key in seen.append("\(id ?? "-") \(key ?? "-")") }
-        s.markRead(itemId: "i1")
-        s.markRead(itemId: "i1")
-        XCTAssertEqual(seen, ["i1 SLING-1", "i1 SLING-1"], "an item that is read already also clears")
-    }
-
     func testSeenKeyResolvesId() {
         let s = store()
         var seen: [String] = []

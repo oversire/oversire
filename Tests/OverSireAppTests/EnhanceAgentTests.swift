@@ -495,6 +495,8 @@ final class EnhanceTicketTests: XCTestCase {
             store.seed(ProjectSnapshot(summary: summary, statusOptions: [], items: items, fetchedAt: Date(), me: "me"))
         }
         let daemon = FakeDaemon()
+        let calls = ForwardCalls()
+        data.actions.forward = calls.forward
         let host = LocalMachineRuntime(machine: "mba", client: DaemonClient(base: DaemonClient.loopback, token: nil, http: daemon), pause: { _ in })
         _ = try await host.refresh()
         let app = { () -> (EnhanceAgent, AgentIndex) in
@@ -547,10 +549,11 @@ final class EnhanceTicketTests: XCTestCase {
         await fulfillment(of: [applied], timeout: 5)
         XCTAssertNil(err)
         XCTAssertEqual(agent.state(target), .applied(accepted: false))
-        let body = try await fake.detail(ticket).item.body ?? ""
+        XCTAssertEqual(calls.actions, ["item.update"])
+        let body = calls.args[0]["patch"].flatMap { try? MirrorCodec.value(ItemPatch.self, from: $0) }?.bodyMarkdown ?? ""
         XCTAssertTrue(body.hasPrefix("## Problem\nThe sync drops labels."), body)
         XCTAssertTrue(body.hasSuffix("## Original note\n\nlabel sync is broken"), body)
-        let rels = try await fake.relations(of: ticket)
+        let rels = calls.args[0]["relations"].flatMap { try? MirrorCodec.value([ItemRelation].self, from: $0) } ?? []
         XCTAssertEqual(Set(rels), [ItemRelation(kind: .blockedBy, item: blocker), ItemRelation(kind: .relatesTo, item: twin)],
                        "a ticket has no duplicate action: the duplicate is a relates to")
 

@@ -180,9 +180,8 @@ final class PlannerTests: XCTestCase {
 
     func testAreasAndBusy() {
         let book = ItemAreaBook(writes: writes())
-        XCTAssertEqual(book.save(["API", "status page", "api", "bad/tag"], for: ref(2)), ["api", "status-page"])
-        XCTAssertEqual(book.records[ItemAreas.id(of: ref(2))]?.source, .user)
-        book.save(["ui"], for: ref(3))
+        book.seed(ItemAreas(item: ref(2), areas: ItemAreas.clean(["API", "status page", "api", "bad/tag"]), source: .user, updatedAt: Date()))
+        book.seed(ItemAreas(item: ref(3), areas: ["ui"], source: .user, updatedAt: Date()))
         XCTAssertEqual(book.areas(key: "oversire-2"), ["api", "status-page"])
         XCTAssertEqual(book.busy(running: ["OVERSIRE-3", "OVERSIRE-2", "OVERSIRE-7"]), ["api": "OVERSIRE-2", "status-page": "OVERSIRE-2", "ui": "OVERSIRE-3"])
     }

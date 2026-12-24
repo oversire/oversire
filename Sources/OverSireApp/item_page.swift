@@ -1318,8 +1318,8 @@ final class ItemPage: Page, NSTextFieldDelegate {
                                            + "An area has lower-case letters, digits and hyphens. At most \(ItemAreas.maxAreas) areas.",
                                        buttons: ["Save", "Cancel"], accessory: f, focus: f))
         guard r.button == 0 else { return }
-        data.areas.save(f.stringValue.split(separator: ",").map(String.init), for: ref)
-        reload()
+        let areas = f.stringValue.split(separator: ",").map { JSONValue.string(String($0)) }
+        data.actions.run("item.setAreas", ["key": .string(item.key), "areas": .array(areas)]) { [weak self] in self?.saved($0) }
     }
 
     private func suggestion(_ item: Item) -> NSView {

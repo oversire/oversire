@@ -244,16 +244,6 @@ public final class PlaneTracker: Tracker, IntakeCreating, AttachmentUploading, A
                                body: ["comment_html": PlaneMarkup.html(fromMarkdown: markdown)])
     }
 
-    /// Adds me and keeps the other assignees.
-    public func assignMe(_ i: ItemRef) async throws {
-        let me = try await me()
-        let o = try await api.send("GET", "\(ws)/projects/\(i.project.id)/issues/\(i.id)/") as? [String: Any]
-        var ids = (o?["assignees"] as? [Any] ?? []).compactMap { PlaneAPI.id($0) ?? PlaneAPI.id(($0 as? [String: Any])?["id"]) }
-        if ids.contains(me.id) { return }
-        ids.append(me.id)
-        try await update(i, ItemPatch(assignees: ids))
-    }
-
     // MARK: Plane description HTML (for the OverSire block merge)
 
     public func descriptionHTML(_ i: ItemRef) async throws -> String {

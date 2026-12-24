@@ -358,33 +358,6 @@ final class ActionCatalogTests: XCTestCase {
         XCTAssertTrue(rows.isEmpty, "a refusal writes no row")
     }
 
-    func testItemActionsExplainBadArgs() async {
-        let d = seeded()
-        let missing = await d.actions.run("item.setStatus", ActionArgs(.object(["status": .string("Done")])))
-        guard case .notAllowed = missing else { return XCTFail("\(missing)") }
-        let unknown = await d.actions.run("item.setStatus", ActionArgs(.object(["key": .string("SLING-404"), "status": .string("Done")])))
-        XCTAssertEqual(unknown, .notAllowed("OverSire has no loaded item SLING-404."))
-        let status = await d.actions.run("item.setStatus", ActionArgs(.object(["key": .string("SLING-1"), "status": .string("Shipped")])))
-        XCTAssertEqual(status, .notAllowed("SLING has no status Shipped. It has: Todo, Done."))
-        let action = await d.actions.run("no.such", ActionArgs(.object([:])))
-        XCTAssertEqual(action, .notAllowed("No action no.such."))
-    }
-
-    func testSetStatusRefusesAParentWithOpenSubItems() async {
-        let d = seeded()
-        let snap = d.projectStore.snapshots.values.first!
-        let child = Item(id: "i9", key: "SLING-9", title: "Child", url: "", statusOptionId: "s1", fields: [:], assignees: [], labels: [],
-                         author: nil, updatedBy: nil, updatedAt: Date(), activityAt: Date(), commentCount: 0, lastComment: nil, mentionsMe: false,
-                         parentId: "i1")
-        d.projectStore.seed(ProjectSnapshot(summary: snap.summary, statusOptions: snap.statusOptions, items: snap.items + [child], fetchedAt: Date()))
-        let r = await d.actions.run("item.setStatus", ActionArgs(.object(["key": .string("SLING-1"), "status": .string("Done")])))
-        XCTAssertEqual(r, .notAllowed("SLING-1 has 1 open sub-item. Close it first. Set subItems to true (CLI: --sub-items), or set force to true."))
-        let forced = await d.actions.run("item.setStatus", ActionArgs(.object(["key": .string("SLING-1"), "status": .string("Done"), "force": .bool(true)])))
-        if case .notAllowed = forced { XCTFail("force passes the check: \(forced)") }
-        let open = await d.actions.run("item.setStatus", ActionArgs(.object(["key": .string("SLING-1"), "status": .string("Todo")])))
-        if case .notAllowed = open { XCTFail("an open state passes the check: \(open)") }
-    }
-
     func testPageActionsMapToSpecs() {
         let catalog = TestAppData().actions
         let pr: [ChangeAction] = [.approve(nil), .approve("ok"), .requestChanges("fix"), .comment("hi"), .merge(.rebase), .close]
@@ -519,20 +492,6 @@ final class ActionCatalogTests: XCTestCase {
         XCTAssertEqual(ok, .ok(summary: "Epic Review desk is done."))
         let snap = await rig.snapshot()
         XCTAssertEqual(snap?.epic(rig.epic.id)?.state, .done)
-    }
-
-    func testCreateItemWithEpic() async throws {
-        let rig = try await EpicRig()
-        let r = await rig.d.actions.run("item.create", args(["project": .string("FAKE"), "title": .string("New one"), "epic": .string("Review desk")]))
-        guard case .ok(let summary, let data) = r else { return XCTFail("\(r)") }
-        XCTAssertTrue(summary.hasSuffix(" in Review desk."), summary)
-        let key = try XCTUnwrap(data?["key"]?.string)
-        await until("the snapshot has the item") { await rig.snapshot()?.items.contains { $0.key == key } == true }
-        let snap = await rig.snapshot()
-        let made = try XCTUnwrap(snap?.items.first { $0.key == key })
-        XCTAssertEqual(made.epicId, rig.epic.id)
-        let bad = await rig.d.actions.run("item.create", args(["project": .string("FAKE"), "title": .string("Two"), "epic": .string("Nope")]))
-        XCTAssertEqual(bad, .notAllowed("FAKE has no epic Nope. It has: e1 Review desk."))
     }
 
     func testEpicListCreateUpdateAndAddItems() async throws {
@@ -822,17 +781,6 @@ final class ActionCatalogTests: XCTestCase {
         XCTAssertEqual(f, .notAllowed("machine.mode runs only on the Mac where you click it."))
     }
 
-    // OVERSIRE-536
-    func testItemCreateGivesIdAndURL() async throws {
-        let rig = try await EpicRig(items: 0, epics: [])
-        let r = await rig.d.actions.run("item.create", ActionArgs(.object(["project": .string("FAKE"), "title": .string("Made")])))
-        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
-        let items = try await rig.fake.items(rig.fake.project, since: nil, limit: 10)
-        XCTAssertEqual(data["key"]?.string, items.first?.key)
-        XCTAssertEqual(data["id"]?.string, items.first?.id)
-        XCTAssertEqual(data["url"]?.string, items.first?.url)
-    }
-
     /// The new item sheet makes items through the catalog. A direct `store.create(` fails on a client.
     func testSheetsDoNotCreateItemsDirectly() throws {
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/OverSireApp").standardized
@@ -902,8 +850,8 @@ final class ActionCatalogTests: XCTestCase {
 
     func testFullModeRunsHere() async {
         let d = seeded()
-        XCTAssertNil(d.actions.sentText("item.setStatus"))
-        XCTAssertFalse(d.actions.forwards("item.setStatus"))
+        XCTAssertNil(d.actions.sentText("project.refresh"))
+        XCTAssertFalse(d.actions.forwards("project.refresh"))
     }
 
     // OVERSIRE-1252: an action with no body goes to the daemon in both modes.
@@ -917,7 +865,7 @@ final class ActionCatalogTests: XCTestCase {
             catalog.full = full
             let r = await catalog.run("test.daemon", ActionArgs())
             XCTAssertEqual(r, .ok(summary: "Done."), "full \(full)")
-            XCTAssertEqual(catalog.forwards("item.setStatus"), !full, "full \(full)")
+            XCTAssertEqual(catalog.forwards("project.refresh"), !full, "full \(full)")
         }
     }
 

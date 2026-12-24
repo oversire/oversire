@@ -9,17 +9,7 @@ struct NewItem {
     var fieldOptions: [String: String]      // field id ("state", "priority") → option id
     var labels: [String] = []               // label ids
     var parent: String?                     // item id
-    var epic: EpicID? = nil
-    var startDate: String? = nil            // "YYYY-MM-DD"
-    var dueDate: String? = nil
-    var estimate: String? = nil
     var labelNames: [String] = []           // the names of `labels`, for the stub
-}
-
-/// What `create` made. `epicError` is nil when there is no epic step or the step worked.
-struct MadeItem {
-    let ref: ItemRef
-    let epicError: String?
 }
 
 /// One field change of an item that the tracker took and that no read shows yet.
@@ -30,7 +20,6 @@ enum LocalChange: Equatable {
     case priority(String?)     // name as in fields["Priority"]; nil removes it
     case parent(String?)       // parent item id; nil removes it
     case epic(EpicID?)
-    case labels([String])      // label names as in Item.labels
     case field(name: String, value: String?)   // fields[name]; nil removes it
 }
 
@@ -60,7 +49,6 @@ extension TrackerDirectory {
 
 /// Optional tracker features that the store uses when a tracker has them.
 protocol MemberListing: Tracker { func memberNames() async -> [String: String] }
-protocol SelfAssigning: Tracker { func assignMe(_ i: ItemRef) async throws }
 protocol StatusTimeline: Tracker { func timeline(_ i: ItemRef, statuses: [StatusOption], current: String?) async throws -> [ActivityEntry] }
 protocol IntakeKeying: Tracker { func intakeSequences(_ p: ProjectRef) async throws -> [String: Int] }
 /// The intake items with a status other than pending, for example snoozed ones.
@@ -489,16 +477,6 @@ final class ProjectStore {
 
     func seen(itemId: String) { onSeen?(itemId, item(itemId)?.item.key) }
 
-    func markRead(itemId: String) {
-        guard !itemId.isEmpty else { return }
-        // An item that is read already also clears its notices.
-        seen(itemId: itemId)
-        let key = item(itemId)?.item.key ?? activityCache.first { $0.itemId == itemId }.flatMap(key(of:))
-        guard let key, marks.read(key, at: now()) else { return }
-        unread = nil
-        publish(DataChange(.projects, origin: .user))
-    }
-
     func markActivityRead(_ id: String) {
         guard readActivity.insert(id).inserted else { return }
         save()
@@ -529,12 +507,9 @@ final class ProjectStore {
         return (tracker(of: ref) as? any IntakePage)?.intakeURL(ref) ?? snap.summary.url
     }
 
-    /// `labelNames`: the names of `patch.labels`. The view shows them until the next read.
-    func update(itemId: String, _ patch: ItemPatch, failure: String, by actor: EventActor = .user, labelNames: [String]? = nil,
-                done: @escaping (Bool) -> Void) {
+    func update(itemId: String, _ patch: ItemPatch, failure: String, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
         if refusesClose(itemId, to: patch.status) { done(false); return }
-        var local = item(itemId).map { ProjectStore.localChanges(patch, in: $0.snap) } ?? []
-        if let labelNames { local.append(.labels(labelNames)) }
+        let local = item(itemId).map { ProjectStore.localChanges(patch, in: $0.snap) } ?? []
         write(itemId, by: actor, failure: failure, patch: local, done: done) { c, ref in
             try await c.update(ref, patch)
         }
@@ -591,19 +566,6 @@ final class ProjectStore {
         }
     }
 
-    /// One write for the title, the body, the dates and the estimate of the patch.
-    func edit(itemId: String, _ patch: ItemPatch, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
-        let before = item(itemId)
-        let local = before.map { ProjectStore.localChanges(patch, in: $0.snap) } ?? []
-        let done = { [events] (ok: Bool) in
-            if ok, let b = before { events.edited(b.item, in: b.snap, patch: patch, by: actor) }
-            done(ok)
-        }
-        write(itemId, by: actor, failure: nil, patch: local, done: done) { c, ref in
-            try await c.update(ref, patch)
-        }
-    }
-
     /// The fields of one item from the tracker, not from the snapshot. The editor reads it before a save.
     /// A loaded item, or an index stub past the item limit. A stub uses the project URL: the tracker reads by id.
     private func readTarget(_ key: String) -> (ProjectSnapshot, ItemRef)? {
@@ -628,36 +590,11 @@ final class ProjectStore {
         }
     }
 
-    func relate(itemId: String, _ patch: RelationPatch, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
-        write(itemId, by: actor, failure: nil, done: done) { c, ref in
-            guard let r = c as? any RelationManaging else { throw ProviderError.unsupported(.relations) }
-            try await r.apply(patch, to: ref)
-        }
-    }
-
     /// Adds a link to the item. A failure sets `lastError` to the message of the tracker.
     func addLink(itemId: String, url: URL, title: String, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
         write(itemId, by: actor, failure: nil, done: done) { c, ref in
             guard let l = c as? any LinkManaging else { throw ProviderError.unsupported(.links) }
             try await l.addLink(ref, url: url, title: title)
-        }
-    }
-
-    /// Uploads a file to the item and gives the attachment id. It does not refresh the project.
-    func attach(itemId: String, _ file: AttachmentUpload, done: @escaping (Result<String, ProviderError>) -> Void) {
-        guard let found = item(itemId), let ref = found.item.ref(in: found.snap.summary.ref) else { done(.failure(.notFound)); return }
-        attach(file, to: ref, done: done)
-    }
-
-    /// Uploads a file to an item that the store may not hold yet, for example a new intake item. Home only.
-    func attach(_ file: AttachmentUpload, to ref: ItemRef, done: @escaping (Result<String, ProviderError>) -> Void) {
-        guard let client = trackers.tracker(ref.project.workspace) else { done(.failure(.notFound)); return }
-        CallPriority.task(.user) {
-            let r = await Result(awaiting: {
-                guard let a = client as? any AttachmentUploading else { throw ProviderError.unsupported(.attachments) }
-                return try await a.attach(file, to: ref)
-            })
-            DispatchQueue.main.async { done(r) }
         }
     }
 
@@ -834,60 +771,6 @@ final class ProjectStore {
     /// The short IDs of all loaded epics. One short ID means one epic on this Mac.
     var epicShortIDs: EpicShortIDs { EpicShortIDs(allEpics.map(\.epic)) }
 
-    func assignMe(itemId: String, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
-        write(itemId, by: actor, failure: "Could not assign the item", done: done) { c, ref in try await ProjectStore.assignMe(c, ref) }
-    }
-
-    // The first "in progress" state, plus assign me. A project without such a state only assigns.
-    func start(itemId: String, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
-        guard let found = item(itemId) else { done(false); return }
-        let progress = found.snap.statusOptions.first { $0.category == .progress }
-        let current = found.item.statusOptionId
-        let done = { [events] (ok: Bool) in
-            if ok, let progress, current != progress.id { events.stateSet(found.item, in: found.snap, to: progress.id, actor: actor) }
-            done(ok)
-        }
-        let patch: [LocalChange] = progress.flatMap { current != $0.id ? [.status($0.id)] : nil } ?? []
-        write(itemId, by: actor, failure: nil, patch: patch, done: done) { c, ref in
-            if let progress, current != progress.id { try await c.update(ref, ItemPatch(status: progress.id)) }
-            try await ProjectStore.assignMe(c, ref)
-        }
-    }
-
-    // Sets each sub-item to the first completed state, with a comment. It answers, then reloads once.
-    // A sub-item that is not loaded uses the parent URL: the tracker writes by id.
-    func closeSubItems(_ ids: [String], parentId: String, done: @escaping (Bool) -> Void) {
-        guard let found = item(parentId), let client = trackers.tracker(found.snap.summary.ref.workspace),
-              let parent = found.item.ref(in: found.snap.summary.ref),
-              let state = found.snap.firstState(group: "completed", else: .done) else { done(false); return }
-        let snap = found.snap
-        let refs = ids.map { id in
-            snap.items.first { $0.id == id }?.ref(in: snap.summary.ref)
-                ?? ItemRef(project: snap.summary.ref, id: id, key: "", url: parent.url)
-        }
-        let body = "OverSire closed this sub-item with its parent \(found.item.key)."
-        ids.forEach { suppressNotify.insert($0) }
-        CallPriority.task(.user) { [weak self] in
-            var failed = 0
-            var worked: [String] = []
-            for ref in refs {
-                do {
-                    try await client.update(ref, ItemPatch(status: state.id))
-                    worked.append(ref.id)
-                    try? await client.comment(ref, markdown: body)
-                } catch { failed += 1 }
-            }
-            let closed = worked
-            DispatchQueue.main.async {
-                guard let self = self else { return }
-                if failed > 0 { self.lastError = "Could not close \(failed) of \(refs.count) sub-items" }
-                self.record(LocalWrite(project: found.key, at: self.now(), marks: [], items: Dictionary(uniqueKeysWithValues: closed.map { ($0, [.status(state.id)]) }), epics: []))
-                done(failed == 0)
-                self.refresh([found.key])
-            }
-        }
-    }
-
     // Sets the item and its open sub-items at all levels to the status. It answers, then reloads once (OVERSIRE-372).
     // A sub-item that is not loaded uses the parent URL: the tracker writes by id.
     // row: false leaves the item.state_changed row to the caller.
@@ -922,16 +805,6 @@ final class ProjectStore {
         }
     }
 
-    // Moves a Done parent back to the first started state.
-    func reopen(itemId: String, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
-        guard let found = item(itemId), let state = found.snap.firstState(group: "started", else: .progress) else { done(false); return }
-        let done = { [events] (ok: Bool) in
-            if ok { events.stateSet(found.item, in: found.snap, to: state.id, actor: actor) }
-            done(ok)
-        }
-        update(itemId: itemId, ItemPatch(status: state.id), failure: "Could not reopen the item", by: actor, done: done)
-    }
-
     /// For `--uishots`: a changed copy of a snapshot. The next refresh replaces it.
     func seed(_ snap: ProjectSnapshot) {
         let key = snap.summary.ref.storeKey
@@ -956,27 +829,17 @@ final class ProjectStore {
     }
 
     /// Answers when the tracker has made the item. The view holds a stub of it. The refresh runs after the answer.
-    func create(_ new: NewItem, by actor: EventActor = .user, done: @escaping (Result<MadeItem, ProviderError>) -> Void) {
+    func create(_ new: NewItem, by actor: EventActor = .user, done: @escaping (Result<ItemRef, ProviderError>) -> Void) {
         guard let snap = snapshots[new.projectKey], let client = trackers.tracker(snap.summary.ref.workspace) else {
             done(.failure(.vendor(code: "store", message: "The project is not loaded yet"))); return
         }
         let draft = ItemDraft(title: new.title, bodyMarkdown: new.body.trimmingCharacters(in: .whitespacesAndNewlines),
                               status: new.fieldOptions[ProjectSnapshot.statusFieldId],
                               priority: snap.hasPriority ? new.fieldOptions[ProjectSnapshot.priorityFieldId] : nil,
-                              labels: new.labels, parent: new.parent, startDate: new.startDate, dueDate: new.dueDate, estimate: new.estimate)
+                              labels: new.labels, parent: new.parent)
         let project = snap.summary.ref
         CallPriority.task(.user) { [weak self] in
-            let added = await Result(awaiting: { () async throws -> MadeItem in
-                let ref = try await client.create(draft, in: project)
-                guard let epic = new.epic else { return MadeItem(ref: ref, epicError: nil) }
-                do {
-                    guard let t = client as? any EpicTracking else { throw ProviderError.unsupported(.epics) }
-                    try await t.setEpic(epic, for: ref)
-                    return MadeItem(ref: ref, epicError: nil)
-                } catch {
-                    return MadeItem(ref: ref, epicError: (error as? ProviderError)?.message ?? error.localizedDescription)
-                }
-            })
+            let added = await Result(awaiting: { try await client.create(draft, in: project) })
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 switch added {
@@ -984,10 +847,9 @@ final class ProjectStore {
                     self.lastError = e.message
                     done(.failure(e))
                 case .success(let made):
-                    let id = made.ref.id
+                    let id = made.id
                     self.suppressNotify.insert(id)
-                    let marked = actor.type != .human || new.epic != nil
-                    if marked { self.record(LocalWrite(project: new.projectKey, at: self.now(), marks: [id], items: [:], epics: []), by: actor) }
+                    if actor.type != .human { self.record(LocalWrite(project: new.projectKey, at: self.now(), marks: [id], items: [:], epics: []), by: actor) }
                     self.madeItems[id] = (new.projectKey, self.stub(of: new, made, in: snap), self.now())
                     self.rebuild(new.projectKey)
                     self.publish(DataChange(.projects, projects: [new.projectKey], origin: .user))
@@ -1000,18 +862,15 @@ final class ProjectStore {
     }
 
     /// The item as the view shows it until a read holds it.
-    private func stub(of new: NewItem, _ made: MadeItem, in snap: ProjectSnapshot) -> Item {
+    private func stub(of new: NewItem, _ made: ItemRef, in snap: ProjectSnapshot) -> Item {
         let at = now()
         var fields: [String: String] = [:]
         if snap.hasPriority, let id = new.fieldOptions[ProjectSnapshot.priorityFieldId], id != "none",
            let o = StatusOption.priorities.first(where: { $0.id == id }) { fields["Priority"] = o.name }
-        for (name, value) in [(Item.startField, new.startDate), (Item.dueField, new.dueDate), (Item.estimateField, new.estimate)] {
-            if let value { fields[name] = value }
-        }
-        return Item(id: made.ref.id, key: made.ref.key, title: new.title, url: made.ref.url.absoluteString,
+        return Item(id: made.id, key: made.key, title: new.title, url: made.url.absoluteString,
                     statusOptionId: new.fieldOptions[ProjectSnapshot.statusFieldId], fields: fields, assignees: [], labels: new.labelNames,
                     author: snap.me, updatedBy: nil, updatedAt: at, activityAt: at, commentCount: 0, lastComment: nil, mentionsMe: false,
-                    body: new.body, parentId: new.parent, epicId: made.epicError == nil ? new.epic : nil, createdAt: at, pending: true)
+                    body: new.body, parentId: new.parent, createdAt: at, pending: true)
     }
 
     // Runs one change off the main queue, then reloads the project. A change made here is not news.
@@ -1432,17 +1291,6 @@ final class ProjectStore {
 
     func isDone(key: String) -> Bool { doneState(key: key) ?? false }
 
-    /// Finds one item of the workspace by its key at the tracker of `item`.
-    func ref(forKey key: String, near item: ItemRef, done: @escaping (Result<ItemRef?, ProviderError>) -> Void) {
-        if client { done(.success(nil)); return }
-        guard let t = trackers.tracker(item.project.workspace), t.capabilities.contains(.itemKeys),
-              let k = t as? any ItemKeyResolving else { done(.success(nil)); return }
-        CallPriority.task(.user) {
-            let r = await Result(awaiting: { try await k.ref(forKey: key) })
-            DispatchQueue.main.async { done(r) }
-        }
-    }
-
     /// The keys whose relations the plan reads (`PlanGraph.scopeKeys`): the open items with an epic and the parents that fold
     /// into their leaves, in epic order, then the items with no epic. Only loaded items count: an item that is only in the
     /// index has no ref.
@@ -1749,7 +1597,7 @@ extension ProjectStore {
     /// A copy of the item with the changes applied in order.
     static func patched(_ item: Item, _ changes: [LocalChange]) -> Item {
         guard !changes.isEmpty else { return item }
-        var status = item.statusOptionId, title = item.title, fields = item.fields, labels = item.labels
+        var status = item.statusOptionId, title = item.title, fields = item.fields
         var out = item
         for c in changes {
             switch c {
@@ -1761,12 +1609,11 @@ extension ProjectStore {
             case .epic(let e):
                 out.epicId = e
                 out.otherEpicIds = nil
-            case .labels(let l): labels = l
             case .field(let name, let value): fields[name] = value
             }
         }
         var copy = Item(id: item.id, key: item.key, title: title, url: item.url, statusOptionId: status, fields: fields,
-                        assignees: item.assignees, labels: labels, author: item.author, updatedBy: item.updatedBy,
+                        assignees: item.assignees, labels: item.labels, author: item.author, updatedBy: item.updatedBy,
                         updatedAt: item.updatedAt, activityAt: item.activityAt, commentCount: out.commentCount,
                         lastComment: out.lastComment, mentionsMe: out.mentionsMe, body: out.body, parentId: out.parentId,
                         epicId: out.epicId, otherEpicIds: out.otherEpicIds, createdAt: item.createdAt)
@@ -1821,13 +1668,6 @@ extension ProjectStore {
         return try await t.detail(i).item
     }
 
-    /// Adds me and keeps the other assignees.
-    static func assignMe(_ t: any Tracker, _ i: ItemRef) async throws {
-        if let t = t as? any SelfAssigning { return try await t.assignMe(i) }
-        let me = try await t.probe().person.id
-        let now = try await t.detail(i).item.assignees
-        if !now.contains(me) { try await t.update(i, ItemPatch(assignees: now + [me])) }
-    }
 }
 
 extension Result {

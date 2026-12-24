@@ -25,8 +25,6 @@ final class Favorites {
         }
     }
 
-    static func id(_ key: String) -> String { "item:" + key.uppercased() }
-
     private static func load(_ writes: StoreWrites) -> Set<String> {
         Set(writes.load(Pin.self).compactMap { p in
             if case .item(let r) = p.subject { return r.key.uppercased() }
@@ -38,22 +36,6 @@ final class Favorites {
     func seed(_ keys: [String]) { self.keys = Set(keys.map { $0.uppercased() }) }
 
     func contains(_ key: String) -> Bool { keys.contains(key.uppercased()) }
-
-    /// False when nothing changed.
-    @discardableResult
-    func set(_ ref: ItemRef, on: Bool, now: Date = Date()) -> Bool {
-        let k = ref.key.uppercased()
-        guard on != keys.contains(k) else { return false }
-        if on {
-            keys.insert(k)
-            writes.put(Pin(id: Self.id(k), subject: .item(ref), at: now))
-        } else {
-            keys.remove(k)
-            writes.delete(Pin.self, id: Self.id(k))
-        }
-        NotificationCenter.default.post(name: Self.changed, object: self)
-        return true
-    }
 
     /// The favorites first, then the rest. Each part keeps its order.
     func first<T>(_ list: [T], key: (T) -> String) -> (favorites: [T], rest: [T]) {
