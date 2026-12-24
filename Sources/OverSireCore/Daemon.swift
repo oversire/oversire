@@ -422,6 +422,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public var alerts: DaemonAlerts?
     /// The Arbor hub of this machine. Nil on an old daemon.
     public var arbor: ArborInfo?
+    public var os: String?                  // GOOS; nil on an old daemon
 
     public static let launchEnv = "launch-env"
     public static let launchTabs = "launch-tabs"
@@ -458,7 +459,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public init(machine: MachineName, version: String, contract: Int, roles: [String], runtimes: [ProviderID],
                 harnesses: [HarnessHooks], group: String? = nil, home: MachineName? = nil, device: String? = nil,
                 update: DaemonUpdate? = nil, features: [String]? = nil, listen: Listen, alerts: DaemonAlerts? = nil,
-                arbor: ArborInfo? = nil) {
+                arbor: ArborInfo? = nil, os: String? = nil) {
         self.machine = machine
         self.version = version
         self.contract = contract
@@ -473,6 +474,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
         self.listen = listen
         self.alerts = alerts
         self.arbor = arbor
+        self.os = os
     }
 }
 

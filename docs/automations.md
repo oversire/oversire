@@ -97,6 +97,8 @@ The command makes that Mac the home, but only when two conditions are true:
 1. The old home does not answer `GET /v1/whoami` on any of its addresses.
 2. Its `lastSeen` in the roster is 15 min ago or more. `--force` goes past this condition.
 
+A Windows machine cannot be the home. Thus it refuses `recover-home`, and it refuses a move with `oversire group home`.
+
 The command prints the old home and asks you to type its name. `--yes` asks nothing and needs `--from`. The app has no button for a recovery, because a recovery is rare and can harm data. The apps push their stores to the new home. A recovery writes one `group.home_recovered` row.
 
 When the old home comes back, its pull of the roster moves the home away from it: it is a WORKER now. The roster has `homeEpoch`, which goes up at each change of the home. A merge takes `home` from the side with the higher `homeEpoch`. Thus the old home cannot set its stale `home` again, also when it raised its own `version` while it was away.
