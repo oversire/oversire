@@ -119,22 +119,6 @@ final class MemberCallsTests: XCTestCase {
         XCTAssertEqual(ProjectActions.review(from: try XCTUnwrap(r.data)), review)
     }
 
-    // OVERSIRE-536
-    func testIntakeCreateGivesTheIntakeItem() async throws {
-        let rig = try await EpicRig(items: 0, epics: [])
-        let r = await rig.d.actions.run("intake.create", ActionArgs(.object(["project": .string("FAKE"), "title": .string("Ask"), "body": .string("Why?")])))
-        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
-        XCTAssertNotNil(data["key"]?.string)
-        XCTAssertNotNil(data["id"]?.string)
-        XCTAssertNotNil(data["url"]?.string)
-        let intake = try MirrorCodec.value(IntakeItem.self, from: try XCTUnwrap(data["intake"]))
-        XCTAssertEqual(intake.name, "Ask")
-        let pending = try await rig.fake.intake(rig.fake.project)
-        XCTAssertEqual(pending.map(\.id), [intake.id])
-        let none = await rig.d.actions.run("intake.create", ActionArgs(.object(["project": .string("NOPE"), "title": .string("x")])))
-        XCTAssertEqual(none, .notAllowed("OverSire has no loaded project NOPE."))
-    }
-
     func testFlushesBeforeResult() async {
         let log = Log()
         let spec = ActionSpec(id: "item.comment", title: "Comment", help: "", kind: .change) { _ in
@@ -203,36 +187,6 @@ final class MemberCallsTests: XCTestCase {
     // OVERSIRE-537
     private func apply(_ rig: EpicRig, _ id: String, _ args: [String: JSONValue], as caller: ActionCaller = .member(machine: "mba", name: "Fritz")) async -> ActionResult {
         await rig.d.actions.run(id, ActionArgs(.object(args), caller: caller))
-    }
-
-    func testIntakeEditWithPatchAndRelations() async throws {
-        let rig = try await EpicRig()
-        let made = try await rig.fake.createIntake(ItemDraft(title: "Idea"), in: rig.fake.project)
-        await rig.reload()
-        let relation = ItemRelation(kind: .blocks, item: rig.items[0])
-        let patch = try MirrorCodec.body(ItemPatch(title: "Better", labels: ["l-bug"]))
-        let r = await apply(rig, "intake.edit", ["project": .string("FAKE"), "id": .string(made.intake.id), "patch": patch,
-                                                 "relations": try JSONValue.encoded([relation])])
-        guard case .ok = r else { return XCTFail("\(r)") }
-        let edit = try XCTUnwrap(rig.fake.intakeEdits.first)
-        XCTAssertEqual(rig.fake.intakeEdits.count, 1)
-        XCTAssertEqual(edit.patch.title, "Better")
-        XCTAssertEqual(edit.patch.labels, ["l-bug"])
-        XCTAssertEqual(edit.relations, [relation])
-    }
-
-    func testAddLabelWritesTheEvent() async throws {
-        let rig = try await EpicRig()
-        let r = await apply(rig, "project.addLabel", ["project": .string("FAKE"), "name": .string("groomed"), "color": .string("#3B82F6")])
-        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
-        let id = try XCTUnwrap(data["id"]?.string)
-        let labels = try await rig.fake.settings(rig.fake.project).labels
-        XCTAssertTrue(labels.contains { $0.id == id && $0.name == "groomed" })
-        let row = await rig.row(.projectSettingsChanged)
-        XCTAssertEqual(row?.payload?["label"], .string("groomed"))
-        XCTAssertEqual(row?.via, "app@mba")
-        let bad = await apply(rig, "project.addLabel", ["project": .string("FAKE"), "name": .string(" "), "color": .string("#fff")])
-        XCTAssertEqual(bad, .notAllowed("Give a name."))
     }
 
     func testGroomApplyWritesGroomAppliedRows() async throws {

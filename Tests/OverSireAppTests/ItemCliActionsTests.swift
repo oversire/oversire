@@ -39,38 +39,12 @@ final class ItemCliActionsTests: XCTestCase {
         await rig.reload()
     }
 
-    // MARK: Labels
-
-    func testAddLabelWritesAgentRow() async throws {
-        let rig = try await EpicRig()
-        let r = await run(rig, "project.addLabel", ["project": .string("FAKE"), "name": .string("ui"), "color": .string("#00FF00")])
-        guard case .ok(_, let data) = r else { return XCTFail("\(r)") }
-        XCTAssertNotNil(data?["id"]?.string)
-        let row = await rig.row(.projectSettingsChanged)
-        XCTAssertEqual(row?.actorType, .agent)
-        XCTAssertEqual(row?.actor, "codex s1")
-        XCTAssertEqual(row?.payload?["label"], .string("ui"))
-        XCTAssertEqual(row.map { EventCatalog.repo.problems($0) }, [])
-        let labels = try await rig.fake.labels(rig.fake.project)
-        XCTAssertEqual(labels.map(\.name), ["bug", "ui"])
-    }
-
-    func testIntakeCreateMarksTheAgent() async throws {
-        let rig = try await EpicRig()
-        await MainActor.run { rig.d.projectStore.daemonRead = nil }
-        let r = await run(rig, "intake.create", ["project": .string("FAKE"), "title": .string("From an agent")])
-        guard case .ok(_, let data) = r, let id = data?["id"]?.string else { return XCTFail("\(r)") }
-        let marks = await MainActor.run { rig.d.projectStore.writeActors }
-        XCTAssertEqual(marks[id], agent)
-    }
-
     func testUIWriteKeepsHuman() async throws {
         let rig = try await EpicRig()
         try await mine(rig, rig.items[0])
         let ok: Bool = await withCheckedContinuation { c in
             DispatchQueue.main.async {
                 rig.d.projectStore.comment(itemId: rig.items[0].id, body: "From the UI.") { c.resume(returning: $0) }
-                XCTAssertEqual(rig.d.projectStore.writeActors, [:])
             }
         }
         XCTAssertTrue(ok)

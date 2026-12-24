@@ -9,89 +9,9 @@ private final class NoTrackers: TrackerDirectory {
     func tracker(_ id: String) -> (any Tracker)? { nil }
 }
 
-/// The view of a snapshot with open writes, the reads that a page asks for, and the store of a client.
+/// The reads that a page asks for, and the store of a client.
 final class ProjectRefreshTests: XCTestCase {
     private let ref = ProjectRef(account: AccountID(provider: "slow", id: "ws"), id: "p1", key: "SLOW")
-
-    // MARK: Writes (OVERSIRE-565)
-
-    private func slowItem(_ id: String, status: String = "a", title: String = "T") -> Item {
-        let at = Date(timeIntervalSince1970: 1000)
-        return Item(id: id, key: "SLOW-\(id.dropFirst())", title: title, url: "https://x/\(id)", statusOptionId: status, fields: [:],
-                    assignees: [], labels: [], author: nil, updatedBy: nil, updatedAt: at, activityAt: at, commentCount: 0, lastComment: nil,
-                    mentionsMe: false)
-    }
-
-    func testPatchedKeepsCreatedAtAndSetsDates() throws {
-        var item = slowItem("i1")
-        item.createdAt = Date(timeIntervalSince1970: 1_700_000_000)
-        let summary = ProjectSummary(ref: ref, identifier: "SLOW", title: "Slow", url: "https://x/SLOW", closed: false)
-        let snap = ProjectSnapshot(summary: summary, statusOptions: [], items: [item], fetchedAt: Date(), fields: [])
-        let patch = ItemPatch(startDate: "2026-11-01", dueDate: "", estimate: "M")
-        let changes = ProjectStore.localChanges(patch, in: snap)
-        XCTAssertEqual(changes, [.field(name: Item.startField, value: "2026-11-01"), .field(name: Item.dueField, value: nil), .field(name: Item.estimateField, value: "M")])
-        let w = LocalWrite(project: ref.storeKey, at: Date(), marks: [], items: ["i1": changes], epics: [])
-        let out = ProjectStore.patched(snap, [w]).items[0]
-        XCTAssertEqual(out.createdAt, item.createdAt)
-        XCTAssertEqual(out.startDate, "2026-11-01")
-        XCTAssertNil(out.dueDate)
-        XCTAssertEqual(out.estimate, "M")
-    }
-
-    func testPatchedAppliesTheChangesInOrder() throws {
-        var item = slowItem("i1")
-        item.parentId = "p1"
-        item.epicId = "e1"
-        item.otherEpicIds = ["e2"]
-        let summary = ProjectSummary(ref: ref, identifier: "SLOW", title: "Slow", url: "https://x/SLOW", closed: false)
-        let snap = ProjectSnapshot(summary: summary, statusOptions: [], items: [item, slowItem("i2")], fetchedAt: Date(),
-                                   fields: [ProjectField(id: "priority", name: "Priority", options: StatusOption.priorities)])
-        let patch = ItemPatch(title: "New", status: "s2", priority: "urgent", labels: ["l"], parent: "", bodyMarkdown: "Body")
-        XCTAssertEqual(ProjectStore.localChanges(patch, in: snap),
-                       [.title("New"), .body("Body"), .status("s2"), .priority("Urgent"), .parent(nil)])
-        XCTAssertEqual(ProjectStore.localChanges(ItemPatch(priority: "none"), in: snap), [.priority(nil)])
-        XCTAssertEqual(ProjectStore.localChanges(ItemPatch(priority: "zzz", assignees: ["me"]), in: snap), [])
-        let epic = Epic(id: "e3", title: "E", state: .active, url: "https://x/e3", project: ref)
-        let w = LocalWrite(project: ref.storeKey, at: Date(), marks: [], items: [
-            "i1": ProjectStore.localChanges(patch, in: snap) + [.status("s3"), .epic("e3")], "gone": [.status("x")]], epics: [epic])
-        let out = ProjectStore.patched(snap, [w])
-        let i1 = out.items[0]
-        XCTAssertEqual(i1.title, "New")
-        XCTAssertEqual(i1.body, "Body")
-        XCTAssertEqual(i1.statusOptionId, "s3", "the last change wins")
-        XCTAssertEqual(i1.fields["Priority"], "Urgent")
-        XCTAssertNil(i1.parentId)
-        XCTAssertEqual(i1.epicId, "e3")
-        XCTAssertNil(i1.otherEpicIds)
-        XCTAssertEqual(out.items[1], snap.items[1])
-        XCTAssertEqual(out.items.count, 2)
-        XCTAssertEqual(out.epics, [epic], "a nil epic list gets the epic")
-        XCTAssertEqual(out.fetchedAt, snap.fetchedAt)
-        XCTAssertEqual(snap.items[0].title, "T", "the base does not change")
-        XCTAssertEqual(snap.items[0].parentId, "p1")
-        let clear = ProjectStore.patched(i1, [.priority(nil)])
-        XCTAssertNil(clear.fields["Priority"])
-        var renamed = epic
-        renamed.title = "E2"
-        let again = ProjectStore.patched(out, [LocalWrite(project: ref.storeKey, at: Date(), marks: [], items: [:], epics: [renamed])])
-        XCTAssertEqual(again.epics, [renamed], "the same id replaces the epic")
-    }
-
-    func testPatchedAddsMadeItemsAndKeepsPending() throws {
-                let summary = ProjectSummary(ref: ref, identifier: "SLOW", title: "Slow", url: "https://x/SLOW", closed: false)
-        let snap = ProjectSnapshot(summary: summary, statusOptions: [], items: [slowItem("i1")], fetchedAt: Date())
-        var stub = slowItem("i2")
-        stub.pending = true
-        var twin = slowItem("i1", title: "Stub")
-        twin.pending = true
-        let w = LocalWrite(project: ref.storeKey, at: Date(), marks: [], items: ["i2": [.title("Changed")]], epics: [])
-        let out = ProjectStore.patched(snap, [w], made: [stub, twin])
-        XCTAssertEqual(out.items.map(\.id), ["i1", "i2"])
-        XCTAssertNil(out.items[0].pending)
-        XCTAssertEqual(out.items[0].title, "T", "the base item wins")
-        XCTAssertEqual(out.items[1].title, "Changed")
-        XCTAssertEqual(out.items[1].pending, true)
-    }
 
     // MARK: Reads
 

@@ -10,18 +10,6 @@ final class AppCallsTests: XCTestCase {
         func saw(_ c: ActionCaller) { callers.append(c) }
     }
 
-    func testRunsAllowedAction() async throws {
-        let rig = try await EpicRig()
-        let posted = Posted()
-        let calls = AppCalls(catalog: rig.d.actions) { await posted.add($0) }
-        await calls.handle(AppCall(id: "c1", action: "epic.create", args: .object(["project": .string("FAKE"), "title": .string("Billing")])))
-        let r = await posted.results
-        XCTAssertEqual(r.count, 1)
-        XCTAssertEqual(r.first?.id, "c1")
-        XCTAssertEqual(r.first?.status, .ok)
-        XCTAssertNotNil(r.first?.data?["id"]?.string)
-    }
-
     // OVERSIRE-1252: the app never sends on a call that it got.
     func testFrameWithNoBodyIsRefused() async {
         let posted = Posted()

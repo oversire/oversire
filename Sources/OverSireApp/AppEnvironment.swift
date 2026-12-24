@@ -210,7 +210,7 @@ extension AppEnvironment: RepoAccounts {}
 
 // ─── Optional features of the adapters ───────────────────────────────────────
 
-extension PlaneTracker: IntakeStatusListing, LabelIdReading, ItemReading {}
+extension PlaneTracker: LabelIdReading, ItemReading {}
 
 extension BigTimerTracker: ItemReading, OwnerEmail {}
 

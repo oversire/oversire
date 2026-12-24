@@ -78,9 +78,8 @@ final class ProjectPriorityTests: XCTestCase {
         let store = store!, key = key, item = item!, intake = intake!, probe = probe!
         await MainActor.run {
             store.update(itemId: item.id, ItemPatch(title: "New"), failure: "x") { _ in }
-            store.triage(projectKey: key, item: intake, action: .snooze(until: Date().addingTimeInterval(60))) { _ in }
         }
-        for name in ["update", "triage"] {
+        for name in ["update"] {
             await until("\(name) ran") { !probe.priorities(name).isEmpty }
             XCTAssertEqual(probe.priorities(name), [.user], name)
         }

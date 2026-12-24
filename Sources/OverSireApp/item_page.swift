@@ -484,15 +484,24 @@ final class ItemPage: Page, NSTextFieldDelegate {
         if asks > 0 { top.append(Pill(.question, text: "Waits for you · \(asks) question\(asks == 1 ? "" : "s")")) }
         if let sib = trail(snap, item).siblings { top.append(siblingStepper(sib)) }
         let keyLine = NSStackView(h: top, spacing: 8)
-        var chips: [NSView] = [statusChip(snap: snap, item: item)]
+        // A write runs in the daemon: its controls are off until the answer.
+        let waits = saving.map { "Saving \($0)…" }
+        let status = statusChip(snap: snap, item: item)
+        status.gate = status.gate ?? waits
+        var chips: [NSView] = [status]
         if !snap.isDoneWithOpenSubItems(item),
            let c = ItemLine.finishChip(item, snap: snap, cleanup: cleanup) { chips.append(c) }
         if snap.canCloseParent(item), let done = snap.firstState(group: "completed", else: .done) {
             let b = ActionButton("Close parent?", style: .link) { [weak self] in self?.save("status", "item.setStatus", done.id) }
             b.toolTip = "All sub-items are finished. Set \(item.key) to \(done.name)."
+            b.isEnabled = saving == nil
             chips.append(b)
         }
-        if snap.hasPriority { chips.append(priorityChip(item)) }
+        if snap.hasPriority {
+            let c = priorityChip(item)
+            c.gate = c.gate ?? waits
+            chips.append(c)
+        }
         if let c = epicChip(snap: snap, item: item) { chips.append(c) }
         chips += item.labels.prefix(4).map { Chiplet($0, symbol: "tag") as NSView }
         if !item.assignees.isEmpty { chips.append(Chiplet(item.assignees.joined(separator: ", "), symbol: "person")) }
@@ -586,7 +595,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         }
     }
 
-    private func statusChip(snap: ProjectSnapshot, item: Item) -> NSView {
+    private func statusChip(snap: ProjectSnapshot, item: Item) -> Chiplet {
         let opt = snap.option(item.statusOptionId)
         let open = snap.isDoneWithOpenSubItems(item) ? snap.openSubItems(of: item.id) : 0
         let name = (opt?.name ?? "No status") + (open > 0 ? " · \(open) sub-item\(open == 1 ? "" : "s") open" : "")
@@ -687,7 +696,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
         }
     }
 
-    private func priorityChip(_ item: Item) -> NSView {
+    private func priorityChip(_ item: Item) -> Chiplet {
         let cur = item.fields["Priority"] ?? "None"
         return MenuChip(cur == "None" ? "No priority" : cur, symbol: "flag") { [weak self] in
             StatusOption.priorities.map { p in
@@ -827,6 +836,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
 
     // `what` names the busy chip. `action` takes the key and one option id.
     private func save(_ what: String, _ action: String, _ option: String) {
+        guard saving == nil else { return }
         saving = what
         note = nil
         reload()

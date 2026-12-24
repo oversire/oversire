@@ -12,26 +12,14 @@ struct NewItem {
     var labelNames: [String] = []           // the names of `labels`, for the stub
 }
 
-/// One field change of an item that the tracker took and that no read shows yet.
-enum LocalChange: Equatable {
-    case status(String)        // status option id
-    case title(String)
-    case body(String)          // Markdown
-    case priority(String?)     // name as in fields["Priority"]; nil removes it
-    case parent(String?)       // parent item id; nil removes it
-    case epic(EpicID?)
-    case field(name: String, value: String?)   // fields[name]; nil removes it
-}
-
-/// One finished tracker write. It lives until a read that started after it, or until it expires.
-struct LocalWrite {
-    let id = UUID()
+/// A write that no read shows yet. The daemon names its actor in the rows of the change.
+private struct OpenMark {
     let project: String               // store key
     let at: Date                      // when the tracker call ended
-    let marks: [String]               // item or epic ids marked in writeActors
-    let items: [String: [LocalChange]]
-    let epics: [Epic]                 // created or changed epics
-    var actor = EventActor.user       // `record` sets it
+    var kind = VendorMark.Kind.item
+    let id: String
+    var status: String?               // the status option that the write set
+    var actor = EventActor.user
 }
 
 /// The tracker accounts. AppEnvironment gives the real ones. Tests give fakes.
@@ -48,8 +36,6 @@ extension TrackerDirectory {
 }
 
 /// Optional tracker features that the store uses when a tracker has them.
-/// The intake items with a status other than pending, for example snoozed ones.
-protocol IntakeStatusListing: Tracker { func intake(_ p: ProjectRef, statuses: Set<IntakeStatus>) async throws -> [IntakeItem] }
 /// One item without comments and links, for a read that needs only the fields.
 protocol ItemReading: Tracker { func item(_ i: ItemRef) async throws -> Item }
 
@@ -68,11 +54,9 @@ final class ProjectStore {
     /// Item id → a stub of an item that `create` made and no read holds yet. `rebuild` and `absorb` put it in the view.
     private var madeItems: [String: (project: String, item: Item, at: Date)] = [:]
     var madeKeep: TimeInterval = 300
-    /// Key → the last tracker read, only while the key has open local writes. `snapshots` then holds the view.
+    /// Key → the last tracker read, only while the key has stubs. `snapshots` then holds the view.
     private var polled: [String: ProjectSnapshot] = [:]
-    private var localWrites: [LocalWrite] = []
-    /// Id → the number of open writes that mark it in `writeActors`.
-    private var markCounts: [String: Int] = [:]
+    private var openMarks: [OpenMark] = []
     private var expiryAt: Date?
     /// The last fetch error of each project, by store key. A good fetch clears it.
     private(set) var errors: [String: String] = [:]
@@ -121,16 +105,12 @@ final class ProjectStore {
     private var membersAsked: Set<String> = []
     private var timelineWaiters: [String: [(Result<[ActivityEntry], ProviderError>) -> Void]] = [:]
     private var suppressNotify = Set<String>()
-    /// The item ids and epic ids that this app changed, and who changed them. The daemon names that actor in the rows of the change.
-    private(set) var writeActors: [String: EventActor] = [:]
     /// Item id → the agent that posted a comment, until the comment read names it in the comment row.
     private var commentActors: [String: (actor: EventActor, until: Date)] = [:]
     /// How long an agent comment waits for its comment read.
     var commentMarkTTL: TimeInterval = 300
     /// Takes the epic rows. Tests set their own desk.
     var events: EventDesk = EVENTS
-    /// An intake item became a work item. The binder binds its worktree.
-    var onAccepted: ((_ key: String, _ title: String, _ project: String, _ actor: EventActor) -> Void)?
     private(set) lazy var relations = RelationCache(
         read: { [weak self] key, fresh in
             let r: Result<[String: [ItemRelation]], ProviderError> = await self?.remoteRows("relations", ["items": .array([.string(key)]), "fresh": .bool(fresh)])
@@ -198,8 +178,8 @@ final class ProjectStore {
             polled[key] = nil
             digests[key] = nil
             errors[key] = nil
-            drop(localWrites.filter { $0.project == key }, rebuild: false)
         }
+        openMarks.removeAll { stale.contains($0.project) }
         madeItems = madeItems.filter { !stale.contains($0.value.project) }
         save()
         var e = LogEntry(level: .ok, area: .sync, job: "Prune projects", subject: nil, host: nil,
@@ -268,17 +248,10 @@ final class ProjectStore {
     /// The actors of the open writes and agent comments of a project. The daemon puts them in its event rows.
     func writeMarks(_ key: String) -> [VendorMark] {
         var out: [String: VendorMark] = [:]
-        let snap = snapshots[key]
-        for w in localWrites where w.project == key {
-            let epics = Set(w.epics.map(\.id.rawValue) + (snap?.epics ?? []).map(\.id.rawValue))
-            for id in w.marks {
-                out[id] = VendorMark(kind: epics.contains(id) ? .epic : .item, id: id, status: out[id]?.status, actor: w.actor)
-            }
-            for (id, changes) in w.items {
-                for case .status(let status) in changes { out[id] = VendorMark(kind: .item, id: id, status: status, actor: w.actor) }
-            }
+        for m in openMarks where m.project == key {
+            out[m.id] = VendorMark(kind: m.kind, id: m.id, status: m.status ?? out[m.id]?.status, actor: m.actor)
         }
-        let ids = Set((snap?.items ?? []).map(\.id))
+        let ids = Set((snapshots[key]?.items ?? []).map(\.id))
         for (id, c) in commentActors where c.until > now() && ids.contains(id) {
             out[id] = VendorMark(kind: .item, id: id, status: out[id]?.status, actor: c.actor)
         }
@@ -306,10 +279,10 @@ final class ProjectStore {
             .max { ($0.value.fetchedAt, $0.key) < ($1.value.fetchedAt, $1.key) }?.value
     }
 
-    /// Keeps a new read of a tracked project. `base` is the read before it, and `covered` are the writes that this read shows.
+    /// Keeps a new read of a tracked project. `base` is the read before it.
     /// `keys` and `ids` name the items that moved. `drew`: the view changed.
-    private func keep(_ key: String, _ snap: ProjectSnapshot, after base: ProjectSnapshot?, gone: Set<String>,
-                      covered: [LocalWrite]) -> (drew: Bool, keys: Set<String>, ids: Set<String>) {
+    private func keep(_ key: String, _ snap: ProjectSnapshot, after base: ProjectSnapshot?, gone: Set<String>)
+        -> (drew: Bool, keys: Set<String>, ids: Set<String>) {
         errors[key] = nil
         let old = Dictionary((base?.items ?? []).map { ($0.id, $0.activityAt) }, uniquingKeysWith: { a, _ in a })
         let moved = snap.items.filter { old[$0.id] != $0.activityAt }
@@ -318,7 +291,6 @@ final class ProjectStore {
         let snap = away ? ProjectStore.settled(snap) : snap
         let before = digest(of: key)
         absorb(snap, gone: gone, away: away)
-        drop(covered)
         relations.forget(project: key, keeping: Set(snap.items.map { $0.key.uppercased() } + (snap.index ?? []).compactMap { $0.key?.uppercased() }))
         save()
         return (before != digest(of: key), Set(moved.map(\.key)), ids)
@@ -345,6 +317,29 @@ final class ProjectStore {
             _ = await daemonRead(request)
             DispatchQueue.main.async { done(true) }
         }
+    }
+
+    /// A write of this Mac goes to the daemon (OVERSIRE-1266): its change is not news. `args` name the item
+    /// by key or id. It gives the ids that it added, for `unquiet`.
+    func quiet(_ args: JSONValue) -> Set<String> {
+        let refs = ["id", "key"].compactMap { args[$0]?.string } + (args["keys"]?.array?.compactMap(\.string) ?? [])
+        let ids = Set(refs.map(workItemId)).subtracting(suppressNotify)
+        suppressNotify.formUnion(ids)
+        return ids
+    }
+
+    /// The write failed: the next change of the items is news again.
+    func unquiet(_ ids: Set<String>) { suppressNotify.subtract(ids) }
+
+    /// The work item of an item key, an item id, or an intake item id or key.
+    private func workItemId(_ ref: String) -> String {
+        if let found = item(key: ref) ?? item(ref) { return found.item.id }
+        for snap in snapshots.values {
+            if let i = snap.intake?.first(where: { $0.id == ref || intakeKey(of: $0, in: snap)?.caseInsensitiveCompare(ref) == .orderedSame }) {
+                return i.workItemId
+            }
+        }
+        return ref
     }
 
     /// The comments of an item from its tracker, on the main thread.
@@ -464,7 +459,7 @@ final class ProjectStore {
             if ok, let b = before { events.stateSet(b.item, in: b.snap, to: optionId, actor: actor) }
             done(ok)
         }
-        write(itemId, by: actor, failure: "Could not change the status", patch: [.status(optionId)], done: done) { c, ref in
+        write(itemId, by: actor, failure: "Could not change the status", status: optionId, done: done) { c, ref in
             try await c.update(ref, ItemPatch(status: optionId))
         }
     }
@@ -482,8 +477,7 @@ final class ProjectStore {
 
     func update(itemId: String, _ patch: ItemPatch, failure: String, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
         if refusesClose(itemId, to: patch.status) { done(false); return }
-        let local = item(itemId).map { ProjectStore.localChanges(patch, in: $0.snap) } ?? []
-        write(itemId, by: actor, failure: failure, patch: local, done: done) { c, ref in
+        write(itemId, by: actor, failure: failure, status: patch.status, done: done) { c, ref in
             try await c.update(ref, patch)
         }
     }
@@ -533,25 +527,6 @@ final class ProjectStore {
         }
     }
 
-    /// Makes an intake item. The poll shows it. Home only: a client runs `intake.create`.
-    func createIntake(_ d: ItemDraft, projectKey: String, by actor: EventActor = .user,
-                      done: @escaping (Result<(item: ItemRef, intake: IntakeItem), ProviderError>) -> Void) {
-        guard let snap = snapshot(projectKey), let client = trackers.tracker(snap.summary.ref.workspace) else { done(.failure(.notFound)); return }
-        let project = snap.summary.ref
-        CallPriority.task(.user) {
-            let r = await Result(awaiting: {
-                guard let t = client as? any IntakeCreating else { throw ProviderError.unsupported(.intakeCreate) }
-                return try await t.createIntake(d, in: project)
-            })
-            DispatchQueue.main.async {
-                if actor.type != .human, case .success(let made) = r {
-                    self.record(LocalWrite(project: project.storeKey, at: self.now(), marks: [made.item.id], items: [:], epics: []), by: actor)
-                }
-                done(r)
-            }
-        }
-    }
-
     /// The labels of a project.
     func labels(projectKey: String, done: @escaping (Result<[StatusOption], ProviderError>) -> Void) {
         remoteRead("labels", ["project": .string(projectKey)], done: done)
@@ -588,56 +563,29 @@ final class ProjectStore {
         return tracker(of: snap.summary.ref)?.capabilities.contains(c) ?? false
     }
 
-    /// A nil epic removes the item from its epic.
-    func setEpic(_ epic: EpicID?, itemId: String, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
-        write(itemId, by: actor, markHuman: true, failure: nil, patch: [.epic(epic)], done: done) { c, ref in
-            guard let t = c as? any EpicTracking else { throw ProviderError.unsupported(.epics) }
-            try await t.setEpic(epic, for: ref)
-        }
-    }
-
-    func createEpic(_ d: EpicDraft, projectKey: String, by actor: EventActor = .user, done: @escaping (Result<Epic, ProviderError>) -> Void) {
-        epicCall(projectKey, actor: actor, done: done) { t, snap in try await t.createEpic(d, in: snap.summary.ref) }
-    }
-
-    func updateEpic(_ e: Epic, _ patch: EpicPatch, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
-        epicCall(e.project.storeKey, actor: actor, done: { done($0.isOk) }) { t, _ in try await t.updateEpic(e, patch) }
-    }
-
-    /// Posts an epic update. The result keeps the new health on the epic until the refresh.
-    func postEpicUpdate(_ e: Epic, health: EpicHealth?, note: String, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
-        epicCall(e.project.storeKey, actor: actor, done: { done($0.isOk) }) { t, _ in
-            guard let u = t as? any EpicUpdating else { throw ProviderError.unsupported(.epicHealth) }
-            try await u.postUpdate(e, health: health, markdown: note)
-            var out = e
-            if let health { out.health = health }
-            return out
-        }
-    }
-
-    /// One epic write. It answers when the tracker answers. A user refresh follows and names `actor` in the epic rows.
+    /// Writes one epic. It answers when the tracker answers. A user refresh follows and names `actor` in the epic rows.
     /// A failure sets `lastError`.
-    private func epicCall(_ key: String, actor: EventActor, done: @escaping (Result<Epic, ProviderError>) -> Void,
-                          _ op: @escaping @Sendable (any EpicTracking, ProjectSnapshot) async throws -> Epic) {
+    func updateEpic(_ e: Epic, _ patch: EpicPatch, by actor: EventActor = .user, done: @escaping (Bool) -> Void) {
+        let key = e.project.storeKey
         guard let snap = snapshots[key], let client = trackers.tracker(snap.summary.ref.workspace) else {
             lastError = "OverSire has no loaded project \(key)."
-            done(.failure(.unauthorized))
+            done(false)
             return
         }
         CallPriority.task(.user) { [weak self] in
             let result = await Result(awaiting: {
                 guard let t = client as? any EpicTracking else { throw ProviderError.unsupported(.epics) }
-                return try await op(t, snap)
+                return try await t.updateEpic(e, patch)
             })
             DispatchQueue.main.async {
                 guard let self else { return }
                 switch result {
                 case .success(let epic):
-                    self.record(LocalWrite(project: key, at: self.now(), marks: [epic.id.rawValue], items: [:], epics: [epic]), by: actor)
+                    self.openMarks.append(OpenMark(project: key, at: self.now(), kind: .epic, id: epic.id.rawValue, actor: actor))
                 case .failure(let e):
                     self.lastError = e.message
                 }
-                done(result)
+                done(result.isOk)
                 self.refresh([key])
             }
         }
@@ -660,7 +608,7 @@ final class ProjectStore {
     /// For `--uishots`: a changed copy of a snapshot. The next refresh replaces it.
     func seed(_ snap: ProjectSnapshot) {
         let key = snap.summary.ref.storeKey
-        drop(localWrites.filter { $0.project == key }, rebuild: false)
+        openMarks.removeAll { $0.project == key }
         madeItems = madeItems.filter { $0.value.project != key }
         polled[key] = nil
         snapshots[key] = snap
@@ -670,7 +618,7 @@ final class ProjectStore {
 
     /// For `--uishots`: Plane is down and no snapshot is left. The next refresh replaces this.
     func seedDown(_ why: String) {
-        drop(localWrites, rebuild: false)
+        openMarks = []
         madeItems = [:]
         polled = [:]
         snapshots = [:]
@@ -701,7 +649,7 @@ final class ProjectStore {
                 case .success(let made):
                     let id = made.id
                     self.suppressNotify.insert(id)
-                    if actor.type != .human { self.record(LocalWrite(project: new.projectKey, at: self.now(), marks: [id], items: [:], epics: []), by: actor) }
+                    if actor.type != .human { self.openMarks.append(OpenMark(project: new.projectKey, at: self.now(), id: id, actor: actor)) }
                     self.madeItems[id] = (new.projectKey, self.stub(of: new, made, in: snap), self.now())
                     self.rebuild(new.projectKey)
                     self.publish(DataChange(.projects, projects: [new.projectKey], origin: .user))
@@ -725,7 +673,6 @@ final class ProjectStore {
                     body: new.body, parentId: new.parent, createdAt: at, pending: true)
     }
 
-    // Runs one change off the main queue, then reloads the project. A change made here is not news.
     /// True, with `lastError` set, when the state closes an item that has open sub-items.
     private func refusesClose(_ itemId: String, to stateId: String?) -> Bool {
         guard let stateId, let found = item(itemId) else { return false }
@@ -739,31 +686,30 @@ final class ProjectStore {
         "\(key) has \(n) open sub-item\(n == 1 ? "" : "s"). Close \(n == 1 ? "it" : "them") first."
     }
 
-    /// Answers when the tracker call ends, then starts the refresh. `actor`: an agent or the system is named in the rows
-    /// of the write. `markHuman` names a human too. The mark ends with the first read that started after the write.
-    /// `patch`: what the view shows until that read.
-    private func write(_ itemId: String, by actor: EventActor = .user, markHuman: Bool = false, failure: String?,
-                       patch: [LocalChange] = [], done: @escaping (Bool) -> Void,
+    /// Runs one change off the main queue, then reloads the project. A change made here is not news.
+    /// Answers when the tracker call ends. `actor`: an agent or the system is named in the rows of the write.
+    /// The mark ends with the first read that started after the write. `status`: the status option that the write sets.
+    private func write(_ itemId: String, by actor: EventActor = .user, failure: String?,
+                       status: String? = nil, done: @escaping (Bool) -> Void,
                        _ op: @escaping @Sendable (any Tracker, ItemRef) async throws -> Void) {
         guard let found = item(itemId), let client = trackers.tracker(found.snap.summary.ref.workspace),
               let ref = found.item.ref(in: found.snap.summary.ref) else { done(false); return }
         suppressNotify.insert(itemId)
-        let marked = actor.type != .human || markHuman
+        let marked = actor.type != .human
         CallPriority.task(.user) { [weak self] in
             let result = await Result(awaiting: { try await op(client, ref) })
             DispatchQueue.main.async {
                 guard let self = self else { return }
-                var items: [String: [LocalChange]] = [:]
+                var sent = status
                 if case .failure(let e) = result {
+                    sent = nil
                     self.suppressNotify.remove(itemId)
                     self.lastError = failure ?? e.message
-                } else if !patch.isEmpty {
-                    items[itemId] = patch
                 }
                 self.timelineCache = self.timelineCache.filter { !$0.key.hasPrefix(itemId) }
                 // A failed call can leave a part of the change in the tracker: keep the mark.
-                if marked || !items.isEmpty {
-                    self.record(LocalWrite(project: found.key, at: self.now(), marks: marked ? [itemId] : [], items: items, epics: []), by: actor)
+                if marked || sent != nil {
+                    self.openMarks.append(OpenMark(project: found.key, at: self.now(), id: itemId, status: sent, actor: actor))
                 }
                 done(result.isOk)
                 self.refresh([found.key])
@@ -771,56 +717,20 @@ final class ProjectStore {
         }
     }
 
-    // MARK: Local writes
-
-    /// Keeps a finished write in the view until a read that started after it ends.
-    private func record(_ w: LocalWrite, by actor: EventActor = .user) {
-        var w = w
-        w.actor = actor
-        localWrites.append(w)
-        for id in w.marks { mark(id, actor) }
-        if polled[w.project] == nil, let cur = snapshots[w.project] { polled[w.project] = cur }
-        if polled[w.project] != nil {
-            rebuild(w.project)
-            publish(DataChange(.projects, projects: [w.project], origin: .user))
-        }
-    }
-
-    private func mark(_ id: String, _ actor: EventActor) {
-        writeActors[id] = actor
-        markCounts[id, default: 0] += 1
-    }
-
-    private func unmark(_ id: String) {
-        let n = (markCounts[id] ?? 0) - 1
-        if n > 0 { markCounts[id] = n } else {
-            markCounts[id] = nil
-            writeActors[id] = nil
-        }
-    }
+    // MARK: Stubs
 
     private func stubs(of key: String) -> [Item] { madeItems.values.filter { $0.project == key }.map(\.item) }
 
-    /// Sets the view of a key: the base, the open writes and the stubs of the key.
+    /// Sets the view of a key: the base and the stubs of the key.
     private func rebuild(_ key: String) {
         guard let base = polled[key] ?? snapshots[key] else { return }
-        let open = localWrites.filter { $0.project == key }
         let made = stubs(of: key)
-        polled[key] = open.isEmpty && made.isEmpty ? nil : base
-        snapshots[key] = open.isEmpty && made.isEmpty ? base : ProjectStore.patched(base, open, made: made)
+        polled[key] = made.isEmpty ? nil : base
+        snapshots[key] = made.isEmpty ? base : ProjectStore.adding(made, to: base)
         digests[key] = nil
     }
 
-    /// Removes the writes, unmarks them and shows the new view of their keys.
-    private func drop(_ ws: [LocalWrite], rebuild show: Bool = true) {
-        guard !ws.isEmpty else { return }
-        let ids = Set(ws.map(\.id))
-        localWrites.removeAll { ids.contains($0.id) }
-        for w in ws { w.marks.forEach(unmark) }
-        if show { Set(ws.map(\.project)).forEach(rebuild) }
-    }
-
-    /// A stub that no read holds leaves after `madeKeep`. A write ends only when a read covers it.
+    /// A stub that no read holds leaves after `madeKeep`.
     private func expireStubs() {
         let stale = madeItems.filter { now().timeIntervalSince($0.value.at) >= madeKeep }
         if !stale.isEmpty {
@@ -843,9 +753,6 @@ final class ProjectStore {
         }
     }
 
-    /// The open changes of one item, in write order.
-    private func localChanges(of id: String) -> [LocalChange] { localWrites.flatMap { $0.items[id] ?? [] } }
-
     // MARK: Intake
 
     func intakeDetail(projectKey: String, item: IntakeItem, done: @escaping (Result<IntakeDetail, ProviderError>) -> Void) {
@@ -853,132 +760,9 @@ final class ProjectStore {
         remoteRead("intakeDetail", ["project": .string(projectKey), "intake": intake], done: done)
     }
 
-    /// The intake items of a project with one of the statuses. A pending read uses the snapshot.
-    func intakeItems(projectKey: String, statuses: Set<IntakeStatus>, done: @escaping (Result<[IntakeItem], ProviderError>) -> Void) {
-        guard let snap = snapshots[projectKey], let client = trackers.tracker(snap.summary.ref.workspace) else { done(.failure(.notFound)); return }
-        if statuses == [.pending] {
-            done(snap.intake.map { .success($0) } ?? .failure(.unsupported(.intake)))
-            return
-        }
-        let project = snap.summary.ref
-        CallPriority.task(.user) {
-            let r = await Result(awaiting: {
-                guard let t = client as? any IntakeStatusListing else { throw ProviderError.unsupported(.intake) }
-                return try await t.intake(project, statuses: statuses)
-            })
-            DispatchQueue.main.async { done(r) }
-        }
-    }
-
     /// The key of an intake item, such as OVERSIRE-12. Nil until the number is loaded.
     func intakeKey(of item: IntakeItem, in snap: ProjectSnapshot) -> String? {
         intakeKeys[item.workItemId].map { "\(snap.summary.identifier)-\($0)" }
-    }
-
-    /// Loads the numbers of the items that have none. `done` runs on the main queue.
-    func fillIntakeKeys(projectKey: String, for items: [IntakeItem], done: @escaping () -> Void) {
-        guard items.contains(where: { intakeKeys[$0.workItemId] == nil }) else { done(); return }
-        remoteRead("intakeKeys", ["project": .string(projectKey)]) { [weak self] (r: Result<[String: Int], ProviderError>) in
-            if case .success(let found) = r { self?.intakeKeys.merge(found) { $1 } }
-            done()
-        }
-    }
-
-    /// An intake item by intake id, work item id or key. It looks in the pending items, then in the other statuses.
-    /// `.notFound` when no item matches.
-    func findIntake(_ ref: String, projectKey: String, statuses: Set<IntakeStatus> = [.pending, .snoozed],
-                    done: @escaping (Result<(item: IntakeItem, key: String?), ProviderError>) -> Void) {
-        guard let snap = snapshots[projectKey], let pending = snap.intake else { done(.failure(.unsupported(.intake))); return }
-        let want = ref.trimmingCharacters(in: .whitespaces)
-        let number = Self.sequence(of: want, identifier: snap.summary.identifier)
-        func look(_ items: [IntakeItem]) -> IntakeItem? {
-            items.first { $0.id == want || $0.workItemId == want } ?? number.flatMap { n in items.first { intakeKeys[$0.workItemId] == n } }
-        }
-        func found(_ item: IntakeItem) { done(.success((item, intakeKey(of: item, in: snapshots[projectKey] ?? snap)))) }
-        let open = statuses.contains(.pending) ? pending : []
-        if let hit = look(open) { found(hit); return }
-        let others = statuses.subtracting([.pending])
-        // A key needs the numbers. An id of another status needs the tracker list.
-        fillIntakeKeys(projectKey: projectKey, for: number == nil ? [] : open) { [self] in
-            if let hit = look(open) { found(hit); return }
-            guard !others.isEmpty else { done(.failure(.notFound)); return }
-            intakeItems(projectKey: projectKey, statuses: others) { r in
-                guard case .success(let rest) = r else {
-                    if case .failure(let e) = r { done(.failure(e)) }
-                    return
-                }
-                fillIntakeKeys(projectKey: projectKey, for: number == nil ? [] : rest) {
-                    if let hit = look(rest) { found(hit) } else { done(.failure(.notFound)) }
-                }
-            }
-        }
-    }
-
-    /// The number of `OVERSIRE-12` for the identifier OVERSIRE. Nil for any other text.
-    static func sequence(of key: String, identifier: String) -> Int? {
-        let parts = key.uppercased().split(separator: "-", omittingEmptySubsequences: false)
-        guard parts.count == 2, parts[0] == identifier.uppercased() else { return nil }
-        return Int(parts[1])
-    }
-
-    /// A comment goes first. When it fails, the item stays as it is.
-    /// The refresh then moves an accepted item into the list. A row names the actor.
-    func triage(projectKey: String, item: IntakeItem, action: IntakeAction, comment: String? = nil, by actor: EventActor = .user,
-                done: @escaping (Bool) -> Void) {
-        guard let snap = snapshots[projectKey], let client = trackers.tracker(snap.summary.ref.workspace) else { done(false); return }
-        suppressNotify.insert(item.workItemId)
-        let project = snap.summary.ref
-        let key = intakeKey(of: item, in: snap)
-        let trimmed = comment?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let text = trimmed?.isEmpty == false ? trimmed : nil
-        let target = ItemRef(project: project, id: item.workItemId, key: key ?? "", url: URL(string: snap.summary.url) ?? URL(fileURLWithPath: "/"))
-        CallPriority.task(.user) { [weak self] in
-            if let text {
-                let c = await Result(awaiting: { try await client.comment(target, markdown: text) })
-                if case .failure(let e) = c {
-                    DispatchQueue.main.async {
-                        self?.suppressNotify.remove(item.workItemId)
-                        self?.lastError = "Could not comment: " + e.message
-                        done(false)
-                    }
-                    return
-                }
-            }
-            let r = await Result(awaiting: {
-                guard let t = client as? any IntakeTriaging else { throw ProviderError.unsupported(.intake) }
-                try await t.triage(item, in: project, action)
-            })
-            DispatchQueue.main.async {
-                guard let self else { return }
-                if case .failure(let e) = r {
-                    self.suppressNotify.remove(item.workItemId)
-                    self.lastError = action.failure + e.message
-                } else {
-                    self.triaged(item, action, key: key, project: snap.summary.identifier, commented: text != nil, by: actor)
-                }
-                self.refresh([projectKey]) { done($0 && r.isOk) }
-            }
-        }
-    }
-
-    /// The event row of a triage that worked. A put back to pending writes none.
-    private func triaged(_ item: IntakeItem, _ action: IntakeAction, key: String?, project: String, commented: Bool, by actor: EventActor) {
-        var payload: [String: JSONValue] = ["intake": .string(item.id), "title": .string(item.name)]
-        let kind: Event.Kind
-        switch action {
-        case .accept:
-            kind = .intakeAccepted
-            payload["commented"] = .bool(commented)
-            if let key { onAccepted?(key, item.name, project, actor) }
-        case .decline: kind = .intakeDeclined; payload["commented"] = .bool(commented)
-        case .snooze(let until): kind = .intakeSnoozed; payload["until"] = .string(isoFmt.string(from: until))
-        case .duplicate(let of): kind = .intakeDuplicated; payload["of"] = .string(of)
-        case .delete: kind = .intakeDeleted
-        case .update(let e): kind = .intakeUpdated; payload["fields"] = .array(e.fieldNames.map(JSONValue.string))
-        case .pending: return
-        }
-        events.action(kind, item: key, project: project, verb: "intake:\(item.id)", item.name, payload: payload,
-                      actorType: actor.type, actor: actor.name, via: actor.via)
     }
 
     // The numbers do not change, so one load per new item is enough.
@@ -1185,10 +969,9 @@ final class ProjectStore {
         seenItems.formUnion(snap.items.map(\.id))
         madeItems = madeItems.filter { _, m in m.project != key || !snap.items.contains { $0.id == m.item.id } }
         let snap = ProjectStore.localized(snap)
-        let open = localWrites.filter { $0.project == key }
         let made = stubs(of: key)
-        polled[key] = open.isEmpty && made.isEmpty ? nil : snap
-        snapshots[key] = open.isEmpty && made.isEmpty ? snap : ProjectStore.patched(snap, open, made: made)
+        polled[key] = made.isEmpty ? nil : snap
+        snapshots[key] = made.isEmpty ? snap : ProjectStore.adding(made, to: snap)
         digests[key] = nil
         notifyIntake(old: old, new: snap)
         commentActors = commentActors.filter { $0.value.until > now() }
@@ -1346,85 +1129,10 @@ final class ProjectStore {
 }
 
 extension ProjectStore {
-    /// The base with the stubs and the writes of its project applied in order. An item that the base does not hold is skipped.
-    /// A base item wins over a stub with the same id.
-    static func patched(_ base: ProjectSnapshot, _ writes: [LocalWrite], made: [Item] = []) -> ProjectSnapshot {
-        let key = base.summary.ref.storeKey
-        var changes: [String: [LocalChange]] = [:]
-        var epics = base.epics
-        for w in writes where w.project == key {
-            for (id, list) in w.items { changes[id, default: []] += list }
-            for e in w.epics {
-                var all = epics ?? []
-                if let n = all.firstIndex(where: { $0.id == e.id }) { all[n] = e } else { all.append(e) }
-                epics = all
-            }
-        }
+    /// The base with the stubs of its project. A base item wins over a stub with the same id.
+    static func adding(_ made: [Item], to base: ProjectSnapshot) -> ProjectSnapshot {
         let held = Set(base.items.map(\.id))
-        let items = base.items + made.filter { !held.contains($0.id) }
-        var out = withItems(base, items.map { i in changes[i.id].map { patched(i, $0) } ?? i })
-        out.epics = epics
-        // An item that only the index holds still counts for its parent.
-        if let index = base.index {
-            out.index = index.map { stub in
-                guard let c = changes[stub.id] else { return stub }
-                var state = stub.stateId, parent = stub.parentId, epic = stub.epicId
-                for change in c {
-                    switch change {
-                    case .status(let s): state = s
-                    case .parent(let p): parent = p
-                    case .epic(let e): epic = e
-                    default: break
-                    }
-                }
-                return ItemStub(id: stub.id, parentId: parent, stateId: state, activityAt: stub.activityAt, epicId: epic, key: stub.key)
-            }
-        }
-        return out
-    }
-
-    /// A copy of the item with the changes applied in order.
-    static func patched(_ item: Item, _ changes: [LocalChange]) -> Item {
-        guard !changes.isEmpty else { return item }
-        var status = item.statusOptionId, title = item.title, fields = item.fields
-        var out = item
-        for c in changes {
-            switch c {
-            case .status(let s): status = s
-            case .title(let t): title = t
-            case .body(let b): out.body = b
-            case .priority(let p): fields["Priority"] = p
-            case .parent(let p): out.parentId = p
-            case .epic(let e):
-                out.epicId = e
-                out.otherEpicIds = nil
-            case .field(let name, let value): fields[name] = value
-            }
-        }
-        var copy = Item(id: item.id, key: item.key, title: title, url: item.url, statusOptionId: status, fields: fields,
-                        assignees: item.assignees, labels: item.labels, author: item.author, updatedBy: item.updatedBy,
-                        updatedAt: item.updatedAt, activityAt: item.activityAt, commentCount: out.commentCount,
-                        lastComment: out.lastComment, mentionsMe: out.mentionsMe, body: out.body, parentId: out.parentId,
-                        epicId: out.epicId, otherEpicIds: out.otherEpicIds, createdAt: item.createdAt)
-        copy.commentsAt = out.commentsAt
-        copy.pending = item.pending
-        return copy
-    }
-
-    /// The local changes of an item patch. Labels and assignees are left to the next read.
-    static func localChanges(_ p: ItemPatch, in snap: ProjectSnapshot) -> [LocalChange] {
-        var out: [LocalChange] = []
-        if let t = p.title { out.append(.title(t)) }
-        if let b = p.bodyMarkdown { out.append(.body(b)) }
-        if let s = p.status { out.append(.status(s)) }
-        if let id = p.priority, let o = StatusOption.priorities.first(where: { $0.id == id }) {
-            out.append(.priority(id == "none" ? nil : o.name))
-        }
-        if let parent = p.parent { out.append(.parent(parent.isEmpty ? nil : parent)) }
-        for (name, value) in [(Item.startField, p.startDate), (Item.dueField, p.dueDate), (Item.estimateField, p.estimate)] {
-            if let value { out.append(.field(name: name, value: value.isEmpty ? nil : value)) }
-        }
-        return out
+        return withItems(base, base.items + made.filter { !held.contains($0.id) })
     }
 
     static func withItems(_ s: ProjectSnapshot, _ items: [Item]) -> ProjectSnapshot {
@@ -1502,7 +1210,7 @@ extension ProjectStore {
     }
 
     /// Applies the delta of a pull on the home. The daemon reads the trackers and writes the rows, so each project is taken
-    /// as a poll takes it, with the last read as its base. An open click stays until a read that started after it.
+    /// as a poll takes it, with the last read as its base. A mark stays until a read that started after its write.
     func received(_ d: MirrorDelta) {
         if d.reset { orphans = [:]; orphanGone = [:] }
         var touched = Set<String>()
@@ -1523,9 +1231,9 @@ extension ProjectStore {
             let items = ProjectStore.upserted(d.reset ? [] : (base?.items ?? []), upserts, removing: removed)
             let index = doc.index.map { Set($0.map(\.id)) }
             let gone = index.map { all in Set((base?.items ?? []).map(\.id)).subtracting(all) } ?? []
-            let covered = localWrites.filter { $0.project == key && $0.at <= doc.fetchedAt }
             let failed = errors[key] != nil
-            let kept = keep(key, ProjectStore.withItems(doc, items), after: base, gone: gone, covered: covered)
+            let kept = keep(key, ProjectStore.withItems(doc, items), after: base, gone: gone)
+            openMarks.removeAll { $0.project == key && $0.at <= doc.fetchedAt }
             relations.refresh(changed: kept.keys, ids: kept.ids)
             if kept.drew || failed { touched.insert(key) }
         }

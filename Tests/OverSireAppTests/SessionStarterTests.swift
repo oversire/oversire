@@ -40,6 +40,11 @@ extension FakeTracker {
                     let ref = try await create(ItemDraft(title: text("title"), bodyMarkdown: r.args["body"]?.string, status: r.args["status"]?.string), in: project)
                     let data: JSONValue = .object(["key": .string(ref.key), "id": .string(ref.id), "url": .string(ref.url.absoluteString)])
                     return AppCallResult(id: "m", status: .ok, summary: "\(ref.key) is made.", data: data)
+                case "intake.create":
+                    let made = try await createIntake(ItemDraft(title: text("title"), bodyMarkdown: r.args["body"]?.string), in: project)
+                    let data: JSONValue = .object(["key": .string(made.item.key), "id": .string(made.item.id), "url": .string(made.item.url.absoluteString),
+                                                   "intake": try MirrorCodec.body(made.intake)])
+                    return AppCallResult(id: "m", status: .ok, summary: "\(made.item.key) is in the intake.", data: data)
                 case "item.attach":
                     let ref = ItemRef(project: project, id: text("id"), key: text("key"), url: URL(string: text("url"))!)
                     let file = AttachmentUpload(name: text("name"), mimeType: text("mimeType"), data: Data(base64Encoded: text("data")) ?? Data())
