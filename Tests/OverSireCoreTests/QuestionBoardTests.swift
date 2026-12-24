@@ -37,8 +37,8 @@ final class QuestionBoardTests: XCTestCase {
         QuestionAnswer(question: q.id, items: [.init(id: "q1", choices: [label])])
     }
 
-    func board(_ ch: FakeQuestionChannel, _ box: Box, store: (any Store)? = nil, clock: ManualClock = ManualClock()) -> QuestionBoard {
-        QuestionBoard(channels: [ch], sessions: { box.sessions }, clock: clock, store: store, now: { box.date })
+    func board(_ ch: FakeQuestionChannel, _ box: Box, clock: ManualClock = ManualClock()) -> QuestionBoard {
+        QuestionBoard(channels: [ch], sessions: { box.sessions }, clock: clock, now: { box.date })
     }
 
     func testNewQuestionIsOpen() async {
@@ -102,42 +102,6 @@ final class QuestionBoardTests: XCTestCase {
         ch.ask(other)
         await b.refresh()
         XCTAssertEqual(Set(b.entries.keys.map(\.rawValue)), ["fake:tool", "fake:later"], "a question with an answer stays")
-    }
-
-    /// After a launch, the app does not know its sessions yet. A question of the last run stays open until the grace ends.
-    func testUnknownSessionAfterALaunchIsNotGone() async throws {
-        let ch = FakeQuestionChannel()
-        let store = MemoryStore()
-        let q = question(ch, "1")
-        try await store.put(QuestionRecord(question: q, state: .open, firstSeen: t0))
-        let box = Box(t0, [])
-        let b = board(ch, box, store: store)
-        await b.load()
-        await b.refresh()
-        XCTAssertEqual(b.entries[q.id]?.state, .open)
-
-        ch.ask(q)
-        box.sessions = [ch.session("s1")]
-        await b.refresh()
-        XCTAssertEqual(b.entries[q.id]?.state, .open)
-
-        box.sessions = []
-        await b.refresh()
-        XCTAssertEqual(b.entries[q.id]?.state, .gone(at: t0), "the session of this run stopped")
-    }
-
-    func testUnknownSessionIsGoneAfterTheGrace() async throws {
-        let ch = FakeQuestionChannel()
-        let store = MemoryStore()
-        let q = question(ch, "1")
-        try await store.put(QuestionRecord(question: q, state: .open, firstSeen: t0))
-        let box = Box(t0, [])
-        let b = board(ch, box, store: store)
-        await b.load()
-        await b.refresh()
-        box.date = t0.addingTimeInterval(QuestionBoard.grace)
-        await b.refresh()
-        XCTAssertEqual(b.entries[q.id]?.state, .gone(at: box.date))
     }
 
     func testSendThatWins() async throws {
@@ -275,27 +239,6 @@ final class QuestionBoardTests: XCTestCase {
         XCTAssertEqual(b.entries[q.id]?.state, .gone(at: box.date))
         await b.refresh()
         XCTAssertEqual(b.entries[q.id]?.state, .gone(at: box.date), "an expired question does not open again")
-    }
-
-    func testRestartFromTheStore() async throws {
-        let store = MemoryStore()
-        let ch = FakeQuestionChannel()
-        let box = Box(t0, [ch.session("s1")])
-        let q1 = question(ch, "1"), q2 = question(ch, "2")
-        ch.ask(q1)
-        ch.ask(q2)
-        let first = board(ch, box, store: store)
-        await first.refresh()
-        try await first.answer(q1.id, answer(q1))
-
-        // The channel still lists q1 for a while after the restart.
-        ch.ask(q1)
-        box.date = t0.addingTimeInterval(60)
-        let second = board(ch, box, store: store)
-        await second.load()
-        await second.refresh()
-        XCTAssertEqual(second.entries[q1.id]?.state, .answeredHere(answer(q1), at: t0), "an answered question is not new")
-        XCTAssertEqual(second.entries[q2.id]?.firstSeen, t0, "an open question keeps its first time")
     }
 
     func testValidateEachKind() {

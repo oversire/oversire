@@ -1,13 +1,9 @@
 import Foundation
 import OverSireCore
-import OverSireAI
 
-// The agent session actions: AgentIndex, StatusJob and QuestionHub. The daemon removes a worktree.
-struct SessionActions {
-    let link: ActionLink
-
-    var specs: [ActionSpec] {
-        let link = link
+// The agent session actions. The daemon runs each one.
+enum SessionActions {
+    static let specs: [ActionSpec] = {
         let key = ItemActions.key
         return [
             ActionSpec(id: "session.start", title: "Start session", help: "Starts a coding agent session for the item: `in` tab (the default of the project) opens a pane of the tab of its epic in the main workspace, "
@@ -37,64 +33,25 @@ struct SessionActions {
             ActionSpec(id: "question.answer", title: "Answer question", help: "Answers an open agent question. `answers` maps each question item id to an option label, a list of labels, or free text. With one item, `answer` is enough.",
                        kind: .change, input: ActionSpec.args(["id": ("string", "The question id."), "answers": ("object", "Item id → label, labels or text."),
                                                               "answer": ("string", "The answer of a question with one item."), "note": ("string", "A note for the agent.")],
-                                                             required: ["id"]), capability: .questions) { a in
-                await link.run { d, done in
-                    guard let id = a.string("id"), let e = d.questions.entries.first(where: { $0.question.id.rawValue == id }) else {
-                        done(.notAllowed("No open question \(a.string("id") ?? "").")); return
-                    }
-                    guard e.question.answerable else { done(.notAllowed("This question takes no answer here. Open the session.")); return }
-                    var items: [QuestionAnswer.Item] = []
-                    for q in e.question.items {
-                        let v = a["answers"]?[q.id] ?? (e.question.items.count == 1 ? a["answer"] : nil)
-                        let labels = v?.array?.compactMap(\.string) ?? v?.string.map { [$0] } ?? []
-                        let known = labels.filter { l in q.options.contains { $0.label == l } }
-                        let other = labels.filter { l in !q.options.contains { $0.label == l } }.joined(separator: "\n")
-                        guard !labels.isEmpty else { done(.notAllowed("Give an answer for item \(q.id): \(q.text)")); return }
-                        guard other.isEmpty || q.allowsOther || q.kind == .free else {
-                            done(.notAllowed("Item \(q.id) takes only: \(q.options.map(\.label).joined(separator: ", "))."))
-                            return
-                        }
-                        items.append(QuestionAnswer.Item(id: q.id, choices: known, other: other.isEmpty ? nil : other))
-                    }
-                    d.questions.answer(e.question.id, QuestionAnswer(question: e.question.id, items: items, note: a.string("note"))) { why in
-                        done(why.map { .failed("The answer did not reach the session: \($0)") } ?? .ok(summary: "The answer is sent."))
-                    }
-                }
-            },
+                                                             required: ["id"]), capability: .questions),
             ActionSpec(id: "question.dismiss", title: "Dismiss question", help: "Hides an open question in OverSire. The agent still waits.", kind: .change,
-                       input: ActionSpec.args(["id": ("string", "The question id.")], required: ["id"]), capability: .questions) { a in
-                await link.run { d, done in
-                    guard let id = a.string("id") else { done(.notAllowed("Give the question id.")); return }
-                    d.questions.dismiss(QuestionID(rawValue: id))
-                    done(.ok(summary: "The question is hidden."))
-                }
-            },
-            status("status.approve", "Approve result", "Accepts the end-of-turn result of the session. A stuck session gets its nudge.") { $0.approve($1, done: $2) },
-            status("status.ask", "Ask the agent", "Asks the agent to go on with the open steps of a result that is not finished.") { $0.ask($1, done: $2) },
-            status("status.hold", "Hold result", "Keeps the result open for later.") { $0.hold($1); $2(nil) },
-            status("status.markBlocked", "Mark blocked", "Marks the session as not finished: it waits for the developer.") { $0.markBlocked($1); $2(nil) },
-            status("status.snooze", "Snooze result", "Hides the result for one day.") { $0.snooze($1); $2(nil) },
+                       input: ActionSpec.args(["id": ("string", "The question id.")], required: ["id"]), capability: .questions),
+            ActionSpec(id: "status.approve", title: "Approve result", help: "Accepts the end-of-turn result of the session. A stuck session gets its nudge. Give the item key or the status id.", kind: .change,
+                       input: ActionSpec.args(["key": key, "id": ("string", "The status id.")])),
+            ActionSpec(id: "status.ask", title: "Ask the agent", help: "Asks the agent to go on with the open steps of a result that is not finished. Give the item key or the status id.", kind: .change,
+                       input: ActionSpec.args(["key": key, "id": ("string", "The status id.")])),
+            ActionSpec(id: "status.hold", title: "Hold result", help: "Keeps the result open for later. Give the item key or the status id.", kind: .change,
+                       input: ActionSpec.args(["key": key, "id": ("string", "The status id.")])),
+            ActionSpec(id: "status.markBlocked", title: "Mark blocked", help: "Marks the session as not finished: it waits for the developer. Give the item key or the status id.", kind: .change,
+                       input: ActionSpec.args(["key": key, "id": ("string", "The status id.")])),
+            ActionSpec(id: "status.snooze", title: "Snooze result", help: "Hides the result for one day. Give the item key or the status id.", kind: .change,
+                       input: ActionSpec.args(["key": key, "id": ("string", "The status id.")])),
             ActionSpec(id: "worktree.remove", title: "Remove worktree", help: "Removes the finished worktrees of the item: orca worktree rm, plus merged branches. `force` also removes worktrees with changes that are not in the base branch. `lines` limits the cleanup lines.",
                        kind: .outward, input: ActionSpec.args(["key": key, "force": ("boolean", "Remove also the lines that are not safe."),
                                                                "lines": ("array", "Cleanup line ids. Empty: all lines.")], required: ["key"]),
                        capability: .removeWorkspace),
         ]
-    }
-
-    private func status(_ id: String, _ title: String, _ help: String, _ op: @escaping (StatusJob, String, @escaping (ProviderError?) -> Void) -> Void) -> ActionSpec {
-        let link = link
-        return ActionSpec(id: id, title: title, help: help + " Give the item key or the status id.", kind: .change,
-                          input: ActionSpec.args(["key": ItemActions.key, "id": ("string", "The status id.")])) { a in
-            await link.run { d, done in
-                guard let s = a.string("id").flatMap({ id in d.statusJob.statuses.first { $0.id == id } }) ?? a.string("key").flatMap({ d.statusJob.status($0) }) else {
-                    done(.notAllowed("No session result for \(a.string("key") ?? a.string("id") ?? "it").")); return
-                }
-                op(d.statusJob, s.id) { err in
-                    done(err.map { .failed("Could not send to the session of \(s.key): \($0.message)") } ?? .ok(summary: "\(title): \(s.key)."))
-                }
-            }
-        }
-    }
+    }()
 }
 
 extension JSONValue {

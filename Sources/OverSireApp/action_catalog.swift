@@ -12,11 +12,11 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
     init(data: AppData, extra: [ActionSpec] = []) {
         let link = ActionLink(data)
         self.link = link
-        all = ItemActions(link: link).specs + SessionActions(link: link).specs + QueueActions.specs + RunbookActions().specs
+        all = ItemActions(link: link).specs + SessionActions.specs + QueueActions.specs + RunbookActions().specs
             + RepoActions().specs + IntakeActions().specs + MachineActions(link: link).specs
             + EpicActions.specs + ProjectActions(link: link).specs
             + CIActions.specs + FindingActions().specs
-            + MemberActions().specs + AppStartupActions(link: link).specs + ReadActions(link: link).specs + AlertActions().specs
+            + MemberActions().specs + AppStartupActions(link: link).specs + ReadActions().specs + AlertActions().specs
             + LimitActions.specs + PriceActions.specs + AgentActions.specs + TimeActions.specs
             + AutopilotActions.specs + ConductActions(link: link).specs
             + VendorAccountActions().specs + CloudActions().specs + extra
@@ -31,8 +31,8 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
     var full = false
     /// The name of the machine of the source app.
     var sourceName: @Sendable () -> String = { "home" }
-    /// Runs after a forwarded action that worked, with its id. The app pulls the mirror then.
-    var forwarded: (@Sendable (String) -> Void)?
+    /// Runs after a forwarded action that worked, with its id and data. The app pulls the mirror then.
+    var forwarded: (@Sendable (String, JSONValue?) -> Void)?
 
     /// The link state of a client, for any thread. Nil in Full mode.
     var linkState: @Sendable () -> ClientLink? = { nil }
@@ -104,7 +104,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
             let r = try await forward(MemberCallRequest(action: id, args: args.values))
             switch r.status {
             case .ok:
-                forwarded?(id)
+                forwarded?(id, r.data)
                 return .ok(summary: r.summary, data: r.data)
             case .failed: return .failed(r.summary)
             case .notAllowed: return .notAllowed(oldHome(r.summary, action: id))

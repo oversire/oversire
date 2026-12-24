@@ -163,7 +163,7 @@ public enum QuestionError: Error, Hashable, Sendable {
     case invalid(String)
 }
 
-public enum QuestionState: Hashable, Sendable, Codable {
+public enum QuestionState: Hashable, Sendable {
     case open
     case sending
     case answeredHere(QuestionAnswer, at: Date)
@@ -204,23 +204,6 @@ extension QuestionChannel {
     public func owns(_ id: QuestionID) -> Bool { true }
 }
 
-/// One question on the board, as the store keeps it.
-public struct QuestionRecord: StoreRecord {
-    public static let collection = "question-board"
-
-    public let question: SessionQuestion
-    public var state: QuestionState
-    public let firstSeen: Date
-
-    public init(question: SessionQuestion, state: QuestionState, firstSeen: Date) {
-        self.question = question
-        self.state = state
-        self.firstSeen = firstSeen
-    }
-
-    public var id: String { question.id.rawValue }
-}
-
 // ─── QuestionBoard ───────────────────────────────────────────────────────────
 
 /// Owns the reads of all channels, the diff between two reads, and the state of each question.
@@ -245,14 +228,11 @@ public final class QuestionBoard: @unchecked Sendable {
 
     /// How long an answered or gone question stays on the board.
     public static let fold: TimeInterval = 600
-    /// After a launch, the app needs time to find its sessions. Before that, a missing session is not a stopped session.
-    public static let grace: TimeInterval = 120
 
     private let channels: [any QuestionChannel]
     private let sessions: @Sendable () -> [SessionRef]
     private let clock: any Clock<Duration>
     private let interval: Duration
-    private let store: (any Store)?
     private let now: @Sendable () -> Date
     private let lock = NSLock()
     private var table: [QuestionID: Entry] = [:]
@@ -260,20 +240,17 @@ public final class QuestionBoard: @unchecked Sendable {
     private var failures: [Int: Int] = [:]                    // channel index → failed reads in a row
     private var reads: [AccountID: Date] = [:]
     private var dismissed: Set<QuestionID> = []
-    private var known: Set<SessionRef> = []                   // the sessions of this run
-    private var firstRead: Date?
     private var loops: [Task<Void, Never>] = []
     private var sleeper: Task<Void, Never>?
     private var poked = false
     private var handler: (([Entry]) -> Void)?
 
     public init(channels: [any QuestionChannel], sessions: @escaping @Sendable () -> [SessionRef], clock: any Clock<Duration> = ContinuousClock(),
-                interval: Duration = .seconds(10), store: (any Store)? = nil, now: @escaping @Sendable () -> Date = Date.init) {
+                interval: Duration = .seconds(10), now: @escaping @Sendable () -> Date = Date.init) {
         self.channels = channels
         self.sessions = sessions
         self.clock = clock
         self.interval = interval
-        self.store = store
         self.now = now
     }
 
@@ -285,13 +262,10 @@ public final class QuestionBoard: @unchecked Sendable {
         set { lock.withLock { handler = newValue } }
     }
 
-    /// Loads the store, then reads each `interval` and at once on a push.
+    /// Reads each `interval` and at once on a push.
     public func start() {
         stop()
-        var tasks = [Task { [weak self] in
-            await self?.load()
-            await self?.loop()
-        }]
+        var tasks = [Task { [weak self] in _ = await self?.loop() }]
         for c in channels {
             guard let stream = c.changes else { continue }
             tasks.append(Task { [weak self] in
@@ -335,16 +309,6 @@ public final class QuestionBoard: @unchecked Sendable {
         }
     }
 
-    /// Restores the entries of the last run, so an answered question does not show as new.
-    public func load() async {
-        guard let store, let records = try? await store.all(QuestionRecord.self) else { return }
-        lock.withLock {
-            for r in records where table[r.question.id] == nil {
-                table[r.question.id] = Entry(question: r.question, state: r.state, firstSeen: r.firstSeen)
-            }
-        }
-    }
-
     /// Reads each channel once and moves the states.
     public func refresh() async {
         let all = sessions()
@@ -375,11 +339,8 @@ public final class QuestionBoard: @unchecked Sendable {
         }
         let live = Set(all)
         let t = now()
-        let (changed, dropped) = lock.withLock { () -> ([Entry], [QuestionID]) in
+        let changed = lock.withLock { () -> Bool in
             let before = table
-            known.formUnion(live)
-            let start = firstRead ?? t
-            firstRead = start
             let readIDs = Set(reads.values.joined().map(\.id))
             dismissed = dismissed.filter { id in
                 readIDs.contains(id) || seen[id].flatMap(owner).map { reads[$0] == nil } ?? false
@@ -409,7 +370,6 @@ public final class QuestionBoard: @unchecked Sendable {
                     if let a = given[id] {
                         table[id]?.state = .answeredElsewhere(a, at: t)
                     } else if !live.contains(e.question.session) {
-                        guard known.contains(e.question.session) || t.timeIntervalSince(start) >= Self.grace else { continue }
                         table[id]?.state = .gone(at: t)
                     } else {
                         table[id]?.state = .answeredElsewhere(nil, at: t)
@@ -419,7 +379,6 @@ public final class QuestionBoard: @unchecked Sendable {
             for (id, e) in table where e.state == .open {
                 if let x = e.question.expiresAt, x <= t { table[id]?.state = .gone(at: t) }
             }
-            var dropped: [QuestionID] = []
             // A channel can name one pause with a new id (a form page, or a transcript found later).
             // The old entry then left with no answer, and the read has a question of the same session and time.
             for (id, e) in table {
@@ -430,44 +389,41 @@ public final class QuestionBoard: @unchecked Sendable {
                 guard let read = byAccount[e.question.session.workspace.account], !read.contains(where: { $0.id == id }),
                       read.contains(where: { $0.session == e.question.session && $0.askedAt == e.question.askedAt }) else { continue }
                 table[id] = nil
-                dropped.append(id)
             }
             for (id, e) in table {
                 guard let closed = e.state.closedAt, t.timeIntervalSince(closed) >= Self.fold else { continue }
                 if let read = byAccount[e.question.session.workspace.account], read.contains(where: { $0.id == id }) { continue }
                 table[id] = nil
-                dropped.append(id)
             }
-            let changed = table.values.filter { before[$0.id] != $0 }
-            return (changed, dropped)
+            return table != before
         }
-        await persist(changed, dropped: dropped)
+        if changed { notify() }
     }
 
-    /// Validates, then sends the answer through the channel of the question.
-    public func answer(_ id: QuestionID, _ a: QuestionAnswer) async throws {
+    /// Validates, then sends the answer through `send`, else through the channel of the question.
+    public func answer(_ id: QuestionID, _ a: QuestionAnswer, through send: (@Sendable (QuestionAnswer) async throws -> AnswerResult)? = nil) async throws {
         guard let e = entries[id] else { throw QuestionError.notOpen }
         guard e.question.answerable else { throw QuestionError.notAnswerable }
         guard e.state == .open else { throw QuestionError.notOpen }
         try e.question.validate(a)
         guard let c = channel(for: e.question) else { throw QuestionError.notOpen }
-        await set(id) {
+        set(id) {
             $0.state = .sending
             $0.error = nil
         }
         let result: AnswerResult
         do {
-            result = try await c.answer(e.question, a)
+            if let send { result = try await send(a) } else { result = try await c.answer(e.question, a) }
         } catch {
             let message = (error as? ProviderError)?.message ?? "\(error)"
-            await set(id) {
+            set(id) {
                 $0.state = .open
                 $0.error = message
             }
             throw error
         }
         let t = now()
-        await set(id) {
+        set(id) {
             switch result {
             case .sent: $0.state = .answeredHere(a, at: t)
             case .alreadyAnswered: $0.state = .raced(at: t)
@@ -483,8 +439,7 @@ public final class QuestionBoard: @unchecked Sendable {
             if seen[id] != nil { dismissed.insert(id) }
             return true
         }
-        guard removed else { return }
-        Task { await persist([], dropped: [id]) }
+        if removed { notify() }
     }
 
     /// The entries of one item, oldest first: the Session tab and the Work row.
@@ -522,24 +477,14 @@ public final class QuestionBoard: @unchecked Sendable {
         if changed { notify() }
     }
 
-    private func set(_ id: QuestionID, _ change: (inout Entry) -> Void) async {
-        let e: Entry? = lock.withLock {
-            guard var e = table[id] else { return nil }
+    private func set(_ id: QuestionID, _ change: (inout Entry) -> Void) {
+        let found = lock.withLock { () -> Bool in
+            guard var e = table[id] else { return false }
             change(&e)
             table[id] = e
-            return e
+            return true
         }
-        await persist(e.map { [$0] } ?? [], dropped: [])
-    }
-
-    private func persist(_ changed: [Entry], dropped: [QuestionID]) async {
-        guard !changed.isEmpty || !dropped.isEmpty else { return }
-        notify()
-        guard let store else { return }
-        for e in changed where e.state != .sending {
-            try? await store.put(QuestionRecord(question: e.question, state: e.state, firstSeen: e.firstSeen))
-        }
-        for id in dropped { try? await store.delete(QuestionRecord.self, id: id.rawValue) }
+        if found { notify() }
     }
 
     private func notify() {

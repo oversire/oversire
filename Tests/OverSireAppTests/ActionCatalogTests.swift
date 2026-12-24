@@ -130,18 +130,6 @@ final class ActionCatalogTests: XCTestCase {
         XCTAssertNil(related?.args["priority"], "an edit with relations sends one patch")
     }
 
-    func testDomainActionsRefuseUnknownTargets() async {
-        let d = seeded()
-        let cases: [(String, [String: JSONValue], String)] = [
-            ("question.answer", ["id": .string("q9"), "answer": .string("yes")], "No open question q9."),
-            ("status.approve", ["key": .string("SLING-1")], "No session result for SLING-1."),
-        ]
-        for (id, args, want) in cases {
-            let r = await d.actions.run(id, ActionArgs(.object(args)))
-            XCTAssertEqual(r, .notAllowed(want), id)
-        }
-    }
-
     // MARK: Epics
 
     private func args(_ o: [String: JSONValue]) -> ActionArgs { ActionArgs(.object(o)) }
@@ -341,7 +329,7 @@ final class ActionCatalogTests: XCTestCase {
         for id in MemberCalls.local where d.actions.spec(id)?.perform != nil {
             XCTAssertTrue(d.actions.available(id), id)
         }
-        XCTAssertTrue(d.actions.available("work.context"), "a read stays on")
+        XCTAssertTrue(d.actions.available("session.list"), "a read stays on")
         XCTAssertTrue(d.actions.available("machine.mode"), "a client can switch back to Full")
     }
 
@@ -358,11 +346,12 @@ final class ActionCatalogTests: XCTestCase {
         let alone = await catalog.run("test.daemon", ActionArgs())
         XCTAssertEqual(alone, .notAllowed("The OverSire daemon does not answer. Open Settings › Machines."))
         catalog.forward = { _ in AppCallResult(id: "m", status: .ok, summary: "Done.") }
+        let body = catalog.all.first { $0.perform != nil && !MemberCalls.local.contains($0.id) }!.id
         for full in [true, false] {
             catalog.full = full
             let r = await catalog.run("test.daemon", ActionArgs())
             XCTAssertEqual(r, .ok(summary: "Done."), "full \(full)")
-            XCTAssertEqual(catalog.forwards("question.answer"), !full, "full \(full)")
+            XCTAssertEqual(catalog.forwards(body), !full, "full \(full)")
         }
     }
 

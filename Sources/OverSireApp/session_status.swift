@@ -257,8 +257,7 @@ final class StatusJob {
             var failed: String?
             do {
                 let r = try await daemon(MemberCallRequest(action: "status.refresh", args: .object(["keys": .array(ks.map { .string($0) })])))
-                if let data = r?.data, let d = try? JSONSerialization.data(withJSONObject: data.any),
-                   let records = try? DaemonClient.decoder.decode([SessionStatus].self, from: d) { absorb(records) }
+                absorb(answer: r?.data)
                 failed = r.map { $0.status == .ok ? nil : $0.summary } ?? "No home daemon."
             } catch { failed = error.localizedDescription }
             for k in ks { errors[k] = failed }
@@ -292,10 +291,26 @@ final class StatusJob {
         absorb(outputs.all(.sessionStatus, as: SessionStatus.self).map(\.value))
     }
 
-    // A newer shared status of a key goes first.
+    /// Takes the records of an answer of the daemon: one of a status action, or the list of a refresh.
+    func absorb(answer: JSONValue?) {
+        guard let answer, let d = try? JSONSerialization.data(withJSONObject: (answer.array.map(JSONValue.array) ?? .array([answer])).any),
+              let records = try? DaemonClient.decoder.decode([SessionStatus].self, from: d) else { return }
+        absorb(records)
+    }
+
+    // A newer shared status of a key goes first. A known one takes what the daemon did with it.
     private func absorb(_ records: [SessionStatus]) {
         var changed = false
-        for var s in records where (status(s.key)?.at ?? .distantPast) < s.at && !statuses.contains(where: { $0.id == s.id }) {
+        for var s in records {
+            if let i = statuses.firstIndex(where: { $0.id == s.id }) {
+                var old = statuses[i]
+                if s.handled != .open { old.handled = s.handled }
+                old.snoozedUntil = s.snoozedUntil ?? old.snoozedUntil
+                if s.reply.state == .blocked && old.reply.state != .blocked { (old.reply, old.ticks) = (s.reply, s.ticks) }
+                if old != statuses[i] { (statuses[i], changed) = (old, true) }
+                continue
+            }
+            guard (status(s.key)?.at ?? .distantPast) < s.at else { continue }
             // The release of a slot stays in the app until OVERSIRE-1296.
             if AGENTS.aiMode == .auto && s.handled == .open && s.phase == .quiet && StatusJob.frees(s) {
                 s.handled = .approved
@@ -312,57 +327,26 @@ final class StatusJob {
 
     // MARK: Actions
 
+    /// The call with the result that it names, when this Mac made it with no AI: the daemon has no record of it.
+    func withResult(_ request: MemberCallRequest) -> MemberCallRequest {
+        guard request.action.hasPrefix("status."), request.action != "status.refresh", var args = request.args.object,
+              let s = args["id"]?.string.flatMap({ id in statuses.first { $0.id == id } }) ?? args["key"]?.string.flatMap({ status($0) }),
+              !s.byAI, let result = JSONValue(encoding: s) else { return request }
+        args["result"] = result
+        return MemberCallRequest(action: request.action, args: .object(args))
+    }
+
     private func update(_ id: String, _ body: (inout SessionStatus) -> Void) {
         guard let i = statuses.firstIndex(where: { $0.id == id }) else { return }
         body(&statuses[i])
         save()
     }
 
-    /// Looks done: frees the slot. Looks stuck: sends the nudge.
-    /// A failed nudge keeps the status open and gives the error to done.
-    func approve(_ id: String, done: ((ProviderError?) -> Void)? = nil) {
-        guard let s = statuses.first(where: { $0.id == id }) else { done?(nil); return }
-        if s.state == .stuck, !s.reply.nudge.isEmpty {
-            agents.send(s.key, text: s.reply.nudge) { [weak self] err in
-                if err == nil { self?.update(id) { $0.handled = .approved } }
-                done?(err)
-            }
-            return
-        }
-        if s.state == .done, StatusJob.frees(s) { queue.release(s.key) }
-        update(id) { $0.handled = .approved }
-        done?(nil)
-    }
-
-    func approve(all ids: [String]) { ids.forEach { approve($0) } }
-
     /// Frees the slot instead of a nudge.
     func release(_ id: String) {
         guard let s = statuses.first(where: { $0.id == id }) else { return }
         queue.release(s.key)
         update(id) { $0.handled = .approved }
-    }
-
-    func hold(_ id: String) { update(id) { $0.handled = .held } }
-
-    /// Not finished: the developer says that the session waits for them.
-    func markBlocked(_ id: String) {
-        update(id) { s in
-            s.reply.state = .blocked
-            if s.reply.needsYou.isEmpty { s.reply.needsYou = s.reply.next.map { StatusReply.Step(text: $0) } }
-            s.ticks = s.reply.needsYou.map { _ in false }
-        }
-    }
-
-    /// Not finished: asks the agent to go on with the open steps.
-    func ask(_ id: String, done: ((ProviderError?) -> Void)? = nil) {
-        guard let s = statuses.first(where: { $0.id == id }) else { done?(nil); return }
-        let open = s.reply.next.map { "- " + $0 }.joined(separator: "\n")
-        agents.send(s.key, text: open.isEmpty ? "The goal of \(s.key) is not met yet. Continue." :
-                        "The goal of \(s.key) is not met yet. Continue with:\n" + open) { [weak self] err in
-            if err == nil { self?.update(id) { $0.handled = .approved } }
-            done?(err)
-        }
     }
 
     /// Ticks or clears one step. The ticks stay on this Mac.
@@ -382,8 +366,6 @@ final class StatusJob {
             done(err)
         }
     }
-
-    func snooze(_ id: String, for t: TimeInterval = 86400) { update(id) { $0.snoozedUntil = self.now().addingTimeInterval(t) } }
 
     /// For `--uishots`.
     func seed(_ s: SessionStatus) { statuses.insert(s, at: 0) }

@@ -314,6 +314,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     lazy var ciAssist = CIAssist(path: CI_ASSIST_PATH)
     lazy var questions: QuestionHub = {
         let h = QuestionHub(agents: agentIndex, writes: STORE_WRITES)
+        h.daemon = { [weak self] id, args in await self?.actions.run(id, ActionArgs(args)) ?? .failed("The app is closing.") }
         h.notify = { [weak self] q, key in
             guard let self else { return }
             let found = key.flatMap { self.projectStore.item(key: $0) }
@@ -1176,7 +1177,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
                 guard let self, self.actions.spec(req.action)?.kind != .read else { return [] }
                 return self.projectStore.quiet(req.args)
             }
-            let r = try await c.memberCall(req)
+            let r = try await c.memberCall(await MainActor.run { self?.statusJob.withResult(req) ?? req })
             if r.status != .ok { await MainActor.run { self?.projectStore.unquiet(quiet) } }
             return r
         }
@@ -1184,9 +1185,10 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         let box = MainActor.assumeIsolated { clientMirror?.box }
         actions.sourceName = { box?.name ?? "home" }
         if let box { actions.linkState = { box.value } }
-        actions.forwarded = { [weak self] id in
+        actions.forwarded = { [weak self] id, data in
             Task { @MainActor in
                 guard let self else { return }
+                if id.hasPrefix("status.") { self.statusJob.absorb(answer: data) }
                 (self.clientMirror ?? self.homeMirror)?.pull()
                 if id.hasPrefix("cloud.") {
                     self.relay.refreshCloud(self.actions)

@@ -27,6 +27,8 @@ final class QuestionHub {
     var runs: RunbookBook = RUNBOOKS
     /// The answers of the runner sessions: the daemon of the session, else the hub.
     var sender: any RunnerAnswerSending = RUNNER_DESK
+    /// An action of the home daemon. It answers and hides each question of a daemon.
+    var daemon: @Sendable (String, JSONValue) async -> ActionResult = { _, _ in .failed("No home daemon.") }
 
     init(agents: AgentIndex, writes: StoreWrites) {
         self.agents = agents
@@ -37,7 +39,7 @@ final class QuestionHub {
     func start(channels: [any QuestionChannel]) {
         board?.stop()
         let runner = RunnerQuestions(store: writes.store, sender: sender)
-        let b = QuestionBoard(channels: channels + [runner], sessions: { [weak self] in self?.sessions() ?? [] }, store: writes.store)
+        let b = QuestionBoard(channels: channels + [runner], sessions: { [weak self] in self?.sessions() ?? [] })
         attach(b)
         resolve()
         timer?.invalidate()
@@ -169,10 +171,33 @@ final class QuestionHub {
     /// `done` runs on the main thread with the reason of a failure.
     func answer(_ id: QuestionID, _ a: QuestionAnswer, done: ((String?) -> Void)? = nil) {
         guard let board else { done?("No daemon has this question."); return }
+        // The home daemon does not know the runner questions: their channel sends them.
+        let daemon = self.daemon
+        var send: (@Sendable (QuestionAnswer) async throws -> AnswerResult)?
+        if id.rawValue.hasPrefix("daemon:") {
+            send = { a in
+                var answers: [String: JSONValue] = [:]
+                for i in a.items {
+                    let texts: [String] = i.choices + [i.other].compactMap { $0 }
+                    answers[i.id] = .array(texts.map(JSONValue.string))
+                }
+                var args: [String: JSONValue] = ["id": .string(id.rawValue), "answers": .object(answers)]
+                if let note = a.note { args["note"] = .string(note) }
+                switch await daemon("question.answer", .object(args)) {
+                case .ok(_, let data):
+                    switch data?["result"]?.string {
+                    case "alreadyAnswered": return .alreadyAnswered
+                    case "gone": return .gone
+                    default: return .sent
+                    }
+                case .failed(let m), .notAllowed(let m): throw ProviderError.vendor(code: "answer", message: m)
+                }
+            }
+        }
         Task {
             var why: String?
             do {
-                try await board.answer(id, a)
+                try await board.answer(id, a, through: send)
                 self.lock.withLock { self.drafts[id] = nil }
             } catch {
                 log.error("Question answer failed: \(String(describing: error), privacy: .public)")
@@ -196,6 +221,14 @@ final class QuestionHub {
 
     func dismiss(_ id: QuestionID) {
         board?.dismiss(id)
+        if id.rawValue.hasPrefix("daemon:") {
+            let daemon = self.daemon
+            Task {
+                if case .failed(let m) = await daemon("question.dismiss", .object(["id": .string(id.rawValue)])) {
+                    log.error("Question dismiss failed: \(m, privacy: .public)")
+                }
+            }
+        }
         if var s = seeded {
             s.removeAll { $0.id == id }
             seeded = s

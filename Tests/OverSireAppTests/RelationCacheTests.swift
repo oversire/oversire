@@ -409,15 +409,4 @@ final class RelationCacheTests: XCTestCase {
         await cache.read(b.key)?.settled()
         XCTAssertEqual(cache.relations(b.key)?.map(\.item.key), ["DCE-9"])
     }
-
-    @MainActor
-    func testLoadedReadsAMissingKey() async throws {
-        let r = try await rig()
-        XCTAssertNil(r.cache.relations(r.key))
-        await r.cache.loaded(r.key)
-        XCTAssertEqual(r.cache.relations(r.key)?.isEmpty, true)
-        let reads = r.fake.relationReads
-        await r.cache.loaded(r.key)
-        XCTAssertEqual(r.fake.relationReads, reads, "a loaded key does not read again")
-    }
 }
