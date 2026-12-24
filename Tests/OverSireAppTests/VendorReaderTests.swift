@@ -184,12 +184,10 @@ final class VendorReaderTests: XCTestCase {
         XCTAssertEqual(l.runs.map(\.0), ["o/a"])
         XCTAssertEqual(l.runs[0].1, [], "a repo with no doc stays, a doc of another repo is left out")
         XCTAssertEqual(l.prs[0].1.map(\.mine), [true, false])
-        XCTAssertEqual(l.merged.flatMap { $0.changes.map(\.number) }, [1])
         XCTAssertEqual(HomeLists(d, repos: ["o/a"], runs: [], prs: [], login: nil).prs[0].1.map(\.mine), [false, false])
 
         let empty = HomeLists(MirrorDelta(), repos: ["o/a"], runs: [("o/a", [run])], prs: old, login: "me")
         XCTAssertEqual(empty.runs[0].1.count, 1)
         XCTAssertEqual(empty.prs[0].1.count, 3)
-        XCTAssertTrue(empty.merged.isEmpty)
     }
 }

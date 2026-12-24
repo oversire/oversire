@@ -290,7 +290,7 @@ public final class GitHubCodeHost: ChangeOpening, ChangeSearching, ChangeFilesRe
             return ("POST", pr + "/reviews", body)
         case .requestChanges(let b): return ("POST", pr + "/reviews", ["event": "REQUEST_CHANGES", "body": b])
         case .comment(let b): return ("POST", "repos/\(c.repo.path)/issues/\(c.number)/comments", ["body": b])
-        case .merge(let m): return ("PUT", pr + "/merge", ["merge_method": m.rawValue])
+        case .merge(let m, _): return ("PUT", pr + "/merge", ["merge_method": m.rawValue])
         case .close: return ("PATCH", pr, ["state": "closed"])
         }
     }

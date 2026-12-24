@@ -13,7 +13,6 @@ struct MemberCalls {
     static let local: Set<String> = [
         "machine.list", "machine.mode",
         "session.list", "session.history", "session.tail", "session.reveal",
-        "pr.get", "pr.list",
         "app.loginItem", "app.setLoginItem",
     ]
 

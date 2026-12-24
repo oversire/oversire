@@ -13,8 +13,8 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
         let link = ActionLink(data)
         self.link = link
         all = ItemActions(link: link).specs + SessionActions(link: link).specs + QueueActions(link: link).specs + RunbookActions(link: link).specs
-            + RepoActions(link: link).specs + IntakeActions(link: link).specs + GroomActions(link: link).specs + MachineActions(link: link).specs
-            + EpicActions(link: link).specs + ProjectActions(link: link).specs + ReviewPRActions(link: link).specs
+            + RepoActions().specs + IntakeActions(link: link).specs + GroomActions(link: link).specs + MachineActions(link: link).specs
+            + EpicActions(link: link).specs + ProjectActions(link: link).specs
             + CIActions.specs + FindingActions(link: link).specs
             + MemberActions().specs + AppStartupActions(link: link).specs + ReadActions(link: link).specs + AlertActions().specs
             + LimitActions.specs + PriceActions.specs + AgentActions.specs + TimeActions.specs

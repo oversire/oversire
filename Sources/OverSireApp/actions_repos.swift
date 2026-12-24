@@ -1,27 +1,14 @@
 import Foundation
 import OverSireCore
-import GitHubKit
-import OverSireAI
 
-// The CI and PR actions. The daemon runs the run.* actions. The PR actions go through REPO_CLIENT, then reload the repos.
+// The CI and PR actions. The daemon runs them.
 struct RepoActions {
-    let link: ActionLink
-    var rights: @Sendable () -> AgentPRRights = { AGENTS.pr }
-    /// The PR write. Nil is success, else the error text.
-    var perform: @Sendable (ChangeAction, String, Int) async -> String? = { await REPO_CLIENT.perform($0, repo: $1, number: $2) }
-
     static let repo = ("string", "The repo, for example oversire/oversire.")
     static let runId = ("string", "The run id.")
     static let number = ("integer", "The PR number.")
 
     var specs: [ActionSpec] {
-        let link = link
-        let refresh: () async -> Void = { _ = await link.main(()) { d, done in d.refresh(force: true) { }; done(()) } }
-        let after: (String?, String) async -> ActionResult = { err, ok in
-            await refresh()
-            return err.map { .failed($0) } ?? .ok(summary: ok)
-        }
-        return [
+        [
             ActionSpec(id: "run.rerun", title: "Re-run", help: "Runs a workflow run again. `failedOnly` runs only the failed jobs.", kind: .change,
                        input: ActionSpec.args(["repo": Self.repo, "runId": Self.runId, "failedOnly": ("boolean", "Only the failed jobs.")], required: ["repo", "runId"]),
                        capability: .rerun),
@@ -39,88 +26,21 @@ struct RepoActions {
                        input: ActionSpec.args(["owner": ("string", "The owner login. Leave out to fetch the owner list and all repos.")])),
             ActionSpec(id: "pr.approve", title: "Approve PR", help: "Approves a pull request, with an optional review comment.", kind: .outward,
                        input: ActionSpec.args(["repo": Self.repo, "number": Self.number, "body": ("string", "A review comment.")], required: ["repo", "number"]),
-                       capability: .changeActions) { a in
-                guard let repo = a.string("repo"), let n = a.int("number") else { return .notAllowed("Give the repo and the PR number.") }
-                if let no = refuses(a, \.review, "review pull requests") { return no }
-                return await after(await perform(.approve(a.string("body")), repo, n), "\(repo)#\(n) is approved.")
-            },
+                       capability: .changeActions),
             ActionSpec(id: "pr.merge", title: "Merge PR", help: "Merges a pull request: squash (default), merge or rebase.", kind: .outward,
                        input: ActionSpec.args(["repo": Self.repo, "number": Self.number, "method": ("string", "squash, merge or rebase.")], required: ["repo", "number"]),
-                       capability: .changeActions) { a in
-                guard let repo = a.string("repo"), let n = a.int("number") else { return .notAllowed("Give the repo and the PR number.") }
-                guard let m = MergeMethod(rawValue: a.string("method") ?? "squash") else { return .notAllowed("The method is squash, merge or rebase.") }
-                if let no = refuses(a, \.merge, "merge pull requests") { return no }
-                let loaded = await loaded(repo, n)
-                if a.caller.actor.type == .agent, let key = loaded?.key, !PROJECTS_CFG.local(Self.identifier(key)).review.shipMerges {
-                    return .notAllowed("This project does not let an agent merge. A person merges \(repo)#\(n) on GitHub.")
-                }
-                let err = await perform(.merge(m), repo, n)
-                if err == nil { await record(.prMerged, loaded, repo: repo, by: a.caller.actor) }
-                return await after(err, "\(repo)#\(n) is merged (\(m.rawValue)).")
-            },
+                       capability: .changeActions),
             ActionSpec(id: "pr.requestChanges", title: "Request changes", help: "Sends a review that asks for changes.", kind: .outward,
                        input: ActionSpec.args(["repo": Self.repo, "number": Self.number, "body": ("string", "What to change.")], required: ["repo", "number", "body"]),
-                       capability: .changeActions) { a in
-                guard let repo = a.string("repo"), let n = a.int("number"), let body = a.string("body"), !body.isEmpty else { return .notAllowed("Give the repo, the PR number and the text.") }
-                if let no = refuses(a, \.review, "review pull requests") { return no }
-                return await after(await perform(.requestChanges(body), repo, n), "Changes are requested on \(repo)#\(n).")
-            },
+                       capability: .changeActions),
             ActionSpec(id: "pr.comment", title: "Comment on PR", help: "Adds a Markdown comment to a pull request.", kind: .outward,
                        input: ActionSpec.args(["repo": Self.repo, "number": Self.number, "body": ("string", "The Markdown comment.")], required: ["repo", "number", "body"]),
-                       capability: .changeActions) { a in
-                guard let repo = a.string("repo"), let n = a.int("number"), let body = a.string("body"), !body.isEmpty else { return .notAllowed("Give the repo, the PR number and the text.") }
-                if let no = refuses(a, \.comment, "comment on pull requests") { return no }
-                return await after(await perform(.comment(body), repo, n), "Comment added to \(repo)#\(n).")
-            },
+                       capability: .changeActions),
             ActionSpec(id: "pr.close", title: "Close PR", help: "Closes a pull request without a merge.", kind: .outward,
-                       input: ActionSpec.args(["repo": Self.repo, "number": Self.number], required: ["repo", "number"]), capability: .changeActions) { a in
-                guard let repo = a.string("repo"), let n = a.int("number") else { return .notAllowed("Give the repo and the PR number.") }
-                if let no = refuses(a, \.close, "close pull requests") { return no }
-                let loaded = await loaded(repo, n)
-                let err = await perform(.close, repo, n)
-                if err == nil { await record(.prClosed, loaded, repo: repo, by: a.caller.actor) }
-                return await after(err, "\(repo)#\(n) is closed.")
-            },
+                       input: ActionSpec.args(["repo": Self.repo, "number": Self.number], required: ["repo", "number"]), capability: .changeActions),
             ActionSpec(id: "pr.deleteBranch", title: "Delete branch", help: "Deletes the head branch of a merged or closed pull request on the code host.", kind: .outward,
-                       input: ActionSpec.args(["repo": Self.repo, "number": Self.number], required: ["repo", "number"]), capability: .deleteBranch) { a in
-                guard let repo = a.string("repo"), let n = a.int("number") else { return .notAllowed("Give the repo and the PR number.") }
-                if let no = refuses(a, \.deleteBranch, "delete branches of pull requests") { return no }
-                let pr = await link.main(nil) { d, done in done(d.prGrouped.first { $0.0 == repo }?.1.first { $0.number == n }) }
-                guard let pr else { return .notAllowed("OverSire has no loaded PR \(repo)#\(n).") }
-                guard pr.state.lowercased() != "open" else { return .notAllowed("\(repo)#\(n) is open. Merge or close it first.") }
-                guard let h = REPO_CLIENT.branchHost(repo) else { return .notAllowed("The code host of \(repo) cannot delete branches.") }
-                do { try await h.host.deleteBranch(h.ref, name: pr.headRefName) } catch { return .failed((error as? ProviderError).map(GitHubClient.hint) ?? error.localizedDescription) }
-                return await after(nil, "Branch \(pr.headRefName) is deleted.")
-            },
+                       input: ActionSpec.args(["repo": Self.repo, "number": Self.number], required: ["repo", "number"]), capability: .deleteBranch),
         ]
-    }
-}
-
-extension RepoActions {
-    /// A refusal when an agent has no right for the action. A person is not limited.
-    func refuses(_ a: ActionArgs, _ right: KeyPath<AgentPRRights, Bool>, _ what: String) -> ActionResult? {
-        guard a.caller.actor.type == .agent, !rights()[keyPath: right] else { return nil }
-        return .notAllowed("Agents may not \(what). Turn it on in Settings › Agents › Pull requests.")
-    }
-
-    /// The project identifier of an item key: OVERSIRE-12 gives OVERSIRE.
-    static func identifier(_ key: String) -> String { key.lastIndex(of: "-").map { String(key[..<$0]) } ?? key }
-
-    /// A loaded PR and its item key.
-    func loaded(_ repo: String, _ n: Int) async -> (pr: ChangeRequest, key: String?)? {
-        await link.main(nil) { d, done in
-            guard let p = d.prGrouped.first(where: { $0.0.caseInsensitiveCompare(repo) == .orderedSame })?.1.first(where: { $0.number == n }) else { done(nil); return }
-            done((p, WorkstreamIndex.key(forPR: p, known: [], checkouts: d.workstreams.checkouts, repo: repo)))
-        }
-    }
-
-    /// The event row of a PR write. The poll gives the same row later, so it is a repeat.
-    func record(_ kind: Event.Kind, _ loaded: (pr: ChangeRequest, key: String?)?, repo: String, by: EventActor) async {
-        guard let loaded else { return }
-        await link.main(()) { d, done in
-            d.projectStore.events.prActed(kind, repo: repo, loaded.pr, actor: by, item: loaded.key)
-            done(())
-        }
     }
 }
 
@@ -132,7 +52,7 @@ extension ChangeAction {
         case .approve(let body): if let body { args["body"] = .string(body) }; return ("pr.approve", args)
         case .requestChanges(let body): args["body"] = .string(body); return ("pr.requestChanges", args)
         case .comment(let body): args["body"] = .string(body); return ("pr.comment", args)
-        case .merge(let m): args["method"] = .string(m.rawValue); return ("pr.merge", args)
+        case .merge(let m, _): args["method"] = .string(m.rawValue); return ("pr.merge", args)
         case .close: return ("pr.close", args)
         }
     }

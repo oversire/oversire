@@ -210,7 +210,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             pull: { [weak self] in await self?.homeMirror?.pullNow() ?? false })
     }
     private var accountErrors: [AccountID: String?] = [:]
-    private var lastReconcile = Date.distantPast
 
     /// The daemon reads the vendor data. The app of Full mode shows the shared copy of home.
     @MainActor private func readHome() {
@@ -247,12 +246,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
         grouped = lists.runs
         prGrouped = lists.prs
-        for m in lists.merged { Task { await prLanding.ended(m.changes, repo: m.repo) } }
         if d.prs != nil { stats.refreshMerged() }
-        if d.prs != nil || firstLoad || (Date().timeIntervalSince(lastReconcile) >= 300 && prLanding.hasOpen) {
-            lastReconcile = Date()
-            Task { await prLanding.reconcile() }
-        }
         lastUpdate = Date()
         let first = firstLoad
         firstLoad = false
@@ -306,7 +300,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
     var clientCounts: (items: Int, repos: Int) { MainActor.assumeIsolated { clientMirror?.counts() ?? (0, 0) } }
     var pages: AppWindow? { appWindow }
     lazy var memory = ProjectMemory(writes: STORE_WRITES)
-    lazy var prLanding = MainActor.assumeIsolated { PRLanding(store: projectStore, events: EVENTS) }
     lazy var areas = ItemAreaBook(writes: STORE_WRITES)
     lazy var bindings = WorktreeBindingBook(writes: STORE_WRITES)
     lazy var binder: WorktreeBinder = {
@@ -1208,7 +1201,6 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         binder.mayAct = may
         parentGuard.mayAct = may
         epicAutoClose.mayAct = may
-        MainActor.assumeIsolated { prLanding.mayAct = may }
         sessions.mayAct = may
         ciAssist.mayAct = may
         VERIFY.rank = (may, { [weak self] in

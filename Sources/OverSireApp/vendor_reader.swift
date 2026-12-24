@@ -214,20 +214,11 @@ private extension VendorRefresh {
 struct HomeLists {
     let runs: [(String, [Run])]
     let prs: [(String, [ChangeRequest])]
-    /// The pull requests that left the list as merged.
-    let merged: [(repo: String, changes: [ChangeRequest])]
 
     /// `runs` and `prs` are the lists before the delta. `repos` is the selection of the local catalog.
     init(_ d: MirrorDelta, repos: [String], runs: [(String, [Run])], prs: [(String, [ChangeRequest])], login: String?) {
         self.runs = d.runs.map { docs in repos.map { ($0, docs[$0] ?? []) } } ?? runs
-        let new = d.prs.map { docs in repos.map { ($0, (docs[$0] ?? []).map { $0.marked(login: login) }) } } ?? prs
-        self.prs = new
-        let listed = Dictionary(new.map { ($0.0, Set($0.1.map(\.number))) }, uniquingKeysWith: { a, _ in a })
-        merged = d.prs == nil ? [] : prs.compactMap { repo, old in
-            let left = Set(old.map(\.number)).subtracting(listed[repo] ?? [])
-            let changes = (d.ended[repo] ?? []).filter { left.contains($0.number) && $0.state.uppercased() == "MERGED" }
-            return changes.isEmpty ? nil : (repo, changes)
-        }
+        self.prs = d.prs.map { docs in repos.map { ($0, (docs[$0] ?? []).map { $0.marked(login: login) }) } } ?? prs
     }
 }
 

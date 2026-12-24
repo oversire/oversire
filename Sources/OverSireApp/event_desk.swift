@@ -29,10 +29,6 @@ final class EventDesk: @unchecked Sendable {
     /// The email of the user. config.json keeps it.
     var email: () -> String? = { MY_EMAIL }
     var now: () -> Date = Date.init
-    /// The item key of a change. PR landing reads it.
-    var changeItem: (String, ChangeRequest) -> String? = { _, _ in nil }
-    /// The adapter of the CI and the code host of a repo.
-    var provider: (String) -> String = { _ in "github" }
 
     init(outlet: any EventOutlet) { self.outlet = outlet }
 
@@ -40,21 +36,6 @@ final class EventDesk: @unchecked Sendable {
 
     var actor: String { email() ?? NSUserName() }
     var via: String { "app@\(machine())" }
-
-    // MARK: PR writes
-
-    private func named(_ a: EventActor) -> EventActor {
-        var a = a
-        if a.type == .human, a.name == nil { a.name = actor }
-        return a
-    }
-
-    /// A row of a PR write of the app: pr.opened, pr.updated or pr.merged. `c` is the PR after the write.
-    func prActed(_ kind: Event.Kind, repo: String, _ c: ChangeRequest, actor: EventActor, item: String?) {
-        let p = provider(repo)
-        send([ChangeEvents(source: ChangeEvents.source(of: p), provider: p)
-            .acted(kind, repo: repo, c, actor: named(actor), machine: machine(), now: now(), item: item)])
-    }
 
     // MARK: Your actions
 
@@ -92,17 +73,6 @@ final class EventDesk: @unchecked Sendable {
         if let g = to.group { p["group"] = .string(g) }
         system(.itemStateChanged, item: i.key, project: snap.summary.identifier, actor: "parent-guard", verb: "reopen",
                "\(from ?? "None") → \(to.name): \(n) sub-item\(n == 1 ? " is" : "s are") open", payload: p)
-    }
-
-    /// The app set an item to Done because its pull request merged.
-    func prLanded(_ i: Item, in snap: ProjectSnapshot, to optionId: String, repo: String, number: Int) {
-        guard let to = snap.option(optionId) else { return }
-        var p: [String: JSONValue] = ["to": .string(to.name), "reason": .string("pr-merged")]
-        let from = snap.statusName(i.statusOptionId)
-        if let from { p["from"] = .string(from) }
-        if let g = to.group { p["group"] = .string(g) }
-        system(.itemStateChanged, item: i.key, project: snap.summary.identifier, actor: "pr-landing", verb: "pr-merged",
-               "\(from ?? "None") → \(to.name): \(repo)#\(number) merged", payload: p)
     }
 
     /// You opened an item page or acted on an item. At most one row each 10 min for each item.
@@ -208,12 +178,6 @@ extension GHActionsBar {
     /// Gives the desk the links of this app, and finds your email once.
     func startEvents() {
         EVENTS.machine = { [weak self] in self?.machineHub.links.first(where: \.local)?.machine ?? EventDesk.hostName }
-        EVENTS.changeItem = { [weak self] repo, c in
-            guard let self else { return nil }
-            let known = Set(self.projectStore.tracked.map { $0.identifier.uppercased() })
-            return WorkstreamIndex.key(forPR: c, known: known, checkouts: self.workstreams.checkouts, repo: repo)
-        }
-        EVENTS.provider = { repo in REPO_CLIENT.branchHost(repo)?.host.account.provider.rawValue ?? "github" }
         guard MY_EMAIL == nil else { return }
         let trackers = ENV.trackers()
         Task {

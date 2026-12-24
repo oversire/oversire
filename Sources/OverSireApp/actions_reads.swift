@@ -7,7 +7,7 @@ struct ReadActions {
     let link: ActionLink
 
     var specs: [ActionSpec] {
-        [workContext, prList, prGet, sessionList, questionList, queueList]
+        [workContext, sessionList, questionList, queueList]
     }
 
     private var workContext: ActionSpec {
@@ -20,48 +20,6 @@ struct ReadActions {
             let f = await WorkContext(d).load(key: k)
             guard f.item != nil || !f.prs.isEmpty || !f.sessions.isEmpty else { return .notAllowed("OverSire has no loaded item \(k.uppercased()).") }
             return Self.ok(f.summary, JSONValue(encoding: f))
-        }
-    }
-
-    private var prList: ActionSpec {
-        let link = link
-        return ActionSpec(id: "pr.list", title: "Pull requests", help: "Lists the loaded pull requests with their item key. `mine` true: yours; false: review requests. "
-                   + "`state`: open, merged or closed. Returns {prs, total}.", kind: .read,
-                   input: ActionSpec.args(["repo": RepoActions.repo, "mine": ("boolean", "True: your PRs. False: the PRs that ask for your review."),
-                                           "state": ("string", "open, merged or closed."), "limit": ("integer", "Default 50, at most 200.")])) { a in
-            await link.run { d, done in
-                let r = a.string("repo") ?? "", mine = a.bool("mine"), state = a.string("state") ?? ""
-                var list: [(repo: String, pr: ChangeRequest)] = []
-                for (repo, prs) in d.prGrouped where r.isEmpty || repo.caseInsensitiveCompare(r) == .orderedSame {
-                    for p in prs where (mine == nil || p.mine == mine) && (state.isEmpty || p.state.caseInsensitiveCompare(state) == .orderedSame) {
-                        list.append((repo, p))
-                    }
-                }
-                list.sort { $0.pr.updatedAt > $1.pr.updatedAt }
-                let rows: [JSONValue] = list.prefix(Self.limit(a, 50)).map { Self.pr($0.repo, $0.pr, d) }
-                done(Self.ok("\(list.count) PR\(list.count == 1 ? "" : "s").", .object(["prs": .array(rows), "total": .int(list.count)])))
-            }
-        }
-    }
-
-    private var prGet: ActionSpec {
-        let link = link
-        return ActionSpec(id: "pr.get", title: "Pull request", help: "Reads one loaded pull request: state, branches, review, size, labels, body, its item key and the latest run of each workflow on its head.",
-                   kind: .read, input: ActionSpec.args(["repo": RepoActions.repo, "number": RepoActions.number], required: ["repo", "number"])) { a in
-            await link.run { d, done in
-                guard let r = a.string("repo"), let n = a.int("number"),
-                      let p = d.prGrouped.first(where: { $0.0.caseInsensitiveCompare(r) == .orderedSame })?.1.first(where: { $0.number == n }) else {
-                    done(.notAllowed("OverSire has no loaded PR \(a.string("repo") ?? "")#\(a.int("number") ?? 0).")); return
-                }
-                var o = Self.pr(r, p, d).object ?? [:]
-                o["additions"] = .int(p.additions)
-                o["deletions"] = .int(p.deletions)
-                o["labels"] = .array(p.labels.map { .string($0.name) })
-                if let b = p.body { o["body"] = .string(b) }
-                let runs = latestPerWorkflow((d.grouped.first { $0.0 == r }?.1 ?? []).filter { $0.headBranch == p.headRefName }.sorted { $0.lastActivity > $1.lastActivity })
-                o["runs"] = .array(runs.map { Self.run(r, $0, d) })
-                done(Self.ok("\(r)#\(n) \(p.title) (\(p.state.lowercased())).", .object(o)))
-            }
         }
     }
 
@@ -172,13 +130,6 @@ struct ReadActions {
 
     static func adding(_ v: JSONValue?, _ fields: [String: JSONValue]) -> JSONValue {
         .object((v?.object ?? [:]).merging(fields) { _, b in b })
-    }
-
-    static func pr(_ repo: String, _ p: ChangeRequest, _ d: AppData) -> JSONValue {
-        let f = WorkFacts.PR(repo: repo, number: p.number, title: p.title, state: p.state, url: p.url, head: p.headRefName, base: p.baseRefName,
-                             draft: p.isDraft, review: p.reviewDecision, author: p.author.login, mine: p.mine, updatedAt: p.updatedAt)
-        let k = WorkstreamIndex.key(forPR: p, known: [], checkouts: d.workstreams.checkouts, repo: repo)
-        return adding(JSONValue(encoding: f), ["key": k.map(JSONValue.string) ?? .null])
     }
 
     static func run(_ repo: String, _ r: Run, _ d: AppData) -> JSONValue {
