@@ -209,7 +209,7 @@ final class WorkQueue {
         self.agents = agents
         load()
         observer = NotificationCenter.default.addObserver(forName: StoreWrites.remoteChanged, object: writes, queue: .main) { [weak self] n in
-            guard let c = n.userInfo?["collection"] as? String, [QueueLane.collection, QueueTrigger.collection].contains(c) else { return }
+            guard let c = n.userInfo?["collection"] as? String, [QueueLane.collection, QueueTrigger.collection, QueueLaneState.collection].contains(c) else { return }
             self?.load()
         }
     }

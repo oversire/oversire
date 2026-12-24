@@ -93,7 +93,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         let client = MODE == .client
         let s = ProjectStore(trackers: ENV, notifier: projectNotifier,
                              statePath: client ? MIRROR_DIR + "/plane-state.json" : PROJECT_STATE_PATH,
-                             activityPath: client ? MIRROR_DIR + "/plane-activity.jsonl" : PROJECT_ACTIVITY_PATH)
+                             activityPath: client ? MIRROR_DIR + "/plane-activity.jsonl" : PROJECT_ACTIVITY_PATH,
+                             marks: ReadMarks(writes: STORE_WRITES, looksPath: CONFIG_DIR + "/looks.json"))
         s.relayIsLive = { [weak self] in self?.relay.state == .live }
         s.feedIsLive = { [weak self] a in self?.relay.isFeedLive(a) ?? false }
         s.busy = busy

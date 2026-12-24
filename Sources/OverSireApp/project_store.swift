@@ -148,7 +148,9 @@ final class ProjectStore {
     private let activityPath: String
     private var timer: Timer?
     private var readActivity = Set<String>() { didSet { unread = nil } }
-    private var readItems = Set<String>() { didSet { unread = nil } }
+    private var readItems: [String] = []   // the marks of an older app, kept in the state file for a roll back
+    /// The read marks and the last looks of the items.
+    let marks: ReadMarks
     private var activityCache: [ActivityEntry] = [] { didSet { unread = nil } }   // newest first
     /// The kept entries, newest first. The mirror reads them.
     var activityEntries: [ActivityEntry] { activityCache }
@@ -232,14 +234,20 @@ final class ProjectStore {
 
     /// `saveDelay`: close saves merge into one background write. `schedule` runs the merged write.
     init(trackers: TrackerDirectory, notifier: ProjectNotifier, statePath: String, activityPath: String,
-         saveDelay: TimeInterval = 1, schedule: @escaping (TimeInterval, @escaping () -> Void) -> Void = ChangeBus.mainAfter) {
+         marks: ReadMarks = ReadMarks(writes: nil), saveDelay: TimeInterval = 1,
+         schedule: @escaping (TimeInterval, @escaping () -> Void) -> Void = ChangeBus.mainAfter) {
         self.trackers = trackers
         self.notifier = notifier
         self.statePath = statePath
         self.activityPath = activityPath
+        self.marks = marks
         self.saveDelay = saveDelay
         self.schedule = schedule
         load()
+        marks.onRemote = { [weak self] in
+            self?.unread = nil
+            self?.publish(DataChange(.projects, origin: .event))
+        }
     }
 
     func track(_ projects: [ProjectSummary], live: Set<String>) {
@@ -998,8 +1006,10 @@ final class ProjectStore {
     }
 
     private func isUnread(_ e: ActivityEntry) -> Bool {
-        !readActivity.contains(e.id) && !readItems.contains(e.itemId)
+        !readActivity.contains(e.id) && !(key(of: e).map(marks.isRead) ?? false)
     }
+
+    private func key(of e: ActivityEntry) -> String? { e.itemKey ?? ActivityEntry.key(inURL: e.url) ?? item(e.itemId)?.item.key }
 
     func unreadCount() -> Int { unreadRows().count }
 
@@ -1019,8 +1029,9 @@ final class ProjectStore {
         guard !itemId.isEmpty else { return }
         // An item that is read already also clears its notices.
         seen(itemId: itemId)
-        guard readItems.insert(itemId).inserted else { return }
-        save()
+        let key = item(itemId)?.item.key ?? activityCache.first { $0.itemId == itemId }.flatMap(key(of:))
+        guard let key, marks.read(key, at: now()) else { return }
+        unread = nil
         publish(DataChange(.projects, origin: .user))
     }
 
@@ -2215,7 +2226,7 @@ final class ProjectStore {
             snapshots = disk.snapshots.mapValues { ProjectStore.localized($0) }
             digests = [:]
             readActivity = Set(disk.readActivity)
-            readItems = Set(disk.readItems)
+            readItems = disk.readItems
             seenItems = Set(disk.seenItems ?? [])
         }
         let raw = (try? String(contentsOfFile: activityPath, encoding: .utf8)) ?? ""
@@ -2229,6 +2240,8 @@ final class ProjectStore {
         if seenItems.isEmpty {
             seenItems = Set(snapshots.values.flatMap { $0.items.map(\.id) } + activityCache.map(\.itemId))
         }
+        // An item with no loaded key does not move: it is unread one time more.
+        marks.move(read: readItems.compactMap { id in item(id)?.item.key ?? activityCache.first { $0.itemId == id }.flatMap(key(of:)) }, at: now())
     }
 
     /// Marks the state due. Saves in the delay merge into one background write.
@@ -2255,7 +2268,7 @@ final class ProjectStore {
 
     private func takeDisk() -> Disk {
         saveDue = false
-        return Disk(snapshots: snapshots.merging(polled) { _, base in base }, readActivity: Array(readActivity), readItems: Array(readItems), seenItems: Array(seenItems))
+        return Disk(snapshots: snapshots.merging(polled) { _, base in base }, readActivity: Array(readActivity), readItems: readItems, seenItems: Array(seenItems))
     }
 
     /// The digest of `snapshots[key]`, kept until the snapshot changes.

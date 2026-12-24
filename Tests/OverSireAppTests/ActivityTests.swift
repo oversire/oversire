@@ -187,4 +187,47 @@ final class ActivityTests: XCTestCase {
         XCTAssertEqual(d.projectStore.unreadCount(), 0)
         XCTAssertFalse(d.projectStore.isUnread(itemId: "u-2"))
     }
+
+    @MainActor
+    func testAMarkOfTheOtherMacMakesTheItemRead() async throws {
+        let d = TestAppData()
+        let marks = ReadMarks(writes: d.writes)
+        let store = ProjectStore(trackers: ENV, notifier: ProjectNotifier(), statePath: d.tmp + "/state.json",
+                                 activityPath: d.tmp + "/activity.jsonl", marks: marks)
+        store.absorb(snap([plane("u-1", key: "OVERSIRE-1")]))
+        store.absorb(snap([plane("u-1", key: "OVERSIRE-1"), plane("u-2", key: "OVERSIRE-2")]))
+        XCTAssertEqual(store.unreadCount(), 1)
+
+        try await d.writes.store.put(ReadMark(id: "OVERSIRE-2", readAt: Date(timeIntervalSince1970: 0)))
+        d.writes.changed(ReadMark.collection)
+        _ = await Wait.until(timeout: .seconds(1)) { store.unreadCount() == 0 }
+        XCTAssertEqual(store.unreadCount(), 0)
+    }
+
+    /// The one-time move of the marks of an older app.
+    @MainActor
+    func testTheOldMarksMoveOneTime() throws {
+        let d = TestAppData()
+        let state = d.tmp + "/old-state.json", looks = d.tmp + "/looks.json"
+        let old = ProjectStore(trackers: ENV, notifier: ProjectNotifier(), statePath: state, activityPath: d.tmp + "/old.jsonl")
+        old.absorb(snap([plane("u-1", key: "OVERSIRE-1")]))
+        old.markActivityRead("x")   // makes the save due
+        old.flush()
+        var disk = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: state))) as? [String: Any])
+        disk["readItems"] = ["u-1", "u-gone"]
+        try JSONSerialization.data(withJSONObject: disk).write(to: URL(fileURLWithPath: state))
+        let at = Date(timeIntervalSince1970: 1000)
+        ["OVERSIRE-7": at].write(atPath: looks)
+
+        let marks = ReadMarks(writes: d.writes, looksPath: looks)
+        _ = ProjectStore(trackers: ENV, notifier: ProjectNotifier(), statePath: state, activityPath: d.tmp + "/old.jsonl", marks: marks)
+        XCTAssertTrue(marks.isRead("OVERSIRE-1"))
+        XCTAssertEqual(marks.lastLook("oversire-7"), at)
+        XCTAssertFalse(marks.isRead("OVERSIRE-7"), "a look is not a read")
+
+        // With a mark in the store, nothing moves again.
+        ["OVERSIRE-8": at].write(atPath: looks)
+        marks.move(read: [], at: at)
+        XCTAssertNil(marks.lastLook("OVERSIRE-8"))
+    }
 }

@@ -14,7 +14,6 @@ extension UIShots {
         if scene.hasPrefix("detail-") { rows += openRow(scene, now: now) }
         JOURNAL.reads = false
         MainActor.assumeIsolated { USAGE.reads = false }
-        JOURNAL.lookPath = nil
         JOURNAL.seed(key, rows)
         RECAPS.path = nil
         RECAPS.ai = { nil }
