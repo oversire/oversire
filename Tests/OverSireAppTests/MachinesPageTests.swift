@@ -1341,29 +1341,6 @@ final class MachinesLoadingTests: XCTestCase {
     }
 }
 
-// OVERSIRE-412 and OVERSIRE-1101: Work › Queues tells why autopilot does not run on this Mac.
-final class AutopilotNoteTests: XCTestCase {
-    func testNote() {
-        let held = QueueIndexPage.autopilotNote(.away(home: "mbp", holder: "mbp"), this: "mba")
-        XCTAssertEqual(held?.title, "Autopilot runs on mbp, the home.")
-        XCTAssertNil(held?.action)
-        XCTAssertEqual(held?.body, "The home runs the automations. This Mac shows the results.")
-        XCTAssertNil(QueueIndexPage.autopilotNote(.away(home: "mbp", holder: "mbp"), this: "mbp"), "this Mac is the home")
-        let closed = QueueIndexPage.autopilotNote(.away(home: "mbp", holder: nil), this: "mbp")
-        XCTAssertEqual(closed?.title, "Autopilot waits.")
-        XCTAssertEqual(closed?.body, "The app gives its state to the daemon.")
-        XCTAssertNil(closed?.action)
-        let paused = QueueIndexPage.autopilotNote(.paused("devbox"), this: "mbp")
-        XCTAssertEqual(paused?.title, "Autopilot waits for devbox.")
-        XCTAssertEqual(paused?.action, "Retry")
-        XCTAssertEqual(QueueIndexPage.autopilotNote(.paused(""), this: "mbp")?.title, "Autopilot waits for the home Mac.")
-        let lease = Lease(name: AutomationOwner.leaseName, holder: "app-mba", holderName: "mba", epoch: 3, until: Date())
-        XCTAssertNil(QueueIndexPage.autopilotNote(.owner(lease), this: "mba"))
-        XCTAssertNil(QueueIndexPage.autopilotNote(.solo, this: "mba"))
-        XCTAssertNil(QueueIndexPage.autopilotNote(nil, this: "mba"))
-    }
-}
-
 // MARK: CI redirect switch (OVERSIRE-555)
 
 @MainActor

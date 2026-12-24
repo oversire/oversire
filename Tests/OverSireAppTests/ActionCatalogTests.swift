@@ -47,12 +47,12 @@ final class ActionCatalogTests: XCTestCase {
 
     func testKinds() {
         let kind = Dictionary(uniqueKeysWithValues: TestAppData().actions.all.map { ($0.id, $0.kind) })
-        for id in ["session.start", "session.plan", "session.send", "pr.approve", "pr.merge", "pr.deleteBranch", "worktree.remove", "intake.delete",
+        for id in ["session.start", "session.plan", "session.send", "pr.approve", "pr.merge", "worktree.remove", "intake.delete",
                    "item.closeSubItems", "queue.start"] {
             XCTAssertEqual(kind[id], .outward, id)
         }
         for id in ["queue.setSlots", "machine.installHooks", "machine.remove", "machine.setHome"] { XCTAssertEqual(kind[id], .settings, id) }
-        for id in ["session.history", "session.tail", "run.log", "run.explain", "machine.list"] { XCTAssertEqual(kind[id], .read, id) }
+        XCTAssertEqual(kind["machine.list"], .read)
     }
 
     func testEachDomainRowCommandHasASpec() {
@@ -136,7 +136,7 @@ final class ActionCatalogTests: XCTestCase {
 
     func testEpicActionsNeedTheCapability() {
         let d = TestAppData()
-        let ids = ["item.setEpic", "epic.create", "epic.update", "epic.close", "epic.addItems", "epic.removeItems", "epic.autoClose"]
+        let ids = ["item.setEpic", "epic.create", "epic.update", "epic.close", "epic.addItems", "epic.autoClose"]
         XCTAssertEqual(d.actions.all.filter { $0.id.hasPrefix("epic.") || $0.id == "item.setEpic" }.map(\.id).sorted(), ids.sorted())
         XCTAssertTrue(d.actions.supported(d).filter { ids.contains($0.id) }.isEmpty)
         d.caps = [.epics]
@@ -329,7 +329,7 @@ final class ActionCatalogTests: XCTestCase {
         for id in MemberCalls.local where d.actions.spec(id)?.perform != nil {
             XCTAssertTrue(d.actions.available(id), id)
         }
-        XCTAssertTrue(d.actions.available("session.list"), "a read stays on")
+        XCTAssertTrue(d.actions.available("machine.list"), "a read stays on")
         XCTAssertTrue(d.actions.available("machine.mode"), "a client can switch back to Full")
     }
 

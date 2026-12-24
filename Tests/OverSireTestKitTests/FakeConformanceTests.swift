@@ -31,18 +31,6 @@ final class FakeConformanceTests: XCTestCase {
         XCTAssertTrue(rt.passed, rt.description)
     }
 
-    func testFakeLiveFeedConformance() {
-        let ok = ProviderConformance.capabilities(FakeLiveFeed())
-        XCTAssertTrue(ok.passed, ok.description)
-        // A fake that claims the capability, but has no LiveFeeding.
-        let liar = ProviderConformance.capabilities(SilentFeed())
-        XCTAssertEqual(liar.problems, ["capability liveFeed needs LiveFeeding"])
-        // A fake that conforms, but does not claim it.
-        let shy = FakeLiveFeed()
-        shy.base.capabilities = []
-        XCTAssertEqual(ProviderConformance.capabilities(shy).problems, ["LiveFeeding needs the capability liveFeed"])
-    }
-
     func testFakeTrackerListsItsUploads() async throws {
         let t = FakeTracker()
         let ref = try await t.create(ItemDraft(title: "Shots"), in: t.project)
@@ -51,45 +39,11 @@ final class FakeConformanceTests: XCTestCase {
         let list = try await t.attachments(of: ref)
         XCTAssertEqual(list.map(\.name), ["a.png", "b.pdf"])
         XCTAssertEqual(list.map(\.isImage), [true, false])
-        let r = await TrackerConformance.attachments(t, item: ref)
-        XCTAssertTrue(r.passed, r.description)
     }
 
-    func testFakesPassTheirLayerSuites() async {
-        let tracker = await TrackerConformance.run { FakeTracker() }
-        XCTAssertTrue(tracker.passed, tracker.description)
-        let host = await CodeHostConformance.run { FakeCodeHost() }
-        XCTAssertTrue(host.passed, host.description)
-        let readOnly = await CodeHostConformance.run { FakeCodeHost(capabilities: []) }
-        XCTAssertTrue(readOnly.passed, "a host without changeActions refuses actions: \(readOnly)")
-        let ci = await CIConformance.run(repo: FakeCI().repo, dispatch: ("ci.yml", "main")) { FakeCI() }
-        XCTAssertTrue(ci.passed, ci.description)
-        let noCancel = await CIConformance.run(repo: FakeCI().repo) { FakeCI(capabilities: [.rerun, .logs]) }
-        XCTAssertTrue(noCancel.passed, noCancel.description)
+    func testFakeRuntimePassesItsSuite() async {
         let rt = await RuntimeConformance.run(repo: "/fake/app") { FakeRuntime() }
         XCTAssertTrue(rt.passed, rt.description)
-    }
-
-    func testChangeFilesStep() async throws {
-        let host = FakeCodeHost()
-        let ref = ChangeRef(repo: host.repo, number: 1, url: URL(string: "https://code.fake/fake/app/pull/1")!)
-        let files = try await host.files(ref)
-        XCTAssertEqual(files.map(\.path), ["Sources/Fake.swift"])
-        let r = await CodeHostConformance.run { FakeCodeHost() }
-        XCTAssertTrue(r.passed, r.description)
-
-        let without = FakeCodeHost(capabilities: [.changeActions, .deleteBranch, .openChange])
-        let none = await CodeHostConformance.run { without }
-        XCTAssertTrue(none.passed, none.description)
-        do { _ = try await without.files(ref); XCTFail("no files without the capability") }
-        catch { XCTAssertEqual(error as? ProviderError, .unsupported(.changeFiles)) }
-        let claim = ProviderConformance.capabilities(without)
-        XCTAssertEqual(claim.problems, ["ChangeFilesReading needs the capability changeFiles"])
-
-        let broken = FakeCodeHost()
-        broken.changeFiles[1] = [ChangeFile(path: "", status: .added, added: 1, removed: 0)]
-        let bad = await CodeHostConformance.run { broken }
-        XCTAssertEqual(bad.problems, ["files of #1 list a file with no path"])
     }
 
     func testBrokenFakesFail() async {
@@ -97,6 +51,8 @@ final class FakeConformanceTests: XCTestCase {
         XCTAssertEqual(logs.problems, ["capability logs needs LogReading"])
         let dispatch = ProviderConformance.capabilities(FakeCodeHost(capabilities: [.changeActions, .deleteBranch, .openChange, .changeFiles, .dispatch]))
         XCTAssertEqual(dispatch.problems, ["capability dispatch needs Dispatching"])
+        let files = ProviderConformance.capabilities(FakeCodeHost(capabilities: [.changeActions, .deleteBranch, .openChange]))
+        XCTAssertEqual(files.problems, ["ChangeFilesReading needs the capability changeFiles"])
         let mute = ProviderConformance.capabilities(FakeRuntime(capabilities: []))
         XCTAssertEqual(Set(mute.problems), ["SessionIO needs the capability sessionInput", "SessionIO needs the capability sessionTail",
                                             "Revealing needs the capability reveal", "HostFileWriting needs the capability hostFiles",
@@ -109,25 +65,6 @@ final class FakeConformanceTests: XCTestCase {
         // A fake that accepts any token.
         let open = await ProviderConformance.run { _ in FakeCI() }
         XCTAssertEqual(open.problems, ["probe with a refused token did not throw", "poll with a refused token did not throw"])
-        // A tracker that loses the update.
-        let lossy = await TrackerConformance.run { LossyTracker() }
-        XCTAssertEqual(lossy.problems, ["update did not change the title", "update did not set the due date: nil"])
-    }
-
-    func testFakeTrackerPassesTheEpicSuite() async throws {
-        let t = FakeTracker()
-        let ref = try await t.create(ItemDraft(title: "Seed"), in: t.project)
-        let r = await TrackerConformance.epics(t, item: ref, project: t.project)
-        XCTAssertTrue(r.passed, r.description)
-        let list = try await t.epics(in: t.project)
-        XCTAssertEqual(list.map(\.title), ["Conformance epic"])
-        let off = FakeTracker(capabilities: [])
-        let none = await TrackerConformance.epics(off, item: ref, project: t.project)
-        XCTAssertTrue(none.passed, "no capability: no step")
-        do {
-            _ = try await off.epics(in: off.project)
-            XCTFail("a fake without the capability must throw")
-        } catch { XCTAssertEqual(error as? ProviderError, .unsupported(.epics)) }
     }
 
     func testEpicConflictFlag() async throws {
@@ -165,17 +102,6 @@ final class FakeConformanceTests: XCTestCase {
         let r = ProviderConformance.capabilities(FakeRuntime(capabilities: [.agentKinds]))
         XCTAssertTrue(r.problems.contains("capability agentKinds needs RuntimeAgentListing"), r.description)
         XCTAssertTrue(ProviderConformance.capabilities(FakeRuntime()).passed)
-    }
-
-    func testSearchSteps() async {
-        let tracker = await TrackerConformance.run { SearchingTracker(blind: false) }
-        XCTAssertTrue(tracker.passed, tracker.description)
-        let blind = await TrackerConformance.run { SearchingTracker(blind: true) }
-        XCTAssertEqual(blind.problems, [#"search for "Conformance item" does not find FAKE-1"#])
-        let host = await CodeHostConformance.run { SearchingHost(blind: false) }
-        XCTAssertTrue(host.passed, host.description)
-        let blindHost = await CodeHostConformance.run { SearchingHost(blind: true) }
-        XCTAssertEqual(blindHost.problems, ["collaborators of fake/app gave no person", #"search for "Add the fake" gave no change"#])
     }
 
     func testFakeQuestionChannelPassesItsSuite() async {
@@ -219,83 +145,4 @@ final class FakeConformanceTests: XCTestCase {
         }
         XCTAssertEqual(seen, [false, true])
     }
-}
-
-/// Drops each update.
-final class LossyTracker: Tracker, @unchecked Sendable {
-    let inner = FakeTracker()
-    var id: ProviderID { inner.id }
-    var account: AccountID { inner.account }
-    var capabilities: Set<Capability> { inner.capabilities }
-    var pollPolicy: PollPolicy { inner.pollPolicy }
-    var keyFormat: KeyFormat { inner.keyFormat }
-    func probe() async throws -> Identity { try await inner.probe() }
-    func poll(since: Cursor?) async throws -> EventPage { try await inner.poll(since: since) }
-    func projects() async throws -> [ProjectSummary] { try await inner.projects() }
-    func statuses(_ p: ProjectRef) async throws -> [StatusOption] { try await inner.statuses(p) }
-    func items(_ p: ProjectRef, since: Date?, limit: Int) async throws -> [Item] { try await inner.items(p, since: since, limit: limit) }
-    func detail(_ i: ItemRef) async throws -> ItemDetail { try await inner.detail(i) }
-    func comments(_ i: ItemRef) async throws -> [Comment] { try await inner.comments(i) }
-    func create(_ d: ItemDraft, in p: ProjectRef) async throws -> ItemRef { try await inner.create(d, in: p) }
-    func update(_ i: ItemRef, _ patch: ItemPatch) async throws {}
-    func comment(_ i: ItemRef, markdown: String) async throws { try await inner.comment(i, markdown: markdown) }
-}
-
-/// Searches the items of a fake tracker. A blind one finds nothing.
-final class SearchingTracker: Tracker, ItemSearching, @unchecked Sendable {
-    let inner = FakeTracker()
-    let blind: Bool
-    init(blind: Bool) { self.blind = blind }
-    var id: ProviderID { inner.id }
-    var account: AccountID { inner.account }
-    var capabilities: Set<Capability> { [.itemSearch] }
-    var pollPolicy: PollPolicy { inner.pollPolicy }
-    var keyFormat: KeyFormat { inner.keyFormat }
-    func probe() async throws -> Identity { try await inner.probe() }
-    func poll(since: Cursor?) async throws -> EventPage { try await inner.poll(since: since) }
-    func projects() async throws -> [ProjectSummary] { try await inner.projects() }
-    func statuses(_ p: ProjectRef) async throws -> [StatusOption] { try await inner.statuses(p) }
-    func items(_ p: ProjectRef, since: Date?, limit: Int) async throws -> [Item] { try await inner.items(p, since: since, limit: limit) }
-    func detail(_ i: ItemRef) async throws -> ItemDetail { try await inner.detail(i) }
-    func comments(_ i: ItemRef) async throws -> [Comment] { try await inner.comments(i) }
-    func create(_ d: ItemDraft, in p: ProjectRef) async throws -> ItemRef { try await inner.create(d, in: p) }
-    func update(_ i: ItemRef, _ patch: ItemPatch) async throws { try await inner.update(i, patch) }
-    func comment(_ i: ItemRef, markdown: String) async throws { try await inner.comment(i, markdown: markdown) }
-    func search(_ query: String, in projects: [ProjectRef]?, limit: Int) async throws -> [Item] {
-        if blind { return [] }
-        return Array(try await inner.items(inner.project, since: nil, limit: 100).filter { $0.matches(query) }.prefix(limit))
-    }
-}
-
-/// Searches the changes of a fake code host. A blind one finds nothing.
-final class SearchingHost: CodeHost, ChangeSearching, CollaboratorListing, @unchecked Sendable {
-    let inner = FakeCodeHost()
-    let blind: Bool
-    init(blind: Bool) { self.blind = blind }
-    var id: ProviderID { inner.id }
-    var account: AccountID { inner.account }
-    var capabilities: Set<Capability> { [.changeActions, .changeSearch, .collaborators] }
-    var pollPolicy: PollPolicy { inner.pollPolicy }
-    func probe() async throws -> Identity { try await inner.probe() }
-    func poll(since: Cursor?) async throws -> EventPage { try await inner.poll(since: since) }
-    func repos() async throws -> [Repo] { try await inner.repos() }
-    func changes(_ r: RepoRef, _ f: ChangeFilter) async throws -> [ChangeRequest] { try await inner.changes(r, f) }
-    func perform(_ a: ChangeAction, on c: ChangeRef) async throws { try await inner.perform(a, on: c) }
-    func commitMessage(_ r: RepoRef, sha: String) async throws -> String { try await inner.commitMessage(r, sha: sha) }
-    func search(_ query: String, limit: Int) async throws -> [ChangeRequest] {
-        if blind { return [] }
-        return Array(try await inner.changes(inner.repo, ChangeFilter(limit: 100)).filter { $0.title.contains(query) }.prefix(limit))
-    }
-    func collaborators(_ repo: RepoRef) async throws -> [PersonRef] { blind ? [] : [PersonRef(id: "1", name: "me", login: "me")] }
-}
-
-/// Claims `.liveFeed` and has no `LiveFeeding`.
-final class SilentFeed: Provider, @unchecked Sendable {
-    let base = FakeProvider(id: "silent", account: "s", capabilities: [.liveFeed])
-    var id: ProviderID { base.id }
-    var account: AccountID { base.account }
-    var capabilities: Set<Capability> { base.capabilities }
-    var pollPolicy: PollPolicy { base.pollPolicy }
-    func probe() async throws -> Identity { try await base.probe() }
-    func poll(since: Cursor?) async throws -> EventPage { try await base.poll(since: since) }
 }

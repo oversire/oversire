@@ -55,8 +55,6 @@ public enum ProviderConformance {
         (.links, "LinkManaging", { $0 is any LinkManaging }),
         (.relations, "RelationManaging", { $0 is any RelationManaging }),
         (.assets, "AssetResolving", { $0 is any AssetResolving }),
-        (.webhooks, "WebhookManaging", { $0 is any WebhookManaging }),
-        (.liveFeed, "LiveFeeding", { $0 is any LiveFeeding }),
         (.logs, "LogReading", { $0 is any LogReading }),
         (.deleteBranch, "BranchDeleting", { $0 is any BranchDeleting }),
         (.openChange, "ChangeOpening", { $0 is any ChangeOpening }),

@@ -24,3 +24,10 @@ final class DaemonLiveTests: XCTestCase {
         XCTAssertEqual(sessions[0].ref.workspace.account, AccountID(provider: .daemon, id: "live"))
     }
 }
+
+private struct LiveHTTP: HTTPTransport {
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let (data, resp) = try await URLSession.shared.data(for: request)
+        return (data, resp as! HTTPURLResponse)
+    }
+}

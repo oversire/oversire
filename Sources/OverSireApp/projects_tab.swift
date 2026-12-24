@@ -805,7 +805,7 @@ extension TabVC {
         if app?.clientLink == .waiting {
             return [EmptyRow("Waiting for \(app?.clientName ?? "home") to send its data.", w: w, icon: "clock")]
         }
-        if store.client ? (store.catalog?.trackers.isEmpty ?? false) : ENV.accounts(.tracker).isEmpty {
+        if store.catalog?.trackers.isEmpty ?? false {
             let text = store.client ? "\(app?.clientName ?? "Home") has no tracker. Add one in OverSire on \(app?.clientName ?? "home")." : "Add a tracker in Settings → Providers."
             return [EmptyRow(text, w: w, icon: "square.grid.2x2")]
         }

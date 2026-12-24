@@ -175,6 +175,8 @@ final class MemberCallsTests: XCTestCase {
         try check("attachments", [ItemAttachment].self)
         try check("attachmentLink", String.self)
         try check("images", String.self)
+        try check("changeFiles", [ChangeFile].self)
+        try check("run", Run.self)
         try check("commitMessage", String.self)
         try check("jobs", [Job].self)
         try check("failures", [Failure].self)

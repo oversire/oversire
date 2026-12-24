@@ -16,7 +16,7 @@ final class EpicStubsTests: XCTestCase {
         let url = url
         return { key in
             guard let item = try? await fake.items(fake.project, since: nil, limit: 100).first(where: { $0.key == key }) else { return .failure(.notFound) }
-            return await Result(awaiting: { try await ProjectStore.item(fake, ItemRef(project: fake.project, id: item.id, key: key, url: url)) })
+            return await Result(awaiting: { try await fake.detail(ItemRef(project: fake.project, id: item.id, key: key, url: url)).item })
         }
     }
 

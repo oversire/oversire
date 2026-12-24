@@ -1,14 +1,25 @@
 import Cocoa
-import GitHubKit
 import OverSireCore
 
+// ─── The gh CLI ──────────────────────────────────────────────────────────────
 
-// The gh CLI and the GitHub client for the rate limit.
-let GH = GitHubClient.defaultPath
-/// The rate budgets of all GitHub clients. The CI keepers read it.
-let RATE_METER = RateMeter()
-let GITHUB = GitHubClient(commands: ProcessRunner(environment: GitHubClient.environment), http: URLSessionTransport.noRedirects, gh: GH,
-                          meter: RATE_METER)
+/// The first gh found. Else the first path, so that the first call says "not found".
+let GH: String = {
+    let paths = ["/opt/homebrew/bin/gh", "/usr/local/bin/gh", "/usr/bin/gh"]
+    return paths.first { FileManager.default.isExecutableFile(atPath: $0) } ?? paths[0]
+}()
+
+/// Only the variables that gh needs for its login and config.
+let GH_ENVIRONMENT: [String: String] = {
+    let env = ProcessInfo.processInfo.environment
+    let allow = ["PATH", "HOME", "LANG", "SHELL", "GH_TOKEN", "GITHUB_TOKEN", "GH_CONFIG_DIR",
+                 "XDG_CONFIG_HOME", "XDG_DATA_HOME", "GNUPGHOME", "SSH_AUTH_SOCK"]
+    var out: [String: String] = [:]
+    for key in allow { if let v = env[key] { out[key] = v } }
+    if out["PATH"] == nil { out["PATH"] = "/usr/bin:/bin:/opt/homebrew/bin" }
+    if out["HOME"] == nil { out["HOME"] = NSHomeDirectory() }
+    return out
+}()
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
@@ -21,7 +32,7 @@ var lastFetchError: String? {
 
 // Runs gh with optional stdin, so request bodies with secrets never appear in argv.
 func ghRun(_ args: [String], input: Data? = nil, timeout: TimeInterval? = nil) throws -> CommandOutput {
-    try ProcessRunner(environment: GitHubClient.environment).runSync(GH, args, stdin: input, timeout: timeout)
+    try ProcessRunner(environment: GH_ENVIRONMENT).runSync(GH, args, stdin: input, timeout: timeout)
 }
 
 func ghStr(_ args: String...) -> String? {
@@ -37,21 +48,9 @@ func ghStr(_ args: String...) -> String? {
 
 // ─── Repo calls ──────────────────────────────────────────────────────────────
 
-/// The code host and CI accounts of repo owners. AppEnvironment gives the real ones.
-protocol RepoAccounts: AnyObject {
-    func codeHost(owner: String) -> (any CodeHost)?
-    func ci(owner: String) -> (any CIProvider)?
-}
-
-/// Optional adapter features that RepoClient uses when an adapter has them.
-protocol RepoAddressing: Provider { func repoRef(_ path: String) -> RepoRef }
-
-/// CI and pull request calls for repos named "owner/name". A failed list call sets lastFetchError.
-struct RepoClient {
-    /// The details of a run come from the home daemon through `mirror.read`.
+/// CI and pull request reads for repos named "owner/name". The home daemon answers them through `mirror.read`.
+struct RepoClient: Sendable {
     static var home: ((_ what: String, _ args: [String: JSONValue]) async throws -> JSONValue)?
-
-    let accounts: RepoAccounts
 
     /// nil when the home fails. The words are in `MemberActions`.
     private func readHome<T: Codable & Sendable>(_ what: String, _ args: [String: JSONValue], as type: T.Type = T.self) async -> T? {
@@ -64,45 +63,15 @@ struct RepoClient {
         }
     }
 
-    private func ci(_ repo: String) throws -> any CIProvider {
-        guard let c = accounts.ci(owner: repoOwner(repo)) else { throw ProviderError.unauthorized }
-        return c
-    }
-
-    private func host(_ repo: String) throws -> any CodeHost {
-        guard let h = accounts.codeHost(owner: repoOwner(repo)) else { throw ProviderError.unauthorized }
-        return h
-    }
-
-    /// The code host of a repo, when it can read the files of a change request.
-    func changeFiles(_ repo: String) -> (host: any ChangeFilesReading, ref: RepoRef)? {
-        guard let h = (try? host(repo)) as? any ChangeFilesReading, h.capabilities.contains(.changeFiles) else { return nil }
-        return (h, Self.repoRef(h, repo))
-    }
-
-    static func repoRef(_ p: any Provider, _ path: String) -> RepoRef {
-        (p as? any RepoAddressing)?.repoRef(path) ?? RepoRef(account: p.account, path: path, url: URL(string: "https://github.com/\(path)")!)
-    }
-
-    static func runRef(_ p: any Provider, _ path: String, id: String) -> RunRef {
-        RunRef(account: p.account, repo: repoRef(p, path), id: id)
-    }
-
-    /// nil means the fetch failed, which a targeted refresh must not treat as "no runs".
-    func runs(_ repo: String) async -> [Run]? {
-        switch await Result(awaiting: { let c = try ci(repo); return try await c.runs(RunQuery(repo: Self.repoRef(c, repo), limit: RUNS_PER_REPO)) }) {
-        case .success(let runs):
-            lastFetchError = nil
-            return runs
-        case .failure(let e):
-            log.warning("Runs of \(repo, privacy: .public) failed: \(e.message, privacy: .public)")
-            lastFetchError = GitHubClient.hint(e)
-            return nil
-        }
-    }
-
     func run(_ repo: String, id: String) async -> Run? {
-        try? await Result(awaiting: { let c = try ci(repo); return try await c.run(Self.runRef(c, repo, id: id)) }).get()
+        await readHome("run", ["repo": .string(repo), "runId": .string(id)])
+    }
+
+    /// The files of a pull request.
+    func files(_ repo: String, number: Int) async throws -> [ChangeFile] {
+        guard let home = Self.home else { throw ProviderError.notFound }
+        let value = try await home("changeFiles", ["repo": .string(repo), "number": .int(number)])
+        return try MirrorCodec.value(MirrorRows<[ChangeFile]>.self, from: value).rows
     }
 
     func commitMessage(_ repo: String, sha: String) async -> String? {
@@ -124,35 +93,9 @@ struct RepoClient {
     func rawLog(_ repo: String, jobId: String) async -> String? {
         await readHome("jobLog", ["repo": .string(repo), "jobId": .string(jobId)])
     }
-
-    func changes(_ repo: String) async -> [ChangeRequest] {
-        switch await Result(awaiting: { let h = try host(repo); return try await h.changes(Self.repoRef(h, repo), ChangeFilter(limit: 20)) }) {
-        case .success(let list):
-            lastFetchError = nil
-            return list
-        case .failure(let e):
-            log.warning("PRs of \(repo, privacy: .public) failed: \(e.message, privacy: .public)")
-            lastFetchError = GitHubClient.hint(e)
-            return []
-        }
-    }
-
-    /// The login of the token owner.
-    func me(owner: String = "") async -> String? {
-        switch await Result(awaiting: {
-            guard let h = accounts.codeHost(owner: owner) else { throw ProviderError.unauthorized }
-            return try await h.probe()
-        }) {
-        case .success(let me): return me.person.login
-        case .failure(let e):
-            lastFetchError = GitHubClient.hint(e)
-            return nil
-        }
-    }
 }
 
-/// A variable so a test can give it fake accounts.
-var REPO_CLIENT = RepoClient(accounts: ENV)
+var REPO_CLIENT = RepoClient()
 
 // ─── Run Detail Fetching ─────────────────────────────────────────────────────
 
@@ -164,7 +107,22 @@ var detailFetchInFlight = Set<String>()
 
 // ─── GitHub rate limit ───────────────────────────────────────────────────────
 
-extension RateLimit {
+/// The GitHub quota of REST and GraphQL.
+struct RateLimit: Decodable {
+    struct Bucket: Decodable {
+        let limit: Int, used: Int, reset: TimeInterval
+        var fraction: Double { limit > 0 ? Double(used) / Double(limit) : 0 }
+    }
+
+    let resources: [String: Bucket]
+
+    // Runs use REST and PRs use GraphQL. The UI shows the bucket nearest its limit.
+    var buckets: [(name: String, bucket: Bucket)] {
+        [("REST", resources["core"]), ("GraphQL", resources["graphql"])].compactMap { n, b in b.map { (n, $0) } }
+    }
+    var fraction: Double { buckets.map { $0.bucket.fraction }.max() ?? 0 }
+    var percent: Int { Int((fraction * 100).rounded()) }
+
     var color: NSColor { fraction >= 0.9 ? C_FAILURE : fraction >= 0.7 ? C_QUEUED : .secondaryLabelColor }
 
     // REST and GraphQL sit side by side. The colour still follows the fuller bucket.
@@ -197,8 +155,9 @@ final class RateLimitMonitor {
     }
 
     func fetch() {
-        Task {
-            guard let rl = try? await GITHUB.rateLimit() else { return }
+        DispatchQueue.global(qos: .utility).async {
+            guard let out = try? ghRun(["api", "rate_limit"], timeout: 60), out.ok,
+                  let rl = try? JSONDecoder().decode(RateLimit.self, from: out.stdout) else { return }
             DispatchQueue.main.async { self.latest = rl; self.onChange?() }
         }
     }

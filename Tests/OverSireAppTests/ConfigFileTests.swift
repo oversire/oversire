@@ -178,7 +178,6 @@ final class ConfigAdoptTests: XCTestCase {
         MODE = saved.mode
         ACCOUNTS = saved.accounts
         MACHINES = saved.machines
-        ENV.load(saved.accounts)
     }
 
     func testAdoptLiveSetsTheSafeGlobals() {

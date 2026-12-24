@@ -36,9 +36,6 @@ struct EpicActions {
             ActionSpec(id: "epic.addItems", title: "Add items to epic", help: "Puts items in an epic of their project. An item sits in one epic only.", kind: .change,
                        input: ActionSpec.args(["project": Self.projectOptional, "epic": Self.epic, "keys": ("array", "The item keys.")],
                                               required: ["epic", "keys"]), capability: .epics),
-            ActionSpec(id: "epic.removeItems", title: "Remove items from epic", help: "Takes items out of their epic. The items stay in their project.",
-                       kind: .change, input: ActionSpec.args(["project": Self.project, "keys": ("array", "The item keys.")], required: ["project", "keys"]),
-                       capability: .epics),
         ]
     }
 

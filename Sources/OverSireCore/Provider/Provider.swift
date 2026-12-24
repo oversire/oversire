@@ -36,7 +36,7 @@ public struct Capability: RawRepresentable, Hashable, Sendable, Codable, Express
     public static let subItems: Capability = "subItems"
     public static let assets: Capability = "assets"
     public static let webhooks: Capability = "webhooks"
-    /// The adapter pushes change hints over a long-lived connection (`LiveFeeding`).
+    /// The adapter pushes change hints over a long-lived connection.
     public static let liveFeed: Capability = "liveFeed"
     public static let changeActions: Capability = "changeActions"
     public static let deleteBranch: Capability = "deleteBranch"
@@ -121,7 +121,7 @@ public struct EventPage: Sendable {
     public let events: [ProviderEvent]
     public let cursor: Cursor
     public let retryAfter: Duration?
-    /// The quota from the poll answers. It saves a call to RateReporting.
+    /// The quota from the poll answers.
     public let budget: RateBudget?
     /// A subject is in progress (a running build). The account polls at the active interval.
     public let busy: Bool
@@ -151,26 +151,6 @@ public struct PollPolicy: Hashable, Sendable {
     }
 }
 
-public struct WebhookRegistration: Hashable, Sendable, Codable {
-    public let id: String
-    public let url: URL
-    public let secret: String?   // only in the answer to register
-    public let active: Bool
-
-    public init(id: String, url: URL, secret: String? = nil, active: Bool = true) {
-        self.id = id
-        self.url = url
-        self.secret = secret
-        self.active = active
-    }
-}
-
-public protocol WebhookManaging: Provider {
-    func webhooks() async throws -> [WebhookRegistration]
-    func register(url: URL) async throws -> WebhookRegistration
-    func unregister(_ id: String) async throws
-}
-
 public struct RateBudget: Codable, Hashable, Sendable {
     public let limit: Int
     public let remaining: Int
@@ -183,10 +163,6 @@ public struct RateBudget: Codable, Hashable, Sendable {
     }
 
     public var used: Double { limit > 0 ? Double(limit - remaining) / Double(limit) : 0 }
-}
-
-public protocol RateReporting: Provider {
-    func budget() async throws -> RateBudget
 }
 
 extension Duration {

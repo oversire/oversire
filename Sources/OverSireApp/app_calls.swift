@@ -3,33 +3,31 @@ import OverSireCore
 
 // The `oversire` commands that the app runs (app-call.json). The local daemon sends each call on its WebSocket.
 // The app runs only the actions of `allowed` and `humanOnly`, with no confirm. The event rows name the agent as the actor.
-// Some of them leave the Mac (ci.dispatch, ci.approve). The agent rights of the daemon guard them (see `guarded`).
+// Some of them leave the Mac (pr.merge). The agent rights of the daemon guard them (see `guarded`).
 // Each action of the catalog has one decision: `allowed`, `humanOnly` or `excluded` (AppActionsParityTests).
 // Each family sub-item of OVERSIRE-652 edits only its own block in the three sets. Keep one comment line for each block.
 final class AppCalls: @unchecked Sendable {
     /// Run from the CLI by a human or an agent.
     static let allowed: Set<String> = [
         // existing
-        "item.get", "item.list", "item.history", "item.markdown", "item.setEpic", "epic.list", "epic.show", "epic.plan", "epic.scope", "epic.create", "epic.update", "epic.close", "epic.addItems", "epic.removeItems", "epic.autoClose",
-        "project.northStar", "project.setNorthStar", "project.review", "project.setReview", "project.links", "project.setLinks", "project.runbooks", "project.setRunbooks", "project.sessions", "project.setSessions", "review.openPR", "review.mergePR",
-        "project.artifacts", "project.setArtifacts",
+        "item.get", "item.list", "item.history", "item.markdown", "item.setEpic", "epic.list", "epic.show", "epic.plan", "epic.scope", "epic.create", "epic.update", "epic.close", "epic.addItems", "epic.autoClose",
+        "project.northStar", "project.setNorthStar", "project.review", "project.setReview", "project.setLinks", "project.setRunbooks", "project.setSessions", "review.openPR", "review.mergePR",
         "item.setStatus", "item.setPriority", "item.update", "item.edit", "item.comment", "item.assignMe", "item.assign", "item.start", "item.reopen",
         "item.create", "item.bindWorktree", "item.relate", "item.link", "item.attach", "project.statuses", "project.labels", "project.people", "search.all",
-        "ci.log", "ci.jobs", "ci.workflows", "ci.refresh", "ci.explain",
-        "ci.rerun", "ci.rerunJob", "ci.cancel", "ci.dispatch", "ci.approve",
+        "ci.rerun",
         "item.setLabels", "item.setAreas", "project.addLabel", "project.refresh", "intake.create", "intake.list", "intake.accept", "intake.decline", "intake.snooze", "intake.merge", "intake.edit", "people.list", "activity.list",
         // F-SES sessions and questions
-        "question.list", "question.answer", "question.dismiss", "session.reveal", "session.history", "session.tail",
+        "question.list", "question.answer", "question.dismiss", "session.reveal",
         "status.approve", "status.ask", "status.hold", "status.markBlocked", "status.snooze",
         // F-RB runbooks
-        "runbook.list","runbook.get", "runbook.validate", "runbook.status", "runbook.create", "runbook.update", "runbook.fix", "runbook.setDefault", "runbook.undo",
+        "runbook.create", "runbook.update", "runbook.fix", "runbook.undo",
         "runbook.approve", "runbook.pause", "runbook.resume", "runbook.retry", "runbook.skip",
         // F-RT runtimes, workspaces and worktrees
         // F-Q queue and planner
         "queue.list", "queue.add", "queue.remove", "queue.move", "queue.pin", "plan.list", "plan.accept", "plan.dismiss",
-        "autopilot.get", "autopilot.preview", "autopilot.set", "autopilot.pause", "autopilot.resume", "autopilot.skip", "autopilot.list", "autopilot.pauseAll", "autopilot.resumeAll",
+        "autopilot.get", "autopilot.set", "autopilot.pause", "autopilot.resume", "autopilot.skip", "autopilot.pauseAll", "autopilot.resumeAll",
         // F-PR pull requests
-        "pr.list", "pr.get", "pr.approve", "pr.requestChanges", "pr.comment", "pr.merge", "pr.close", "pr.deleteBranch",
+        "pr.list", "pr.get", "pr.approve", "pr.requestChanges", "pr.comment", "pr.merge", "pr.close",
         // F-CI CI, verify and test maps
         "run.ignore",
         // F-MAC machines and group
@@ -38,8 +36,6 @@ final class AppCalls: @unchecked Sendable {
         "work.context", "item.favorite", "intake.triageAll", "people.get", "project.updateSettings", "insights.summary", "cloud.status", "groom.undo",
         "alerts.show", "alerts.history",
         "app.loginItem",
-        // Agents and accounts (OVERSIRE-887). An agent can read, save, test and check. A person removes, imports and sets secrets.
-        "agent.list", "agent.get", "agent.save", "agent.test", "account.list", "account.get", "account.save", "account.check", "account.importScan",
         // F-ACC vendor and cloud accounts (OVERSIRE-889)
         "vendorAccount.list", "vendorAccount.check",
         // The catalog of the daemon (OVERSIRE-1253)
@@ -65,17 +61,14 @@ final class AppCalls: @unchecked Sendable {
         "item.markRead", "intake.delete", "item.closeSubItems",
         "alerts.set", "alerts.channelAdd", "alerts.channelTest", "alerts.channelRemove",
         "app.setLoginItem",
-        // Agents and accounts (OVERSIRE-887)
-        "agent.remove", "account.remove", "account.import",
         // F-ACC vendor and cloud accounts (OVERSIRE-889)
         "vendorAccount.add", "vendorAccount.remove", "cloud.login", "cloud.logout", "cloud.setEnabled",
     ]
 
     /// The `.outward` ids of `allowed`. An agent right guards each one. An `.outward` id without a right goes in `humanOnly`.
     static let guarded: Set<String> = [
-        "ci.dispatch", "ci.approve",
         // F-PR pull requests
-        "pr.approve", "pr.requestChanges", "pr.comment", "pr.merge", "pr.close", "pr.deleteBranch",
+        "pr.approve", "pr.requestChanges", "pr.comment", "pr.merge", "pr.close",
         // F-Q queue and planner: the confirm and the agent right agentsMay of the project
         "autopilot.set",
     ]
@@ -87,10 +80,8 @@ final class AppCalls: @unchecked Sendable {
         "mirror.read": "member only: a client app reads the mirror of the home app",
         "machine.mode": "UI only: it restarts the app and refuses all callers but the user",
         "groom.apply": "UI only: its input is the lines of the Groom review page. Agents use `item` commands and `ticket applied groom`",
-        "run.explain": "copy of `ci explain`",
         "run.list": "copy of `ci ls`",
         "run.get": "copy of `ci show`",
-        "run.log": "copy of `ci logs`",
         "run.rerun": "copy of `ci rerun`",
         "run.rerunJob": "copy of `ci rerun --job`",
         "run.cancel": "copy of `ci cancel`",
@@ -102,19 +93,6 @@ final class AppCalls: @unchecked Sendable {
         "machine.remove": "copy of `group remove`",
         "machine.setHome": "copy of `group home`",
         "runbook.markDone": "copy of `step done`",
-        "session.list": "copy of `session ls`",
-        // Agent limits (OVERSIRE-844)
-        "limits.show": "copy of `agent account limits`",
-        "limits.ack": "copy of `agent account limits ack`",
-        "limits.setLevels": "copy of `agent account limits levels`",
-        // Prices (OVERSIRE-902)
-        "prices.list": "copy of `agent prices ls`",
-        "prices.card": "copy of `agent prices show`",
-        "prices.saveCard": "copy of `agent prices set`",
-        "prices.removeCard": "copy of `agent prices rm`",
-        "prices.setAccount": "copy of `agent account price`",
-        // Agent time (OVERSIRE-931)
-        "time.tie": "copy of `item time tie`",
         // Conductor runs (OVERSIRE-1151). The CLI calls the daemon routes of OVERSIRE-1149 directly.
         "conduct.list": "copy of `conduct status`",
         "conduct.status": "copy of `conduct status RUN`",

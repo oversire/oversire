@@ -26,49 +26,6 @@ final class MachineRuntimeCallerTests: XCTestCase {
 
     // MARK: GroupSync
 
-    /// An apply before the first load of the group must not make this app the solo owner (OVERSIRE-329: mba summarized at launch).
-    @MainActor
-    func testTheLeaseWaitsForTheFirstLoadOfTheGroup() async throws {
-        let g = Group(id: "g", name: "My machines", home: "mbp", version: 1,
-                      members: [GroupMember(machine: "mbp", host: "mbp", addrs: [], port: 7690, roles: ["serve"], joinedAt: t0)], devices: [])
-        let d = FakeDaemon(machine: "mbp", group: g)
-        let h = hub(d)
-        h.read = true
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("group-sync-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = LocalStore(dir: dir)
-        let desk = RunnerDesk(store: store, hub: CloudAnswers(), http: d)
-        let sync = GroupSync(hub: h, writes: StoreWrites(store: store), desk: desk, http: d)
-        sync.apply()
-        await sync.owner.refresh()
-        XCTAssertFalse(sync.owner.mayAct, "the group is not loaded yet")
-        XCTAssertNotEqual(sync.owner.role, AutomationRole.solo)
-
-        sync.reread()
-        _ = await Wait.until(timeout: .seconds(1)) { sync.places(sessions: nil).home == "mbp" }
-        await sync.owner.refresh()
-        XCTAssertFalse(sync.owner.leads, "the daemon holds the lease, and the app never takes it")
-    }
-
-    func testALoadBeforeTheDaemonsAnswerIsNotSolo() async throws {
-        let g = Group(id: "g", name: "My machines", home: "mbp", version: 1,
-                      members: [GroupMember(machine: "mbp", host: "mbp", addrs: [], port: 7690, roles: ["serve"], joinedAt: t0)], devices: [])
-        let d = FakeDaemon(machine: "mbp", group: g)
-        let h = hub(d)
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("group-sync-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = LocalStore(dir: dir)
-        let desk = RunnerDesk(store: store, hub: CloudAnswers(), http: d)
-        let sync = GroupSync(hub: h, writes: StoreWrites(store: store), desk: desk, http: d)
-        sync.refresh()
-        try await Task.sleep(nanoseconds: 200_000_000)
-        h.read = true
-        sync.apply()
-        await sync.owner.refresh()
-        XCTAssertNotEqual(sync.owner.role, AutomationRole.solo, "the load came before the first read of the daemons")
-        XCTAssertFalse(sync.owner.mayAct)
-    }
-
     @MainActor
     func testTheWebBaseComesFromADaemonWithTheFeatureLinks() async throws {
         for (features, want) in [(["links"], "http://mba.t.ts.net:7690"), ([], nil)] as [([String], String?)] {

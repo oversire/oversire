@@ -102,8 +102,6 @@ final class WorkContextTests: XCTestCase {
 
     func testReadToolsAreReadKind() {
         let kind = Dictionary(uniqueKeysWithValues: TestAppData().actions.all.map { ($0.id, $0.kind) })
-        for id in ["session.list", "cloud.status"] {
-            XCTAssertEqual(kind[id], .read, id)
-        }
+        XCTAssertEqual(kind["cloud.status"], .read)
     }
 }

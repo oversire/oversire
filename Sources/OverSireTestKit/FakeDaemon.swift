@@ -32,10 +32,8 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     private var _asked: JoinPending?
     private var _joined: JoinResult?
     private var _update: DaemonUpdate?
-    private var _leases: [String: Lease] = [:]
     private var _storeDown = false
     private var _cloudHandover: CloudHandoverAnswer?
-    private var _leaseCallers: ((String) -> Bool)?
     private var _models: [String: AgentModels] = [:]
     private var _runtimeAgents: [String: RuntimeAgentsPage] = [:]
     private var _runtimeModels: [String: AgentModels] = [:]
@@ -133,11 +131,6 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     public var joined: JoinResult? { get { with { _joined } } set { with { _joined = newValue } } }
     /// The answer of POST /v1/update. nil: 404, as from a CLI before 0.2.2.
     public var update: DaemonUpdate? { get { with { _update } } set { with { _update = newValue } } }
-    /// The leases of /v1/leases/{name}, as on a home daemon. The lease routes answer 409 when this daemon is not home.
-    public var leases: [String: Lease] { get { with { _leases } } set { with { _leases = newValue } } }
-    /// The devices that may ask for a lease (OVERSIRE-1022). The rule gets the `holder` of the POST body.
-    /// nil: each device may ask, as on an old daemon. A POST of another device answers 403 with `home`.
-    public var leaseCallers: ((String) -> Bool)? { get { with { _leaseCallers } } set { with { _leaseCallers = newValue } } }
     /// GET /v1/agents/{agent}/models, by agent. A missing agent gives 404.
     public var models: [String: AgentModels] { get { with { _models } } set { with { _models = newValue } } }
     /// GET /v1/runtimes/{id}/agents (OVERSIRE-1075), by runtime. A missing runtime gives 404.
@@ -199,7 +192,7 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
     public var approvals: ApprovalSettings? { get { with { _approvals } } set { with { _approvals = newValue } } }
     /// GET /v1/approvals/activity. nil: an empty answer when `approvals` is set.
     public var approvalActivity: ApprovalActivity? { get { with { _approvalActivity } } set { with { _approvalActivity = newValue } } }
-    /// The time of the lease routes.
+    /// The time of the stamps.
     public var now: @Sendable () -> Date = Date.init
     /// POST /v1/group/requests/{id}/approve and deny calls.
     public var decisions: [(id: String, approve: Bool)] { with { _decisions } }
@@ -436,8 +429,6 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
             g.revoked.append(p[3])
             _group = g
             return (200, Data(#"{"ok":true}"#.utf8))
-        case (_, let p) where p.count == 3 && p[1] == "leases":
-            return try lease(method, p[2], url: url, body: body)
         case (_, ["v1", "store", "ops"]):
             if _storeDown { return (503, Data(#"{"error":"down"}"#.utf8)) }
             if method == "GET" { return (200, Data(#"{"ops":[],"cursor":0,"more":false,"reset":false}"#.utf8)) }
@@ -821,39 +812,6 @@ public final class FakeDaemon: HTTPTransport, WebSocketConnecting, @unchecked Se
                                   payload: ["turn": .int(1), "steer": .bool(false)]))
         }
         return out
-    }
-
-    // Runs under the lock. The rules of cli/lease: a renew keeps the epoch, a new holder increases it.
-    private func lease(_ method: String, _ name: String, url: URL, body: Data?) throws -> (Int, Data) {
-        guard let g = _group else { return (409, Data(#"{"error":"this machine has no group"}"#.utf8)) }
-        guard g.home == _info.machine else {
-            return (409, try JSONSerialization.data(withJSONObject: ["error": "\(g.home.rawValue) is home", "home": g.home.rawValue]))
-        }
-        let t = now()
-        let cur = _leases[name]
-        switch method {
-        case "POST":
-            let r = try Self.decoder.decode(LeaseRequest.self, from: body ?? Data())
-            // The daemon refuses the lease to an app that is not on the home machine.
-            if let allowed = _leaseCallers, !allowed(r.holder) {
-                return (403, try JSONSerialization.data(withJSONObject: ["error": "Only an app on \(g.home.rawValue) asks for the lease.", "home": g.home.rawValue]))
-            }
-            if let cur, cur.holder != r.holder, cur.until > t, r.take != true { return (409, try Self.encoder.encode(cur)) }
-            let epoch = (cur?.epoch ?? 0) + (cur?.holder == r.holder ? 0 : 1)
-            let l = Lease(name: name, holder: r.holder, holderName: r.holderName, epoch: epoch, until: t.addingTimeInterval(TimeInterval(r.ttlSeconds)))
-            _leases[name] = l
-            return try ok(l)
-        case "DELETE":
-            let holder = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "holder" }?.value
-            guard var cur, cur.until > t else { return (204, Data()) }
-            guard cur.holder == holder else { return (403, Data(#"{"error":"the caller does not hold the lease"}"#.utf8)) }
-            cur.until = t
-            _leases[name] = cur
-            return (204, Data())
-        default:
-            guard let cur, cur.until > t else { return missing }
-            return try ok(cur)
-        }
     }
 }
 

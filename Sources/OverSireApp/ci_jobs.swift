@@ -1,5 +1,18 @@
+import CryptoKit
 import Foundation
 import OverSireCore
+
+extension MirrorDoc {
+    /// A live doc of the current body version. The hash is the SHA-256 of the bytes that the daemon hashes.
+    static func make<T: Encodable>(_ kind: MirrorKind, id: String, _ value: T) -> MirrorDoc? {
+        guard let body = try? MirrorCodec.body(value) else { return nil }
+        return MirrorDoc(kind: kind, id: id, v: MirrorCodec.version, hash: MirrorHash.hex(MirrorCodec.bytes(body)), at: Date(), body: body)
+    }
+}
+
+enum MirrorHash {
+    static func hex(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+}
 
 /// Owns the `ciJobs` docs: the jobs, the failures and the log tails of each run attempt.
 /// The daemon gives them. A file keeps them.

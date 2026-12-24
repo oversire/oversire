@@ -24,23 +24,6 @@ final class QueueIndexPage: Page {
 
     override var watches: DataDomains { [.queue, .agents, .projects, .relations, .questions, .runbooks, .config, .planner, .connection] }
 
-    /// Why autopilot does not run on this Mac (OVERSIRE-412), or nil. `this`: the name of this Mac.
-    static func autopilotNote(_ r: AutomationRole?, this: String) -> (title: String, body: String, action: String?)? {
-        switch r {
-        case .away(this, .some)?:
-            return nil
-        case .away(let h, .some)?:
-            return ("Autopilot runs on \(h), the home.", "The home runs the automations. This Mac shows the results.", nil)
-        case .away(_, nil)?:
-            return ("Autopilot waits.", "The app gives its state to the daemon.", nil)
-        case .paused(let h)?:
-            return ("Autopilot waits for \(h.isEmpty ? "the home Mac" : h).",
-                    "The home Mac gives the automations to one Mac. It is offline now.", "Retry")
-        default:
-            return nil
-        }
-    }
-
     /// The projects with a lane, by identifier. A lane with no entry stays only for a pin or a state.
     static func queues(_ data: AppData, controls: PlanControls) -> [ProjectQueue] {
         data.queue.lanes.map { lane in
@@ -66,20 +49,11 @@ final class QueueIndexPage: Page {
             settings.toolTip = "AI checks and how items join the queue. Autopilot is a switch of each project."
             return PageHeader("Queues", caption: "One queue for each project. The map gives the order. A row opens Plan › Queue.", actions: [settings])
         }] + DaemonBanner.rows()
-        // Why autopilot does not run on this Mac.
-        let owner = (NSApp?.delegate as? GHActionsBar)?.automations
-        if on, let note = Self.autopilotNote(UIShots.autoRole ?? owner?.role, this: data.agentPlaces.this) {
-            top.append(PageRow("auto", note.title, note.action) {
-                guard let verb = note.action else { return Banner(.info, title: note.title, body: note.body, actions: []) }
-                // The only action is "Retry": it asks the home daemon again.
-                let b = ActionButton(verb) { [weak self] in
-                    Task { @MainActor in
-                        await owner?.refresh()
-                        self?.reload()
-                    }
-                }
-                b.setAccessibilityLabel("Retry the automations")
-                return Banner(.info, title: note.title, body: note.body, actions: [b])
+        // Autopilot runs on the home. Another Mac says so.
+        let places = (NSApp?.delegate as? GHActionsBar)?.agentPlaces
+        if on, let home = places?.home, home != places?.this {
+            top.append(PageRow("auto", home) {
+                Banner(.info, title: "Autopilot runs on \(home), the home.", body: "The home runs the automations. This Mac shows the results.", actions: [])
             })
         }
         var rows = queues.map { q in

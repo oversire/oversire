@@ -1,96 +1,20 @@
 import Foundation
 import OverSireCore
 import OverSireSync
-import GitHubKit
-import TrackerPlane
-import TrackerBigTimer
-import CodeHostGitHub
-import CIGitHubActions
 import RuntimeDaemon
 
 // ─── Composition root ────────────────────────────────────────────────────────
-// Only this file names the concrete adapters. The rest of the app uses the protocols.
 
-/// The registered providers, the accounts and one adapter for each account.
-/// Adapters are made on first use, because a token read can ask for Keychain access.
+/// The descriptors of the vendors, the daemons of the group and the catalog of the home.
 final class AppEnvironment: @unchecked Sendable {
     static let changed = Notification.Name("AppEnvironmentChanged")
 
     let registry = ProviderRegistry()
-    let secrets: KeychainSecrets
     private let lock = NSLock()
-    private var configs: [AccountConfig] = []
-    private var made: [AccountID: (config: AccountConfig, provider: any Provider)] = [:]
-    private var failed: [AccountID: String] = [:]
-    private var gates: [AccountID: RateGate] = [:]
-    private weak var owner: AutomationOwner?
     private var catalog: ClientCatalog?
 
-    init(secrets: KeychainSecrets = KeychainSecrets()) {
-        self.secrets = secrets
-        for d in [PlaneTracker.descriptor, BigTimerTracker.descriptor, GitHubCodeHost.descriptor, ActionsCI.descriptor] {
-            registry.register(d)
-        }
-    }
-
-    /// GitHub adapters get the gh environment and no redirects, as the gh CLI does.
-    /// A Plane account sends through its rate gate.
-    func io(_ p: ProviderID, account: AccountID? = nil, secrets other: (any SecretReader)? = nil) -> ProviderEnvironment {
-        let gh = p == .github || p == .githubActions
-        var http: any HTTPTransport = gh ? URLSessionTransport.noRedirects : URLSessionTransport()
-        if p == .plane, let account { http = GatedTransport(http, gate: gate(account), log: AppLog(), host: account.id) }
-        return ProviderEnvironment(http: http, streaming: p == .bigtimer ? URLSessionTransport.streams : nil,
-                                   commands: ProcessRunner(environment: gh ? GitHubClient.environment : nil),
-                                   secrets: other ?? secrets, log: AppLog(), meter: RATE_METER)
-    }
-
-    /// Plane calls a minute for each token. Both Macs share the token, and Plane allows 60.
-    static let planeBudget = (lead: 40, other: 15)
-    /// Slots of the Plane gate that only user calls use.
-    static let planeReserved = 1
-
-    /// The app that holds the automation lease. The Mac that leads gets the larger Plane budget.
-    var automationOwner: AutomationOwner? {
-        get { lock.withLock { owner } }
-        set { lock.withLock { owner = newValue } }
-    }
-
-    /// The larger budget only when the app leads and reads itself.
-    var planePerMinute: Int {
-        let o = automationOwner
-        return (o?.leads ?? true) && !(o?.daemonReads ?? false) ? Self.planeBudget.lead : Self.planeBudget.other
-    }
-
-    /// One gate for each account. It stays when the adapter is made again.
-    private func gate(_ a: AccountID) -> RateGate {
-        if let g = lock.withLock({ gates[a] }) { return g }
-        // Make the gate outside the lock: its init reads the budget, and the budget takes the lock.
-        let made = RateGate(perMinute: { [weak self] in
-            self?.planePerMinute ?? Self.planeBudget.other
-        }, reserved: Self.planeReserved)
-        return lock.withLock {
-            if let g = gates[a] { return g }
-            gates[a] = made
-            return made
-        }
-    }
-
-    // MARK: Accounts
-
-    /// Keeps the adapters of accounts that did not change.
-    func load(_ accounts: [AccountConfig]) {
-        lock.withLock {
-            configs = accounts
-            let keep = Set(accounts)
-            made = made.filter { keep.contains($0.value.config) }
-            failed = [:]
-        }
-    }
-
-    var accounts: [AccountConfig] { lock.withLock { configs } }
-
-    func accounts(_ layer: Layer) -> [AccountConfig] {
-        accounts.filter { registry.descriptor($0.account.provider)?.layer == layer }
+    init() {
+        for d in ProviderDescriptor.all { registry.register(d) }
     }
 
     func descriptor(_ a: AccountID) -> ProviderDescriptor? { registry.descriptor(a.provider) }
@@ -98,11 +22,11 @@ final class AppEnvironment: @unchecked Sendable {
     /// The display name of the tracker of the account, for UI text.
     func trackerName(_ a: AccountID) -> String { descriptor(a)?.displayName ?? a.provider.rawValue }
 
-    /// The names of the connected trackers, for text that names no single one.
+    /// The names of the trackers of the projects, for text that names no single one.
     func trackerNames() -> String {
         var names: [String] = []
-        for a in accounts(.tracker) {
-            let n = trackerName(a.account)
+        for p in mirrored?.projects ?? [] {
+            let n = trackerName(p.summary.ref.account)
             if !names.contains(n) { names.append(n) }
         }
         return names.isEmpty ? "your tracker" : names.joined(separator: " or ")
@@ -111,119 +35,43 @@ final class AppEnvironment: @unchecked Sendable {
     /// The daemons of the group. Each machine is one runtime account (provider `daemon`, id the machine name).
     weak var machines: MachineHub?
 
-    /// nil when the account is unknown or its adapter cannot be made. `error(_:)` then tells why.
-    func provider(_ id: AccountID) -> (any Provider)? {
-        if id.provider == .daemon { return machines?.runtime(id.id) }
-        guard let c = accounts.first(where: { $0.account == id }) else { return nil }
-        return provider(c)
-    }
-
-    private func provider(_ c: AccountConfig) -> (any Provider)? {
-        if let p = lock.withLock({ made[c.account].flatMap { $0.config == c ? $0.provider : nil } }) { return p }
-        do {
-            let p = try registry.make(c, environment: io(c.account.provider, account: c.account))
-            lock.withLock {
-                made[c.account] = (c, p)
-                failed[c.account] = nil
-            }
-            return p
-        } catch {
-            let text = (error as? ProviderError)?.message ?? error.localizedDescription
-            lock.withLock { failed[c.account] = text }
-            return nil
-        }
-    }
-
-    func error(_ id: AccountID) -> String? { lock.withLock { failed[id] } }
-
-    // MARK: Layers
-
-    func trackers() -> [any Tracker] { accounts(.tracker).compactMap { provider($0) as? any Tracker } }
-
-    /// The tracker account with this id, for example a Plane workspace slug.
-    func tracker(_ id: String) -> (any Tracker)? {
-        accounts(.tracker).first { $0.account.id == id }.flatMap { provider($0) as? any Tracker }
-    }
-
-    func codeHost(owner: String) -> (any CodeHost)? { adapter(.codeHost, owner: owner) }
-
-    func ci(owner: String) -> (any CIProvider)? { adapter(.ci, owner: owner) }
-
     /// The runtime of the sessions machine. Work, Intake and cleanup use it.
     var runtime: (any AgentRuntime)? { machines?.sessions }
 
-    /// The account of the owner. An owner with no account (an org in the repo picker) gets
-    /// an adapter of the first provider of the layer.
-    private func adapter<P>(_ layer: Layer, owner: String) -> P? {
-        if let c = accounts(layer).first(where: { $0.account.id.caseInsensitiveCompare(owner) == .orderedSame }) {
-            return provider(c) as? P
-        }
-        guard let d = registry.descriptors(layer).first else { return nil }
-        return provider(AccountConfig(account: AccountID(provider: d.id, id: owner), values: ["owner": owner])) as? P
-    }
-
-    /// The catalog of the home, on a client. It has no accounts, so the layers answer from the catalog.
+    /// The catalog of the home. The tracker, code host and CI layers answer from it.
     var mirrored: ClientCatalog? {
         get { lock.withLock { catalog } }
         set { lock.withLock { catalog = newValue } }
     }
 
-    /// The union of the capabilities of the accounts of a layer, or of all accounts.
-    /// The runtime layer is the sessions machine.
+    /// The capabilities of a layer, or of all layers. The runtime layer is the sessions machine.
     func capabilities(_ layer: Layer? = nil) -> Set<Capability> {
-        var caps: Set<Capability>
-        if let m = mirrored {
-            let layers = layer.map { [$0] } ?? [.tracker, .codeHost, .ci]
-            caps = layers.reduce(into: Set<Capability>()) { $0.formUnion(m.capabilities[$1.rawValue] ?? []) }
-        } else {
-            caps = (layer.map(accounts) ?? accounts).compactMap(provider).reduce(into: Set<Capability>()) { $0.formUnion($1.capabilities) }
-        }
+        let layers = layer.map { [$0] } ?? [.tracker, .codeHost, .ci]
+        var caps = layers.reduce(into: Set<Capability>()) { $0.formUnion(mirrored?.capabilities[$1.rawValue] ?? []) }
         if layer == nil || layer == .runtime, let rt = runtime { caps.formUnion(rt.capabilities) }
         return caps
     }
 
     func has(_ c: Capability) -> Bool { capabilities().contains(c) }
-
-    /// The key formats of the trackers, without repeats. With no tracker, the common PROJECT-12 form.
-    var keyFormats: [KeyFormat] {
-        var out: [KeyFormat] = []
-        for f in trackers().map(\.keyFormat) where !out.contains(f) { out.append(f) }
-        return out.isEmpty ? [.projectDash] : out
-    }
 }
 
 let ENV = AppEnvironment()
 
 extension AppEnvironment: TrackerDirectory {
-    var trackerIds: [String] { accounts(.tracker).map(\.account.id) }
+    var trackerIds: [String] { mirrored?.trackers ?? [] }
 
-    /// The providers whose adapter pushes change hints (`LiveFeeding`). The UI shows a feed state for their accounts.
+    /// The app has no tracker adapter: the home daemon reads and writes.
+    func tracker(_ id: String) -> (any Tracker)? { nil }
+
+    /// The providers that push change hints to the home. The UI shows a feed state for their accounts.
     static let liveFeedProviders: Set<ProviderID> = [.bigtimer]
 
     func hasLiveFeed(_ a: AccountID) -> Bool { Self.liveFeedProviders.contains(a.provider) }
-    func trackerError(_ id: String) -> String? {
-        accounts(.tracker).first { $0.account.id == id }.flatMap { error($0.account) }
-    }
+
+    func trackerError(_ id: String) -> String? { mirrored?.workspaces?.first { $0.id == id }?.error }
 }
 
-extension AppEnvironment: RepoAccounts {}
-
-// ─── Optional features of the adapters ───────────────────────────────────────
-
-extension PlaneTracker: ItemReading {}
-
-extension BigTimerTracker: ItemReading, OwnerEmail {}
-
-extension PlaneTracker: OwnerEmail {
-    func ownerEmail() async -> String? {
-        guard let me = try? await me() else { return nil }
-        return await memberDetails().first { $0.id == me.id }?.email
-    }
-}
-
-extension PlaneTracker: IntakePage {
-    func intakeURL(_ p: ProjectRef) -> String { "\(workspace.webURL)/\(workspace.slug)/projects/\(p.id)/intake" }
-}
+// ─── Runtime features ────────────────────────────────────────────────────────
 
 extension MachineRuntime: SessionStreaming {}
 
@@ -237,9 +85,6 @@ extension MachineRuntime: AgentTerminal {
 
     func show(_ s: SessionRef) async throws { try await (self as? any Revealing)?.reveal(s) }
 }
-
-extension GitHubCodeHost: RepoAddressing {}
-extension ActionsCI: RepoAddressing {}
 
 // ─── Account owners ──────────────────────────────────────────────────────────
 // The Providers page owns the tracker and runtime accounts. GitHub and GitHub Actions follow

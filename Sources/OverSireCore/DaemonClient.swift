@@ -257,31 +257,11 @@ public final class DaemonClient: Sendable {
         return r
     }
 
-    // MARK: Leases (member routes on the home daemon)
+    // MARK: State hand-over (a member route on the home daemon)
 
-    /// 409 with a Lease: another holder has it. 409 with error and home: throws StoreNotHome.
-    /// 403 with a home: the app is not on the home Mac. Throws LeaseRefused with that home.
-    /// `reads` goes in the query: an old daemon has a strict decode of the body.
-    public func acquire(_ name: String, _ r: LeaseRequest, reads: String?) async throws -> LeaseResult {
-        let path = "/v1/leases/\(Self.escape(name))" + (reads.map { "?reads=\($0)" } ?? "")
-        let (data, resp) = try await exchange(try json("POST", path, r))
-        if resp.statusCode == 409 {
-            if let l = try? Self.decode(data) as Lease { return .other(l) }
-            struct Body: Decodable { let error: String?; let home: String? }
-            let b = try? JSONDecoder().decode(Body.self, from: data)
-            throw StoreNotHome(home: b?.home, message: b?.error ?? "This machine is not home")
-        }
-        if resp.statusCode == 403 {
-            struct Body: Decodable { let home: String? }
-            if let home = (try? JSONDecoder().decode(Body.self, from: data))?.home { throw LeaseRefused(home: home) }
-        }
-        return .held(try Self.decode(try Self.check(data, resp)))
-    }
-
-    public func release(_ name: String, holder: String) async throws {
-        var c = URLComponents()
-        c.queryItems = [URLQueryItem(name: "holder", value: holder)]
-        _ = try await send(try json("DELETE", "/v1/leases/\(Self.escape(name))\(c.percentEncodedQuery.map { "?" + $0 } ?? "")", Optional<[String: String]>.none))
+    /// Tells the daemon that the state of the app is there (OVERSIRE-1252). A second call changes nothing.
+    public func handOver() async throws {
+        _ = try await send(json("POST", "/v1/state-owner", [String: String]()))
     }
 
     // MARK: Runbook runs (member routes)

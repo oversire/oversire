@@ -192,7 +192,6 @@ final class ConfigReloadTests: XCTestCase {
         POLL_ACTIVE = saved.pollActiveInterval ?? 10
         (REPOS, ACCOUNTS, MACHINES, MODE, MY_EMAIL, AUTO_UPDATE) = (savedExtra.repos, savedExtra.accounts, savedExtra.machines,
                                                                       savedExtra.mode, savedExtra.email, savedExtra.auto)
-        ENV.load(savedExtra.accounts)
         KEPT_ACCOUNTS = saved.accounts
     }
 

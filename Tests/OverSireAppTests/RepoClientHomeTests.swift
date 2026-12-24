@@ -1,21 +1,9 @@
 import OverSireCore
-import OverSireTestKit
 import XCTest
 @testable import OverSireApp
 
 /// A client reads code host data through the home (OVERSIRE-538).
 final class RepoClientHomeTests: XCTestCase {
-    private final class NoAccounts: RepoAccounts {
-        func codeHost(owner: String) -> (any CodeHost)? { nil }
-        func ci(owner: String) -> (any CIProvider)? { nil }
-    }
-
-    private final class FakeAccounts: RepoAccounts {
-        let host = FakeCodeHost(), fakeCI = FakeCI()
-        func codeHost(owner: String) -> (any CodeHost)? { host }
-        func ci(owner: String) -> (any CIProvider)? { fakeCI }
-    }
-
     private final class Calls: @unchecked Sendable {
         private let lock = NSLock()
         private var list: [(what: String, args: [String: JSONValue])] = []
@@ -51,14 +39,14 @@ final class RepoClientHomeTests: XCTestCase {
     func testJobsReadThroughTheHome() async {
         let calls = Calls()
         home([job("7")], calls: calls)
-        let jobs = await RepoClient(accounts: NoAccounts()).jobs("o/r", runId: "9")
+        let jobs = await RepoClient().jobs("o/r", runId: "9")
         XCTAssertEqual(jobs?.map(\.id), ["7"])
         XCTAssertEqual(calls.all.map(\.what), ["jobs"])
         XCTAssertEqual(calls.all.first?.args, ["repo": .string("o/r"), "runId": .string("9")])
     }
 
-    func testCommitMessageFailuresAndLogReadThroughTheHome() async throws {
-        let client = RepoClient(accounts: NoAccounts())
+    func testEachReadGoesThroughTheHome() async throws {
+        let client = RepoClient()
         let calls = Calls()
         home("Fix the thing", calls: calls)
         let message = await client.commitMessage("o/r", sha: "abc")
@@ -72,19 +60,27 @@ final class RepoClientHomeTests: XCTestCase {
         XCTAssertEqual(calls.all[2].args["jobs"]?.array?.count, 1, "the jobs go to the home")
         XCTAssertEqual(calls.all[0].args["sha"], .string("abc"))
         XCTAssertEqual(calls.all[1].args["jobId"], .string("7"))
+
+        home([ChangeFile(path: "a.swift", status: .added, added: 1, removed: 0)], calls: calls)
+        let files = try await client.files("o/r", number: 3)
+        XCTAssertEqual(files.map(\.path), ["a.swift"])
+        _ = await client.run("o/r", id: "9")
+        XCTAssertEqual(calls.all.suffix(2).map(\.what), ["changeFiles", "run"])
+        XCTAssertEqual(calls.all[3].args["number"], .int(3))
+        XCTAssertEqual(calls.all[4].args["runId"], .string("9"))
     }
 
     func testAnEmptyCommitMessageGivesNil() async {
         home("", calls: Calls())
-        let message = await RepoClient(accounts: NoAccounts()).commitMessage("o/r", sha: "abc")
+        let message = await RepoClient().commitMessage("o/r", sha: "abc")
         XCTAssertNil(message)
-        let none = await RepoClient(accounts: NoAccounts()).commitMessage("o/r", sha: "")
+        let none = await RepoClient().commitMessage("o/r", sha: "")
         XCTAssertNil(none, "no sha, no call")
     }
 
     func testAFailedHomeGivesNilAndEmpty() async {
         RepoClient.home = { _, _ in throw ProviderError.transport("offline") }
-        let client = RepoClient(accounts: FakeAccounts())
+        let client = RepoClient()
         let jobs = await client.jobs("fake/app", runId: "1")
         XCTAssertNil(jobs, "no local read after a failed home read")
         let failures = await client.failures("fake/app", runId: "1", jobs: [])

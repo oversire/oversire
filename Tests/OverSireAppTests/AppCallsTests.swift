@@ -35,17 +35,12 @@ final class AppCallsTests: XCTestCase {
 
     // OVERSIRE-653
     func testProjectLinksAllowed() {
-        for id in ["project.links", "project.setLinks"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
-    }
-
-    // OVERSIRE-700
-    func testProjectArtifactsAllowed() {
-        for id in ["project.artifacts", "project.setArtifacts"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
+        XCTAssertTrue(AppCalls.allowed.contains("project.setLinks"))
     }
 
     // OVERSIRE-1079
     func testProjectRunbooksAllowed() {
-        for id in ["project.runbooks", "project.setRunbooks"] {
+        for id in ["project.setRunbooks"] {
             XCTAssertTrue(AppCalls.allowed.contains(id), id)
             XCTAssertFalse(AppCalls.humanOnly.contains(id), id)
             XCTAssertFalse(AppCalls.guarded.contains(id), id)
@@ -55,7 +50,7 @@ final class AppCallsTests: XCTestCase {
 
     // OVERSIRE-1073
     func testProjectSessionsAllowed() {
-        for id in ["project.sessions", "project.setSessions"] {
+        for id in ["project.setSessions"] {
             XCTAssertTrue(AppCalls.allowed.contains(id), id)
             XCTAssertFalse(AppCalls.humanOnly.contains(id), id)
             XCTAssertFalse(AppCalls.guarded.contains(id), id)
@@ -93,8 +88,7 @@ final class AppCallsTests: XCTestCase {
     // OVERSIRE-654
     func testRunbookActionsDecided() {
         let human = ["runbook.delete", "runbook.start", "runbook.stop"]
-        let any = ["runbook.list", "runbook.get", "runbook.validate", "runbook.status", "runbook.create", "runbook.update", "runbook.setDefault",
-                   "runbook.undo", "runbook.approve", "runbook.pause", "runbook.resume", "runbook.retry", "runbook.skip"]
+        let any = ["runbook.create", "runbook.update", "runbook.undo", "runbook.approve", "runbook.pause", "runbook.resume", "runbook.retry", "runbook.skip"]
         for id in human {
             XCTAssertTrue(AppCalls.humanOnly.contains(id), id)
             XCTAssertFalse(AppCalls.allowed.contains(id), id)
@@ -124,7 +118,7 @@ final class AppCallsTests: XCTestCase {
 
     // OVERSIRE-668
     func testSessionAndQuestionActions() async {
-        for id in ["question.list", "question.answer", "question.dismiss", "session.reveal", "session.history", "session.tail",
+        for id in ["question.list", "question.answer", "question.dismiss", "session.reveal",
                    "status.approve", "status.ask", "status.hold", "status.markBlocked", "status.snooze"] {
             XCTAssertTrue(AppCalls.allowed.contains(id), id)
             XCTAssertFalse(AppCalls.humanOnly.contains(id), id)
@@ -160,7 +154,7 @@ final class AppCallsTests: XCTestCase {
             XCTAssertTrue(AppCalls.allowed.contains(id), id)
             XCTAssertFalse(AppCalls.guarded.contains(id), id)
         }
-        for id in ["pr.approve", "pr.requestChanges", "pr.comment", "pr.merge", "pr.close", "pr.deleteBranch"] {
+        for id in ["pr.approve", "pr.requestChanges", "pr.comment", "pr.merge", "pr.close"] {
             XCTAssertTrue(AppCalls.allowed.contains(id), id)
             XCTAssertTrue(AppCalls.guarded.contains(id), id)
             XCTAssertNil(AppCalls.excluded[id], id)
@@ -188,21 +182,15 @@ final class AppCallsTests: XCTestCase {
         }
     }
 
-    func testCIReadsAllowed() async {
-        for id in ["ci.log", "ci.jobs", "ci.workflows", "ci.refresh", "ci.explain"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
-        XCTAssertFalse(AppCalls.allowed.contains("ci.refreshAll"))
+    func testAnUnlistedActionIsRefused() async {
         let posted = Posted()
-        let read = ActionSpec(id: "ci.log", title: "Log", help: "", kind: .read) { _ in .ok(summary: "log") }
+        let read = ActionSpec(id: "item.get", title: "Get", help: "", kind: .read) { _ in .ok(summary: "log") }
         let write = ActionSpec(id: "ci.refreshAll", title: "Refresh", help: "", kind: .change) { _ in .ok(summary: "ran") }
         let calls = AppCalls(catalog: ActionList([read, write])) { await posted.add($0) }
-        await calls.handle(AppCall(id: "a", action: "ci.log", args: .object([:])))
+        await calls.handle(AppCall(id: "a", action: "item.get", args: .object([:])))
         await calls.handle(AppCall(id: "b", action: "ci.refreshAll", args: .object([:])))
         let r = await posted.results
         XCTAssertEqual(r.map(\.status), [.ok, .notAllowed])
-    }
-
-    func testAllowsCIActions() {
-        for id in ["ci.rerun", "ci.rerunJob", "ci.cancel", "ci.dispatch", "ci.approve"] { XCTAssertTrue(AppCalls.allowed.contains(id), id) }
     }
 
     // OVERSIRE-661
@@ -264,7 +252,7 @@ final class AppCallsTests: XCTestCase {
 
     // OVERSIRE-1100: the confirm of autopilot.set guards an agent, not AppCalls.
     func testAgentRunsAutopilotSet() async {
-        let ids = ["autopilot.get", "autopilot.preview", "autopilot.set", "autopilot.pause", "autopilot.resume", "autopilot.skip", "autopilot.list", "autopilot.pauseAll", "autopilot.resumeAll"]
+        let ids = ["autopilot.get", "autopilot.set", "autopilot.pause", "autopilot.resume", "autopilot.skip", "autopilot.pauseAll", "autopilot.resumeAll"]
         for id in ids {
             XCTAssertTrue(AppCalls.allowed.contains(id), id)
             XCTAssertFalse(AppCalls.humanOnly.contains(id), id)
@@ -282,13 +270,13 @@ final class AppCallsTests: XCTestCase {
 
     func testCICallerReachesTheAction() async {
         let posted = Posted()
-        let spec = ActionSpec(id: "ci.cancel", title: "Cancel", help: "", kind: .change) { a in
+        let spec = ActionSpec(id: "ci.rerun", title: "Rerun", help: "", kind: .change) { a in
             await posted.saw(a.caller)
             return .notAllowed("Agents may not cancel runs.")
         }
         let results = Posted()
         let calls = AppCalls(catalog: ActionList([spec])) { await results.add($0) }
-        await calls.handle(AppCall(id: "x", action: "ci.cancel", args: .object([:]), agent: "codex"))
+        await calls.handle(AppCall(id: "x", action: "ci.rerun", args: .object([:]), agent: "codex"))
         let r = await results.results
         XCTAssertEqual(r.first?.status, .notAllowed)
         let seen = await posted.callers
