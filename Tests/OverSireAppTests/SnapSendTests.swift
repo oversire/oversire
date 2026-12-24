@@ -57,6 +57,8 @@ final class SnapSendTests: XCTestCase {
         let tm = terminal ?? term
         let ref = r.fake.project
         let roots = self.roots
+        r.d.actions.full = true
+        r.d.actions.forward = r.fake.daemon
         return SnapSender(store: store, project: { $0 == "FAKE" ? ref : nil }, filing: .catalog(r.d.actions, store: r.d.projectStore),
                           terminal: { tm }, root: { roots[$0] })
     }

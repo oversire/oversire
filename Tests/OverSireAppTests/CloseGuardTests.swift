@@ -70,19 +70,6 @@ final class CloseGuardTests: XCTestCase {
         XCTAssertEqual(s, "s-todo")
     }
 
-    func testCloseSubItemsThenCloseTheParentWithoutARead() async throws {
-        let d = TestAppData(trackers: Trackers(fake))
-        let seed = try await ProjectSnapshot(summary: fake.projects()[0], statusOptions: fake.statuses(fake.project),
-                                             items: fake.items(fake.project, since: nil, limit: 50), fetchedAt: Date())
-        await MainActor.run { d.projectStore.seed(seed) }
-        let closed = await d.actions.run("item.closeSubItems", ActionArgs(.object(["key": .string(parent.key)])))
-        guard case .ok = closed else { return XCTFail("\(closed)") }
-        let r = await d.actions.run("item.setStatus", ActionArgs(.object(["key": .string(parent.key), "status": .string("done")])))
-        guard case .ok = r else { return XCTFail("the parent close is refused: \(r)") }
-        let s = try await state(parent)
-        XCTAssertEqual(s, "s-done")
-    }
-
     func testSetStatusWithSubItemsShowsAtOnce() async throws {
         let store = store!, parent = parent!, child = child!
         let ok: Bool = await withCheckedContinuation { c in

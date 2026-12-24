@@ -429,14 +429,6 @@ final class BigTimerTrackerTests: XCTestCase {
         XCTAssertEqual(fake.issue(kid)?.parent, top, "a refused patch keeps the parent")
     }
 
-    func testAssignMeSendsMe() async throws {
-        let id = fake.addIssue(project: acme, title: "Mine")
-        let t = tracker()
-        try await t.assignMe(try await ref(t, id))
-        XCTAssertEqual(fake.issue(id)?.assignee, fake.meUUID)
-        XCTAssertEqual(fake.body(try XCTUnwrap(fake.requests.last))["member"] as? String, "me")
-    }
-
     func testMemberNamesAreActiveMembers() async {
         _ = fake.addMember(name: "Gone Person", status: "deactivated")
         _ = fake.addMember(name: "New Person", status: "invited")

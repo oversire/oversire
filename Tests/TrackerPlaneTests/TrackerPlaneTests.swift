@@ -347,10 +347,6 @@ final class TrackerPlaneTests: XCTestCase {
         let made = try await plane.create(ItemDraft(title: "T", bodyMarkdown: nil, status: nil, priority: "low"), in: project)
         XCTAssertEqual(made.key, "ENG-9")
         XCTAssertEqual(http.body("POST", "\(ws)/projects/P1/issues/")?["priority"] as? String, "low")
-
-        http.on("GET", "\(ws)/projects/P1/issues/i1/", #"{"id":"i1","assignees":["u2"]}"#)
-        try await plane.assignMe(ref)
-        XCTAssertEqual(http.body("PATCH", "\(ws)/projects/P1/issues/i1/")?["assignees"] as? [String], ["u2", "u1"])
     }
 
     func testParseItemCreatedAtAndDates() async throws {
@@ -435,7 +431,6 @@ final class TrackerPlaneTests: XCTestCase {
         let writes: [(String, () async throws -> Void)] = [
             ("create", { _ = try await self.plane.create(ItemDraft(title: "T"), in: self.project) }),
             ("update", { try await self.plane.update(self.ref, ItemPatch(title: "T")) }),
-            ("assignMe", { try await self.plane.assignMe(self.ref) }),
             ("comment", { try await self.plane.comment(self.ref, markdown: "Hi") }),
             ("setDescription", { try await self.plane.setDescription(self.ref, html: "<p>x</p>") }),
             ("createIntake", { _ = try await self.plane.createIntake(ItemDraft(title: "T"), in: self.project) }),

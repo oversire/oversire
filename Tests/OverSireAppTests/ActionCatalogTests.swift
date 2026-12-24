@@ -358,33 +358,6 @@ final class ActionCatalogTests: XCTestCase {
         XCTAssertTrue(rows.isEmpty, "a refusal writes no row")
     }
 
-    func testItemActionsExplainBadArgs() async {
-        let d = seeded()
-        let missing = await d.actions.run("item.setStatus", ActionArgs(.object(["status": .string("Done")])))
-        guard case .notAllowed = missing else { return XCTFail("\(missing)") }
-        let unknown = await d.actions.run("item.setStatus", ActionArgs(.object(["key": .string("SLING-404"), "status": .string("Done")])))
-        XCTAssertEqual(unknown, .notAllowed("OverSire has no loaded item SLING-404."))
-        let status = await d.actions.run("item.setStatus", ActionArgs(.object(["key": .string("SLING-1"), "status": .string("Shipped")])))
-        XCTAssertEqual(status, .notAllowed("SLING has no status Shipped. It has: Todo, Done."))
-        let action = await d.actions.run("no.such", ActionArgs(.object([:])))
-        XCTAssertEqual(action, .notAllowed("No action no.such."))
-    }
-
-    func testSetStatusRefusesAParentWithOpenSubItems() async {
-        let d = seeded()
-        let snap = d.projectStore.snapshots.values.first!
-        let child = Item(id: "i9", key: "SLING-9", title: "Child", url: "", statusOptionId: "s1", fields: [:], assignees: [], labels: [],
-                         author: nil, updatedBy: nil, updatedAt: Date(), activityAt: Date(), commentCount: 0, lastComment: nil, mentionsMe: false,
-                         parentId: "i1")
-        d.projectStore.seed(ProjectSnapshot(summary: snap.summary, statusOptions: snap.statusOptions, items: snap.items + [child], fetchedAt: Date()))
-        let r = await d.actions.run("item.setStatus", ActionArgs(.object(["key": .string("SLING-1"), "status": .string("Done")])))
-        XCTAssertEqual(r, .notAllowed("SLING-1 has 1 open sub-item. Close it first. Set subItems to true (CLI: --sub-items), or set force to true."))
-        let forced = await d.actions.run("item.setStatus", ActionArgs(.object(["key": .string("SLING-1"), "status": .string("Done"), "force": .bool(true)])))
-        if case .notAllowed = forced { XCTFail("force passes the check: \(forced)") }
-        let open = await d.actions.run("item.setStatus", ActionArgs(.object(["key": .string("SLING-1"), "status": .string("Todo")])))
-        if case .notAllowed = open { XCTFail("an open state passes the check: \(open)") }
-    }
-
     func testPageActionsMapToSpecs() {
         let catalog = TestAppData().actions
         let pr: [ChangeAction] = [.approve(nil), .approve("ok"), .requestChanges("fix"), .comment("hi"), .merge(.rebase), .close]
@@ -922,8 +895,8 @@ final class ActionCatalogTests: XCTestCase {
 
     func testFullModeRunsHere() async {
         let d = seeded()
-        XCTAssertNil(d.actions.sentText("item.setStatus"))
-        XCTAssertFalse(d.actions.forwards("item.setStatus"))
+        XCTAssertNil(d.actions.sentText("project.refresh"))
+        XCTAssertFalse(d.actions.forwards("project.refresh"))
     }
 
     // OVERSIRE-1252: an action with no body goes to the daemon in both modes.
@@ -937,7 +910,7 @@ final class ActionCatalogTests: XCTestCase {
             catalog.full = full
             let r = await catalog.run("test.daemon", ActionArgs())
             XCTAssertEqual(r, .ok(summary: "Done."), "full \(full)")
-            XCTAssertEqual(catalog.forwards("item.setStatus"), !full, "full \(full)")
+            XCTAssertEqual(catalog.forwards("project.refresh"), !full, "full \(full)")
         }
     }
 

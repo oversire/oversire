@@ -409,6 +409,8 @@ final class MapMenuTests: XCTestCase {
 
     func testAddABlockerRunsTheRelationAction() async throws {
         let rig = try await EpicRig()
+        let calls = ForwardCalls()
+        rig.d.actions.forward = calls.forward
         let host = MenuHost(rig.d)
         let menu = try await rigMenu(rig, host: host)
         menu.perform(.addBlocker(rig.items[1].key), anchor: map)
@@ -420,30 +422,28 @@ final class MapMenuTests: XCTestCase {
         let field = sheet?.contentView?.descendant { ($0 as? NSTextField)?.isEditable == true } as? NSTextField
         XCTAssertEqual(field?.stringValue, "FAKE-1", "a click on an item puts its key in the field")
         sheet?.primaryButton?.onClick?()
-        let related = await Wait.until { (try? await rig.fake.relations(of: rig.items[1]))?.contains { $0.kind == .blockedBy && $0.item.key == "FAKE-1" } == true }
-        XCTAssertTrue(related, "FAKE-2 waits for FAKE-1")
+        _ = await Wait.until { !calls.actions.isEmpty }
+        XCTAssertEqual(calls.actions, ["item.relate"])
+        XCTAssertEqual(calls.args, [.object(["key": .string("FAKE-2"), "kind": .string("blockedBy"), "other": .string("FAKE-1")])], "FAKE-2 waits for FAKE-1")
     }
 
     func testRemoveLinkAsksThenRemovesTheRelation() async throws {
         let rig = try await EpicRig()
+        let calls = ForwardCalls()
+        rig.d.actions.forward = calls.forward
         let host = MenuHost(rig.d)
         let menu = try await rigMenu(rig, host: host)
-        _ = await rig.d.actions.run("item.relate", ActionArgs(.object(["key": .string(rig.items[1].key), "kind": .string("blockedBy"), "other": .string(rig.items[0].key)])))
-        let added = await Wait.until { (try? await rig.fake.relations(of: rig.items[1]))?.isEmpty == false }
-        XCTAssertTrue(added)
         // Cancel: the relation stays.
         menu.confirmRemove = { info, window, yes in
             XCTAssertEqual(info, "FAKE-2 no longer waits for FAKE-1.")
             XCTAssertTrue(window === self.win)
         }
         menu.perform(.removeLink(from: rig.items[1].key, to: rig.items[0].key), anchor: map)
-        let still = try await rig.fake.relations(of: rig.items[1])
-        XCTAssertEqual(still.map(\.item.key), ["FAKE-1"])
-        // Remove: the item of the project loses the relation.
+        // Remove: the daemon gets the removal.
         menu.confirmRemove = { _, _, yes in yes() }
         menu.perform(.removeLink(from: rig.items[1].key, to: rig.items[0].key), anchor: map)
-        let gone = await Wait.until { (try? await rig.fake.relations(of: rig.items[1]))?.isEmpty == true }
-        XCTAssertTrue(gone, "the tracker got the removal")
+        _ = await Wait.until { !calls.actions.isEmpty }
+        XCTAssertEqual(calls.args, [.object(["key": .string("FAKE-2"), "kind": .string("blockedBy"), "other": .string("FAKE-1"), "remove": .bool(true)])])
     }
 
     func testPinPutsTheFirstKeyAtTheTopOfTheQueue() async throws {

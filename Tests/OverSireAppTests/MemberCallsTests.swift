@@ -135,28 +135,6 @@ final class MemberCallsTests: XCTestCase {
         XCTAssertEqual(none, .notAllowed("OverSire has no loaded project NOPE."))
     }
 
-    // OVERSIRE-536
-    func testAttachToAnItemThatIsNotLoaded() async throws {
-        let rig = try await EpicRig(items: 0, epics: [])
-        let made = try await rig.fake.createIntake(ItemDraft(title: "New"), in: rig.fake.project)
-        XCTAssertNil(rig.d.projectStore.item(key: made.item.key), "the poll has not loaded it")
-        let args: [String: JSONValue] = ["key": .string(made.item.key), "project": .string("FAKE"), "id": .string(made.item.id), "url": .string(made.item.url.absoluteString),
-                                         "name": .string("a.png"), "mimeType": .string("image/png"), "data": .string(Data("png".utf8).base64EncodedString())]
-        let caller = ActionCaller.member(machine: "mba", name: "Fritz")
-        let r = await rig.d.actions.run("item.attach", ActionArgs(.object(args), caller: caller))
-        guard case .ok = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(rig.fake.uploads.map(\.file.name), ["a.png"])
-        XCTAssertEqual(rig.fake.uploads.first?.item.id, made.item.id)
-        let row = await rig.row(.itemAttachmentAdded)
-        XCTAssertEqual(row?.item, made.item.key)
-        XCTAssertEqual(row?.via, "app@mba")
-        var bare = args
-        bare["project"] = nil
-        bare["id"] = nil
-        let none = await rig.d.actions.run("item.attach", ActionArgs(.object(bare)))
-        XCTAssertEqual(none, .notAllowed("OverSire has no loaded item \(made.item.key.uppercased())."))
-    }
-
     func testFlushesBeforeResult() async {
         let log = Log()
         let spec = ActionSpec(id: "item.comment", title: "Comment", help: "", kind: .change) { _ in
@@ -194,7 +172,7 @@ final class MemberCallsTests: XCTestCase {
     func testMirrorReadGivesCommentRows() async throws {
         let rig = try await EpicRig()
         let key = rig.items[0].key
-        _ = await rig.d.actions.run("item.comment", ActionArgs(.object(["key": .string(key), "body": .string("Hello")])))
+        try await rig.fake.comment(rig.items[0], markdown: "Hello")
         let r = await rig.d.actions.run("mirror.read", ActionArgs(.object(["what": .string("comments"), "item": .string(key)])))
         guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         let rows = try MirrorCodec.value(MirrorRows<[Comment]>.self, from: data).rows
@@ -205,7 +183,7 @@ final class MemberCallsTests: XCTestCase {
     func testReadItem() async throws {
         let rig = try await EpicRig()
         let key = rig.items[0].key
-        _ = await rig.d.actions.run("item.edit", ActionArgs(.object(["key": .string(key), "body": .string("Fresh body")])))
+        try await rig.fake.update(rig.items[0], ItemPatch(bodyMarkdown: "Fresh body"))
         let r = await rig.d.actions.run("mirror.read", ActionArgs(.object(["what": .string("item"), "item": .string(key)])))
         guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
         let rows = try MirrorCodec.value(MirrorRows<Item>.self, from: data).rows
@@ -313,17 +291,6 @@ final class MemberCallsTests: XCTestCase {
         XCTAssertEqual(try MirrorCodec.value(MirrorRows<String>.self, from: data).rows, "![a](https://files.example/asset-1?sig=1)")
     }
 
-    func testSetStatusWithSubItemsWritesTheEventVia() async throws {
-        let rig = try await EpicRig()
-        let key = rig.items[0].key
-        let caller = ActionCaller.member(machine: "mba", name: "Fritz")
-        let r = await rig.d.actions.run("item.setStatus", ActionArgs(.object(["key": .string(key), "status": .string("done"), "subItems": .bool(true), "force": .bool(true)]), caller: caller))
-        guard case .ok = r else { return XCTFail("\(r)") }
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        let rows = await rig.outlet.rows.filter { $0.kind == .itemStateChanged }
-        XCTAssertEqual(rows.first?.via, "app@mba")
-    }
-
     // OVERSIRE-537
     private func apply(_ rig: EpicRig, _ id: String, _ args: [String: JSONValue], as caller: ActionCaller = .member(machine: "mba", name: "Fritz")) async -> ActionResult {
         await rig.d.actions.run(id, ActionArgs(.object(args), caller: caller))
@@ -343,24 +310,6 @@ final class MemberCallsTests: XCTestCase {
         XCTAssertEqual(edit.patch.title, "Better")
         XCTAssertEqual(edit.patch.labels, ["l-bug"])
         XCTAssertEqual(edit.relations, [relation])
-    }
-
-    func testItemUpdateWithPatch() async throws {
-        let rig = try await EpicRig()
-        let item = rig.items[0]
-        let patch = try MirrorCodec.body(ItemPatch(priority: "high", labels: ["l-bug"]))
-        let r = await apply(rig, "item.update", ["key": .string(item.key), "patch": patch])
-        guard case .ok = r else { return XCTFail("\(r)") }
-        let got = try await rig.fake.detail(item).item
-        XCTAssertEqual(got.labels, ["l-bug"])
-        let other = rig.items[1]
-        let relation = ItemRelation(kind: .blocks, item: other)
-        let both = await apply(rig, "item.update", ["key": .string(item.key), "relations": try JSONValue.encoded([relation])])
-        guard case .ok = both else { return XCTFail("\(both)") }
-        let kinds = try await rig.fake.relations(of: item).map(\.kind)
-        XCTAssertEqual(kinds, [.blocks])
-        let none = await apply(rig, "item.update", ["key": .string(item.key)])
-        XCTAssertEqual(none, .notAllowed("Give a title, a parent, a start, a due day, an estimate, a patch or relations."))
     }
 
     func testAddLabelWritesTheEvent() async throws {

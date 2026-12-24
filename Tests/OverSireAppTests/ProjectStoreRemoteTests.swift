@@ -302,14 +302,6 @@ final class ProjectStoreRemoteTests: XCTestCase {
                 await h.click(by: agent)
                 return [VendorMark(kind: .item, id: h.item(1).id, status: h.done, actor: agent)]
             }),
-            ("a title of an agent", { h in
-                await ok { h.store.edit(itemId: h.item(1).id, ItemPatch(title: "T"), by: agent, done: $0) }
-                return [VendorMark(kind: .item, id: h.item(1).id, actor: agent)]
-            }),
-            ("closed sub-items", { h in
-                await ok { h.store.closeSubItems([h.item(2).id], parentId: h.item(1).id, done: $0) }
-                return [VendorMark(kind: .item, id: h.item(2).id, status: h.done, actor: .user)]
-            }),
             ("an epic", { h in
                 let epic: Epic = try await withCheckedThrowingContinuation { c in
                     h.store.createEpic(EpicDraft(title: "E"), projectKey: h.key, by: agent) { c.resume(with: $0) }

@@ -153,11 +153,6 @@ public final class BigTimerTracker: Tracker, ItemSearching, ItemKeyResolving, Li
         _ = try await api.send("POST", "/v1/issues/\(i.id)/comments", json: BTCommentCreate(body: markdown))
     }
 
-    /// The server takes "me" as a member.
-    public func assignMe(_ i: ItemRef) async throws {
-        _ = try await api.send("POST", "/v1/issues/\(i.id)/assign", json: BTAssign(member: "me"))
-    }
-
     // MARK: Relations
 
     static let relationKinds: [String: RelationKind] = [

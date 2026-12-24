@@ -218,9 +218,9 @@ extension AppEnvironment: RepoAccounts {}
 
 // ─── Optional features of the adapters ───────────────────────────────────────
 
-extension PlaneTracker: MemberListing, SelfAssigning, StatusTimeline, IntakeKeying, IntakeStatusListing, IntakeListing, LabelIdReading, ItemReading {}
+extension PlaneTracker: MemberListing, StatusTimeline, IntakeKeying, IntakeStatusListing, IntakeListing, LabelIdReading, ItemReading {}
 
-extension BigTimerTracker: MemberListing, SelfAssigning, ItemReading, OwnerEmail {}
+extension BigTimerTracker: MemberListing, ItemReading, OwnerEmail {}
 
 extension PlaneTracker: OwnerEmail {
     func ownerEmail() async -> String? {
