@@ -10,7 +10,7 @@ import OverSireAI
 /// The calls of a runtime that runs a Groom session.
 typealias GroomHost = EnhanceHost & HostFileWriting
 
-/// What a Groom run reads from the tracker. On the home it calls the tracker. On a client it asks the home.
+/// What a Groom run reads from the tracker, through the home daemon.
 struct GroomReads {
     var intakeDetails: ([IntakeItem], ProjectRef) async -> [String: IntakeDetail]
     var commentCount: (Item, ProjectRef) async -> Int?
@@ -18,34 +18,20 @@ struct GroomReads {
     var changed: (String) async -> [String]
 
     static func store(_ s: ProjectStore, journal: GroomJournal) -> GroomReads {
-        func tracker(_ p: ProjectRef) async -> (any Tracker)? { await MainActor.run { s.tracker(of: p) } }
-        func remote() async -> Bool { await MainActor.run { s.remote != nil } }
-        return GroomReads(
+        GroomReads(
             intakeDetails: { intake, project in
-                if await remote() {
-                    guard let items = try? JSONValue.encoded(intake) else { return [:] }
-                    let r: Result<[String: IntakeDetail], ProviderError> = await s.remoteRows("intakeDetails", ["project": .string(project.storeKey), "intakeItems": items])
-                    return (try? r.get()) ?? [:]
-                }
-                let t = await tracker(project)
-                var out = (try? await (t as? any IntakeListing)?.intakeDetails(project)) ?? [:]
-                guard let t = t as? any IntakeTriaging else { return out }
-                for i in intake where out[i.workItemId] == nil {
-                    if let d = try? await t.intakeDetail(i, in: project) { out[i.workItemId] = d }
-                }
-                return out
+                guard let items = try? JSONValue.encoded(intake) else { return [:] }
+                let r: Result<[String: IntakeDetail], ProviderError> = await s.remoteRows("intakeDetails", ["project": .string(project.storeKey), "intakeItems": items])
+                return (try? r.get()) ?? [:]
             },
-            commentCount: { item, project in
-                if await remote() {
-                    return await withCheckedContinuation { c in
-                        DispatchQueue.main.async { s.comments(key: item.key) { c.resume(returning: (try? $0.get())?.count) } }
-                    }
+            commentCount: { item, _ in
+                await withCheckedContinuation { c in
+                    DispatchQueue.main.async { s.comments(key: item.key) { c.resume(returning: (try? $0.get())?.count) } }
                 }
-                guard let t = await tracker(project), let ref = item.ref(in: project) else { return nil }
-                return (try? await t.comments(ref))?.count
             },
             changed: { pk in
-                if await remote() {
+                // The journal of the home is in this app until OVERSIRE-1286.
+                if await MainActor.run(body: { s.client }) {
                     let r: Result<[String], ProviderError> = await s.remoteRows("groomChanged", ["project": .string(pk)])
                     return (try? r.get()) ?? []
                 }

@@ -4,7 +4,7 @@ import OverSireTestKit
 import XCTest
 @testable import OverSireApp
 
-extension FakeTracker: IntakeStatusListing, IntakeKeying {}
+extension FakeTracker: IntakeStatusListing {}
 
 /// The intake actions that the `oversire` CLI runs through app calls.
 final class IntakeCliActionsTests: XCTestCase {

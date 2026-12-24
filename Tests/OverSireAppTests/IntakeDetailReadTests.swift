@@ -26,6 +26,7 @@ final class IntakeDetailReadTests: XCTestCase {
         let d = TestAppData()
         d.projectStore = ProjectStore(trackers: Trackers(fake), notifier: ProjectNotifier(),
                                       statePath: d.tmp + "/s.json", activityPath: d.tmp + "/a.jsonl")
+        d.projectStore.remote = FakeHomeReads(store: d.projectStore, trackers: Trackers(fake)).read
         d.projectStore.seed(ProjectSnapshot(summary: summary, statusOptions: [], items: [], fetchedAt: Date(), intake: [item]))
         page = IntakeDetailPage(.intakeItem("FAKE", item.id), data: d, router: Router())
     }

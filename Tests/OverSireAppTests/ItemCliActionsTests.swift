@@ -4,10 +4,6 @@ import OverSireTestKit
 import XCTest
 @testable import OverSireApp
 
-extension FakeTracker: MemberListing {
-    public func memberNames() async -> [String: String] { ["me": "Me Fake", "bob": "Bob Stone"] }
-}
-
 /// The item actions that the `oversire` CLI runs through app calls.
 final class ItemCliActionsTests: XCTestCase {
     let agent = EventActor(type: .agent, name: "codex s1")
@@ -33,16 +29,6 @@ final class ItemCliActionsTests: XCTestCase {
     }
 
     // MARK: Search
-
-    func testSearchAllProject() async throws {
-        let rig = try await EpicRig()
-        let all = await run(rig, "search.all", ["query": .string("Item"), "project": .string("FAKE")])
-        guard case .ok(_, let data) = all else { return XCTFail("\(all)") }
-        let keys = data?["items"]?.array?.compactMap { $0["key"]?.string } ?? []
-        XCTAssertEqual(keys.count, 3)
-        XCTAssertTrue(keys.allSatisfy { $0.hasPrefix("FAKE-") })
-        assertNotAllowed(await run(rig, "search.all", ["query": .string("Item"), "project": .string("NOPE")]), "OverSire has no loaded project NOPE.")
-    }
 
     // MARK: Agent actor in the marks of the poll rows
 

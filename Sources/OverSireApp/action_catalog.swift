@@ -9,18 +9,14 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
     let all: [ActionSpec]
     private let byId: [String: ActionSpec]
 
-    let people: AppPeople
-
-    init(data: AppData, people: AppPeople? = nil, extra: [ActionSpec] = []) {
+    init(data: AppData, extra: [ActionSpec] = []) {
         let link = ActionLink(data)
-        let people = people ?? AppPeople.live(data)
         self.link = link
-        self.people = people
         all = ItemActions(link: link).specs + SessionActions(link: link).specs + QueueActions(link: link).specs + RunbookActions(link: link).specs
             + RepoActions(link: link).specs + IntakeActions(link: link).specs + GroomActions(link: link).specs + MachineActions(link: link).specs
             + EpicActions(link: link).specs + ProjectActions(link: link).specs + ReviewPRActions(link: link).specs
             + CIActions.specs + FindingActions(link: link).specs
-            + MemberActions(link: link).specs + AppStartupActions(link: link).specs + ReadActions(link: link).specs + AlertActions().specs + PeopleActions(link: link, people: people).specs
+            + MemberActions().specs + AppStartupActions(link: link).specs + ReadActions(link: link).specs + AlertActions().specs
             + LimitActions.specs + PriceActions.specs + AgentActions.specs + TimeActions.specs
             + AutopilotActions(link: link).specs + ConductActions(link: link).specs
             + VendorAccountActions(link: link, desk: { ACCOUNT_DESK }).specs + CloudActions().specs + extra

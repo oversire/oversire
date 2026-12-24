@@ -152,6 +152,8 @@ final class UIShots: NSObject, AppData, NSApplicationDelegate {
         projectStore = ProjectStore(trackers: ENV, notifier: ProjectNotifier(),
                                     statePath: tmp + "/state.json", activityPath: tmp + "/activity.jsonl")
         super.init()
+        projectStore.remote = Self.sampleRead
+        RepoClient.home = { try await Self.sampleRead($0, .object($1)) }
         queue.areaBook = { [unowned self] in UIShots.cloud == true ? self.areas : nil }
         queue.planner = { [unowned self] in UIShots.cloud == true ? self.planner : nil }
         queue.plan = { [unowned self] in WorkQueue.plan(of: $0, store: self.projectStore) }
@@ -2413,7 +2415,7 @@ extension UIShots {
         ClickToast.current?.orderOut(nil)
         ClientWords.source = nil
         actions.forward = nil
-        projectStore.remote = nil
+        projectStore.remote = Self.sampleRead
         projectCatalog.mirrored = homeCatalog
         projectCatalog.forwardRefresh = nil
         MODE = .full

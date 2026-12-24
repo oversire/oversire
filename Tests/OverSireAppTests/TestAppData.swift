@@ -55,8 +55,12 @@ final class TestAppData: AppData {
     lazy var writes = StoreWrites(store: LocalStore(dir: URL(fileURLWithPath: tmp + "/store")))
     /// The trackers of the project store. Nil: the global ENV.
     let trackers: TrackerDirectory?
-    lazy var projectStore = ProjectStore(trackers: trackers ?? ENV, notifier: ProjectNotifier(),
-                                         statePath: tmp + "/state.json", activityPath: tmp + "/activity.jsonl")
+    lazy var projectStore: ProjectStore = {
+        let s = ProjectStore(trackers: trackers ?? ENV, notifier: ProjectNotifier(),
+                             statePath: tmp + "/state.json", activityPath: tmp + "/activity.jsonl")
+        s.remote = FakeHomeReads(store: s, trackers: trackers ?? ENV).read
+        return s
+    }()
     lazy var agentIndex = AgentIndex(writes: writes)
     let workstreams = WorkstreamIndex()
     let cleaner = Cleaner(defaults: UserDefaults(suiteName: "oversire-tests")!)

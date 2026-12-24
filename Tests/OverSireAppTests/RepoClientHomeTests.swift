@@ -94,59 +94,6 @@ final class RepoClientHomeTests: XCTestCase {
         let message = await client.commitMessage("fake/app", sha: "abc")
         XCTAssertNil(message)
     }
-
-    func testWithoutAHomeTheClientReadsLocally() async {
-        let jobs = await RepoClient(accounts: FakeAccounts()).jobs("fake/app", runId: "1")
-        XCTAssertEqual(jobs?.map(\.id), ["1-build"])
-    }
-
-    // The home answers `mirror.read` with its own accounts.
-    func testMirrorReadGivesRunDetails() async throws {
-        let rig = try await EpicRig(items: 0, epics: [])
-        REPO_CLIENT = RepoClient(accounts: FakeAccounts())
-        REPOS = ["fake/app"]
-        func read(_ args: [String: JSONValue]) async -> ActionResult {
-            await rig.d.actions.run("mirror.read", ActionArgs(.object(args)))
-        }
-        let repo: JSONValue = .string("fake/app")
-        let r = await read(["what": .string("jobs"), "repo": repo, "runId": .string("1")])
-        guard case .ok(_, let data?) = r else { return XCTFail("\(r)") }
-        let jobs = try MirrorCodec.value(MirrorRows<[Job]>.self, from: data).rows
-        XCTAssertEqual(jobs.map(\.id), ["1-build"])
-        let f = await read(["what": .string("failures"), "repo": repo, "runId": .string("1"), "jobs": try JSONValue.encoded(jobs)])
-        guard case .ok(_, let failed?) = f else { return XCTFail("\(f)") }
-        XCTAssertEqual(try MirrorCodec.value(MirrorRows<[Failure]>.self, from: failed).rows.map(\.job), ["build"])
-        let c = await read(["what": .string("commitMessage"), "repo": repo, "sha": .string("abc1234")])
-        guard case .ok(_, let message?) = c else { return XCTFail("\(c)") }
-        XCTAssertEqual(try MirrorCodec.value(MirrorRows<String>.self, from: message).rows, "Commit abc1234")
-        let l = await read(["what": .string("jobLog"), "repo": repo, "jobId": .string("1-build")])
-        guard case .ok(_, let logged?) = l else { return XCTFail("\(l)") }
-        XCTAssertTrue(try MirrorCodec.value(MirrorRows<String>.self, from: logged).rows.contains("error: the fake failed"))
-    }
-
-    func testMirrorReadRefusesARepoThatIsNotSelected() async throws {
-        let rig = try await EpicRig(items: 0, epics: [])
-        REPO_CLIENT = RepoClient(accounts: FakeAccounts())
-        REPOS = ["fake/app"]
-        for what in ["jobs", "jobLog", "commitMessage"] {
-            let r = await rig.d.actions.run("mirror.read", ActionArgs(.object(["what": .string(what), "repo": .string("other/app"), "runId": .string("1"),
-                                                                              "jobId": .string("1"), "sha": .string("abc")])))
-            XCTAssertEqual(r, .notAllowed("other/app is not a repo of OverSire."), what)
-        }
-        let bad = await rig.d.actions.run("mirror.read", ActionArgs(.object(["what": .string("jobs"), "repo": .string("fake/app --flag"), "runId": .string("1")])))
-        XCTAssertEqual(bad, .notAllowed("fake/app --flag is not a repo of OverSire."))
-        let failures = await rig.d.actions.run("mirror.read", ActionArgs(.object(["what": .string("failures"), "repo": .string("fake/app"), "runId": .string("1")])))
-        XCTAssertEqual(failures, .notAllowed("Give the jobs."))
-    }
-
-    // The home gives no answer when the run is unknown.
-    func testMirrorReadFailsForAnUnknownRun() async throws {
-        let rig = try await EpicRig(items: 0, epics: [])
-        REPO_CLIENT = RepoClient(accounts: FakeAccounts())
-        REPOS = ["fake/app"]
-        let r = await rig.d.actions.run("mirror.read", ActionArgs(.object(["what": .string("jobs"), "repo": .string("fake/app"), "runId": .string("404")])))
-        guard case .failed = r else { return XCTFail("\(r)") }
-    }
 }
 
 /// A client picks repos from the catalog of the home (OVERSIRE-538).

@@ -5,88 +5,8 @@ import OverSireAI
 import OverSireTestKit
 @testable import OverSireApp
 
-/// The people, search, machine and finding actions.
+/// The machine and finding actions.
 final class PeopleActionsTests: XCTestCase {
-    // MARK: People
-
-    func testOnePersonInPlaneAndGitHubIsOneEntry() async throws {
-        let plane: AppPeople.Source = { _ in [PersonDetail(id: "u1", name: "Ada Lovelace", email: "ada@example.com", sources: ["plane:ocral"])] }
-        let github: AppPeople.Source = { _ in
-            [PersonDetail(id: "9", name: "ada", login: "ada", email: "ADA@example.com", sources: ["github:acme"]),
-             PersonDetail(id: "10", name: "bob", login: "bob", sources: ["github:acme"])]
-        }
-        let people = AppPeople(sources: [plane, github], owner: { ("Ada Lovelace", ["mbp", "mini"]) })
-        let list = await people.details(for: nil)
-        XCTAssertEqual(list.map(\.id), ["u1", "10"])
-        XCTAssertEqual(list[0].login, "ada")
-        XCTAssertEqual(list[0].sources, ["plane:ocral", "github:acme", "machines"])
-        XCTAssertEqual(list[0].machines, ["mbp", "mini"])
-        let byLogin = try await people.person(PersonRef(id: "", name: "", login: "bob"))
-        XCTAssertEqual(byLogin.id, "10")
-    }
-
-    func testPeopleStayInTheCache() async {
-        final class Count: @unchecked Sendable { var n = 0 }
-        let c = Count()
-        let people = AppPeople(sources: [{ _ in c.n += 1; return [] }])
-        _ = await people.details(for: nil)
-        _ = await people.details(for: nil)
-        XCTAssertEqual(c.n, 1)
-    }
-
-    func testMachinesWithoutAMatchGiveTheOwner() async {
-        let people = AppPeople(sources: [], owner: { (nil, ["mbp"]) })
-        let list = await people.details(for: nil)
-        XCTAssertEqual(list.map(\.name), ["You"])
-        XCTAssertEqual(list[0].machines, ["mbp"])
-    }
-
-    // MARK: Search
-
-    func testSearchFindsLocalItemsRunsAndPRs() async {
-        let data = TestAppData()
-        data.projectStore.seed(ProjectSnapshot(summary: ProjectSummary(ref: ProjectRef(account: AccountID(provider: "plane", id: "w"), id: "p"), identifier: "ENG",
-                                                                       title: "Eng", url: "", closed: false),
-                                               statusOptions: [StatusOption(id: "s", name: "Todo", color: "#000000", group: "unstarted")],
-                                               items: [Item(id: "1", key: "ENG-1", title: "Fix the login page", url: "", statusOptionId: "s", fields: [:],
-                                                            assignees: [], labels: [], author: "a", updatedBy: "a", updatedAt: Date(), activityAt: Date(),
-                                                            commentCount: 0, lastComment: nil, mentionsMe: false, body: nil)],
-                                               fetchedAt: Date(), me: "a"))
-        data.grouped = [("o/a", [Run(id: "7", name: "CI", displayTitle: "Login tests", status: "completed", conclusion: "failure", headBranch: "login",
-                                     headSha: "x", event: "push", url: "", updatedAt: "", createdAt: "", startedAt: "", number: 7, workflowName: "CI", actorLogin: nil)])]
-        let r = await data.actions.run("search.all", ActionArgs(.object(["query": .string("login")])))
-        guard case .ok(_, let d?) = r else { return XCTFail("\(r)") }
-        XCTAssertEqual(d["items"]?.array?.first?["key"]?.string, "ENG-1")
-        XCTAssertEqual(d["runs"]?.array?.first?["id"]?.string, "7")
-        XCTAssertEqual(d["prs"]?.array?.count, 0)
-    }
-
-    func testSearchGatherLeavesOutASlowSource() async {
-        let fast = Search.Source(group: "items", name: "plane/a") { [["key": .string("A-1")]] }
-        let slow = Search.Source(group: "prs", name: "github/b") { try await Task.sleep(for: .seconds(5)); return [["url": .string("u")]] }
-        let start = Date()
-        let r = await Search.gather([fast, slow, fast], wait: .milliseconds(200))
-        XCTAssertLessThan(Date().timeIntervalSince(start), 1)
-        XCTAssertEqual(r.rows.map(\.count), [1, 0, 1])
-        XCTAssertEqual(r.slow.map(\.0.name), ["github/b"])
-        XCTAssertEqual(r.slow.map(\.reason), ["timeout"])
-    }
-
-    func testSearchGatherNamesAFailedSource() async {
-        struct Boom: Error {}
-        let ok = Search.Source(group: "items", name: "plane/a") { [["key": .string("A-1")]] }
-        let bad = Search.Source(group: "prs", name: "github/b") { throw Boom() }
-        let r = await Search.gather([bad, ok], wait: .seconds(2))
-        XCTAssertEqual(r.rows.map(\.count), [0, 1])
-        XCTAssertEqual(r.slow.map(\.0.name), ["github/b"])
-        XCTAssertEqual(r.slow.map(\.reason), ["error"])
-    }
-
-    func testSearchNeedsAQuery() async {
-        let r = await TestAppData().actions.run("search.all", ActionArgs(.object(["query": .string(" ")])))
-        XCTAssertEqual(r, .notAllowed("The query is empty."))
-    }
-
     // MARK: Machines
 
     private let now = Date()
