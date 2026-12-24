@@ -266,19 +266,6 @@ public final class DaemonClient: Sendable {
 
     // MARK: Runbook runs (member routes)
 
-    /// 400 throws RunbookRefusal with the problems of the runbook. 409: the item has an open run.
-    public func startRunbook(_ s: RunbookStart) async throws -> RunbookRun {
-        var r = try json("POST", "/v1/runbook-runs", s)
-        r.timeoutInterval = 30
-        let (data, resp) = try await exchange(r)
-        if resp.statusCode == 400 {
-            struct Body: Decodable { let error: String?; let problems: [RunbookProblem]? }
-            let b = try? JSONDecoder().decode(Body.self, from: data)
-            throw RunbookRefusal(message: b?.error ?? "The daemon refused the runbook.", problems: b?.problems ?? [])
-        }
-        return try Self.decode(try Self.check(data, resp))
-    }
-
     public func runbookRuns(item: String?, open: Bool) async throws -> [RunbookRun] {
         var c = URLComponents()
         c.queryItems = (item.map { [URLQueryItem(name: "item", value: $0)] } ?? []) + (open ? [URLQueryItem(name: "open", value: "1")] : [])

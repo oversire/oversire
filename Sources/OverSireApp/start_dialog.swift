@@ -400,7 +400,7 @@ final class StartDialog: NSObject {
             return
         }
         guard let book = m.runbook else { return }
-        menu.runbook(book, item, snap: snap, at: anchor, asked: m.run == .plan, place: place) { [weak self] _ in
+        menu.runbook(book, item, snap: snap, at: anchor, asked: m.run == .plan, place: place) { [weak self] in
             guard let self else { return }
             self.data.pages?.go(.item(self.item.key, .runbook))
         }

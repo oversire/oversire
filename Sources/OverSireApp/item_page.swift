@@ -550,7 +550,7 @@ final class ItemPage: Page, NSTextFieldDelegate {
                 menu.addItem(.separator())
                 starts.agents(item, snap: snap, at: b).items.forEach { menu.addItem($0) }
                 if self.data.has(.runbooks), RUNBOOKS.run(for: item.key)?.state.isOpen != true {
-                    starts.runbooks(into: menu, item, snap: snap, at: b) { [weak self] _ in self?.go(.item(item.key, .runbook)) }
+                    starts.runbooks(into: menu, item, snap: snap, at: b) { [weak self] in self?.go(.item(item.key, .runbook)) }
                 }
                 menu.popUp(positioning: nil, at: NSPoint(x: 0, y: more.bounds.height + 2), in: more)
             }
