@@ -28,34 +28,27 @@ struct QueueAutopilotOptions: Equatable {
     }
 }
 
-/// Why autopilot does not apply. Each case carries the identifier of the project, or the key.
+/// Why autopilot does not turn on. Each case carries the identifier of the project.
 enum QueueAutopilotRefusal: Error, Equatable {
-    case off(String)
     case noProject(String)
     case noRoot(String)
     case prMode(String)
     case noRunbook(String)
     case noDaemon
-    case unknownKey(String)
-    case badScope(String)
 
     var text: String {
         switch self {
-        case .off(let p): return "Autopilot is off for \(p.lowercased())."
         case .noProject(let p): return "OverSire has no loaded project \(p)."
         case .noRoot(let p): return "\(p.lowercased()) has no Orca workspace. Set it in Settings › Projects."
-        case .prMode(let p): return "\(p.lowercased()) reviews code in pull requests. Autopilot merges only on this Mac."
+        case .prMode(let p): return "\(p.lowercased()) reviews code in pull requests. Autopilot merges only on the home."
         case .noRunbook(let p): return "\(p.lowercased()) has no Ship runbook. Set it in Settings › Runbooks."
         case .noDaemon: return "No daemon answers on this Mac."
-        case .unknownKey(let k): return "OverSire has no loaded item \(k)."
-        case .badScope(let t): return t
         }
     }
 }
 
 final class QueuePilot {
     static let changed = Notification.Name("QueuePilotChanged")
-    static let actor = EventActor(type: .system, name: "autopilot")
     /// The rows of the log: the kinds that start with `autopilot.`.
     static let kinds = ["autopilot.*"]
     static let pageSize = 500
@@ -117,14 +110,12 @@ final class QueuePilot {
     var merge: (ReviewDesk, ProjectSummary) async throws -> MergeResult = { d, p in
         try await d.merge(items: nil, removeGroup: PROJECTS_CFG.local(p.identifier).review.cleanup, setDone: true)
     }
-    /// Saves the slots of a project, as `queue.setSlots` does.
-    var applySlots: (ProjectSummary, Int) -> Void = { p, n in AGENTS.slots[p.ref.storeKey] = n; saveConfig() }
     /// The timers of the project pause, the global pause and the limit reset. Tests pass `ManualTimers.after`.
     var after: (TimeInterval, Bool, @escaping () -> Void) -> Void = { seconds, wall, block in
         DispatchQueue.main.asyncAfter(wallDeadline: .now() + seconds, execute: block)
     }
-    /// The ask of an agent to turn autopilot on (OVERSIRE-1100), by identifier. Nil: no ask.
-    var ask: (String) -> QueueAutopilotStatus.Ask? = { _ in nil }
+    /// Runs with each tick: the app shows a sheet for each new ask of an agent (OVERSIRE-1100).
+    var asked: () -> Void = {}
     /// The machine of the home daemon, where autopilot runs.
     var runsOn: () -> String? = { nil }
     /// The calendar of the texts and of "today". Tests use a fixed time zone.
@@ -139,6 +130,8 @@ final class QueuePilot {
 
     /// A timer for the limit reset. The earliest reset of the limits makes it.
     private var limitTimer: Date?
+    /// The ends of pauses that have a timer.
+    private var timed: Set<String> = []
 
     init(writes: StoreWrites, store: ProjectStore, queue: WorkQueue, reviews: ReviewBook, agents: AgentIndex, events: EventDesk,
          now: @escaping () -> Date = Date.init) {
@@ -213,7 +206,6 @@ final class QueuePilot {
         st.scope = rec?.scope
         st.agentsMay = rec?.agentsMay
         st.runsOn = runsOn()
-        st.ask = ask(p.identifier)
         if st.state == .on { st.note = heldNote(key, limits: lim) }
         st.running = running.map { r in
             let run = open.first { $0.item.key.caseInsensitiveCompare(r.key) == .orderedSame }
@@ -238,8 +230,8 @@ final class QueuePilot {
         return st
     }
 
-    /// The data of `autopilot.list`: the global pause, one line for each project with a record, and the status of `here`.
-    func overview(here: ProjectSummary?) -> QueueAutopilotOverview {
+    /// The global pause, and one line for each project with a record.
+    func overview() -> QueueAutopilotOverview {
         let t = now(), all = globalRecord?.pausedUntil(at: t)
         let lines = records.values.sorted { $0.identifier < $1.identifier }.map { rec -> QueueAutopilotOverview.ProjectLine in
             let tracked = items(rec.project)
@@ -257,11 +249,10 @@ final class QueuePilot {
             }
             return line
         }
-        return QueueAutopilotOverview(allPausedUntil: all, allPauseSpec: all == nil ? nil : globalRecord?.spec,
-                                      allPausedBy: all == nil ? nil : globalRecord?.by, here: here.map(status), projects: lines)
+        return QueueAutopilotOverview(allPausedUntil: all, projects: lines)
     }
 
-    /// The data of `--dry-run`. It writes nothing.
+    /// The dry run for the sheet of an ask. It writes nothing.
     func preview(_ p: ProjectSummary, options: QueueAutopilotOptions) -> QueueAutopilotPreview {
         let key = p.ref.storeKey, rec = records[key], t = now()
         let taken = Set(items(key).map { $0.key.uppercased() })
@@ -301,178 +292,6 @@ final class QueuePilot {
         return nil
     }
 
-    // MARK: Your changes
-
-    /// Turns autopilot on. A global pause stays: the status tells it. A second on with the same values writes no row.
-    func turnOn(_ p: ProjectSummary, options: QueueAutopilotOptions, by actor: EventActor, asked: Bool, confirmed: Bool = false) -> Result<QueueAutopilot, QueueAutopilotRefusal> {
-        if options.epic != nil, options.keys != nil { return .failure(.badScope("Give an epic or keys, not both.")) }
-        if let r = refusal(p) { return .failure(r) }
-        let key = p.ref.storeKey, t = now()
-        var rec = records[key] ?? QueueAutopilot(project: key, identifier: p.identifier, updatedAt: t)
-        let wasOn = rec.mode == .on
-        rec.mode = .on
-        rec.pausedUntil = nil
-        if !wasOn {
-            rec.scope = options.scope
-            rec.plans = options.plans
-            rec.since = t
-        } else {
-            if let s = options.scope { rec.scope = s }
-            if let pl = options.plans { rec.plans = pl }
-        }
-        rec.by = by(actor)
-        if !wasOn {
-            for i in self.items(key) where i.state == .skipped {
-                self.itemsByKey[i.key.uppercased()] = nil
-                writes.delete(QueueAutopilotItem.self, id: i.id)
-            }
-        }
-        if let n = options.slots { applySlots(p, min(4, max(1, n))) }
-        let slots = AGENTS.slots(key)
-        if let old = records[key], Self.same(old, rec) { return .success(rec) }
-        rec.updatedAt = t
-        put(rec)
-        var payload: [String: JSONValue] = ["project": .string(p.identifier), "slots": .int(slots)]
-        var summary = "Autopilot of \(p.identifier) on, \(slots) slot\(slots == 1 ? "" : "s")"
-        if let pl = rec.plans { payload["plans"] = .string(pl.rawValue) }
-        if let s = rec.scope {
-            if let e = s.epic { payload["scope"] = .object(["epic": .string(e)]); summary += ", epic \(e)" }
-            else if let ks = s.keys { payload["scope"] = .object(["keys": .array(ks.map(JSONValue.string))]); summary += ", \(ks.count) item\(ks.count == 1 ? "" : "s")" }
-        }
-        if asked {
-            payload["asked"] = .bool(true)
-            payload["confirmed"] = .bool(confirmed)
-            summary += confirmed ? " (the agent asked, you confirmed)" : " (the agent asked)"
-        }
-        events.action(.autopilotTurnedOn, item: nil, project: p.identifier, verb: "on", summary, payload: payload,
-                      actorType: actor.type, actor: actor.name, via: actor.via)
-        tick(workstreams: WorkstreamIndex())
-        return .success(rec)
-    }
-
-    /// Turns autopilot off. The running steps finish. False when it was off. `reason`: a row of the engine.
-    @discardableResult
-    func turnOff(_ p: ProjectSummary, by actor: EventActor, reason: String? = nil) -> Bool {
-        let key = p.ref.storeKey
-        guard var rec = records[key], rec.mode == .on else { return false }
-        let since = rec.since
-        rec.mode = .off
-        rec.pausedUntil = nil
-        rec.by = reason == nil ? by(actor) : rec.by
-        rec.updatedAt = now()
-        put(rec)
-        let id = p.identifier
-        if let reason {
-            row(.autopilotTurnedOff, id: "autopilot:\(id.lowercased()):off:scope:\(Int(since?.timeIntervalSince1970 ?? 0))", item: nil, project: id,
-                "Autopilot of \(id) off: the scope is done", payload: ["project": .string(id), "reason": .string(reason)])
-        } else {
-            events.action(.autopilotTurnedOff, item: nil, project: id, verb: "off", "Autopilot of \(id) off", payload: ["project": .string(id)],
-                          actorType: actor.type, actor: actor.name, via: actor.via)
-        }
-        held[key] = nil
-        return true
-    }
-
-    /// Pauses the new starts of the project until a time. The running steps finish.
-    func pause(_ p: ProjectSummary, until: Date, spec: String, by actor: EventActor) -> Result<Date, QueueAutopilotRefusal> {
-        let key = p.ref.storeKey, t = now()
-        guard var rec = records[key], rec.mode == .on else { return .failure(.off(p.identifier)) }
-        rec.pausedUntil = until
-        rec.by = by(actor)
-        rec.updatedAt = t
-        put(rec)
-        schedulePause(key, until: until)
-        events.action(.autopilotPaused, item: nil, project: p.identifier, verb: "pause", "Autopilot of \(p.identifier) paused until \(when(until, now: t))",
-                      payload: ["project": .string(p.identifier), "until": JSONValue(encoding: until) ?? .null, "spec": .string(spec)],
-                      actorType: actor.type, actor: actor.name, via: actor.via)
-        return .success(until)
-    }
-
-    /// Ends the pause of the project now. False when no pause of the project holds.
-    @discardableResult
-    func resume(_ p: ProjectSummary, by actor: EventActor) -> Bool {
-        let key = p.ref.storeKey, t = now()
-        guard var rec = records[key], rec.pausedUntil.flatMap({ $0 > t }) != nil else { return false }
-        rec.pausedUntil = nil
-        rec.by = by(actor)
-        rec.updatedAt = t
-        put(rec)
-        events.action(.autopilotResumed, item: nil, project: p.identifier, verb: "resume", "Autopilot of \(p.identifier) resumed",
-                      payload: ["project": .string(p.identifier)], actorType: actor.type, actor: actor.name, via: actor.via)
-        tick(workstreams: WorkstreamIndex())
-        return true
-    }
-
-    /// Pauses the new starts of all projects until a time. The switches stay. A second call with a new time replaces the time.
-    @discardableResult
-    func pauseAll(until: Date, spec: String, by actor: EventActor) -> Date {
-        var g = globalRecord ?? QueueAutopilotGlobal(updatedAt: now())
-        g.pausedUntil = until
-        g.spec = spec
-        g.by = by(actor)
-        g.updatedAt = now()
-        put(g)
-        after(until.timeIntervalSince(now()), true) { [weak self] in self?.allPausedEnded(until: until) }
-        events.action(.autopilotPausedAll, item: nil, project: nil, verb: "pause-all", "All projects paused until \(when(until, now: now()))",
-                      payload: ["until": JSONValue(encoding: until) ?? .null, "spec": .string(spec)], actorType: actor.type, actor: actor.name, via: actor.via)
-        return until
-    }
-
-    /// Ends the global pause now. A project with its own pause stays paused. False when no global pause holds.
-    @discardableResult
-    func resumeAll(by actor: EventActor) -> Bool {
-        guard let g = globalRecord, g.pausedUntil.flatMap({ $0 > now() }) != nil else { return false }
-        put(QueueAutopilotGlobal(pausedUntil: nil, spec: nil, by: by(actor), updatedAt: now()))
-        events.action(.autopilotResumedAll, item: nil, project: nil, verb: "resume-all", "All projects resumed", payload: nil,
-                      actorType: actor.type, actor: actor.name, via: actor.via)
-        tick(workstreams: WorkstreamIndex())
-        return true
-    }
-
-    /// Autopilot no longer follows the item, until the next turn on. A running run goes on.
-    func skip(_ key: String, by actor: EventActor) -> Result<Void, QueueAutopilotRefusal> {
-        let k = key.uppercased()
-        guard let f = store.item(key: k) else { return .failure(.unknownKey(key)) }
-        let t = now()
-        var r = itemsByKey[k] ?? QueueAutopilotItem(key: k, project: f.snap.summary.ref.storeKey, step: f.snap.unplanned(f.item) == nil ? .ship : .plan,
-                                                   state: .skipped, startedAt: t, updatedAt: t)
-        if r.state != .skipped {
-            r.state = .skipped
-            r.stop = nil
-            r.note = nil
-            r.updatedAt = t
-        }
-        if itemsByKey[k] == nil || r != itemsByKey[k] { put(r) }
-        let id = f.snap.summary.identifier
-        events.action(.autopilotItemSkipped, item: k, project: id, verb: "skip", "\(k) skipped until the next turn on",
-                      payload: ["project": .string(id)], actorType: actor.type, actor: actor.name, via: actor.via)
-        return .success(())
-    }
-
-    /// Agents turn autopilot on with no question. False when the value stays.
-    @discardableResult
-    func setAgentsMay(_ on: Bool, project p: ProjectSummary, by actor: EventActor) -> Bool {
-        var rec = records[p.ref.storeKey] ?? QueueAutopilot(project: p.ref.storeKey, identifier: p.identifier, updatedAt: now())
-        guard (rec.agentsMay ?? false) != on else { return false }
-        rec.agentsMay = on
-        rec.updatedAt = now()
-        put(rec)
-        settings(p, field: "autopilotAgents", by: actor)
-        return true
-    }
-
-    /// A plan that passes its review goes on to Ship (`auto`), or stops for you (`review`). False when the value stays.
-    @discardableResult
-    func setPlans(_ plans: QueueAutopilot.Plans, project p: ProjectSummary, by actor: EventActor) -> Bool {
-        var rec = records[p.ref.storeKey] ?? QueueAutopilot(project: p.ref.storeKey, identifier: p.identifier, updatedAt: now())
-        guard (rec.plans ?? .auto) != plans else { return false }
-        rec.plans = plans
-        rec.updatedAt = now()
-        put(rec)
-        settings(p, field: "autopilotPlans", by: actor)
-        return true
-    }
-
     // MARK: Ticks
 
     /// Runs after each data change: decides for each project and applies the actions. With no lease it only refreshes the status.
@@ -480,6 +299,8 @@ final class QueuePilot {
         let t = now()
         let limits = self.limits()
         let act = mayAct()
+        asked()
+        schedulePauseEnds(now: t)
         for (key, rec) in records.sorted(by: { $0.key < $1.key }) {
             let tracked = items(key)
             guard rec.mode == .on || tracked.contains(where: { $0.state == .running || $0.state == .waits }) else { continue }
@@ -535,7 +356,7 @@ final class QueuePilot {
                 if var r = itemsByKey[k.uppercased()] { r.state = .waits; r.note = "Asks a question"; r.updatedAt = now(); put(r) }
             case .finish(let k): finish(k, p)
             case .holds: break
-            case .turnOff(let reason): turnOff(p, by: Self.actor, reason: reason)
+            case .turnOff(let reason): finishScope(p, reason: reason)
             }
         }
     }
@@ -645,6 +466,21 @@ final class QueuePilot {
         }
     }
 
+    /// Turns autopilot off because its scope is done. The running steps finish.
+    private func finishScope(_ p: ProjectSummary, reason: String) {
+        let key = p.ref.storeKey
+        guard var rec = records[key], rec.mode == .on else { return }
+        let since = rec.since
+        rec.mode = .off
+        rec.pausedUntil = nil
+        rec.updatedAt = now()
+        put(rec)
+        let id = p.identifier
+        row(.autopilotTurnedOff, id: "autopilot:\(id.lowercased()):off:scope:\(Int(since?.timeIntervalSince1970 ?? 0))", item: nil, project: id,
+            "Autopilot of \(id) off: the scope is done", payload: ["project": .string(id), "reason": .string(reason)])
+        held[key] = nil
+    }
+
     /// Stops the item for you. The slot goes on. One row for each id.
     private func stop(_ k: String, step: QueueAutopilotStep, reason: QueueAutopilotStop, note: String?, _ p: ProjectSummary) {
         let key = k.uppercased(), t = now()
@@ -681,8 +517,14 @@ final class QueuePilot {
 
     // MARK: Timers
 
-    private func schedulePause(_ key: String, until: Date) {
-        after(until.timeIntervalSince(now()), true) { [weak self] in self?.pauseEnded(key, until: until) }
+    /// One timer for the end of each pause. The daemon writes the pauses, and the engine writes the row of each end.
+    private func schedulePauseEnds(now t: Date) {
+        for (key, rec) in records where rec.mode == .on {
+            guard let until = rec.pausedUntil, until > t, timed.insert("\(key):\(until.timeIntervalSince1970)").inserted else { continue }
+            after(until.timeIntervalSince(t), true) { [weak self] in self?.pauseEnded(key, until: until) }
+        }
+        guard let until = globalRecord?.pausedUntil(at: t), timed.insert("all:\(until.timeIntervalSince1970)").inserted else { return }
+        after(until.timeIntervalSince(t), true) { [weak self] in self?.allPausedEnded(until: until) }
     }
 
     /// The pause of a project ended. The record keeps its time: the engine reads it as on.
@@ -792,16 +634,9 @@ final class QueuePilot {
         events.pilot(kind, id: id, item: item, project: project, summary, payload: payload)
     }
 
-    private func settings(_ p: ProjectSummary, field: String, by actor: EventActor) {
-        events.action(.projectSettingsChanged, item: nil, project: p.identifier, verb: "settings", "Settings of \(p.identifier) changed: \(field)",
-                      payload: ["project": .string(p.identifier), "fields": .array([.string(field)])], actorType: actor.type, actor: actor.name, via: actor.via)
-    }
-
     // MARK: Helpers
 
     private func project(_ key: String) -> ProjectSummary? { store.snapshots[key]?.summary }
-
-    private func by(_ actor: EventActor) -> String { actor.type == .human ? "human" : actor.name ?? "agent" }
 
     /// What happens to a plan that passes its review. With no value in the record, the queue rule of the project applies (OVERSIRE-1092).
     private func plans(_ rec: QueueAutopilot?, _ p: ProjectSummary) -> QueueAutopilot.Plans? {
@@ -834,10 +669,6 @@ final class QueuePilot {
         return WorktreeBinding.defaultGroup(key)
     }
 
-    private static func same(_ a: QueueAutopilot, _ b: QueueAutopilot) -> Bool {
-        a.mode == b.mode && a.pausedUntil == b.pausedUntil && a.scope == b.scope && a.plans == b.plans && a.since == b.since && a.by == b.by
-    }
-
     private static func stepName(_ s: QueueAutopilotStep) -> String {
         switch s {
         case .plan: "Plan"
@@ -846,8 +677,8 @@ final class QueuePilot {
         }
     }
 
-    /// "14:12" on the day of `now`, else "Tue 09:00". The autopilot actions use it for their summaries.
-    func when(_ d: Date, now: Date) -> String {
+    /// "14:12" on the day of `now`, else "Tue 09:00".
+    private func when(_ d: Date, now: Date) -> String {
         let f = DateFormatter()
         f.calendar = calendar
         f.timeZone = calendar.timeZone

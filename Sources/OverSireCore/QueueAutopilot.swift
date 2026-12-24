@@ -35,14 +35,39 @@ public struct QueueAutopilot: StoreRecord {
     public var agentsMay: Bool?
     /// The last turn on.
     public var since: Date?
+    /// The question of an agent to turn autopilot on, and its answer. The daemon writes it.
+    public var ask: Ask?
     /// `human`, or the name of the agent, of the last change.
     public var by: String?
     public var updatedAt: Date
 
     public var id: String { project }
 
+    /// What an agent asks for. `at` is the time of the question, or of the answer.
+    public struct Ask: Codable, Hashable, Sendable {
+        public var agent: String
+        public var at: Date
+        public var state: QueueAutopilotStatus.Ask.State
+        public var slots: Int?
+        public var epic: String?
+        public var keys: [String]?
+        public var plans: Plans?
+
+        public init(agent: String, at: Date, state: QueueAutopilotStatus.Ask.State, slots: Int? = nil, epic: String? = nil,
+                    keys: [String]? = nil, plans: Plans? = nil) {
+            self.agent = agent
+            self.at = at
+            self.state = state
+            self.slots = slots
+            self.epic = epic
+            self.keys = keys
+            self.plans = plans
+        }
+    }
+
     public init(project: String, identifier: String, mode: Mode = .off, pausedUntil: Date? = nil, scope: Scope? = nil, plans: Plans? = nil,
-                agentsMay: Bool? = nil, since: Date? = nil, by: String? = nil, updatedAt: Date) {
+                agentsMay: Bool? = nil, since: Date? = nil, by: String? = nil, updatedAt: Date, ask: Ask? = nil) {
+        self.ask = ask
         self.project = project
         self.identifier = identifier
         self.mode = mode

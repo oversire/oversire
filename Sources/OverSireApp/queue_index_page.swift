@@ -60,7 +60,7 @@ final class QueueIndexPage: Page {
     override func sections() -> [PageSection]? {
         let queues = Self.queues(data, controls: plan)
         // The note shows when a project has autopilot on.
-        let on = data.pilot.overview(here: nil).projects.contains { $0.state != .off }
+        let on = data.pilot.overview().projects.contains { $0.state != .off }
         var top = [PageRow("header", queues.count, on) { [weak self] in
             let settings = ActionButton("Queue settings") { self?.go(.settings(.agents, tab: .queue)) }
             settings.toolTip = "AI checks and how items join the queue. Autopilot is a switch of each project."

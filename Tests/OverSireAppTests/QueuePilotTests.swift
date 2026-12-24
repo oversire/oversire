@@ -134,10 +134,22 @@ final class QueuePilotTests: XCTestCase {
         return (book, src, tracker)
     }
 
-    private func turnOn(_ p: ProjectSummary, _ options: QueueAutopilotOptions = QueueAutopilotOptions()) {
-        let r = pilot.turnOn(p, options: options, by: .user, asked: false)
-        XCTAssertNil(r.refusal, "\(r.refusal.map(\.text) ?? "")")
+    /// Puts the switch records of the daemon in the pilot, and ticks.
+    private func switches(_ records: [QueueAutopilot], items: [QueueAutopilotItem] = [], global: QueueAutopilotGlobal? = nil) {
+        pilot.seed(records: records, items: items, global: global)
+        pilot.tick(workstreams: WorkstreamIndex())
     }
+
+    private func onRecord(_ p: ProjectSummary, plans: QueueAutopilot.Plans? = nil, pausedUntil: Date? = nil) -> QueueAutopilot {
+        QueueAutopilot(project: p.ref.storeKey, identifier: p.identifier, mode: .on, pausedUntil: pausedUntil, plans: plans,
+                       since: clock.now, by: "human", updatedAt: clock.now)
+    }
+
+    private func globalPause(until: Date?) -> QueueAutopilotGlobal {
+        QueueAutopilotGlobal(pausedUntil: until, spec: "1h", by: "human", updatedAt: clock.now)
+    }
+
+    private func turnOn(_ p: ProjectSummary, plans: QueueAutopilot.Plans? = nil) { switches([onRecord(p, plans: plans)]) }
 
     private func track(_ key: String) -> QueueAutopilotItem? { pilot.items(self.key).first { $0.key == key } }
 
@@ -146,79 +158,16 @@ final class QueuePilotTests: XCTestCase {
 
     private func startedKeys() -> [String] { seen.starts.map { String($0.split(separator: ":")[0]) } }
 
-    // MARK: Switch
+    // MARK: Refusals
 
-    func testTurnOnWritesTheRecordAndOneRow() async throws {
-        turnOn(over)
-        XCTAssertEqual(pilot.setting(key)?.mode, .on)
-        XCTAssertEqual(pilot.phase(key), .on)
-        XCTAssertEqual(pilot.setting(key)?.by, "human")
-        await desk.settled()
-        let rows = await self.rows.send(.autopilotTurnedOn)
-        XCTAssertEqual(rows.count, 1)
-        XCTAssertEqual(rows[0].actorType, .human)
-        XCTAssertEqual(rows[0].project, "oversire")
-        XCTAssertEqual(rows[0].payload?["slots"], .int(3))
-        XCTAssertEqual(rows[0].summary, "Autopilot of OVERSIRE on, 3 slots")
-        XCTAssertEqual(EventCatalog.repo.problems(rows[0]), [])
-        turnOn(over)
-        await desk.settled()
-        let again = await self.rows.send(.autopilotTurnedOn)
-        XCTAssertEqual(again.count, 1, "the same values write no row")
-        turnOn(over, QueueAutopilotOptions(slots: 1, plans: .review))
-        XCTAssertEqual(pilot.setting(key)?.plans, .review)
-        XCTAssertEqual(AGENTS.slots(key), 1, "the slots apply as queue.setSlots does")
-        await desk.settled()
-        let changed = await self.rows.send(.autopilotTurnedOn)
-        XCTAssertEqual(changed.count, 2, "a change writes one row")
-        XCTAssertEqual(changed[1].payload?["plans"], .string("review"))
-        XCTAssertTrue(pilot.turnOff(over, by: .user))
-        XCTAssertFalse(pilot.turnOff(over, by: .user), "it was off")
-        XCTAssertEqual(pilot.phase(key), .off)
-        await desk.settled()
-        let off = await self.rows.send(.autopilotTurnedOff)
-        XCTAssertEqual(off.count, 1)
-        XCTAssertEqual(off[0].summary, "Autopilot of OVERSIRE off")
-    }
-
-    func testAnAgentAskNamesTheAsk() async throws {
-        let actor = EventActor(type: .agent, name: "claude s1", via: "cli@mbp")
-        _ = pilot.turnOn(over, options: QueueAutopilotOptions(slots: 2), by: actor, asked: true, confirmed: true)
-        XCTAssertEqual(pilot.setting(key)?.by, "claude s1")
-        await desk.settled()
-        let rows = await self.rows.send(.autopilotTurnedOn)
-        XCTAssertEqual(rows[0].actorType, .agent)
-        XCTAssertEqual(rows[0].actor, "claude s1")
-        XCTAssertEqual(rows[0].via, "cli@mbp")
-        XCTAssertEqual(rows[0].payload?["asked"], .bool(true))
-        XCTAssertEqual(rows[0].payload?["confirmed"], .bool(true))
-        XCTAssertEqual(rows[0].summary, "Autopilot of OVERSIRE on, 2 slots (the agent asked, you confirmed)")
-        XCTAssertEqual(EventCatalog.repo.problems(rows[0]), [])
-    }
-
-    func testRefusesAProjectInPullRequestMode() {
+    func testRefusal() {
+        XCTAssertNil(pilot.refusal(over))
         var l = PROJECTS_CFG.local("OVERSIRE")
         l.review.mode = .pr
         PROJECTS_CFG.setLocal("OVERSIRE", l)
-        XCTAssertEqual(pilot.turnOn(over, options: QueueAutopilotOptions(), by: .user, asked: false).refusal, .prMode("OVERSIRE"))
-        XCTAssertEqual(QueueAutopilotRefusal.prMode("OVERSIRE").text, "oversire reviews code in pull requests. Autopilot merges only on this Mac.")
-        XCTAssertNil(pilot.setting(key), "no record")
-        XCTAssertEqual(pilot.turnOn(over, options: QueueAutopilotOptions(epic: "e1", keys: ["OVERSIRE-1"]), by: .user, asked: false).refusal, .badScope("Give an epic or keys, not both."))
-    }
-
-    func testRefusesAProjectWithNoOrcaWorkspace() {
+        XCTAssertEqual(pilot.refusal(over)?.text, "oversire reviews code in pull requests. Autopilot merges only on the home.")
         PROJECTS_CFG.setOrcaRoot(over, nil)
-        XCTAssertEqual(pilot.refusal(over), .noRoot("OVERSIRE"))
-        XCTAssertEqual(pilot.turnOn(over, options: QueueAutopilotOptions(), by: .user, asked: false).refusal, .noRoot("OVERSIRE"))
-        XCTAssertEqual(QueueAutopilotRefusal.noRoot("OVERSIRE").text, "oversire has no Orca workspace. Set it in Settings › Projects.")
-    }
-
-    func testPauseRefusesWhenOff() {
-        XCTAssertEqual(pilot.pause(over, until: clock.now.addingTimeInterval(3600), spec: "1h", by: .user).refusal, .off("OVERSIRE"))
-        XCTAssertEqual(QueueAutopilotRefusal.off("OVERSIRE").text, "Autopilot is off for oversire.")
-        XCTAssertFalse(pilot.resume(over, by: .user), "nothing to resume")
-        XCTAssertEqual(QueueAutopilotRefusal.noDaemon.text, "No daemon answers on this Mac.")
-        XCTAssertEqual(QueueAutopilotRefusal.noRunbook("OVERSIRE").text, "oversire has no Ship runbook. Set it in Settings › Runbooks.")
+        XCTAssertEqual(pilot.refusal(over)?.text, "oversire has no Orca workspace. Set it in Settings › Projects.")
     }
 
     // MARK: Starts
@@ -307,25 +256,13 @@ final class QueuePilotTests: XCTestCase {
         XCTAssertEqual(st.needsYou?.first?.reason, .startFailed)
     }
 
-    func testSkipStopsFollowingTheItem() async throws {
-        turnOn(over)
-        XCTAssertEqual(pilot.skip("oversire-1", by: .user).refusal, nil)
-        XCTAssertEqual(track("OVERSIRE-1")?.state, .skipped)
-        XCTAssertEqual(pilot.skip("OVERSIRE-99", by: .user).refusal, .unknownKey("OVERSIRE-99"))
-        await desk.settled()
-        let rows = await self.rows.send(.autopilotItemSkipped)
-        XCTAssertEqual(rows.count, 1)
-        XCTAssertEqual(rows[0].item, "OVERSIRE-1")
-        XCTAssertEqual(rows[0].actorType, .human)
-        XCTAssertEqual(rows[0].payload?["project"], .string("OVERSIRE"))
-        XCTAssertEqual(EventCatalog.repo.problems(rows[0]), [])
+    func testASkippedItemDoesNotStart() async throws {
         pilot.order = { _ in [self.row(1), self.row(2)] }
-        pilot.tick(workstreams: WorkstreamIndex())
+        AGENTS.slots[key] = 1
+        switches([onRecord(over)], items: [QueueAutopilotItem(key: "OVERSIRE-1", project: key, step: .ship, state: .skipped,
+                                                               startedAt: clock.now, updatedAt: clock.now)])
         _ = await Wait.until(timeout: .seconds(2)) { !self.seen.starts.isEmpty }
-        XCTAssertEqual(startedKeys(), ["OVERSIRE-2"], "the skipped item does not start")
-        XCTAssertTrue(pilot.turnOff(over, by: .user))
-        turnOn(over)
-        XCTAssertTrue(pilot.items(key).filter { $0.state == .skipped }.isEmpty, "a new period forgets the skips")
+        XCTAssertEqual(startedKeys(), ["OVERSIRE-2"])
     }
 
     // MARK: Review
@@ -428,7 +365,7 @@ final class QueuePilotTests: XCTestCase {
         let (book, src, _) = book(Self.review("OVERSIRE-1", .plan))
         pilot = make(book)
         pilot.order = { _ in [self.row(1, spec: false)] }
-        turnOn(over, QueueAutopilotOptions(plans: .review))
+        turnOn(over, plans: .review)
         let started = await self.started("OVERSIRE-1")
         XCTAssertTrue(started)
         seen.runs = []
@@ -447,11 +384,9 @@ final class QueuePilotTests: XCTestCase {
 
     func testPauseEndsAtTheTime() async throws {
         AGENTS.slots[key] = 1
-        turnOn(over)
         pilot.order = { _ in [self.row(1)] }
         let until = clock.now.addingTimeInterval(3600)
-        XCTAssertEqual(pilot.pause(over, until: until, spec: "1h", by: .user), .success(until))
-        XCTAssertEqual(pilot.phase(key), .paused(until: until, all: false))
+        switches([onRecord(over, pausedUntil: until)])
         pilot.tick(workstreams: WorkstreamIndex())
         XCTAssertTrue(seen.starts.isEmpty, "no start during the pause")
         XCTAssertEqual(timers.pending, 1, "one timer ends the pause")
@@ -475,52 +410,29 @@ final class QueuePilotTests: XCTestCase {
         XCTAssertEqual(rows[0].payload, ["project": .string("OVERSIRE"), "reason": .string("pause-ended")])
         XCTAssertEqual(rows[0].summary, "Autopilot of OVERSIRE resumed: the pause ended")
         XCTAssertEqual(EventCatalog.repo.problems(rows[0]), [])
-        let paused = await self.rows.send(.autopilotPaused)
-        XCTAssertEqual(paused.count, 1)
-        XCTAssertEqual(paused[0].payload?["spec"], .string("1h"))
-        XCTAssertEqual(paused[0].payload?["until"], JSONValue(encoding: until))
     }
 
-    func testResumeEndsThePauseNow() async throws {
+    func testAResumeBeforeTheEndWritesNoRow() async throws {
         AGENTS.slots[key] = 1
-        turnOn(over)
-        _ = pilot.pause(over, until: clock.now.addingTimeInterval(3600), spec: "1h", by: .user)
         pilot.order = { _ in [self.row(1)] }
-        XCTAssertTrue(pilot.resume(over, by: .user))
-        XCTAssertFalse(pilot.resume(over, by: .user), "it was not paused")
+        switches([onRecord(over, pausedUntil: clock.now.addingTimeInterval(3600))])
+        turnOn(over)
         let started = await self.started("OVERSIRE-1")
-        XCTAssertTrue(started, "the resume ticks")
-        await desk.settled()
-        let resumed = await self.rows.send(.autopilotResumed)
-        XCTAssertEqual(resumed.count, 1, "one row of the user, none of the timer")
+        XCTAssertTrue(started)
         timers.fireAll()
         await desk.settled()
         let rows = await self.rows.send(.autopilotResumed)
-        XCTAssertEqual(rows.count, 1, "the old timer writes no row: the record changed")
+        XCTAssertEqual(rows, [], "the old timer writes no row: the record changed")
     }
 
-    func testPauseAllHoldsEachProjectAndEndsAtTheTime() async throws {
+    func testAGlobalPauseHoldsEachProjectAndEndsAtTheTime() async throws {
         AGENTS.slots[key] = 1
         AGENTS.slots[slingKey] = 1
-        turnOn(over)
-        turnOn(sling)
         pilot.order = { k in k == self.slingKey ? [self.row(1, project: "SLING")] : [self.row(1)] }
         let until = clock.now.addingTimeInterval(3600)
-        XCTAssertEqual(pilot.pauseAll(until: until, spec: "1h", by: .user), until)
-        await desk.settled()
-        let paused = await self.rows.send(.autopilotPausedAll)
-        XCTAssertEqual(paused.count, 1)
-        XCTAssertNil(paused[0].project, "no project")
-        XCTAssertNil(paused[0].item)
-        XCTAssertEqual(paused[0].payload?["spec"], .string("1h"))
-        XCTAssertEqual(paused[0].payload?["until"], JSONValue(encoding: until))
-        XCTAssertEqual(paused[0].summary, "All projects paused until 10:20")
-        XCTAssertEqual(EventCatalog.repo.problems(paused[0]), [])
-        XCTAssertEqual(pilot.setting(key)?.mode, .on, "a project that is on stays on")
-        XCTAssertEqual(pilot.setting(slingKey)?.mode, .on)
+        switches([onRecord(over), onRecord(sling)], global: globalPause(until: until))
         XCTAssertEqual(pilot.phase(key), .paused(until: until, all: true))
         XCTAssertEqual(pilot.phase(slingKey), .paused(until: until, all: true))
-        pilot.tick(workstreams: WorkstreamIndex())
         XCTAssertTrue(seen.starts.isEmpty, "no start in either project")
         XCTAssertEqual(pilot.status(over).note, "All projects are paused until 10:20. The switch stays on.")
         clock.advance(3600)
@@ -539,30 +451,10 @@ final class QueuePilotTests: XCTestCase {
         XCTAssertEqual(EventCatalog.repo.problems(rows[0]), [])
     }
 
-    func testResumeAllKeepsTheProjectPause() async throws {
-        AGENTS.slots[key] = 1
-        AGENTS.slots[slingKey] = 1
-        let tomorrow = clock.now.addingTimeInterval(86400)
-        turnOn(over)
-        turnOn(sling)
-        _ = pilot.pause(over, until: tomorrow, spec: "1d", by: .user)
-        _ = pilot.pauseAll(until: clock.now.addingTimeInterval(3600), spec: "1h", by: .user)
-        XCTAssertTrue(pilot.resumeAll(by: .user))
-        XCTAssertEqual(pilot.phase(key), .paused(until: tomorrow, all: false), "A stays paused")
-        XCTAssertEqual(pilot.phase(slingKey), .on, "B is on again")
-        XCTAssertNil(pilot.global()?.pausedUntil)
-        XCTAssertFalse(pilot.resumeAll(by: .user), "no global pause holds")
-        pilot.order = { k in k == self.slingKey ? [self.row(1, project: "SLING")] : [self.row(1)] }
-        pilot.tick(workstreams: WorkstreamIndex())
-        let ok = await Wait.until(timeout: .seconds(2)) { !self.seen.starts.isEmpty }
-        XCTAssertTrue(ok)
-        XCTAssertEqual(startedKeys(), ["SLING-1"], "B starts, A does not")
-    }
-
     // MARK: Live reload
 
     func testARemoteGlobalPauseReloadsLive() async throws {
-        turnOn(over)
+        try await d.writes.store.put(onRecord(over))
         var posts = 0
         let o = NotificationCenter.default.addObserver(forName: QueuePilot.changed, object: pilot, queue: .main) { _ in posts += 1 }
         defer { NotificationCenter.default.removeObserver(o) }
@@ -767,37 +659,15 @@ final class QueuePilotTests: XCTestCase {
         XCTAssertEqual(EventCatalog.repo.problems(rows[0]), [])
     }
 
-    // MARK: Overview and settings
+    // MARK: Overview and preview
 
     func testOverviewListsEachProject() {
-        turnOn(over)
-        turnOn(sling)
-        _ = pilot.pauseAll(until: clock.now.addingTimeInterval(3600), spec: "1h", by: .user)
-        let o = pilot.overview(here: nil)
+        let until = clock.now.addingTimeInterval(3600)
+        switches([onRecord(over), onRecord(sling)], global: globalPause(until: until))
+        let o = pilot.overview()
         XCTAssertEqual(o.projects.map(\.project), ["OVERSIRE", "SLING"])
-        XCTAssertTrue(o.projects.allSatisfy { $0.state == .paused && $0.pausedBy == .all && $0.until == clock.now.addingTimeInterval(3600) })
-        XCTAssertEqual(o.allPausedUntil, clock.now.addingTimeInterval(3600))
-        XCTAssertEqual(o.allPauseSpec, "1h")
-        XCTAssertEqual(o.allPausedBy, "human")
-        XCTAssertNil(o.here)
-        let here = pilot.overview(here: over)
-        XCTAssertEqual(here.here?.project, "OVERSIRE")
-        XCTAssertEqual(here.here?.state, .paused)
-        XCTAssertEqual(here.here?.pausedBy, .all)
-        XCTAssertEqual(here.here?.slots, 3)
-    }
-
-    func testSettingsWriteOneRow() async throws {
-        turnOn(over)
-        XCTAssertTrue(pilot.setAgentsMay(true, project: over, by: .user))
-        XCTAssertFalse(pilot.setAgentsMay(true, project: over, by: .user), "the value stays")
-        XCTAssertTrue(pilot.setPlans(.review, project: over, by: .user))
-        XCTAssertEqual(pilot.setting(key)?.agentsMay, true)
-        XCTAssertEqual(pilot.setting(key)?.plans, .review)
-        await desk.settled()
-        let rows = await self.rows.send(.projectSettingsChanged)
-        XCTAssertEqual(rows.map { $0.payload?["fields"]?.array?.compactMap(\.string) ?? [] }, [["autopilotAgents"], ["autopilotPlans"]])
-        XCTAssertEqual(rows.map { EventCatalog.repo.problems($0) }, [[], []])
+        XCTAssertTrue(o.projects.allSatisfy { $0.state == .paused && $0.pausedBy == .all && $0.until == until })
+        XCTAssertEqual(o.allPausedUntil, until)
     }
 
     func testPreviewWritesNothing() {
@@ -816,6 +686,6 @@ final class QueuePilotTests: XCTestCase {
         var l = PROJECTS_CFG.local("OVERSIRE")
         l.review.mode = .pr
         PROJECTS_CFG.setLocal("OVERSIRE", l)
-        XCTAssertEqual(pilot.preview(over, options: QueueAutopilotOptions()).refusal, "oversire reviews code in pull requests. Autopilot merges only on this Mac.")
+        XCTAssertEqual(pilot.preview(over, options: QueueAutopilotOptions()).refusal, "oversire reviews code in pull requests. Autopilot merges only on the home.")
     }
 }

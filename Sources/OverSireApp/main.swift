@@ -740,14 +740,8 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
             case .solo, .none: return nil
             }
         }
-        pilot.applySlots = { [unowned self] p, n in
-            AGENTS.slots[p.ref.storeKey] = n
-            saveConfig()
-            // The hub gate reads the slots from the Planner settings, as queue.setSlots does.
-            if self.planner.settings(p.ref.storeKey).slots != n { self.planner.update(p.ref.storeKey) { $0.slots = n } }
-        }
-        // A status names the ask of an agent to turn autopilot on (OVERSIRE-1100).
-        pilot.ask = { AUTOPILOT_ASKS.current($0)?.status }
+        // An agent that asks to turn autopilot on gets a sheet (OVERSIRE-1100).
+        pilot.asked = { AUTOPILOT_ASKS.show() }
         // The Limits tab shows the held starts of each account (OVERSIRE-1146). A held step counts one time.
         MainActor.assumeIsolated {
             LIMITS.held = { [unowned self] in

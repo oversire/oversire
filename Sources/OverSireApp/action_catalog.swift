@@ -18,7 +18,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
             + CIActions.specs + FindingActions(link: link).specs
             + MemberActions().specs + AppStartupActions(link: link).specs + ReadActions(link: link).specs + AlertActions().specs
             + LimitActions.specs + PriceActions.specs + AgentActions.specs + TimeActions.specs
-            + AutopilotActions(link: link).specs + ConductActions(link: link).specs
+            + AutopilotActions.specs + ConductActions(link: link).specs
             + VendorAccountActions().specs + CloudActions().specs + extra
         byId = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
     }
@@ -76,6 +76,21 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
         let old = (refusal.hasPrefix("No action ") && refusal.hasSuffix(".")) || refusal.hasPrefix("mirror.read has no read ")
             || refusal == MemberCalls.localRefusal(id)
         return old ? "Update OverSire on \(sourceName()) to use this." : refusal
+    }
+
+    /// Runs a daemon action that has no entry here, as the catalog is frozen. A toast shows the answer. `done` runs on the main thread.
+    func daemonCall(_ id: String, _ values: [String: JSONValue], done: @escaping (ActionResult) -> Void = { _ in }) {
+        guard let forward else { return }
+        Task {
+            let r = await send(id, ActionArgs(.object(values)), via: forward)
+            await MainActor.run {
+                switch r {
+                case .ok(let m, _): ClickToast.show(m, bad: false)
+                case .failed(let m), .notAllowed(let m): ClickToast.show(m, bad: true)
+                }
+                done(r)
+            }
+        }
     }
 
     private func send(_ id: String, _ args: ActionArgs, via forward: @Sendable (MemberCallRequest) async throws -> AppCallResult) async -> ActionResult {
