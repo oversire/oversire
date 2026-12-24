@@ -134,7 +134,7 @@ final class WorkContextTests: XCTestCase {
 
     func testReadToolsAreReadKind() {
         let kind = Dictionary(uniqueKeysWithValues: TestAppData().actions.all.map { ($0.id, $0.kind) })
-        for id in ["work.context", "pr.list", "pr.get", "session.list", "question.list",
+        for id in ["work.context", "session.list", "question.list",
                    "queue.list", "insights.summary", "cloud.status"] {
             XCTAssertEqual(kind[id], .read, id)
         }
@@ -150,14 +150,6 @@ final class WorkContextTests: XCTestCase {
         XCTAssertEqual((o["prs"] as? [Any])?.count, 2)
         XCTAssertEqual((o["sessions"] as? [Any])?.count, 2)
         XCTAssertNotNil(o["notes"])
-
-        (s, o) = await call(d, "pr.list", ["mine": .bool(true)])
-        XCTAssertEqual(o["total"] as? Int, 2)
-        XCTAssertEqual((o["prs"] as? [[String: Any]])?.first?["key"] as? String, "SLING-1")
-
-        (s, o) = await call(d, "pr.get", ["repo": .string("o/r"), "number": .int(11)])
-        XCTAssertEqual(o["body"] as? String, "Body 11")
-        XCTAssertEqual((o["runs"] as? [[String: Any]])?.first?["id"] as? String, "29")
 
         (s, o) = await call(d, "session.list")
         let sessions = o["sessions"] as? [[String: Any]]

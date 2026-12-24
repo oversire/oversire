@@ -82,12 +82,6 @@ struct RepoClient {
         return (h, Self.repoRef(h, repo))
     }
 
-    /// The code host of a repo, when it can open and update change requests.
-    func changeHost(_ repo: String) -> (host: any ChangeOpening, ref: RepoRef)? {
-        guard let h = (try? host(repo)) as? any ChangeOpening, h.capabilities.contains(.openChange) else { return nil }
-        return (h, Self.repoRef(h, repo))
-    }
-
     /// The code host of a repo, when it can read the files of a change request.
     func changeFiles(_ repo: String) -> (host: any ChangeFilesReading, ref: RepoRef)? {
         guard let h = (try? host(repo)) as? any ChangeFilesReading, h.capabilities.contains(.changeFiles) else { return nil }
@@ -168,22 +162,6 @@ struct RepoClient {
             lastFetchError = GitHubClient.hint(e)
             return []
         }
-    }
-
-    /// nil on success, else the error text. The PR tab shows lastFetchError in its error banner.
-    @discardableResult
-    func perform(_ action: ChangeAction, repo: String, number: Int) async -> String? {
-        let r = await Result(awaiting: {
-            let h = try host(repo)
-            let url = Self.repoRef(h, repo).url.appendingPathComponent("pull/\(number)")
-            try await h.perform(action, on: ChangeRef(repo: Self.repoRef(h, repo), number: number, url: url))
-        })
-        if case .failure(let e) = r {
-            lastFetchError = GitHubClient.hint(e)
-            log.warning("PR action \(action) for \(repo)#\(number) failed: \(e.message, privacy: .public)")
-            return GitHubClient.hint(e)
-        }
-        return nil
     }
 
     /// The login of the token owner.

@@ -390,7 +390,6 @@ final class ActionCatalogTests: XCTestCase {
             ("worktree.remove", ["key": .string("SLING-1")], "SLING-1 has nothing to remove that is safe."),
             ("question.answer", ["id": .string("q9"), "answer": .string("yes")], "No open question q9."),
             ("status.approve", ["key": .string("SLING-1")], "No session result for SLING-1."),
-            ("pr.deleteBranch", ["repo": .string("o/r"), "number": .int(4)], "OverSire has no loaded PR o/r#4."),
             ("plan.accept", ["id": .string("s9")], "No open plan change s9."),
             ("intake.accept", ["project": .string("SLING"), "id": .string("w1")], "Plane has no intake."),
             ("session.start", ["key": .string("SLING-1"), "machine": .string("far-away-mac")], "session.start runs on this Mac. Use order.start for far-away-mac."),
@@ -666,7 +665,7 @@ final class ActionCatalogTests: XCTestCase {
             (projectStore|store)\.(setStatus|assignMe|comment|start|reopen|closeSubItems|triage|relate|setEpic|createEpic|updateEpic|edit|create)\(|tracker\??\.(move|post)\(|\
             (projectStore|store)\.update\(itemId|queue\.(add|remove|move|start)\(|agentIndex\.(send|reveal|start)\(|\
             statusJob\.(approve|hold|markBlocked|snooze)\(|job\.(approve|hold|markBlocked|snooze)\(|questions\.(answer|dismiss)\(|\
-            cleaner\.run\(|REPO_CLIENT\.perform\(|suggestions\.(accept|dismiss)\(
+            cleaner\.run\(|suggestions\.(accept|dismiss)\(
             """#)
         var hits: [String] = []
         for f in pages {
@@ -701,7 +700,7 @@ final class ActionCatalogTests: XCTestCase {
         let d = seeded()
         let seen = Seen()
         d.actions.forward = { _ in seen.n += 1; return AppCallResult(id: "m", status: .ok, summary: "") }
-        for id in ["page.current", "machine.list", "pr.list"] {
+        for id in ["page.current", "machine.list"] {
             _ = await d.actions.run(id, ActionArgs(.object(["key": .string("SLING-1")])))
             XCTAssertNil(d.actions.sentText(id), id)
         }
@@ -709,17 +708,9 @@ final class ActionCatalogTests: XCTestCase {
     }
 
     // OVERSIRE-617
-    func testOpenPRForwardedOnClient() async {
-        final class Seen: @unchecked Sendable { var ids: [String] = [] }
+    func testClientReadsTheReviewSettingOfTheHome() async {
         let d = seeded()
-        let seen = Seen()
-        d.actions.forward = { r in seen.ids.append(r.action); return AppCallResult(id: "m", status: .ok, summary: "Done.") }
-        d.actions.sourceName = { "mbp" }
-        for id in ["review.openPR", "review.mergePR"] {
-            XCTAssertTrue(d.actions.forwards(id), id)
-            _ = await d.actions.run(id, ActionArgs(.object(["key": .string("SLING-1")])))
-        }
-        XCTAssertEqual(seen.ids, ["review.openPR", "review.mergePR"])
+        d.actions.forward = { _ in AppCallResult(id: "m", status: .ok, summary: "Done.") }
         XCTAssertTrue(d.actions.forwards("project.review"), "a client reads the review setting of the home")
         XCTAssertFalse(MemberCalls.local.contains("project.review"))
     }
@@ -844,7 +835,7 @@ final class ActionCatalogTests: XCTestCase {
         for id in MemberCalls.local where d.actions.spec(id) != nil {
             XCTAssertTrue(d.actions.available(id), id)
         }
-        XCTAssertTrue(d.actions.available("pr.list"), "a read stays on")
+        XCTAssertTrue(d.actions.available("work.context"), "a read stays on")
         XCTAssertTrue(d.actions.available("machine.mode"), "a client can switch back to Full")
     }
 

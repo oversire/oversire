@@ -13,7 +13,7 @@ struct MemberCalls {
     static let local: Set<String> = [
         "machine.list", "machine.mode",
         "session.list", "session.history", "session.tail", "session.reveal",
-        "pr.get", "pr.list", "insights.summary",
+        "insights.summary",
         "app.loginItem", "app.setLoginItem",
         // They hold a token or change the Keychain of this Mac.
         "vendorAccount.add", "vendorAccount.remove",
