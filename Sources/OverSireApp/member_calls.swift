@@ -1,48 +1,6 @@
 import Foundation
 import OverSireCore
 
-// The clicks of a client (app-call.json MemberCall). The home daemon sends each call on the WebSocket of the source app.
-// The source app runs the action as the member, sends the data to the mirror, and then posts the result (OVERSIRE-528).
-
-struct MemberCalls {
-    /// The name of this Mac in the machine group.
-    var machine: @Sendable () -> String = { EVENTS.machine() }
-
-    /// Actions that run on the Mac where you click. A client never sends them.
-    /// They change this Mac, read the mirror that this Mac holds, or read the daemons directly.
-    static let local: Set<String> = [
-        "machine.list", "machine.mode",
-        "session.reveal",
-        "app.loginItem", "app.setLoginItem",
-    ]
-
-    /// The refusal of a local action. Older homes send the same text.
-    static func localRefusal(_ action: String) -> String { "\(action) runs only on the Mac where you click it." }
-
-    /// Runs the call. Then it sends the changes to the mirror, so the client finds them when it pulls.
-    func handle(_ c: MemberCall, actions: any ActionCatalog, flush: () async -> Void) async -> AppCallResult {
-        if Self.local.contains(c.action) {
-            return AppCallResult(id: c.id, status: .notAllowed, summary: Self.localRefusal(c.action))
-        }
-        let caller: ActionCaller
-        if let cli = c.cli {
-            caller = c.from.machine == machine() ? .cli(agent: cli.agent) : .remoteCLI(machine: c.from.machine, agent: cli.agent)
-        } else {
-            caller = .member(machine: c.from.machine, name: c.from.name)
-        }
-        let r = await actions.runFrame(c.action, ActionArgs(c.args, caller: caller))
-        let out: AppCallResult
-        switch r {
-        case .ok(let summary, let data): out = AppCallResult(id: c.id, status: .ok, summary: summary, data: data)
-        case .failed(let m): out = AppCallResult(id: c.id, status: .failed, summary: m)
-        case .notAllowed(let m): out = AppCallResult(id: c.id, status: .notAllowed, summary: m)
-        }
-        if out.status == .notAllowed { log.info("member call refused id=\(c.id, privacy: .public) from=\(c.from.machine, privacy: .public)") }
-        await flush()
-        return out
-    }
-}
-
 /// The body of an answer to `mirror.read`: one object with the rows.
 struct MirrorRows<T: Codable & Sendable>: Codable, Sendable {
     var rows: T

@@ -210,7 +210,6 @@ final class ActionCatalogTests: XCTestCase {
         let d = seeded()
         d.actions.forward = { _ in AppCallResult(id: "m", status: .ok, summary: "Done.") }
         XCTAssertTrue(d.actions.forwards("project.review"), "a client reads the review setting of the home")
-        XCTAssertFalse(MemberCalls.local.contains("project.review"))
     }
 
     // OVERSIRE-826
@@ -261,13 +260,6 @@ final class ActionCatalogTests: XCTestCase {
         d.actions.forward = { _ in AppCallResult(id: "m", status: .notAllowed, summary: "The project is not loaded.") }
         let c = await d.actions.run("item.comment", ActionArgs(.object([:])))
         XCTAssertEqual(c, .notAllowed("The project is not loaded."))
-        // OVERSIRE-826: an older home runs project.review as a local action.
-        d.actions.forward = { _ in AppCallResult(id: "m", status: .notAllowed, summary: MemberCalls.localRefusal("project.review")) }
-        let e = await d.actions.run("project.review", ActionArgs(.object([:])))
-        XCTAssertEqual(e, .notAllowed(update))
-        d.actions.forward = { _ in AppCallResult(id: "m", status: .notAllowed, summary: MemberCalls.localRefusal("machine.mode")) }
-        let f = await d.actions.run("project.review", ActionArgs(.object([:])))
-        XCTAssertEqual(f, .notAllowed("machine.mode runs only on the Mac where you click it."))
     }
 
     /// The new item sheet makes items through the catalog. A direct `store.create(` fails on a client.
@@ -326,7 +318,7 @@ final class ActionCatalogTests: XCTestCase {
         let d = seeded()
         d.actions.forward = { _ in AppCallResult(id: "m", status: .ok, summary: "") }
         d.actions.linkState = { .homeOffline(home: "mbp", since: Date(), data: nil) }
-        for id in MemberCalls.local where d.actions.spec(id)?.perform != nil {
+        for id in d.actions.all.filter({ $0.perform != nil }).map(\.id) {
             XCTAssertTrue(d.actions.available(id), id)
         }
         XCTAssertTrue(d.actions.available("machine.list"), "a read stays on")
@@ -346,12 +338,12 @@ final class ActionCatalogTests: XCTestCase {
         let alone = await catalog.run("test.daemon", ActionArgs())
         XCTAssertEqual(alone, .notAllowed("The OverSire daemon does not answer. Open Settings › Machines."))
         catalog.forward = { _ in AppCallResult(id: "m", status: .ok, summary: "Done.") }
-        let body = catalog.all.first { $0.perform != nil && !MemberCalls.local.contains($0.id) }!.id
+        let body = catalog.all.first { $0.perform != nil }!.id
         for full in [true, false] {
             catalog.full = full
             let r = await catalog.run("test.daemon", ActionArgs())
             XCTAssertEqual(r, .ok(summary: "Done."), "full \(full)")
-            XCTAssertEqual(catalog.forwards(body), !full, "full \(full)")
+            XCTAssertFalse(catalog.forwards(body), "full \(full)")
         }
     }
 
@@ -436,5 +428,38 @@ final class ActionCatalogTests: XCTestCase {
         let full = await sw.run(ActionArgs(.object(["mode": .string("full")])))
         guard case .ok = full else { return XCTFail("\(full)") }
         XCTAssertEqual(calls.written, [.client, .full], "a client can always go back to Full")
+    }
+
+    /// The daemon compares its answers to `mirror.read` with the same files (`TestMirrorRead`).
+    func testTheMirrorReadFixturesDecode() throws {
+        let folder = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Contract/fixtures/mirror-read").standardized
+        var words: Set<String> = []
+        func check<T: Codable & Sendable>(_ word: String, _: T.Type) throws {
+            let body = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: folder.appendingPathComponent(word + ".json")))
+            XCTAssertNoThrow(try MirrorCodec.value(MirrorRows<T>.self, from: body), word)
+            words.insert(word + ".json")
+        }
+        try check("comments", [Comment].self)
+        try check("timeline", [ActivityEntry].self)
+        try check("options", ItemOptions.self)
+        try check("labels", [StatusOption].self)
+        try check("links", [URL].self)
+        try check("item", Item.self)
+        try check("intakeDetail", IntakeDetail.self)
+        try check("intakeDetails", [String: IntakeDetail].self)
+        try check("intakeKeys", [String: Int].self)
+        try check("projectSettings", ProjectSettingsRead.self)
+        try check("attachments", [ItemAttachment].self)
+        try check("attachmentLink", String.self)
+        try check("images", String.self)
+        try check("changeFiles", [ChangeFile].self)
+        try check("run", Run.self)
+        try check("commitMessage", String.self)
+        try check("jobs", [Job].self)
+        try check("failures", [Failure].self)
+        try check("jobLog", String.self)
+        try check("groomChanged", [String].self)
+        try check("relations", [String: [ItemRelation]].self)
+        XCTAssertEqual(words, Set(try FileManager.default.contentsOfDirectory(atPath: folder.path)))
     }
 }

@@ -33,8 +33,6 @@ final class VendorReader {
     private var waited = 0
     /// The error text of the last try with no answer. Nil after a 409.
     private var noAnswer: String?
-    private var open = 0
-    private var settlers: [FirstOf<Void>] = []
 
     /// `isHome`: this Mac is the home.
     init(client: @escaping () async -> DaemonClient?, isHome: @escaping () -> Bool, pull: @escaping () async -> Bool) {
@@ -75,39 +73,14 @@ final class VendorReader {
             _ = try? await send(r)
             return VendorRefreshAnswer(done: true)
         }
-        open += 1
         do {
             let answer = try await send(r)
-            firstTryEnded()
             _ = await pull()
             return answer
         } catch {
-            firstTryEnded()
             guard Self.again(error) else { return VendorRefreshAnswer(done: false, failed: Self.failures(Self.places(r), Self.text(error))) }
             return await keep(r, error)
         }
-    }
-
-    /// Waits until no first try of a `read` without `hint` is open, or until the limit.
-    func settle(limit: Duration) async {
-        // A read that started in this turn of the main thread runs first.
-        await Task { @MainActor in }.value
-        guard open > 0 else { return }
-        await withCheckedContinuation { c in
-            let once = FirstOf<Void>(c)
-            settlers.append(once)
-            Task { [pause] in
-                try? await pause(limit)
-                once.resume(())
-            }
-        }
-    }
-
-    private func firstTryEnded() {
-        open -= 1
-        guard open == 0 else { return }
-        settlers.forEach { $0.resume(()) }
-        settlers = []
     }
 
     private func send(_ r: VendorRefresh) async throws -> VendorRefreshAnswer {

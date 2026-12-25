@@ -4,9 +4,9 @@ Rules for coding agents in this repository. Also read CONTRIBUTING.md and the AG
 
 The Swift app is frozen since 2026-12-23. Read "The Swift app is frozen" in the root AGENTS.md before you change a file in Sources/. Only the changes in that list are permitted.
 
-CLI parity: The app catalog gets no new `ActionSpec`. Each `ActionSpec` has one decision in `AppCalls` (`allowed`, `humanOnly` or `excluded` with a reason) and a command in `cli`. See "CLI parity" in the root AGENTS.md. Run `OVERSIRE_WRITE_CONTRACT=1 swift test --filter AppActionsParityTests` to write `Contract/schema/cli-access.json` again, then copy it to `cli/contract` and `cloud/src/contract`.
+CLI parity: The app catalog gets no new `ActionSpec`. A new operation is a daemon route with a command in `cli`. See "CLI parity" in the root AGENTS.md.
 
-`Contract/` is a byte copy of `cli/contract/`. Do not edit it here. The one exception is `schema/cli-access.json`, until OVERSIRE-1185.
+`Contract/` is a byte copy of `cli/contract/`. Do not edit it here.
 
 ## Build and test
 

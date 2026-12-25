@@ -24,9 +24,9 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
 
     func spec(_ id: String) -> ActionSpec? { byId[id] }
 
-    /// Sends an action to the home daemon. The daemon runs it, or sends it to the source app.
+    /// Sends an action to the home daemon, which runs it.
     var forward: (@Sendable (MemberCallRequest) async throws -> AppCallResult)?
-    /// True in Full mode. The app then sends only the actions with no body.
+    /// True in Full mode.
     var full = false
     /// The name of the machine of the source app.
     var sourceName: @Sendable () -> String = { "home" }
@@ -36,10 +36,10 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
     /// The link state of a client, for any thread. Nil in Full mode.
     var linkState: @Sendable () -> ClientLink? = { nil }
 
-    /// True when the app sends the action: it has no body, or a client does not run it on its own Mac.
+    /// True when the daemon runs the action: it has no body.
     func forwards(_ id: String) -> Bool {
         guard forward != nil, let spec = byId[id] else { return false }
-        return spec.perform == nil || (!full && !MemberCalls.local.contains(id))
+        return spec.perform == nil
     }
 
     /// Why a client cannot run the action now, or nil. Only a forwarded action that changes something waits for the link.
@@ -59,7 +59,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
 
     static let noDaemon = "The OverSire daemon does not answer. Open Settings › Machines."
 
-    /// A live read of a client: `mirror.read` on the source app. It gives the `data` of the answer.
+    /// A live read of a client: `mirror.read` on the daemon. It gives the `data` of the answer.
     func read(_ values: [String: JSONValue]) async throws -> JSONValue {
         switch await run("mirror.read", ActionArgs(.object(values))) {
         case .ok(_, let data):
@@ -70,10 +70,8 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
     }
 
     /// An old home refuses a new action or a new read word. The client tells the user to update it.
-    /// An older home also refuses an action that it ran only as a local one.
-    private func oldHome(_ refusal: String, action id: String) -> String {
+    private func oldHome(_ refusal: String) -> String {
         let old = (refusal.hasPrefix("No action ") && refusal.hasSuffix(".")) || refusal.hasPrefix("mirror.read has no read ")
-            || refusal == MemberCalls.localRefusal(id)
         return old ? "Update OverSire on \(sourceName()) to use this." : refusal
     }
 
@@ -106,7 +104,7 @@ final class AppActionCatalog: ActionCatalog, @unchecked Sendable {
                 forwarded?(id, r.data)
                 return .ok(summary: r.summary, data: r.data)
             case .failed: return .failed(r.summary)
-            case .notAllowed: return .notAllowed(oldHome(r.summary, action: id))
+            case .notAllowed: return .notAllowed(oldHome(r.summary))
             }
         } catch let e as ProviderError {
             if case .transport = e { return .failed(full ? Self.noDaemon : "\(sourceName()) is offline. Try again when it is back.") }

@@ -56,12 +56,8 @@ public enum DaemonFrame: Hashable, Sendable {
     case review(ReviewEvent)
     /// A new row of the events table of the daemon.
     case event(Event)
-    /// A CLI command for the app. Only the frame of the local daemon counts.
-    case appCall(AppCall)
     /// The mirror feed of the home daemon has a new head. A client then pulls.
     case mirror(MirrorFrame)
-    /// A click of a client app for the source app. Only the frame of the group home counts.
-    case memberCall(MemberCall)
     /// A link click for this app (link.json). A frame of each linked daemon counts.
     case openRoute(OpenRoute)
     /// A test map changed on the home daemon.
@@ -94,12 +90,6 @@ public enum DaemonFrame: Hashable, Sendable {
             return (try? DaemonClient.decode(data) as Frame).map { .conductRun($0.run) }
         case "review": return (try? DaemonClient.decode(data) as ReviewEvent).map(DaemonFrame.review)
         case "event": return (try? DaemonClient.decode(data) as Event.Frame).map { .event($0.event) }
-        case "appCall":
-            struct Frame: Decodable { let call: AppCall }
-            return (try? DaemonClient.decode(data) as Frame).map { .appCall($0.call) }
-        case "memberCall":
-            struct Frame: Decodable { let call: MemberCall }
-            return (try? DaemonClient.decode(data) as Frame).map { .memberCall($0.call) }
         case "mirror": return (try? DaemonClient.decode(data) as MirrorFrame).map(DaemonFrame.mirror)
         case "testMap": return (try? DaemonClient.decode(data) as TestMapFrame).map(DaemonFrame.testMap)
         case "openRoute": return (try? DaemonClient.decode(data) as OpenRouteFrame).map { .openRoute($0.open) }

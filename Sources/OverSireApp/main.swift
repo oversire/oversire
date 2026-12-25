@@ -393,26 +393,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         }
         c.onMirror = { [weak self] in Task { @MainActor in (self?.clientMirror ?? self?.homeMirror)?.pull() } }
         c.onTestMap = { [weak self] f in self?.testMaps.received(f) }
-        c.onMemberCall = { [weak self] call, link in
-            guard let self else { return }
-            let client = link.client(http: DaemonTransport.shared)
-            Task { @MainActor in
-                let r = await MemberCalls().handle(call, actions: self.actions) {
-                    // The daemon reads a change of this call first. The client then finds it.
-                    if MODE == .full { await self.vendorReader.settle(limit: .seconds(15)) }
-                }
-                do { try await client.send(memberResult: r, id: call.id) } catch {
-                    log.error("member call \(call.id, privacy: .public) \(call.action, privacy: .public): the result did not post: \(error.localizedDescription, privacy: .public)")
-                }
-            }
-        }
         c.onOpenRoute = { [weak self] o, _ in self?.openFromLink(o) }
-        c.appCalls = { [weak self] link in
-            let client = link.client(http: DaemonTransport.shared)
-            return self.map {
-                AppCalls(catalog: $0.actions) { try await client.send($0) }
-            }
-        }
         c.onLocalLive = { [weak self] _ in
             Task { @MainActor in await AIHome.shared.connected() }
         }
@@ -1112,7 +1093,7 @@ class GHActionsBar: NSObject, NSApplicationDelegate, NSPopoverDelegate, UNUserNo
         groomAgent.outputs = aiOutputs
     }
 
-    /// The home daemon runs each action with no body. A client also sends it each click that is not local.
+    /// The home daemon runs each action with no body.
     private func connectDaemon() {
         actions.full = MODE == .full
         actions.forward = { [weak self] req in
