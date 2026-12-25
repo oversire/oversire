@@ -10,6 +10,32 @@ struct Home: Equatable, Sendable {
     var pages: URL
 }
 
+extension Home {
+    /// A page that the shim itself names.
+    func ui(_ path: String) -> URL { URL(string: "\(pages.absoluteString)/ui/\(path)")! }
+
+    /// The page of a route. Nil for a text that is not a route (link.json), so no text leaves `/ui/`.
+    func page(route: String, focus: String? = nil) -> URL? {
+        var path = route
+        let focus = focus.flatMap { $0.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._\-]{0,99}/) == nil ? nil : $0 }
+        // For settings, the row is a part of the path.
+        if let focus, path.lowercased().hasPrefix("settings") { path += "/\(focus)" }
+        guard path.count <= 256, path.wholeMatch(of: /[A-Za-z]+(\/[A-Za-z0-9][A-Za-z0-9._:\-]{0,99}){0,4}/) != nil else { return nil }
+        guard let focus, !path.lowercased().hasPrefix("settings") else { return ui(path) }
+        return ui("\(path)?focus=\(focus)")
+    }
+
+    /// The page of an `oversire://` or `cateye://` link. The web knows the old path names.
+    func page(link: URL) -> URL? {
+        guard let scheme = link.scheme?.lowercased(), ["oversire", "cateye"].contains(scheme) else { return nil }
+        let parts = link.absoluteString.dropFirst(scheme.count + 1).split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+        let path = (parts.first?.prefix { $0 != "?" }.split(separator: "/").joined(separator: "/")).flatMap(\.removingPercentEncoding)
+        guard let path else { return nil }
+        if path.isEmpty { return ui("") }
+        return page(route: path, focus: parts.count > 1 ? String(parts[1]).removingPercentEncoding : nil)
+    }
+}
+
 enum HomeState: Equatable, Sendable {
     case connecting(String), live(Home), offline(String), unpaired, old(String), refused(String)
 
