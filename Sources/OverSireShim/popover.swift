@@ -93,7 +93,7 @@ final class PopoverModel: ObservableObject {
         last = nil
         updated = nil
         selected = nil
-        content = .note(note.prefix(1).uppercased() + note.dropFirst())
+        content = .note(note.sentence)
     }
 
     func press(_ button: NoticeButton, of row: Popover.Row, text: String? = nil) async {

@@ -9,6 +9,8 @@ final class Shim: NSObject, NSApplicationDelegate {
                                 configDir: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/oversire"))
     private let windows = ShimWindows()
     private let network = NWPathMonitor()
+    private let center = SystemNotices()
+    private var notices: Notices!
     private var menu: StatusMenu!
     private var model: PopoverModel!
     private var panel: PopoverPanel!
@@ -37,6 +39,14 @@ final class Shim: NSObject, NSApplicationDelegate {
             open { $0.ui("") }
         }
         model.more = { [unowned self] in menu.popUp() }
+        notices = Notices(center: center, settled: { [unowned self] in await settled() },
+                          press: { [link] in try await link.press($0, field: $1, text: $2) },
+                          open: { [unowned self] route in open { $0.page(route: route) } },
+                          act: { _, _ in })
+        center.center.delegate = notices
+        center.center.requestAuthorization(options: [.alert, .sound]) { [weak self] _, _ in
+            Task { @MainActor in self?.sendClient() }
+        }
         show()
         Task {
             await link.start()
@@ -65,9 +75,17 @@ final class Shim: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// The daemon gives notices only to a client that can show them.
     private func sendClient() {
         let idle = CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
-        Task { await link.client(notices: false, idle: Int(idle)) }
+        Task { await link.client(notices: await center.allowed(), idle: Int(idle)) }
+    }
+
+    private func settled() async -> HomeState {
+        if case .connecting = state {
+            await withCheckedContinuation { done in waiting.append { done.resume() } }
+        }
+        return state
     }
 
     private func handle(_ event: HomeEvent) {
@@ -87,8 +105,9 @@ final class Shim: NSObject, NSApplicationDelegate {
             show()
         case .open(let route):
             open { $0.page(route: route.path, focus: route.focus) }
-        case .notice, .removed, .openNotices:
-            break
+        case .notice(let notice): notices.post(notice)
+        case .removed(let ids): notices.remove(ids)
+        case .openNotices(let open): notices.keepOnly(open)
         }
     }
 
@@ -136,7 +155,7 @@ final class Shim: NSObject, NSApplicationDelegate {
     /// Opens a page of the home. With no home there is no page.
     private func open(_ page: @escaping (Home) -> URL?) {
         if case .connecting = state { return waiting.append { [unowned self] in open(page) } }
-        guard let home = state.home else { return NSSound.beep() }
+        guard let home = state.home else { return notices.own("shim.offline", look.label.sentence, "") }
         if let url = page(home) { NSWorkspace.shared.open(url) }
     }
 
@@ -146,7 +165,10 @@ final class Shim: NSObject, NSApplicationDelegate {
 
     /// A second start, for example from Finder, opens the web UI.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        open { $0.ui("") }
+        // A click on a notice also starts the app again. The click picks the page.
+        DispatchQueue.main.async { [self] in
+            if Date().timeIntervalSince(notices.clicked) > 1 { open { $0.ui("") } }
+        }
         return false
     }
 

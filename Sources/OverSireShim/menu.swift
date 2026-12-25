@@ -86,7 +86,7 @@ final class StatusMenu: NSObject {
             item.isEnabled = command != nil
             menu.addItem(item)
         }
-        add(info.look.label.prefix(1).uppercased() + info.look.label.dropFirst(), nil)
+        add(info.look.label.sentence, nil)
         menu.addItem(.separator())
         for hot in HotAction.allCases {
             let shortcut = info.shortcuts[hot]
