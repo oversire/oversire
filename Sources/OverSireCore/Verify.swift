@@ -79,13 +79,20 @@ public struct VerifyRun: Codable, Hashable, Sendable, Identifiable {
     public var envFault: String?
     /// Only while the run is running: no output and no CPU time for a time.
     public var stall: VerifyStall?
+    /// The parts of the run. Lists and frames do not have them.
+    public var spans: [VerifySpan]?
+    /// The median of the last passes of the same command.
+    public var usualMs: Int?
+    /// The folder of the request, when another machine ran it.
+    public var fromDir: String?
 
     public init(id: String, key: String, repo: String, dir: String? = nil, path: String? = nil, command: String? = nil, tool: String,
                 tree: String? = nil, head: String? = nil, clean: Bool? = nil, full: Bool, machine: String, requester: String,
                 session: String? = nil, item: String? = nil, state: VerifyRunState, queuedAt: Date, startedAt: Date? = nil,
                 endedAt: Date? = nil, durationMs: Int? = nil, exit: Int? = nil, failedTests: [String]? = nil,
                 waiters: Int? = nil, answers: Answers? = nil, toolchains: [VerifyToolchain]? = nil, reason: String? = nil,
-                selection: VerifySelection? = nil, envFault: String? = nil, stall: VerifyStall? = nil) {
+                selection: VerifySelection? = nil, envFault: String? = nil, stall: VerifyStall? = nil,
+                spans: [VerifySpan]? = nil, usualMs: Int? = nil, fromDir: String? = nil) {
         self.id = id
         self.key = key
         self.repo = repo
@@ -115,6 +122,9 @@ public struct VerifyRun: Codable, Hashable, Sendable, Identifiable {
         self.selection = selection
         self.envFault = envFault
         self.stall = stall
+        self.spans = spans
+        self.usualMs = usualMs
+        self.fromDir = fromDir
     }
 
     /// The run is running and has a stall mark. A reader ignores the mark for another state.
@@ -237,12 +247,30 @@ public struct VerifyLog: Codable, Hashable, Sendable {
     public var data: String
     public var next: Int
     public var done: Bool
+    public var spans: [VerifySpan]?
 
-    public init(run: String, data: String, next: Int, done: Bool) {
+    public init(run: String, data: String, next: Int, done: Bool, spans: [VerifySpan]? = nil) {
         self.run = run
         self.data = data
         self.next = next
         self.done = done
+        self.spans = spans
+    }
+}
+
+/// One part of a run that its output names: a package, a file or a suite.
+public struct VerifySpan: Codable, Hashable, Sendable {
+    public var name: String
+    /// running, passed, cached, failed or skipped.
+    public var state: String
+    public var startedAt: Date?
+    public var durationMs: Int?
+
+    public init(name: String, state: String, startedAt: Date? = nil, durationMs: Int? = nil) {
+        self.name = name
+        self.state = state
+        self.startedAt = startedAt
+        self.durationMs = durationMs
     }
 }
 
