@@ -1,5 +1,0 @@
-{
-  "key": "test-key",
-  "format": "openai",
-  "baseURL": "https://api.example.com/v1"
-}

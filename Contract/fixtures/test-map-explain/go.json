@@ -1,8 +1,0 @@
-{
-  "dir": "/Users/fritz/src/cli",
-  "argv": [
-    "go",
-    "test",
-    "./..."
-  ]
-}

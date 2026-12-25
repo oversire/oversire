@@ -1,6 +1,6 @@
 import Foundation
 
-// The parts of the wire contract that the shim reads and writes. See Contract/schema.
+// The parts of the wire contract that the shim reads and writes. See contract/schema in oversire/cli.
 
 struct DaemonInfo: Decodable, Sendable {
     struct Listen: Decodable, Sendable { var web: String? }

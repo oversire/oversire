@@ -1,7 +1,0 @@
-{
-  "merged": true,
-  "repos": [{ "name": "api", "result": "merged", "head": "15b901f" }],
-  "removed": false,
-  "notPushed": [],
-  "trackerError": "APP-1: the tracker does not answer."
-}

@@ -1,7 +1,0 @@
-{
-  "title": "Fix the window",
-  "alternatives": ["Repair the window"],
-  "fields": { "Priority": "High" },
-  "project": "CAR",
-  "reason": "The note is about the door project."
-}
