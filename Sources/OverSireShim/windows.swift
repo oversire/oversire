@@ -1,0 +1,75 @@
+import AppKit
+import SwiftUI
+
+/// The windows of the shim. Each one opens once and keeps its state while it is open.
+@MainActor
+final class ShimWindows {
+    private var open: [String: NSWindow] = [:]
+
+    func show(_ title: String, _ view: some View) {
+        let window = open[title].flatMap { $0.isVisible ? $0 : nil } ?? Self.window(title, view)
+        open[title] = window
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func close(_ title: String) { open.removeValue(forKey: title)?.close() }
+
+    static func window(_ title: String, _ view: some View) -> NSWindow {
+        let window = NSWindow(contentViewController: NSHostingController(rootView: view))
+        window.title = title
+        window.styleMask = [.titled, .closable]
+        window.isReleasedWhenClosed = false
+        window.center()
+        return window
+    }
+}
+
+/// Pairs a Mac that has no daemon with the home.
+struct PairView: View {
+    let pair: (String, String) async throws -> Void
+    let done: () -> Void
+
+    @State private var host = ""
+    @State private var code = ""
+    @State private var problem = ""
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("On the home: Machines > Add machine, or run `oversire group invite`.")
+                .fixedSize(horizontal: false, vertical: true)
+            TextField("Home machine", text: $host)
+                .accessibilityLabel("Home machine")
+            TextField("Code", text: $code)
+                .accessibilityLabel("Code")
+            if !problem.isEmpty {
+                Label(problem, systemImage: "exclamationmark.triangle")
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel", action: done).keyboardShortcut(.cancelAction)
+                Button(busy ? "Pairing…" : "Pair", action: submit)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(busy || host.isEmpty || code.isEmpty)
+            }
+        }
+        .textFieldStyle(.roundedBorder)
+        .padding(20)
+        .frame(width: 380)
+    }
+
+    private func submit() {
+        busy = true
+        Task {
+            do {
+                try await pair(host, code)
+                done()
+            } catch {
+                problem = error.localizedDescription
+            }
+            busy = false
+        }
+    }
+}
