@@ -1,5 +1,6 @@
 import AppKit
 import Network
+import ServiceManagement
 
 // The menu bar shim (OVERSIRE-1205): the light, the popover, the notices, the hotkeys and the screen capture.
 
@@ -16,6 +17,8 @@ final class Shim: NSObject, NSApplicationDelegate {
     private var hotkeys: Hotkeys!
     private var capturer: SnapCapturer!
     private var outbox: Outbox!
+    private let loginItem = LoginItem()
+    private var updater: Updater!
     private var menu: StatusMenu!
     private var model: PopoverModel!
     private var panel: PopoverPanel!
@@ -64,6 +67,13 @@ final class Shim: NSObject, NSApplicationDelegate {
         }
         hotkeys = Hotkeys(defaults: .standard, appConfig: Self.appConfig.appendingPathComponent("config.json")) { [unowned self] in perform($0) }
         hotkeys.start()
+        loginItem.registerFirstTime(appConfig: Self.appConfig.appendingPathComponent("config.json"), defaults: .standard)
+        updater = Updater(current: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
+                          appURL: Bundle.main.bundleURL, defaults: .standard)
+        updater.ready = { [unowned self] version in
+            notices.own("shim.update", "OverSire \(version) is ready", "Restart OverSire to install it.", [.install, .later])
+        }
+        updater.start()
         show()
         Task {
             await link.start()
@@ -144,7 +154,7 @@ final class Shim: NSObject, NSApplicationDelegate {
         case .unpaired, .refused: nil
         }
         if home == "home" { home = nil }
-        return MenuInfo(look: look, home: home, shortcuts: hotkeys.shortcuts)
+        return MenuInfo(look: look, home: home, shortcuts: hotkeys.shortcuts, loginItem: loginItem.state, update: updater.state)
     }
 
     private func run(_ command: MenuCommand) {
@@ -155,7 +165,10 @@ final class Shim: NSObject, NSApplicationDelegate {
             windows.show(title, PairView(pair: { [link] in try await link.pair(host: $0, code: $1) },
                                          done: { [windows] in windows.close(title) }))
         case .hotkeys: windows.show("Hotkeys", HotkeysView(hotkeys: hotkeys))
-        case .loginItem, .update: break
+        case .loginItem: toggleLoginItem()
+        case .update:
+            if case .ready = updater.state { return updater.install() }
+            Task { if let text = await updater.check() { alert(text) } }
         case .about:
             NSApp.activate(ignoringOtherApps: true)
             NSApp.orderFrontStandardAboutPanel(nil)
@@ -199,8 +212,31 @@ final class Shim: NSObject, NSApplicationDelegate {
         switch action {
         case .reveal: NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)])
         case .delete: Task { await outbox.delete(file) }
-        case .install, .later: break
+        case .install: updater.install()
+        case .later: break
         }
+    }
+
+    private func toggleLoginItem() {
+        do {
+            let state = try loginItem.set(loginItem.state == .off)
+            if state == .needsApproval, alert(state.text, button: "Open System Settings") { SMAppService.openSystemSettingsLoginItems() }
+        } catch {
+            alert("macOS did not accept the change: \(error.localizedDescription)")
+        }
+    }
+
+    /// True when the user takes `button`.
+    @discardableResult
+    private func alert(_ text: String, button: String? = nil) -> Bool {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = text
+        if let button {
+            alert.addButton(withTitle: button)
+            alert.addButton(withTitle: "Cancel")
+        }
+        return alert.runModal() == .alertFirstButtonReturn && button != nil
     }
 
     /// Opens a page of the home. With no home there is no page.
@@ -241,6 +277,99 @@ final class Shim: NSObject, NSApplicationDelegate {
     }
 }
 
+/// Draws each light, and reads one notice and one light from the text below.
+@MainActor
+enum Selftest {
+    private static let notice = """
+    {"id":"need:1","at":"2026-12-24T10:00:00.123456789Z","title":"Question","subtitle":"Fix the build","body":"Which branch?",
+     "thread":"oversire","level":"active","sound":true,"route":"needs/1","buttons":[{"id":"reply","label":"Reply",
+     "call":{"method":"POST","path":"/v1/notices/need:1/press","body":{"button":"reply"}},"input":{"field":"text","placeholder":"Answer"}}]}
+    """
+    private static let light = """
+    {"state":"failed","badge":"cross","pulse":false,"dot":true,"problem":true,"verifyWait":true,"limit":"high","shots":2,"label":"Run failed"}
+    """
+
+    /// `dir` gets one picture of each light, on a light and on a dark menu bar.
+    static func run(_ dir: URL?) -> Bool {
+        do {
+            _ = try JSONDecoder.wire.decode(ShimNotice.self, from: Data(notice.utf8))
+            let marks = try JSONDecoder.wire.decode(StatusLight.self, from: Data(light.utf8))
+            let home = HomeState.live(Home(machine: "mbp", api: HomeLink.local, token: nil, pages: HomeLink.local))
+            func live(_ state: String, _ badge: String) -> LightLook {
+                var next = marks
+                (next.state, next.badge, next.dot, next.problem, next.verifyWait, next.limit) = (state, badge, false, false, false, "")
+                return LightLook.of(home, next, reduceMotion: true)
+            }
+            let looks = [
+                ("plain", live("none", "none")), ("running", live("running", "hourglass")), ("failed", live("failed", "cross")),
+                ("passing", live("passing", "check")), ("marks", LightLook.of(home, marks, reduceMotion: true)),
+                ("offline", LightLook.of(.offline("mbp"), nil, reduceMotion: true)),
+                ("unpaired", LightLook.of(.unpaired, nil, reduceMotion: true)),
+            ]
+            if let dir { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+            for (name, look) in looks {
+                let png = picture(look.image())
+                if let dir { try png?.write(to: dir.appendingPathComponent("light-\(name).png")) }
+                guard png != nil else { return false }
+            }
+            print("selftest: passed, \(looks.count) lights")
+            return true
+        } catch {
+            print("selftest: \(error)")
+            return false
+        }
+    }
+
+    private static func picture(_ image: NSImage) -> Data? {
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 288, pixelsHigh: 144, bitsPerSample: 8, samplesPerPixel: 4,
+                                            hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+        else { return nil }
+        // Points, not pixels, so the light is drawn 8 times larger. Set it before the context reads it.
+        bitmap.size = NSSize(width: 36, height: 18)
+        guard let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        for (x, name, back) in [(0.0, NSAppearance.Name.aqua, NSColor.white), (18.0, .darkAqua, NSColor(white: 0.15, alpha: 1))] {
+            NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
+                let box = NSRect(x: x, y: 0, width: 18, height: 18)
+                back.setFill()
+                box.fill()
+                // A layer of its own, so the gap around a mark does not cut the background.
+                context.cgContext.beginTransparencyLayer(auxiliaryInfo: nil)
+                image.draw(in: box)
+                context.cgContext.endTransparencyLayer()
+            }
+        }
+        return bitmap.representation(using: .png, properties: [:])
+    }
+}
+
+let arguments = CommandLine.arguments
+if let flag = arguments.firstIndex(of: "--selftest") {
+    let dir = arguments.dropFirst(flag + 1).first.map { URL(fileURLWithPath: $0) }
+    exit(Selftest.run(dir) ? 0 : 1)
+}
+if let flag = arguments.firstIndex(of: "--login-item") {
+    let loginItem = LoginItem()
+    do {
+        let state: LoginItemState
+        switch arguments.dropFirst(flag + 1).first {
+        case "on": state = try loginItem.set(true)
+        case "off": state = try loginItem.set(false)
+        case "status", nil: state = loginItem.state
+        default:
+            print("Usage: --login-item on|off|status")
+            exit(2)
+        }
+        print(state.text)
+        if case .unavailable = state { exit(1) }
+        exit(0)
+    } catch {
+        print("macOS did not accept the change: \(error.localizedDescription)")
+        exit(1)
+    }
+}
 // A copy in a slot of Verify does not start. `open` passes no env of the run, so the guard reads the path.
 if Bundle.main.bundlePath.contains("/verify/target/slots/") { exit(0) }
 

@@ -9,6 +9,8 @@ struct MenuInfo {
     /// The name of the home. Nil asks for a pair.
     var home: String?
     var shortcuts: [HotAction: KeyShortcut] = [:]
+    var loginItem = LoginItemState.off
+    var update = Updater.State.idle
 }
 
 /// The light in the menu bar, its menu and the click.
@@ -96,6 +98,19 @@ final class StatusMenu: NSObject {
         menu.addItem(.separator())
         if let home = info.home { add("Home: \(home)", nil) } else { add("Pair with home…", .pair) }
         add("Hotkeys…", .hotkeys)
+        if case .unavailable(let why) = info.loginItem {
+            add("Open at login", nil)
+            menu.items.last?.toolTip = why
+        } else {
+            add("Open at login", .loginItem)
+            menu.items.last?.state = info.loginItem == .on ? .on : info.loginItem == .needsApproval ? .mixed : .off
+        }
+        switch info.update {
+        case .idle: add("Check for updates", .update)
+        case .checking: add("Checking for updates…", nil)
+        case .downloading(let version, let percent): add("Downloading \(version)… \(percent)%", nil)
+        case .ready(let version): add("Restart to install \(version)", .update)
+        }
         add("About OverSire", .about)
         add("Quit OverSire", .quit, key: "q", mask: .command)
         return menu

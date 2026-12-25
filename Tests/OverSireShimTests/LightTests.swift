@@ -46,7 +46,7 @@ final class LightTests: XCTestCase {
                                    target: nil, action: nil)
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
                        ["No runs", "Open OverSire", "New item", "New session", "Take a snap", "Show snap basket (2)",
-                        "Home: mbp", "Hotkeys…", "About OverSire", "Quit OverSire"])
+                        "Home: mbp", "Hotkeys…", "Open at login", "Check for updates", "About OverSire", "Quit OverSire"])
         XCTAssertEqual(menu.items.first { $0.title == "Open OverSire" }?.keyEquivalent, "c")
         XCTAssertTrue(StatusMenu.menu(MenuInfo(look: look, home: nil), target: nil, action: nil).items.contains { $0.title == "Pair with home…" })
     }
