@@ -408,6 +408,7 @@ public struct NotPushed: Codable, Hashable, Sendable {
     public var ahead: Int
     /// The item keys that the commits name. Nil from an older daemon.
     public var items: [String]?
+    public var machine: String?
 
     public init(root: String, repo: String, base: String, ahead: Int, items: [String]? = nil) {
         self.root = root
@@ -418,10 +419,16 @@ public struct NotPushed: Codable, Hashable, Sendable {
     }
 }
 
+public struct ReviewMachine: Codable, Hashable, Sendable {
+    public var machine: String
+    public var error: String?
+}
+
 /// The answer of GET /v1/reviews.
 public struct ReviewsPage: Codable, Hashable, Sendable {
     public var reviews: [ReviewSummary]
     public var notPushed: [NotPushed]
+    public var machines: [ReviewMachine]?
 
     public init(reviews: [ReviewSummary] = [], notPushed: [NotPushed] = []) {
         self.reviews = reviews
@@ -681,6 +688,7 @@ public struct ReviewRound: Codable, Hashable, Sendable, Identifiable {
     public var answeredAt: Date?
     /// The key of the group of the round, in a folded detail.
     public var item: String?
+    public var trackerError: String?
 
     /// The rounds of the parts of a folded detail share numbers.
     public var id: String { (item.map { $0 + "#" } ?? "#") + String(n) }
@@ -800,6 +808,7 @@ public struct SubmitReview: Codable, Hashable, Sendable {
     public var verdict: ReviewVerdict
     public var summary: String?
     public var postToTracker: Bool
+    public var writeTracker: Bool?
     public var launch: AgentLaunchSpec?
 
     public init(kind: ReviewKind? = nil, verdict: ReviewVerdict, summary: String? = nil, postToTracker: Bool, launch: AgentLaunchSpec? = nil) {
@@ -835,6 +844,7 @@ public struct MergeRequest: Codable, Hashable, Sendable {
     public var items: [String]?
     /// The agent session that asks for the merge. The app never sets it.
     public var caller: MergeCaller?
+    public var setDone: Bool?
     public init(removeGroup: Bool, items: [String]? = nil, caller: MergeCaller? = nil) {
         self.removeGroup = removeGroup
         self.items = items
@@ -880,6 +890,7 @@ public struct MergeResult: Codable, Hashable, Sendable {
     public var removed: Bool
     public var error: String?
     public var notPushed: [NotPushed]
+    public var trackerError: String?
 
     public init(merged: Bool, repos: [RepoMerge], removed: Bool = false, error: String? = nil, notPushed: [NotPushed] = []) {
         self.merged = merged
