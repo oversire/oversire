@@ -26,6 +26,11 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v5)],
             linkerSettings: ["Cocoa", "UserNotifications", "Network", "Carbon", "WebKit", "ScreenCaptureKit", "Speech", "CoreImage", "ServiceManagement"].map { .linkedFramework($0) }
         ),
+        // The menu bar shim (OVERSIRE-1205). It imports no target of this package.
+        .executableTarget(name: "OverSireShim",
+                          linkerSettings: ["Cocoa", "UserNotifications", "Network", "Carbon", "ScreenCaptureKit", "ServiceManagement"].map { .linkedFramework($0) }),
+        .testTarget(name: "OverSireShimTests", dependencies: ["OverSireShim"]),
+
         .target(name: "OverSireTestKit", dependencies: ["OverSireCore", "OverSireSync", "OverSireAI"]),
 
         .testTarget(name: "OverSireAppTests", dependencies: ["OverSireApp", "OverSireSync", "OverSireTestKit", "RuntimeDaemon"], exclude: ["Fixtures"], swiftSettings: [.swiftLanguageMode(.v5)]),

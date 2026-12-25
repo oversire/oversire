@@ -98,7 +98,7 @@ jobs:
           persist-credentials: false
       - name: Layer rules
         run: |
-          # Only OverSireApp may import AppKit.
-          ! grep -rlE "^import (Cocoa|AppKit)" Sources --include=*.swift | grep -v "^Sources/OverSireApp/"
+          # Only OverSireApp and the shim may import AppKit.
+          ! grep -rlE "^import (Cocoa|AppKit)" Sources --include=*.swift | grep -vE "^Sources/(OverSireApp|OverSireShim)/"
           # The daemon runs Orca. No Swift source runs the orca CLI.
           ! grep -rnE 'bin/orca|run\(\s*"orca"|"/usr/bin/env",\s*\["orca"' Sources --include=*.swift
