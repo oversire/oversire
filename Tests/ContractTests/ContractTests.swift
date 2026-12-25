@@ -11,7 +11,6 @@ final class ContractTests: XCTestCase {
     // Fixture folder → Swift type, only for the types that the app has.
     static let types: [String: @Sendable (Data) throws -> Data] = [
         "provider-event": roundTrip(ProviderEvent.self),
-        "app-call": roundTrip(AppCall.self),
         "app-call-result": roundTrip(AppCallResult.self),
         "vendor-run-args": roundTrip(VendorRunArgs.self),
         "vendor-run-output": roundTrip(VendorRunOutput.self),
@@ -29,7 +28,6 @@ final class ContractTests: XCTestCase {
         "vendor-refresh-answer": roundTrip(VendorRefreshAnswer.self),
         "member-call": roundTrip(MemberCall.self),
         "member-call-request": roundTrip(MemberCallRequest.self),
-        "member-call-frame": roundTrip(MemberCallFrame.self),
         "open-route-frame": roundTrip(OpenRouteFrame.self),
         "app-presence": roundTrip(AppPresence.self),
         "open-request": roundTrip(OpenRequest.self),
@@ -331,17 +329,17 @@ final class ContractTests: XCTestCase {
     // Schema file → x-oversire-schema. store.json is 2: QueueLane lost lastStarted and error.
     // jobs.json and suggestion.json are 2: the job kind and the proposal type sequence became plan.
     // daemon.json is 3: the phase limited. daemon.json was 2: the worker types went away (OVERSIRE-322). actions.json is 2: the relation kind duplicate (OVERSIRE-336).
-    // app-call.json is 2: landMerges became shipMerges (OVERSIRE-789). artifact.json is 2: the Trebi target went away (OVERSIRE-964).
+    // app-call.json is 3: the app-call relay went away (OVERSIRE-1185). artifact.json is 2: the Trebi target went away (OVERSIRE-964).
     // artifact.json is 3: an artifact has its own id and a list of tickets in place of one key (OVERSIRE-968).
     static let versions: [String: Int] = [
         "refs.json": 1, "provider-event.json": 1, "actions.json": 2, "ai-task.json": 1, "account.json": 1,
         "store.json": storeSchemaVersion, "jobs.json": jobsSchemaVersion, "suggestion.json": suggestionSchemaVersion, "work-order.json": workOrderSchemaVersion, "memory.json": 1,
         "billing.json": 1, "ai-endpoint.json": 1, "runner.json": 1, "session-digest.json": 1, "daemon.json": 3,
         "session-stream.json": 1, "groom.json": 1, "runbook.json": 1, "conduct.json": 1, "review.json": 1,
-        "event.json": 1, "event-kinds.json": 1, "app-call.json": 2, "mirror.json": 1, "ci.json": 1,
+        "event.json": 1, "event-kinds.json": 1, "app-call.json": 3, "mirror.json": 1, "ci.json": 1,
         "link.json": 1,
         "verify-run.json": 1, "test-map.json": 1, "verify-finding.json": 1, "ci-stats.json": 1, "verify-stats.json": 1,
-        "verify-findings-ai.json": 1, "cli-access.json": 1, "alerts.json": 1,
+        "verify-findings-ai.json": 1, "alerts.json": 1,
         "agent-account.json": 1, "approvals.json": 1, "token-usage.json": 1, "agent-span.json": 1, "agents.json": 1, "prices.json": 1,
         "artifact.json": 3, "arbor.json": 1,
         "pace.json": 1, "vendor-data.json": 1,
