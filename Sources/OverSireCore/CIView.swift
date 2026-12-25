@@ -208,6 +208,13 @@ public struct CIRunView: Codable, Hashable, Sendable {
     public var etaS: Int?
     public var jobs: [Job]?
     public var failures: [CIFailureView]?
+    // A list of runs has the next six fields.
+    public var repo: String?
+    public var number: Int?
+    public var title: String?
+    public var item: String?
+    public var ignored: Bool?
+    public var flaky: Bool?
 
     public init(_ r: Run) {
         self.init(id: r.id, attempt: r.attempt ?? 1, name: r.name, workflow: r.workflowName, status: r.status, conclusion: r.conclusion,
@@ -216,7 +223,9 @@ public struct CIRunView: Codable, Hashable, Sendable {
 
     public init(id: String, attempt: Int, name: String, workflow: String? = nil, status: String, conclusion: String? = nil,
                 branch: String, sha: String, event: String, url: String, startedAt: String? = nil, updatedAt: String,
-                durationS: Int? = nil, etaS: Int? = nil, jobs: [Job]? = nil, failures: [CIFailureView]? = nil) {
+                durationS: Int? = nil, etaS: Int? = nil, jobs: [Job]? = nil, failures: [CIFailureView]? = nil,
+                repo: String? = nil, number: Int? = nil, title: String? = nil, item: String? = nil, ignored: Bool? = nil,
+                flaky: Bool? = nil) {
         self.id = id
         self.attempt = attempt
         self.name = name
@@ -233,6 +242,12 @@ public struct CIRunView: Codable, Hashable, Sendable {
         self.etaS = etaS
         self.jobs = jobs
         self.failures = failures
+        self.repo = repo
+        self.number = number
+        self.title = title
+        self.item = item
+        self.ignored = ignored
+        self.flaky = flaky
     }
 }
 

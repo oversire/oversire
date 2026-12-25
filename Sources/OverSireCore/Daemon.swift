@@ -417,7 +417,7 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public var home: MachineName?
     public var device: String?              // set only on a call with a credential
     public var update: DaemonUpdate?
-    public var features: [String]?          // launch-env, agent-secrets, app-calls, mirror, member-calls, mirror-ci, ci, ci-history, ci-redirect, ci-stats, verify, verify-findings, verify-findings-ai, links, cloud-alerts, approvals, arbor, keep-going, usage, agent-defs, prices, agent-time, agent-time-tie, cli-clients, usage-limit
+    public var features: [String]?          // launch-env, agent-secrets, mirror, member-calls, mirror-ci, ci, ci-history, ci-redirect, ci-stats, verify, verify-findings, verify-findings-ai, links, cloud-alerts, approvals, arbor, keep-going, usage, agent-defs, prices, agent-time, agent-time-tie, cli-clients, usage-limit
     public var listen: Listen
     public var alerts: DaemonAlerts?
     /// The Arbor hub of this machine. Nil on an old daemon.
@@ -427,7 +427,6 @@ public struct DaemonInfo: Codable, Hashable, Sendable {
     public static let launchEnv = "launch-env"
     public static let launchTabs = "launch-tabs"
     public static let agentSecrets = "agent-secrets"
-    public static let appCalls = "app-calls"
     public static let mirror = "mirror"
     public static let memberCalls = "member-calls"
     public static let ci = "ci"
@@ -542,29 +541,6 @@ public struct VendorAccountRefusal: Codable, Sendable, Equatable {
     }
 }
 
-/// One action that a CLI command asks the app to run (app-call.json AppCall). The local daemon sends it.
-public struct AppCall: Codable, Hashable, Sendable {
-    public var id: String
-    public var action: String
-    public var args: JSONValue
-    /// The agent that ran the command. Nil: a human.
-    public var agent: String?
-    /// The command words without the args, for example `item create`. The app does not use it.
-    public var command: String?
-    /// The paired CLI on another machine that sent the call. Nil: the CLI of this Mac.
-    public var client: MemberCaller?
-
-    public init(id: String, action: String, args: JSONValue = .object([:]), agent: String? = nil, command: String? = nil,
-                client: MemberCaller? = nil) {
-        self.id = id
-        self.action = action
-        self.args = args
-        self.agent = agent
-        self.command = command
-        self.client = client
-    }
-}
-
 /// The body of PUT /v1/app/settings (daemon.json AppOpenSettings).
 public struct AppOpenSettings: Codable, Hashable, Sendable {
     public var autoOpen: Bool
@@ -623,7 +599,7 @@ public struct AppOpenRequest: Codable, Hashable, Sendable {
     }
 }
 
-/// The answer of the app to one AppCall (app-call.json AppCallResult).
+/// The answer of one action (app-call.json AppCallResult).
 public struct AppCallResult: Codable, Hashable, Sendable {
     public enum Status: String, Codable, Sendable { case ok, failed, notAllowed }
 
@@ -637,13 +613,6 @@ public struct AppCallResult: Codable, Hashable, Sendable {
         self.status = status
         self.summary = summary
         self.data = data
-    }
-}
-
-extension DaemonClient {
-    /// POST /v1/app-calls/{id}/result on the local daemon.
-    public func send(_ result: AppCallResult) async throws {
-        _ = try await send(json("POST", "/v1/app-calls/\(Self.escape(result.id))/result", result))
     }
 }
 
@@ -679,7 +648,7 @@ public struct MemberCLI: Codable, Hashable, Sendable {
     public init(agent: String? = nil) { self.agent = agent }
 }
 
-/// One action for the source app, from a client app (app-call.json MemberCall). The home daemon sends it.
+/// One action of a client app (app-call.json MemberCall). The home daemon runs it.
 public struct MemberCall: Codable, Hashable, Sendable {
     public var id: String
     public var action: String
@@ -697,35 +666,17 @@ public struct MemberCall: Codable, Hashable, Sendable {
     }
 }
 
-/// The frame of the daemon on the WebSocket of the source app (app-call.json MemberCallFrame).
-public struct MemberCallFrame: Codable, Hashable, Sendable {
-    public var type: String
-    public var call: MemberCall
-
-    public init(call: MemberCall) {
-        self.type = "memberCall"
-        self.call = call
-    }
-}
-
 extension DaemonClient {
-    /// How long a member call waits. The relay waits 60 s for the source app.
+    /// How long a member call waits. The daemon waits 60 s for the action.
     public static let memberCallTimeout: TimeInterval = 65
 
-    /// POST /v1/member-calls on the home daemon. The reply is the AppCallResult of the source app.
-    /// 503: the source app is not open. 504: it did not answer. 429: it is busy. 409 with `home`: StoreNotHome.
+    /// POST /v1/member-calls on the home daemon. The reply is the AppCallResult of the action.
+    /// 504: the action did not end in time. 409 with `home`: StoreNotHome.
     /// 403: forbidden, with the daemon text. The daemon text is the message of each error.
     public func memberCall(_ r: MemberCallRequest) async throws -> AppCallResult {
         var req = try json("POST", "/v1/member-calls", r)
         req.timeoutInterval = Self.memberCallTimeout
         return try await mirrorCall(req)
-    }
-
-    /// POST /v1/member-calls/{id}/result on the home daemon. Only the source app answers.
-    public func send(memberResult result: AppCallResult, id: String) async throws {
-        var req = try json("POST", "/v1/member-calls/\(Self.escape(id))/result", result)
-        req.timeoutInterval = 30
-        _ = try await send(req)
     }
 }
 

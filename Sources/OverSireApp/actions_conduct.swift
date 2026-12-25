@@ -3,8 +3,8 @@ import OverSireCore
 import OverSireAI
 
 // The conductor run actions (OVERSIRE-1151). The runs live on the home daemon (OVERSIRE-1149): a read and a change
-// of a run go to home, and the launch of a conductor goes to the daemon of its machine. The CLI has the `oversire
-// conduct` commands, so each action here is a copy of a command in AppCalls.excluded.
+// of a run go to home, and the launch of a conductor goes to the daemon of its machine. Each action here is a copy of
+// an `oversire conduct` command.
 struct ConductActions {
     let link: ActionLink
     var book: @MainActor @Sendable () -> ConductBook = { CONDUCT }

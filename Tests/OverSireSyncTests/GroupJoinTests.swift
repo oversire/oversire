@@ -54,17 +54,6 @@ final class GroupJoinTests: XCTestCase {
         XCTAssertEqual(m.epoch, "e7c1a9f04b2d4c58")
     }
 
-    func testDecodeAppCall() throws {
-        let call = String(decoding: try contractFixture("app-call", "call"), as: UTF8.self)
-        guard case .appCall(let c)? = DaemonFrame.parse(#"{"type":"appCall","call":"# + call + "}") else {
-            return XCTFail("no appCall frame")
-        }
-        XCTAssertEqual(c.action, "epic.addItems")
-        XCTAssertEqual(c.agent, "codex")
-        XCTAssertEqual(c.args["keys"], .array([.string("OVERSIRE-484"), .string("OVERSIRE-485")]))
-        XCTAssertNil(DaemonFrame.parse(#"{"type":"appCall","call":{"id":"x"}}"#))
-    }
-
     func testAnOpenRouteFrameParsesAndAFrameWithoutAPathGivesNil() throws {
         let frame = String(decoding: try contractFixture("open-route-frame", "frame"), as: UTF8.self)
         guard case .openRoute(let o)? = DaemonFrame.parse(frame) else { return XCTFail("no openRoute frame") }
@@ -73,16 +62,6 @@ final class GroupJoinTests: XCTestCase {
         XCTAssertEqual(o.source, .web)
         XCTAssertEqual(o.daemon, "mbp")
         XCTAssertNil(DaemonFrame.parse(#"{"type":"openRoute","open":{"id":"o-1","source":"cli","daemon":"mbp"}}"#))
-    }
-
-    func testDecodeMemberCall() throws {
-        let call = String(decoding: try contractFixture("member-call", "status"), as: UTF8.self)
-        guard case .memberCall(let c)? = DaemonFrame.parse(#"{"type":"memberCall","call":"# + call + "}") else {
-            return XCTFail("no memberCall frame")
-        }
-        XCTAssertEqual(c.action, "item.setStatus")
-        XCTAssertEqual(c.from.machine, "mba")
-        XCTAssertNil(DaemonFrame.parse(#"{"type":"memberCall","call":{"id":"x"}}"#))
     }
 
     func testReasonUsesTheErrorOfTheBody() {

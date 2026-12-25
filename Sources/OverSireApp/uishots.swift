@@ -2156,7 +2156,7 @@ extension MachinesSnapshot {
         if scene.hasPrefix("machines-mode-") || Self.clientScenes.contains(scene) || Self.workerScenes.contains(scene) {
             // This Mac is mba, a worker of the home mbp.
             let old = [DaemonInfo.launchEnv, DaemonInfo.agentSecrets]
-            let ready = scene != "machines-mode-disabled" ? old + [DaemonInfo.appCalls, DaemonInfo.mirror, DaemonInfo.memberCalls] : old
+            let ready = scene != "machines-mode-disabled" ? old + [DaemonInfo.mirror, DaemonInfo.memberCalls] : old
             s.info = info("mba", "100.71.4.12", roles: ["serve"])
             s.info?.features = ready
             s.features = ["mbp": ready]

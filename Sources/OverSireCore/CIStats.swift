@@ -202,6 +202,8 @@ public struct CIStats: Codable, Hashable, Sendable {
     public var runnerWait: RunnerWait
     public var rerunTop: RerunTop?
     public var releaseShare: Double
+    /// The Markdown report, only when the caller asks for it.
+    public var report: String?
 
     public init(days: Int, org: String? = nil, since: Date, until: Date, previousDays: Int? = nil, current: CITotals, previous: CITotals,
                 daily: [Day] = [], byTrigger: [Trigger] = [], weekly: [Week] = [], repos: [CIRepoStats] = [], workflows: [Workflow] = [],
