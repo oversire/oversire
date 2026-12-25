@@ -6,7 +6,10 @@ echo "Building OverSire..."
 # BUILD_ONLY=1 compiles the release binaries, prints their paths and stops.
 # PREBUILT="<bin> ..." packages ready binaries and skips the compile.
 # WMO=1 turns whole-module optimization on for release. It is off by default, to save build time.
+# SHIM=1 packages the menu bar shim in place of the app. It never installs.
 CONFIG="${CONFIG:-release}"
+PRODUCT=oversire
+if [ "$SHIM" = 1 ]; then NO_RESTART=1; PRODUCT=OverSireShim; fi
 if [ "$CONFIG" = debug ]; then
   if [ -n "$ARCHS" ] || [ -n "$BUILD_ONLY" ] || [ -n "$PREBUILT" ]; then
     echo "CONFIG=debug does not work with ARCHS, BUILD_ONLY or PREBUILT." >&2
@@ -29,14 +32,14 @@ if [ -n "$PREBUILT" ]; then
     BINS+=("$bin")
   done
 elif [ "$CONFIG" = debug ]; then
-  swift build --product oversire
-  BINS+=("$(swift build --show-bin-path)/oversire")
+  swift build --product "$PRODUCT"
+  BINS+=("$(swift build --show-bin-path)/$PRODUCT")
 else
   WMO_FLAG=(-Xswiftc -no-whole-module-optimization)
   [ "$WMO" = 1 ] && WMO_FLAG=()
   for arch in ${ARCHS:-$(uname -m)}; do
-    swift build -c release --triple "$arch-apple-macosx13.0" -Xswiftc -Osize "${WMO_FLAG[@]}" --product oversire
-    BINS+=(".build/$arch-apple-macosx/release/oversire")
+    swift build -c release --triple "$arch-apple-macosx13.0" -Xswiftc -Osize "${WMO_FLAG[@]}" --product "$PRODUCT"
+    BINS+=(".build/$arch-apple-macosx/release/$PRODUCT")
   done
   if [ -n "$BUILD_ONLY" ]; then
     printf '%s\n' "${BINS[@]}"
