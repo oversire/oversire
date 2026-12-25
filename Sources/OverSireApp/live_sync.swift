@@ -111,16 +111,12 @@ final class LiveSync {
     /// The last burst of events. The window footer shows one ring for it.
     private(set) var lastBurstAt: Date?
     var bus: ChangeBus = .shared
-    /// Runs the CLI calls of the local daemon. Nil: the calls time out.
-    var appCalls: ((MachineLink) -> AppCalls?)?
     /// The link to the local daemon connected. Runs after each connect.
     var onLocalLive: ((MachineLink) -> Void)?
     /// A mirror frame of the group home. A client pulls then.
     var onMirror: (() -> Void)?
     /// A test map changed on the group home.
     var onTestMap: ((TestMapFrame) -> Void)?
-    /// A click of a client for this app. It comes only from the group home, and only the app that leads runs it.
-    var onMemberCall: ((MemberCall, MachineLink) -> Void)?
     /// A link click for this app, from any linked daemon. The owner lease does not apply.
     var onOpenRoute: ((OpenRoute, MachineLink) -> Void)?
 
@@ -263,14 +259,6 @@ final class LiveSync {
                     DispatchQueue.main.async { [weak self] in
                         if self?.group?.isHome(machine: machine, local: l.local) == true { self?.onTestMap?(f) }
                     }
-                case .memberCall(let c)?:
-                    DispatchQueue.main.async { [weak self] in
-                        guard let self, self.group?.isHome(machine: machine, local: l.local) == true else {
-                            log.info("member call refused id=\(c.id, privacy: .public) from=\(c.from.machine, privacy: .public)")
-                            return
-                        }
-                        self.onMemberCall?(c, l)
-                    }
                 case .openRoute(let o)?:
                     DispatchQueue.main.async { [weak self] in self?.onOpenRoute?(o, l) }
                 case .verifyFinding(let f)?:
@@ -286,13 +274,6 @@ final class LiveSync {
                 default: break
                 }
                 guard l.local else { return }
-                if case .appCall(let c)? = DaemonFrame.parse(text) {
-                    DispatchQueue.main.async { [weak self] in
-                        guard let calls = self?.appCalls?(l) ?? nil else { return }
-                        Task { await calls.handle(c) }
-                    }
-                    return
-                }
                 DispatchQueue.main.async { hub.frame(text) }
             })
             healthTasks.append(Task { [weak self] in

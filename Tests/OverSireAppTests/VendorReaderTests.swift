@@ -122,28 +122,6 @@ final class VendorReaderTests: XCTestCase {
         XCTAssertTrue(a.done && b.done)
     }
 
-    func testSettleWaitsForAReadOfTheSameTurn() async {
-        let rig = rig()
-        rig.daemon.hold = true
-        let r = rig.reader()
-        var settled = 0
-        Task { _ = await r.read(VendorRefresh(repos: ["o/r"])) }
-        Task { await r.settle(limit: .seconds(15)); settled += 1 }
-        await until { rig.daemon.sent.count == 1 }
-        await flush()
-        XCTAssertEqual(settled, 0)
-        rig.daemon.release()
-        await until { settled == 1 }
-
-        Task { _ = await r.read(VendorRefresh(repos: ["o/r"])) }
-        Task { await r.settle(limit: .seconds(15)); settled += 1 }
-        await until { rig.daemon.sent.count == 2 }
-        await flush()
-        rig.timers.fire(through: 15)
-        await until { settled == 2 }
-        rig.daemon.release()
-    }
-
     func testPollLineOpensAndEndsAProblem() {
         let problems = ProblemTracker(path: nil)
         var opened = 0

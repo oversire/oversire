@@ -319,7 +319,7 @@ final class ProjectSettingsPageTests: XCTestCase {
     func testClientReviewOldHomeAsksForAnUpdate() async {
         let saved = PROJECTS_CFG
         defer { PROJECTS_CFG = saved }
-        let (page, _) = clientReviewPage { _ in AppCallResult(id: "m", status: .notAllowed, summary: MemberCalls.localRefusal("project.review")) }
+        let (page, _) = clientReviewPage { _ in AppCallResult(id: "m", status: .notAllowed, summary: "No action project.review.") }
         let shown = await shows(page, "Update OverSire on mbp to use this.")
         XCTAssertTrue(shown)
         XCTAssertNotNil(buttons(page.view).first { $0.title == "Retry" })

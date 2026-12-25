@@ -113,12 +113,6 @@ extension ActionCatalog {
         guard let perform = spec(id)?.perform else { return .notAllowed("No action \(id).") }
         return await perform(args)
     }
-
-    /// Runs a call that came in a frame. The app never sends it on, so the action needs a body here.
-    func runFrame(_ id: String, _ args: ActionArgs) async -> ActionResult {
-        guard spec(id)?.perform != nil else { return .notAllowed("Update the OverSire daemon: run oversire update.") }
-        return await run(id, args)
-    }
 }
 
 /// A fixed list of actions.

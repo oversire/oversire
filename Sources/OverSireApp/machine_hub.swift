@@ -81,7 +81,7 @@ final class MachineHub {
         switch DaemonFrame.parse(text) {
         case .joinRequest(let r)?: approvals.handle(r)
         case .joinResult(let r)?: joins.received(r)
-        case .lease?, .runbookRun?, .conductRun?, .review?, .event?, .appCall?, .mirror?, .memberCall?, .openRoute?, .testMap?, .verifyFinding?, .verifyRun?, .verifyPlacement?, .artifact?, nil: break
+        case .lease?, .runbookRun?, .conductRun?, .review?, .event?, .mirror?, .openRoute?, .testMap?, .verifyFinding?, .verifyRun?, .verifyPlacement?, .artifact?, nil: break
         }
     }
 
