@@ -1,4 +1,0 @@
-{
-  "mode": "off",
-  "reason": "swift test --filter selects tests itself."
-}

@@ -4,8 +4,8 @@ import XCTest
 
 /// The fixtures of the wire contract.
 func fixture<T: Decodable>(_ type: T.Type, _ path: String) throws -> T {
-    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-    return try JSONDecoder.wire.decode(T.self, from: Data(contentsOf: root.appendingPathComponent("Contract/fixtures/\(path)")))
+    let tests = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+    return try JSONDecoder.wire.decode(T.self, from: Data(contentsOf: tests.appendingPathComponent("fixtures/\(path)")))
 }
 
 final class LightTests: XCTestCase {
