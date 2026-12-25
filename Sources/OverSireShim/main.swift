@@ -5,12 +5,17 @@ import Network
 
 @MainActor
 final class Shim: NSObject, NSApplicationDelegate {
-    private let link = HomeLink(transport: URLSessionTransport(), secrets: Keychain(), defaults: .standard,
-                                configDir: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/oversire"))
+    /// The folder of the app. A Mac that ran it keeps its group, its hotkeys and its login item.
+    private static let appConfig = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".config/oversire")
+
+    private let link = HomeLink(transport: URLSessionTransport(), secrets: Keychain(), defaults: .standard, configDir: appConfig)
     private let windows = ShimWindows()
     private let network = NWPathMonitor()
     private let center = SystemNotices()
     private var notices: Notices!
+    private var hotkeys: Hotkeys!
+    private var capturer: SnapCapturer!
+    private var outbox: Outbox!
     private var menu: StatusMenu!
     private var model: PopoverModel!
     private var panel: PopoverPanel!
@@ -42,11 +47,23 @@ final class Shim: NSObject, NSApplicationDelegate {
         notices = Notices(center: center, settled: { [unowned self] in await settled() },
                           press: { [link] in try await link.press($0, field: $1, text: $2) },
                           open: { [unowned self] route in open { $0.page(route: route) } },
-                          act: { _, _ in })
+                          act: { [unowned self] action, file in act(action, file) })
         center.center.delegate = notices
         center.center.requestAuthorization(options: [.alert, .sound]) { [weak self] _, _ in
             Task { @MainActor in self?.sendClient() }
         }
+        outbox = Outbox(
+            dir: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("OverSire/unsent"),
+            group: { [link] in await link.groupID },
+            upload: { [link] in try await link.upload($0.data, type: $0.type, app: $0.app, title: $0.title, kind: $0.kind) },
+            report: { [weak self] in await self?.report($0) })
+        capturer = SnapCapturer { [unowned self] shot, more in
+            Task {
+                if let basket = await outbox.send(shot), !more { open { $0.page(route: "snap/\(basket)") } }
+            }
+        }
+        hotkeys = Hotkeys(defaults: .standard, appConfig: Self.appConfig.appendingPathComponent("config.json")) { [unowned self] in perform($0) }
+        hotkeys.start()
         show()
         Task {
             await link.start()
@@ -96,7 +113,10 @@ final class Shim: NSObject, NSApplicationDelegate {
             model.state = next
             show()
             if case .connecting = next { return }
-            if next.home != nil { sendClient() }
+            if next.home != nil {
+                sendClient()
+                Task { await outbox.flush() }
+            }
             let run = waiting
             waiting = []
             run.forEach { $0() }
@@ -124,8 +144,7 @@ final class Shim: NSObject, NSApplicationDelegate {
         case .unpaired, .refused: nil
         }
         if home == "home" { home = nil }
-        return MenuInfo(look: look, home: home,
-                        shortcuts: Dictionary(uniqueKeysWithValues: HotAction.allCases.map { ($0, $0.defaultShortcut) }))
+        return MenuInfo(look: look, home: home, shortcuts: hotkeys.shortcuts)
     }
 
     private func run(_ command: MenuCommand) {
@@ -135,7 +154,8 @@ final class Shim: NSObject, NSApplicationDelegate {
             let title = "Pair with home"
             windows.show(title, PairView(pair: { [link] in try await link.pair(host: $0, code: $1) },
                                          done: { [windows] in windows.close(title) }))
-        case .hotkeys, .loginItem, .update: break
+        case .hotkeys: windows.show("Hotkeys", HotkeysView(hotkeys: hotkeys))
+        case .loginItem, .update: break
         case .about:
             NSApp.activate(ignoringOtherApps: true)
             NSApp.orderFrontStandardAboutPanel(nil)
@@ -146,9 +166,40 @@ final class Shim: NSObject, NSApplicationDelegate {
     private func perform(_ action: HotAction) {
         switch action {
         case .open: open { $0.ui("") }
-        case .newItem: open { $0.ui("work?new=item") }
+        case .newItem: newItem()
         case .newSession: open { $0.ui("sessions/new") }
-        case .snap, .basket: open { $0.ui("snap") }
+        case .snap:
+            // A shot with no pair has no home to go to.
+            if case .unpaired = state { return notices.own("shim.offline", look.label.sentence, "") }
+            capturer.start()
+        case .basket: open { $0.ui("snap") }
+        }
+    }
+
+    /// The New item page, with the clipboard text when the option is on. The text goes to the home, not into the URL.
+    private func newItem() {
+        let page = "work?new=item"
+        guard hotkeys.clipboard, state.home != nil, let text = NSPasteboard.general.shareableText else { return open { $0.ui(page) } }
+        Task {
+            let id = (try? await link.handoff(text))?.addingPercentEncoding(withAllowedCharacters: .alphanumerics)
+            open { $0.ui(id.map { "\(page)&text=\($0)" } ?? page) }
+        }
+    }
+
+    private func report(_ problem: Outbox.Problem) {
+        switch problem {
+        case .kept: notices.own("shim.capture", "Screenshot not sent", "OverSire keeps it and sends it when the home answers.")
+        case .full: notices.own("shim.capture.full", "Screenshot not kept", "Too many unsent screenshots wait on this Mac.")
+        case .rejected(let file, let text):
+            notices.own("shim.capture.\(file)", "Screenshot not sent", text, [.reveal, .delete], file: file)
+        }
+    }
+
+    private func act(_ action: ShimAction, _ file: String) {
+        switch action {
+        case .reveal: NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)])
+        case .delete: Task { await outbox.delete(file) }
+        case .install, .later: break
         }
     }
 

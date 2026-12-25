@@ -73,3 +73,47 @@ struct PairView: View {
         }
     }
 }
+
+/// One row for each hotkey, and the clipboard option.
+struct HotkeysView: View {
+    @ObservedObject var hotkeys: Hotkeys
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(HotAction.allCases, id: \.self) { action in
+                HStack {
+                    Text(action.title).frame(width: 140, alignment: .leading)
+                    Recorder(shortcut: hotkeys.shortcuts[action] ?? .none, name: action.title,
+                             set: { hotkeys.set(action, $0) }, recording: hotkeys.suspend)
+                        .frame(width: 130)
+                    Spacer()
+                    Button("Clear") { hotkeys.set(action, .none) }.accessibilityLabel("Clear \(action.title)")
+                    Button("Default") { hotkeys.set(action, action.defaultShortcut) }.accessibilityLabel("Default \(action.title)")
+                }
+                if let problem = hotkeys.problems[action] {
+                    Label(problem, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.vermillion).font(.system(size: 12))
+                }
+            }
+            Divider()
+            Toggle("Put the clipboard text in a new item", isOn: $hotkeys.clipboard)
+        }
+        .padding(20)
+        .frame(width: 460)
+    }
+}
+
+private struct Recorder: NSViewRepresentable {
+    var shortcut: KeyShortcut
+    var name: String
+    var set: (KeyShortcut) -> Void
+    var recording: (Bool) -> Void
+
+    func makeNSView(context: Context) -> ShortcutField { ShortcutField() }
+
+    func updateNSView(_ field: ShortcutField, context: Context) {
+        field.shortcut = shortcut
+        field.onChange = set
+        field.onRecording = recording
+        field.setAccessibilityLabel("Shortcut for \(name), \(shortcut.label)")
+    }
+}
