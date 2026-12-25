@@ -39,10 +39,16 @@ struct PairView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("On the home: Machines > Add machine, or run `oversire group invite`.")
                 .fixedSize(horizontal: false, vertical: true)
-            TextField("Home machine", text: $host)
-                .accessibilityLabel("Home machine")
-            TextField("Code", text: $code)
-                .accessibilityLabel("Code")
+            Grid(alignment: .leading) {
+                GridRow {
+                    Text("Home machine").accessibilityHidden(true)
+                    TextField("", text: $host).accessibilityLabel("Home machine")
+                }
+                GridRow {
+                    Text("Code").accessibilityHidden(true)
+                    TextField("", text: $code).accessibilityLabel("Code")
+                }
+            }
             if !problem.isEmpty {
                 Label(problem, systemImage: "exclamationmark.triangle")
                     .fixedSize(horizontal: false, vertical: true)

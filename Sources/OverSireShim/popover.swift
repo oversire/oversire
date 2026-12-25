@@ -236,6 +236,9 @@ struct PopoverView: View {
             VStack(spacing: 10) {
                 Image(systemName: "questionmark.circle").font(.system(size: 34)).foregroundStyle(Tone.mute).accessibilityHidden(true)
                 Text(note).font(.headline).multilineTextAlignment(.center)
+                if note.hasPrefix("No connection") {
+                    Text("OverSire shows no old state. It connects again by itself.").foregroundStyle(Tone.mute).multilineTextAlignment(.center)
+                }
             }
             .padding(30)
         case .tabs:
