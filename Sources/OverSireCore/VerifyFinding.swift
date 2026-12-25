@@ -83,6 +83,8 @@ public struct VerifyFinding: Codable, Hashable, Sendable, Identifiable {
     public var steps: [String]?
     public var aiAt: Date?
     public var aiModel: String?
+    /// The text of Copy prompt, only in the answer for one finding.
+    public var prompt: String?
 
     public init(id: String, repo: String, detector: String, severity: VerifySeverity, state: VerifyFindingState, title: String,
                 evidence: VerifyEvidence, minutes30d: Double? = nil, fix: VerifyFixKind? = nil, reason: String? = nil,
