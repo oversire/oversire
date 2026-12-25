@@ -9,12 +9,8 @@ on:
     # These files are not in the app. A change to them only must not restart every install.
     paths-ignore:
       - '**.md'
-      - 'docs/**'
-      - 'screenshots/**'
-      - 'assets/**'
       - 'LICENSE'
       - 'update.sh'
-      - 'Contract/**'
       - 'Tests/**'
   workflow_dispatch:
 
@@ -39,7 +35,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # The pinned packages need Swift 6.2 or later.
       - name: Select Xcode
         # DEVELOPER_DIR, not sudo xcode-select: the self-hosted Mac has no sudo without a password.
         run: |
@@ -52,15 +47,6 @@ jobs:
           done
           echo "::error::Xcode $v is not installed."
           exit 1
-
-      - name: SwiftPM cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .build/repositories
-            ~/Library/Caches/org.swift.swiftpm
-          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
-          restore-keys: spm-${{ runner.os }}-
 
       - name: Test
         run: swift test
@@ -80,7 +66,6 @@ jobs:
         with:
           persist-credentials: false
 
-      # The pinned packages need Swift 6.2 or later.
       - name: Select Xcode
         # DEVELOPER_DIR, not sudo xcode-select: the self-hosted Mac has no sudo without a password.
         run: |
@@ -93,15 +78,6 @@ jobs:
           done
           echo "::error::Xcode $v is not installed."
           exit 1
-
-      - name: SwiftPM cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .build/repositories
-            ~/Library/Caches/org.swift.swiftpm
-          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
-          restore-keys: spm-${{ runner.os }}-
 
       - name: Build
         env:
@@ -132,7 +108,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # The pinned packages need Swift 6.2 or later.
       - name: Select Xcode
         # DEVELOPER_DIR, not sudo xcode-select: the self-hosted Mac has no sudo without a password.
         run: |

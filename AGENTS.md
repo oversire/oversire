@@ -2,27 +2,17 @@
 
 Rules for coding agents in this repository. Also read CONTRIBUTING.md and the AGENTS.md of the workspace root.
 
-The Swift app is frozen since 2026-12-23. Read "The Swift app is frozen" in the root AGENTS.md before you change a file in Sources/. Only the changes in that list are permitted.
+This repo is the macOS shim. Read "Browser UI and shim" in the root AGENTS.md before you change a file in `Sources/`. A function that a browser can do goes into the web UI in `cli`, not here. The shim has no vendor code, no action code and no settings other than its own.
 
-CLI parity: The app catalog gets no new `ActionSpec`. A new operation is a daemon route with a command in `cli`. See "CLI parity" in the root AGENTS.md.
-
-`Contract/` is a byte copy of `cli/contract/`. Do not edit it here.
+The tests decode byte copies of three fixture folders of `cli/contract/fixtures/` in `Tests/OverSireShimTests/fixtures/`: `notice`, `status-light` and `popover`. Do not edit them here.
 
 ## Build and test
 
-- Run only the impacted tests: the tests of the code that you change, of the direct callers of a changed exported name, and of the readers of a changed shared file (a contract, a schema, a fixture). They must cover each changed behavior. Do not run all tests. CI runs them.
-- Use `swift test --filter <TestTarget>`, for example `OverSireAppTests` or `ContractTests`. A test class name is faster.
-- Do not run `swift build` before `swift test`. `swift test` builds the code that it needs.
-- Do not use `swift test --parallel`.
-- For the selftest and `--uishots`, use the debug bundle: `CONFIG=debug NO_RESTART=1 ./build.sh`, then `OverSire.app/Contents/MacOS/oversire --selftest`. Markdown views need the bundle.
-- Use the release build (`NO_RESTART=1 ./build.sh`) only to install the app or to examine a problem of the release build.
-- Release builds do not use whole-module optimization. `WMO=1 ./build.sh` turns it on.
+- Run `swift test`. A test class name in `--filter` is faster. Do not run `swift build` before `swift test`. Do not use `--parallel`.
+- For the selftest, use the debug bundle: `CONFIG=debug NO_RESTART=1 ./build.sh`, then `OverSire.app/Contents/MacOS/oversire --selftest [dir]`. With `dir`, it writes a picture of each status light.
+- Without `NO_RESTART=1`, `build.sh` stops the running shim, replaces the installed copy and starts it. Do not use it that way in a worktree group.
 
 ## Tests
 
-- Do not wait for a timeout to show that nothing occurs. Wait for a signal, or drain the work, then examine the result. For example, `EventDesk.settled()`.
-- Inject time. Use the `now` closures, the `after` timer of `ProjectStore` (`ManualTimers` in the tests) or the `pause` of `MachineHub`.
-- Do not use `Task.sleep` or `DispatchQueue.asyncAfter` with a real delay in a test.
-- Use `Wait.until` to wait for a condition. Do not write a new poll loop.
-- A fake script must stop when its stdin closes. Do not use a long `sleep` in a fake script.
-- Keep each test below 0.3 s. The CI step "Slow tests" lists the slow tests.
+- Use the seams for the Keychain, the home, the notices, the capture and the updater. A test never reads the real Keychain, posts a notice, takes a hotkey, captures the screen or calls GitHub.
+- Do not wait for a timeout to show that nothing occurs. Inject time.

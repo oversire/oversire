@@ -20,7 +20,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The pinned packages need Swift 6.2 or later.
       - name: Select Xcode
         # DEVELOPER_DIR, not sudo xcode-select: the self-hosted Mac has no sudo without a password.
         run: |
@@ -33,14 +32,6 @@ jobs:
           done
           echo "::error::Xcode $v is not installed."
           exit 1
-      - name: SwiftPM cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .build/repositories
-            ~/Library/Caches/org.swift.swiftpm
-          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
-          restore-keys: spm-${{ runner.os }}-
       - name: Test
         shell: bash
         run: |
@@ -63,7 +54,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The pinned packages need Swift 6.2 or later.
       - name: Select Xcode
         # DEVELOPER_DIR, not sudo xcode-select: the self-hosted Mac has no sudo without a password.
         run: |
@@ -76,29 +66,7 @@ jobs:
           done
           echo "::error::Xcode $v is not installed."
           exit 1
-      - name: SwiftPM cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            .build/repositories
-            ~/Library/Caches/org.swift.swiftpm
-          key: spm-${{ runner.os }}-${{ hashFiles('Package.resolved') }}
-          restore-keys: spm-${{ runner.os }}-
       - name: Selftest
         run: |
           CONFIG=debug NO_RESTART=1 CODESIGN_IDENTITY=- ./build.sh
           ./OverSire.app/Contents/MacOS/oversire --selftest
-
-  layers:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Layer rules
-        run: |
-          # Only OverSireApp may import AppKit.
-          ! grep -rlE "^import (Cocoa|AppKit)" Sources --include=*.swift | grep -v "^Sources/OverSireApp/"
-          # The daemon runs Orca. No Swift source runs the orca CLI.
-          ! grep -rnE 'bin/orca|run\(\s*"orca"|"/usr/bin/env",\s*\["orca"' Sources --include=*.swift

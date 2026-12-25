@@ -64,9 +64,6 @@ chmod +x OverSire.app/Contents/MacOS/oversire
 # brand/AppIcon.icns comes from brand/AppIcon.svg. Run brand/make.sh to make it again.
 mkdir -p OverSire.app/Contents/Resources
 cp brand/AppIcon.icns OverSire.app/Contents/Resources/AppIcon.icns
-# Markdown rendering: markdown-it and highlight.js. See assets/markdown/README.md.
-rm -rf OverSire.app/Contents/Resources/markdown
-cp -R assets/markdown OverSire.app/Contents/Resources/markdown
 [ "$CONFIG" = debug ] || strip OverSire.app/Contents/MacOS/oversire
 # A real identity keeps Keychain "Always Allow" valid across rebuilds. Ad-hoc ("-") is the fallback.
 IDENTITY="${CODESIGN_IDENTITY:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)}"
@@ -90,7 +87,6 @@ if [ -n "$RUNNING_APP" ] && [ "$RUNNING_APP" != "$DEST" ] && [ -d "$RUNNING_APP"
   rsync -a --delete OverSire.app/ "$RUNNING_APP/"
   DEST="$RUNNING_APP"
 fi
-# Stop the app after the copy: the daemon opens the app again at once when a call waits (OVERSIRE-1299).
 # The daemon binary is also named oversire. Stop only the app.
 pkill -f '\.app/Contents/MacOS/oversire( |$)' 2>/dev/null && sleep 0.5 || true
 open "$DEST"
