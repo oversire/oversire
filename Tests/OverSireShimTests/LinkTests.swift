@@ -32,4 +32,30 @@ final class LinkTests: XCTestCase {
         }
         XCTAssertEqual(home.page(route: "runs", focus: "a b")?.absoluteString, "https://mbp.example.ts.net:7443/ui/runs")
     }
+
+    func testPlaces() {
+        let base = "https://mbp.example.ts.net:7443"
+        func page(_ text: String) -> Place { .page(URL(string: text)!) }
+        let cases: [(String, Place)] = [
+            ("\(base)/ui/", page("\(base)/ui/")),
+            ("\(base)/ui/work?new=item", page("\(base)/ui/work?new=item")),
+            ("https://MBP.example.ts.net:7443/ui/", page("https://MBP.example.ts.net:7443/ui/")),
+            ("oversire://item/OVERSIRE-400", page("\(base)/ui/item/OVERSIRE-400")),
+            ("oversire://a/b/c/d/e/f", .refuse),
+            ("\(base)/artifacts/x", .browser),
+            ("\(base)/go/runs", .browser),
+            ("\(base)/uix", .browser),
+            ("\(base)/ui/../v1/store", .browser),
+            ("https://mbp.example.ts.net:7691/ui/", .browser),
+            ("http://mbp.example.ts.net:7443/ui/", .browser),
+            ("\(base)@evil.example/ui/", .browser),
+            ("https://github.com/x", .browser),
+            ("mailto:a@b.c", .browser),
+            ("file:///etc/hosts", .refuse),
+            ("javascript:alert(1)", .refuse),
+            ("data:text/html,x", .refuse),
+            ("orca://pair", .refuse),
+        ]
+        for (link, want) in cases { XCTAssertEqual(home.place(URL(string: link)!), want, link) }
+    }
 }

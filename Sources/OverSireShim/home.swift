@@ -10,7 +10,25 @@ struct Home: Equatable, Sendable {
     var pages: URL
 }
 
+/// Where a URL opens.
+enum Place: Equatable { case page(URL), browser, refuse }
+
 extension Home {
+    /// Only the `/ui/` pages of the home are pages of OverSire. A scheme that is not known never opens.
+    func place(_ url: URL) -> Place {
+        func origin(_ url: URL) -> [String?] {
+            let scheme = url.scheme?.lowercased()
+            return [scheme, url.host?.lowercased(), "\(url.port ?? (scheme == "https" ? 443 : 80))"]
+        }
+        let path = url.standardized.path
+        if origin(url) == origin(pages), path == "/ui" || path.hasPrefix("/ui/") { return .page(url) }
+        switch url.scheme?.lowercased() {
+        case "oversire", "cateye": return page(link: url).map(Place.page) ?? .refuse
+        case "http", "https", "mailto": return .browser
+        default: return .refuse
+        }
+    }
+
     /// A page that the shim itself names.
     func ui(_ path: String) -> URL { URL(string: "\(pages.absoluteString)/ui/\(path)")! }
 
