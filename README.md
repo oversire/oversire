@@ -4,10 +4,11 @@
 
 This repo holds the OverSire shim, a small menu bar app. The product is the daemon `oversire` and its web UI, in [oversire/cli](https://github.com/oversire/cli). The shim does only what a browser cannot do well:
 
-- **Status light.** The menu bar icon shows the state of your work with a color, a shape and a word. A click opens a small popover with the tabs of the daemon. A row opens its page in the web UI. A right click opens the menu.
+- **Status light.** The menu bar icon shows the state of your work with a color, a shape and a word. A click opens a small popover with the tabs of the daemon. A row opens its page. A right click opens the menu.
+- **The pages in a window.** The app shows the web UI of the daemon in its own window, with tabs. A link to another site opens in the default browser.
 - **Global hotkeys.** A hotkey opens a page or starts a capture from any app.
 - **Notices.** The shim shows the notices of the daemon as macOS notifications. A click opens the page. A notice can have buttons, for example Reply.
-- **Screen capture.** The shim takes a screenshot, sends it to the daemon and opens the snap basket in the web UI.
+- **Screen capture.** The shim takes a screenshot, sends it to the daemon and opens the snap basket.
 
 The shim uses only Apple frameworks. It has no vendor code, no vendor token and no data of its own.
 
@@ -27,6 +28,23 @@ The shim connects to the daemon of this Mac. On a Mac with no daemon, pair it wi
 
 1. On the home, open **Machines › Add machine** in the web UI, or run `oversire group invite`.
 2. In the menu of the shim, select **Pair with home…**. Type the home machine and the code.
+3. On the home, run `oversire web pair`. Type its 6 digits in the OverSire window. You do this one time, and the window stays signed in.
+
+## The window
+
+A page that a tab shows already opens in that tab. Each other page gets a new tab. A Command click in a page also makes a new tab. The Dock icon shows while a window is open.
+
+To open the pages in the default browser, clear **Open pages in OverSire** in the menu of the status light.
+
+| Key | Action |
+|---|---|
+| ⌘[ and ⌘] | Back and Forward |
+| ⌘R | Reload the page |
+| ⌘+, ⌘- and ⌘0 | Zoom in, zoom out and actual size |
+| ⌘M | Minimize |
+| ⌘W | Close the tab |
+| ⌘Q | Close all windows. The status light stays. |
+| ⌥⌘Q | Quit OverSire |
 
 ## Hotkeys
 
@@ -50,7 +68,7 @@ The hotkeys need no Accessibility permission. A Mac that pairs keeps the credent
 
 ## Updates
 
-A release build reads the latest release of `oversire/oversire` on GitHub each 4 hours. It downloads a newer one and checks the Developer ID signature and the notarization. Then a notice asks you to restart. **Check for updates** in the menu does the same at once. When the new version does not start, the old one comes back.
+A release build looks for the latest release of `oversire/oversire` on GitHub each hour. It downloads a newer one and checks the Developer ID signature and the notarization. Then a notice asks you to restart. **Check for updates** in the menu does the same at once and gives an answer. A restart closes the tabs. When the new version does not start, the old one comes back and a notice tells you.
 
 The daemon updates itself. See [oversire/cli](https://github.com/oversire/cli).
 
