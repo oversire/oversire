@@ -10,20 +10,8 @@ final class Updater {
         case ready(String)  // verified and staged, waits for install()
     }
 
-    struct Release: Decodable, Sendable {
-        struct Asset: Decodable, Sendable {
-            var name: String
-            var url: URL
-            enum CodingKeys: String, CodingKey { case name, url = "browser_download_url" }
-        }
-
-        var tag: String
-        var assets: [Asset]
-        var version: String { tag.hasPrefix("v") ? String(tag.dropFirst()) : tag }
-        enum CodingKeys: String, CodingKey { case tag = "tag_name", assets }
-    }
-
-    typealias Latest = @Sendable () async throws -> Release
+    /// Gives the tag of the latest release.
+    typealias Latest = @Sendable () async throws -> String
     typealias Download = @Sendable (URL, _ progress: @escaping @Sendable (Double) -> Void) async throws -> URL
 
     private struct Failure: LocalizedError {
@@ -31,7 +19,7 @@ final class Updater {
         init(_ text: String) { errorDescription = text }
     }
 
-    private static let interval: TimeInterval = 4 * 3600
+    private static let interval: TimeInterval = 3600
     // The keys of the app, so an update that the app staged stays ready.
     private static let stagedKey = "updateStaged"  // [path, version]
     private static let notifiedKey = "updateNotified"
@@ -46,20 +34,28 @@ final class Updater {
     var changed: () -> Void = {}
     /// Called one time for each version that becomes ready.
     var ready: (String) -> Void = { _ in }
+    /// Called one time at the start after an update that did not install, with the text for the user.
+    var failed: (String) -> Void = { _ in }
     private var staged: URL?
     private var lastCheck = Date.distantPast
     private var loop: Task<Void, Never>?
+    private var running: Task<String, Never>?
 
     init(current: String, appURL: URL, defaults: UserDefaults, latest: Latest? = nil, download: @escaping Download = Updater.fetch) {
         self.current = current
         self.appURL = appURL
         self.defaults = defaults
         self.download = download
-        self.latest = latest ?? { try await Self.github(current) }
+        self.latest = latest ?? Self.github
     }
 
-    /// Checks 15 s after the start, then each 4 hours.
+    /// Checks 15 s after the start, then each hour.
     func start() {
+        // The install script runs after the app ends, so only the next start sees its result.
+        if let version = defaults.string(forKey: Self.updatedKey) {
+            defaults.removeObject(forKey: Self.updatedKey)
+            if Self.isNewer(version, than: current) { failed("OverSire \(version) did not install. The old version is back.") }
+        }
         loop = Task { [weak self] in
             await self?.restore()
             var wait: UInt64 = 15
@@ -68,27 +64,36 @@ final class Updater {
                 wait = 600
                 guard let self else { return }
                 // The wall clock, so the time in sleep counts.
-                if Date().timeIntervalSince(lastCheck) >= Self.interval { _ = await check() }
+                if Date().timeIntervalSince(lastCheck) >= Self.interval { await check() }
             }
         }
     }
 
-    /// Downloads a newer release. Gives the text for a check that the user asked for, when it has nothing to install.
+    /// Downloads a newer release, and gives the answer for the user. A call during a check waits for that check.
     @discardableResult
-    func check() async -> String? {
+    func check() async -> String {
         guard !current.hasSuffix("-dev") else { return "This is a dev build. It does not update." }
-        guard state == .idle else { return nil }
+        if let running { return await running.value }
+        let task = Task { await load() }
+        running = task
+        defer { running = nil }
+        return await task.value
+    }
+
+    private func load() async -> String {
+        if case .ready(let version) = state { return Self.answer(version) }
         state = .checking
         lastCheck = Date()
         do {
-            let release = try await latest()
-            guard Self.isNewer(release.version, than: current), let asset = release.assets.first(where: { $0.name == "OverSire.zip" }) else {
+            let tag = try await latest()
+            let version = String(tag.dropFirst())
+            guard Self.isNewer(version, than: current) else {
                 state = .idle
                 return "OverSire \(current) is up to date."
             }
-            let version = release.version
             state = .downloading(version, 0)
-            let zip = try await download(asset.url) { done in
+            let url = URL(string: "https://github.com/oversire/oversire/releases/download/\(tag)/OverSire.zip")!
+            let zip = try await download(url) { done in
                 Task { @MainActor [weak self] in
                     if case .downloading = self?.state { self?.state = .downloading(version, Int(done * 100)) }
                 }
@@ -97,12 +102,16 @@ final class Updater {
             let app = try await Self.stage(zip: zip, version: version, next: appURL)
             defaults.set([app.path, version], forKey: Self.stagedKey)
             becomeReady(app, version)
-            return nil
+            return Self.answer(version)
         } catch {
             NSLog("OverSire: the update failed: %@", error.localizedDescription)
             state = .idle
             return "The update failed: \(error.localizedDescription)"
         }
+    }
+
+    private static func answer(_ version: String) -> String {
+        "OverSire \(version) is ready. Restart OverSire to install it. Text that you did not send in an open page goes away."
     }
 
     private func becomeReady(_ app: URL, _ version: String) {
@@ -126,11 +135,11 @@ final class Updater {
 
     /// A detached script waits for this process to exit, swaps the bundles and opens the new app. When the new app
     /// does not run after 15 seconds, the script puts the old app back.
-    func install() {
+    func install() throws {
         guard case .ready(let version) = state, let staged else { return }
         let parent = appURL.deletingLastPathComponent().path
         guard !appURL.path.contains("/AppTranslocation/"), FileManager.default.isWritableFile(atPath: parent) else {
-            return NSLog("OverSire: the update cannot write to %@", parent)
+            throw Failure("OverSire cannot replace itself in this folder. Move OverSire to Applications, then try again.")
         }
         let script = """
         pid=$1; app=$2; new=$3; backup="$2.previous"
@@ -143,13 +152,9 @@ final class Updater {
         if pgrep -f "$app/Contents/MacOS/oversire" >/dev/null; then rm -rf "$backup" "$(dirname "$new")"
         else rm -rf "$app"; mv "$backup" "$app"; open "$app"; fi
         """
-        do {
-            try Relauncher(appURL: appURL).relaunch(script: script, args: [staged.path]) {
-                defaults.set(version, forKey: Self.updatedKey)
-                defaults.removeObject(forKey: Self.stagedKey)
-            }
-        } catch {
-            NSLog("OverSire: the installer did not start: %@", error.localizedDescription)
+        try Relauncher(appURL: appURL).relaunch(script: script, args: [staged.path]) {
+            defaults.set(version, forKey: Self.updatedKey)
+            defaults.removeObject(forKey: Self.stagedKey)
         }
     }
 
@@ -163,14 +168,22 @@ final class Updater {
         return false
     }
 
-    private nonisolated static func github(_ current: String) async throws -> Release {
-        var request = URLRequest(url: URL(string: "https://api.github.com/repos/oversire/oversire/releases/latest")!)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        request.setValue("OverSire/\(current)", forHTTPHeaderField: "User-Agent")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard status == 200 else { throw Failure("GitHub returned \(status)") }
-        return try JSONDecoder().decode(Release.self, from: data)
+    /// The tag in the address of a release of this repo. Only a version tag passes, because it goes into the download address.
+    nonisolated static func tag(_ location: String?) -> String? {
+        let match = location?.wholeMatch(of: /https:\/\/github\.com\/oversire\/oversire\/releases\/tag\/(v[0-9]+\.[0-9]+\.[0-9]+)/)
+        return match.map { String($0.1) }
+    }
+
+    private nonisolated static let transport = URLSessionTransport()
+
+    /// The page of the latest release redirects to its tag. It uses no quota of the GitHub API.
+    private nonisolated static func github() async throws -> String {
+        var request = URLRequest(url: URL(string: "https://github.com/oversire/oversire/releases/latest")!)
+        request.httpMethod = "HEAD"
+        let (_, response) = try await transport.send(request)
+        guard response.statusCode == 302 else { throw Failure("GitHub returned \(response.statusCode)") }
+        guard let tag = tag(response.value(forHTTPHeaderField: "Location")) else { throw Failure("GitHub gives no release") }
+        return tag
     }
 
     /// The download to a file that stays until the caller removes it.
@@ -183,7 +196,9 @@ final class Updater {
                 observation = task.progress.observe(\.fractionCompleted) { [progress] value, _ in progress(value.fractionCompleted) }
             }
         }
-        let (file, _) = try await URLSession.shared.download(from: url, delegate: Watch(progress))
+        let (file, response) = try await URLSession.shared.download(from: url, delegate: Watch(progress))
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard status == 200 else { throw Failure("GitHub returned \(status)") }
         let kept = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".zip")
         try FileManager.default.moveItem(at: file, to: kept)
         return kept

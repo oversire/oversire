@@ -73,6 +73,7 @@ final class Shim: NSObject, NSApplicationDelegate {
         updater.ready = { [unowned self] version in
             notices.own("shim.update", "OverSire \(version) is ready", "Restart OverSire to install it.", [.install, .later])
         }
+        updater.failed = { [unowned self] text in notices.own("shim.update.failed", text, "") }
         updater.start()
         show()
         Task {
@@ -167,8 +168,12 @@ final class Shim: NSObject, NSApplicationDelegate {
         case .hotkeys: windows.show("Hotkeys", HotkeysView(hotkeys: hotkeys))
         case .loginItem: toggleLoginItem()
         case .update:
-            if case .ready = updater.state { return updater.install() }
-            Task { if let text = await updater.check() { alert(text) } }
+            Task {
+                let text = await updater.check()
+                guard case .ready = updater.state else { return _ = alert(text) }
+                if alert(text, button: "Restart OverSire") { install() }
+            }
+        case .install: install()
         case .about:
             NSApp.activate(ignoringOtherApps: true)
             NSApp.orderFrontStandardAboutPanel(nil)
@@ -212,9 +217,13 @@ final class Shim: NSObject, NSApplicationDelegate {
         switch action {
         case .reveal: NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: file)])
         case .delete: Task { await outbox.delete(file) }
-        case .install: updater.install()
+        case .install: install()
         case .later: break
         }
+    }
+
+    private func install() {
+        do { try updater.install() } catch { alert("The update failed: \(error.localizedDescription)") }
     }
 
     private func toggleLoginItem() {

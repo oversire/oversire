@@ -1,7 +1,7 @@
 import AppKit
 
 enum MenuCommand: Equatable {
-    case hot(HotAction), pair, hotkeys, loginItem, update, about, quit
+    case hot(HotAction), pair, hotkeys, loginItem, update, install, about, quit
 }
 
 struct MenuInfo {
@@ -109,7 +109,7 @@ final class StatusMenu: NSObject {
         case .idle: add("Check for updates", .update)
         case .checking: add("Checking for updates…", nil)
         case .downloading(let version, let percent): add("Downloading \(version)… \(percent)%", nil)
-        case .ready(let version): add("Restart to install \(version)", .update)
+        case .ready(let version): add("Restart to install \(version)", .install)
         }
         add("About OverSire", .about)
         add("Quit OverSire", .quit, key: "q", mask: .command)
