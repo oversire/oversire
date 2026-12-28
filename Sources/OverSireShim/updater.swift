@@ -1,6 +1,10 @@
 import Foundation
 import Security
 
+extension Bundle {
+    var version: String { object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0" }
+}
+
 /// Downloads signed, notarized releases from GitHub. It installs and restarts only on a click.
 @MainActor
 final class Updater {

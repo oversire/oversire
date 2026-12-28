@@ -46,8 +46,24 @@ final class LightTests: XCTestCase {
                                    target: nil, action: nil)
         XCTAssertEqual(menu.items.filter { !$0.isSeparatorItem }.map(\.title),
                        ["No runs", "Open OverSire", "New item", "New session", "Take a snap", "Show snap basket (2)",
-                        "Home: mbp", "Hotkeys…", "Open at login", "Check for updates", "About OverSire", "Quit OverSire"])
+                        "Home: mbp", "Hotkeys…", "Open at login", "Open pages in OverSire",
+                        "Check for updates", "About OverSire", "Quit OverSire"])
         XCTAssertEqual(menu.items.first { $0.title == "Open OverSire" }?.keyEquivalent, "c")
         XCTAssertTrue(StatusMenu.menu(MenuInfo(look: look, home: nil), target: nil, action: nil).items.contains { $0.title == "Pair with home…" })
+        for on in [true, false] {
+            let menu = StatusMenu.menu(MenuInfo(look: look, webPages: on), target: nil, action: nil)
+            XCTAssertEqual(menu.item(withTitle: "Open pages in OverSire")?.state, on ? .on : .off)
+        }
+    }
+
+    @MainActor func testMainMenu() {
+        let items = StatusMenu.main(target: nil, action: nil).items.flatMap { $0.submenu?.items ?? [] }.filter { !$0.keyEquivalent.isEmpty }
+        func command(_ mask: NSEvent.ModifierFlags) -> MenuCommand? {
+            items.first { $0.keyEquivalent == "q" && $0.keyEquivalentModifierMask == mask }?.representedObject as? MenuCommand
+        }
+        XCTAssertEqual(command(.command), .closeWindows)
+        XCTAssertEqual(command([.command, .option]), .quit)
+        let keys = items.map { "\($0.keyEquivalentModifierMask.rawValue) \($0.keyEquivalent)" }
+        XCTAssertEqual(Set(keys).count, keys.count, "\(keys)")
     }
 }

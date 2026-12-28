@@ -1,7 +1,8 @@
 import AppKit
+import WebKit
 
 enum MenuCommand: Equatable {
-    case hot(HotAction), pair, hotkeys, loginItem, update, install, about, quit
+    case hot(HotAction), pair, hotkeys, loginItem, webPages, update, install, about, closeWindows, quit
 }
 
 struct MenuInfo {
@@ -10,6 +11,7 @@ struct MenuInfo {
     var home: String?
     var shortcuts: [HotAction: KeyShortcut] = [:]
     var loginItem = LoginItemState.off
+    var webPages = true
     var update = Updater.State.idle
 }
 
@@ -105,6 +107,8 @@ final class StatusMenu: NSObject {
             add("Open at login", .loginItem)
             menu.items.last?.state = info.loginItem == .on ? .on : info.loginItem == .needsApproval ? .mixed : .off
         }
+        add("Open pages in OverSire", .webPages)
+        menu.items.last?.state = info.webPages ? .on : .off
         switch info.update {
         case .idle: add("Check for updates", .update)
         case .checking: add("Checking for updates…", nil)
@@ -112,7 +116,69 @@ final class StatusMenu: NSObject {
         case .ready(let version): add("Restart to install \(version)", .install)
         }
         add("About OverSire", .about)
-        add("Quit OverSire", .quit, key: "q", mask: .command)
+        add("Quit OverSire", .quit, key: "q", mask: [.command, .option])
         return menu
+    }
+
+    func mainMenu() -> NSMenu { Self.main(target: self, action: #selector(pick)) }
+
+    /// The menu bar while a web window is open. It also gives the text fields their keys. An item with no target goes to the key window.
+    static func main(target: AnyObject?, action: Selector?) -> NSMenu {
+        let main = NSMenu()
+        func item(_ title: String, _ action: Selector?, _ key: String = "", _ mask: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            item.keyEquivalentModifierMask = mask
+            return item
+        }
+        func own(_ title: String, _ command: MenuCommand, _ key: String = "", _ mask: NSEvent.ModifierFlags = .command) -> NSMenuItem {
+            let item = item(title, action, key, mask)
+            item.target = target
+            item.representedObject = command
+            return item
+        }
+        func add(_ title: String, _ items: [NSMenuItem]) {
+            let item = item(title, nil)
+            item.submenu = NSMenu(title: title)
+            item.submenu?.items = items
+            main.addItem(item)
+        }
+        // "+" is Shift with "=" on most keyboards. The hidden item takes the key without Shift.
+        let plus = item("Zoom In", #selector(WebTab.zoomIn), "=")
+        plus.isHidden = true
+        plus.allowsKeyEquivalentWhenHidden = true
+        add("OverSire", [
+            own("About OverSire", .about),
+            own("Check for Updates…", .update),
+            .separator(),
+            item("Hide OverSire", #selector(NSApplication.hide), "h"),
+            own("Close All Windows", .closeWindows, "q"),
+            own("Quit OverSire", .quit, "q", [.command, .option]),
+        ])
+        add("Edit", [
+            item("Undo", Selector(("undo:")), "z"),
+            item("Redo", Selector(("redo:")), "Z"),
+            .separator(),
+            item("Cut", #selector(NSText.cut), "x"),
+            item("Copy", #selector(NSText.copy(_:)), "c"),
+            item("Paste", #selector(NSText.paste), "v"),
+            item("Select All", #selector(NSText.selectAll), "a"),
+        ])
+        add("View", [
+            item("Back", #selector(WKWebView.goBack(_:)), "["),
+            item("Forward", #selector(WKWebView.goForward(_:)), "]"),
+            item("Reload Page", #selector(WebTab.reloadPage), "r"),
+            .separator(),
+            item("Actual Size", #selector(WebTab.actualSize), "0"),
+            item("Zoom In", #selector(WebTab.zoomIn), "+"),
+            plus,
+            item("Zoom Out", #selector(WebTab.zoomOut), "-"),
+            .separator(),
+            item("Open in Browser", #selector(WebTab.openInBrowser)),
+        ])
+        add("Window", [
+            item("Minimize", #selector(NSWindow.performMiniaturize), "m"),
+            item("Close", #selector(NSWindow.performClose), "w"),
+        ])
+        return main
     }
 }

@@ -20,6 +20,7 @@ final class ShimWindows {
         window.title = title
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
+        window.tabbingMode = .disallowed
         window.center()
         return window
     }

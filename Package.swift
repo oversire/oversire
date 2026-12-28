@@ -11,7 +11,7 @@ let package = Package(
     ],
     targets: [
         .executableTarget(name: "OverSireShim",
-                          linkerSettings: ["Cocoa", "UserNotifications", "Network", "Carbon", "ScreenCaptureKit", "ServiceManagement"].map { .linkedFramework($0) }),
+                          linkerSettings: ["Cocoa", "UserNotifications", "Network", "Carbon", "ScreenCaptureKit", "ServiceManagement", "WebKit"].map { .linkedFramework($0) }),
         .testTarget(name: "OverSireShimTests", dependencies: ["OverSireShim"], exclude: ["fixtures"]),
     ],
     swiftLanguageModes: [.v6]

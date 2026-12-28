@@ -11,6 +11,7 @@ final class Shim: NSObject, NSApplicationDelegate {
 
     private let link = HomeLink(transport: URLSessionTransport(), secrets: Keychain(), defaults: .standard, configDir: appConfig)
     private let windows = ShimWindows()
+    private let web = WebPages(defaults: .standard)
     private let network = NWPathMonitor()
     private let center = SystemNotices()
     private var notices: Notices!
@@ -32,19 +33,20 @@ final class Shim: NSObject, NSApplicationDelegate {
         // Without this, macOS slows the socket.
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
                                                          reason: "OverSire keeps its link to the home.")
-        NSApp.mainMenu = Self.editMenu()
         model = PopoverModel(fetch: { [link] in try await link.popover() },
                              press: { [link] in try await link.press($0, field: $1, text: $2) }, defaults: .standard)
         panel = PopoverPanel(model)
         menu = StatusMenu(info: { [unowned self] in info }, run: { [unowned self] in run($0) },
                           click: { [unowned self] in panel.toggle($0) })
+        NSApp.mainMenu = menu.mainMenu()
+        NSApp.windowsMenu = NSApp.mainMenu?.item(withTitle: "Window")?.submenu
         model.open = { [unowned self] route in
             panel.close()
             open { $0.page(route: route) }
         }
         model.openOverSire = { [unowned self] in
             panel.close()
-            open { $0.ui("") }
+            openOverSire()
         }
         model.more = { [unowned self] in menu.popUp() }
         notices = Notices(center: center, settled: { [unowned self] in await settled() },
@@ -68,8 +70,7 @@ final class Shim: NSObject, NSApplicationDelegate {
         hotkeys = Hotkeys(defaults: .standard, appConfig: Self.appConfig.appendingPathComponent("config.json")) { [unowned self] in perform($0) }
         hotkeys.start()
         loginItem.registerFirstTime(appConfig: Self.appConfig.appendingPathComponent("config.json"), defaults: .standard)
-        updater = Updater(current: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0",
-                          appURL: Bundle.main.bundleURL, defaults: .standard)
+        updater = Updater(current: Bundle.main.version, appURL: Bundle.main.bundleURL, defaults: .standard)
         updater.ready = { [unowned self] version in
             notices.own("shim.update", "OverSire \(version) is ready", "Restart OverSire to install it.", [.install, .later])
         }
@@ -120,6 +121,7 @@ final class Shim: NSObject, NSApplicationDelegate {
         switch event {
         case .state(let next):
             state = next
+            if let home = next.home { web.home = home }
             if next.home == nil { light = nil }
             model.state = next
             show()
@@ -155,7 +157,8 @@ final class Shim: NSObject, NSApplicationDelegate {
         case .unpaired, .refused: nil
         }
         if home == "home" { home = nil }
-        return MenuInfo(look: look, home: home, shortcuts: hotkeys.shortcuts, loginItem: loginItem.state, update: updater.state)
+        return MenuInfo(look: look, home: home, shortcuts: hotkeys.shortcuts, loginItem: loginItem.state,
+                        webPages: web.on, update: updater.state)
     }
 
     private func run(_ command: MenuCommand) {
@@ -167,6 +170,7 @@ final class Shim: NSObject, NSApplicationDelegate {
                                          done: { [windows] in windows.close(title) }))
         case .hotkeys: windows.show("Hotkeys", HotkeysView(hotkeys: hotkeys))
         case .loginItem: toggleLoginItem()
+        case .webPages: web.on.toggle()
         case .update:
             Task {
                 let text = await updater.check()
@@ -177,13 +181,14 @@ final class Shim: NSObject, NSApplicationDelegate {
         case .about:
             NSApp.activate(ignoringOtherApps: true)
             NSApp.orderFrontStandardAboutPanel(nil)
+        case .closeWindows: NSApp.windows.filter { $0.styleMask.contains(.closable) }.forEach { $0.close() }
         case .quit: NSApp.terminate(nil)
         }
     }
 
     private func perform(_ action: HotAction) {
         switch action {
-        case .open: open { $0.ui("") }
+        case .open: openOverSire()
         case .newItem: newItem()
         case .newSession: open { $0.ui("sessions/new") }
         case .snap:
@@ -252,37 +257,26 @@ final class Shim: NSObject, NSApplicationDelegate {
     private func open(_ page: @escaping (Home) -> URL?) {
         if case .connecting = state { return waiting.append { [unowned self] in open(page) } }
         guard let home = state.home else { return notices.own("shim.offline", look.label.sentence, "") }
-        if let url = page(home) { NSWorkspace.shared.open(url) }
+        if let url = page(home) { web.open(url) }
+    }
+
+    /// Shows the open window as it is, else the first page.
+    private func openOverSire() {
+        if web.on, web.front() { return }
+        open { $0.ui("") }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls { open { $0.page(link: url) } }
     }
 
-    /// A second start, for example from Finder, opens the web UI.
+    /// A click on the Dock icon, or a second start, for example from Finder.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         // A click on a notice also starts the app again. The click picks the page.
         DispatchQueue.main.async { [self] in
-            if Date().timeIntervalSince(notices.clicked) > 1 { open { $0.ui("") } }
+            if Date().timeIntervalSince(notices.clicked) > 1, !web.front() { openOverSire() }
         }
         return false
-    }
-
-    /// The Edit menu gives the text fields their keys. A menu bar app shows no menu bar.
-    private static func editMenu() -> NSMenu {
-        let edit = NSMenu(title: "Edit")
-        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
-        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
-        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
-        edit.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
-        let main = NSMenu()
-        let item = NSMenuItem()
-        item.submenu = edit
-        main.addItem(item)
-        return main
     }
 }
 
