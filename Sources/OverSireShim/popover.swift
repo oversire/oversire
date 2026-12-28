@@ -451,7 +451,8 @@ final class PopoverPanel: NSObject, NSPopoverDelegate {
         // A click on the light closes a transient popover before this call. Do not open it again.
         if popover.isShown || Date().timeIntervalSince(closed) < 0.3 { return close() }
         model.opened()
-        NSApp.activate(ignoringOtherApps: true)
+        // With a web window open, an activation moves that window to the front.
+        if NSApp.activationPolicy() != .regular { NSApp.activate(ignoringOtherApps: true) }
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
         popover.contentViewController?.view.window?.makeKey()
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in

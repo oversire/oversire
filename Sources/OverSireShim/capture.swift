@@ -53,10 +53,9 @@ struct SnapWindow: Sendable {
     @MainActor
     static func onScreen() -> [SnapWindow] {
         let main = NSScreen.screens.first?.frame.height ?? 0
-        let me = ProcessInfo.processInfo.processIdentifier
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
         return list.compactMap { info in
-            guard (info[kCGWindowLayer as String] as? Int) == 0, let pid = info[kCGWindowOwnerPID as String] as? pid_t, pid != me,
+            guard (info[kCGWindowLayer as String] as? Int) == 0,
                   let id = info[kCGWindowNumber as String] as? CGWindowID,
                   let bounds = info[kCGWindowBounds as String] as? NSDictionary, let r = CGRect(dictionaryRepresentation: bounds),
                   r.width > 40, r.height > 40 else { return nil }
@@ -87,18 +86,16 @@ final class SnapCapturer {
     private var overlays: [SnapOverlay] = []
     private var windows: [SnapWindow] = []
     private var mode = Mode.window
-    private var previousApp: NSRunningApplication?
 
     init(onShot: @escaping (Shot, _ more: Bool) -> Void) { self.onShot = onShot }
 
+    /// The overlay takes the keys with no activation, so the windows of the app stay behind the others.
     func start() {
         guard overlays.isEmpty else { return cancel() }
         guard CGPreflightScreenCaptureAccess() else { return askPermission() }
-        previousApp = NSWorkspace.shared.frontmostApplication
         windows = SnapWindow.onScreen()
         mode = .window
         overlays = NSScreen.screens.map { SnapOverlay(screen: $0, capturer: self) }
-        NSApp.activate(ignoringOtherApps: true)
         overlays.forEach { $0.orderFrontRegardless() }
         let mouse = NSEvent.mouseLocation
         (overlays.first { $0.frame.contains(mouse) } ?? overlays.first)?.makeKey()
@@ -118,12 +115,6 @@ final class SnapCapturer {
     }
 
     func cancel() {
-        hide()
-        previousApp?.activate()
-        previousApp = nil
-    }
-
-    private func hide() {
         overlays.forEach { $0.orderOut(nil) }
         overlays = []
     }
@@ -160,8 +151,8 @@ final class SnapCapturer {
     }
 
     private func take(_ target: Target, more: Bool) {
-        // The capture leaves the windows of the shim out, so the overlay can stay.
-        if more { hover(at: NSEvent.mouseLocation) } else { hide() }
+        // The capture leaves the overlay out, so it can stay.
+        if more { hover(at: NSEvent.mouseLocation) } else { cancel() }
         Task {
             do {
                 onShot(try await Self.capture(target), more)
@@ -183,8 +174,10 @@ final class SnapCapturer {
         case .area(let r, let id, let frame, let scale, let under):
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             guard let display = content.displays.first(where: { $0.displayID == id }) else { throw CaptureError.gone }
-            let me = content.applications.filter { $0.processID == ProcessInfo.processInfo.processIdentifier }
-            let filter = SCContentFilter(display: display, excludingApplications: me, exceptingWindows: [])
+            let pid = ProcessInfo.processInfo.processIdentifier
+            // Of the app itself, only its normal windows are on a snap, not the overlay.
+            let filter = SCContentFilter(display: display, excludingApplications: content.applications.filter { $0.processID == pid },
+                                         exceptingWindows: content.windows.filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 })
             let full = try await image(filter, config(width: frame.width * scale, height: frame.height * scale))
             guard let part = full.cropping(to: SnapGeometry.pixels(r, display: frame, scale: scale)) else { throw CaptureError.gone }
             return try shot(part, kind: "area", of: under)
