@@ -61,10 +61,14 @@ final class WebPages: NSObject, WKDownloadDelegate {
     }
 
     private func show(_ tab: WebTab) {
-        NSApp.setActivationPolicy(.regular)
+        if NSApp.activationPolicy() != .regular {
+            // An app that is active during the change keeps the menu bar of the app before it.
+            if NSApp.isActive { NSApp.hide(nil) }
+            NSApp.setActivationPolicy(.regular)
+        }
         restore(tab)
         tab.window.makeKeyAndOrderFront(nil)
-        NSApp.activate(ignoringOtherApps: true)
+        DispatchQueue.main.async { NSApp.activate(ignoringOtherApps: true) }
     }
 
     /// Takes the window out of the Dock. Only the selected tab of a group is there.
