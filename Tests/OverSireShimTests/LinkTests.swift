@@ -5,6 +5,26 @@ import XCTest
 final class LinkTests: XCTestCase {
     private let home = Home(machine: "mbp", api: HomeLink.local, token: nil, pages: URL(string: "https://mbp.example.ts.net:7443")!)
 
+    func testAddresses() {
+        let cases: [(String, String?)] = [
+            ("mbp.example.ts.net", "http://mbp.example.ts.net:7690"),
+            (" mbp ", "http://mbp:7690"),
+            ("mbp:8000", "http://mbp:8000"),
+            ("100.64.0.1", "http://100.64.0.1:7690"),
+            ("fd7a:115c:a1e0::1", "http://[fd7a:115c:a1e0::1]:7690"),
+            ("[fd7a:115c:a1e0::1]:8000", "http://[fd7a:115c:a1e0::1]:8000"),
+            ("https://mbp.example.ts.net", "https://mbp.example.ts.net:7443"),
+            ("https://a.example:443", "https://a.example:443"),
+            ("http://mbp.example.ts.net:7690/ui/pair", "http://mbp.example.ts.net:7690"),
+            ("", nil),
+            ("ftp://mbp", nil),
+            ("http://", nil),
+            (":8000", nil),
+            ("mbp:x", nil),
+        ]
+        for (address, want) in cases { XCTAssertEqual(Home.base(address: address)?.absoluteString, want, address) }
+    }
+
     func testLinks() {
         let base = "https://mbp.example.ts.net:7443/ui/"
         let cases: [(String, String?)] = [
