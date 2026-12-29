@@ -28,6 +28,20 @@ final class TabTests: XCTestCase {
         }
     }
 
+    func testPins() throws {
+        let suite = "TabTests-\(UUID().uuidString)"
+        addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        var list = TabList()
+        for page in ["/ui/a", "/ui/b", "/ui/c"] { list.update(list.add(page), title: page.uppercased()) }
+        list.pin(3, true)
+        list.pin(1, true)
+        list.save(defaults)
+        let back = TabList(defaults: defaults)
+        XCTAssertEqual(back.tabs.map { "\($0.page) \($0.title) \($0.pinned)" }, ["/ui/c /UI/C true", "/ui/a /UI/A true"])
+        XCTAssertNil(back.selected)
+    }
+
     func testBackList() {
         func url(_ name: String) -> URL { URL(string: "https://mbp/ui/\(name)")! }
         let many = (0..<12).map(String.init)

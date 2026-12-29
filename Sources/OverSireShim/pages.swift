@@ -11,16 +11,21 @@ final class WebPages: NSObject, ObservableObject, NSWindowDelegate, NSMenuItemVa
     private let defaults: UserDefaults
     /// The last live home. It stays after a loss of the link, so a reload still knows the origin.
     var home: Home?
-    @Published private(set) var list = TabList()
+    @Published private(set) var list: TabList { didSet { list.save(defaults) } }
     /// A tab with no web view loads its page when it is selected.
     private var webs: [Int: WebTab] = [:]
+    /// The closed tabs, the last one at the end. Each keeps its history for Reopen.
+    private var closed: [(page: String, title: String, history: Any?)] = []
     /// The window is open, also when it is in the Dock.
     private var shown = false
     private var asked: Task<URL?, Never>?
     private lazy var bar = NSHostingView(rootView: TabBar(pages: self))
     private lazy var window = makeWindow()
 
-    init(defaults: UserDefaults) { self.defaults = defaults }
+    init(defaults: UserDefaults) {
+        self.defaults = defaults
+        _list = Published(wrappedValue: TabList(defaults: defaults))
+    }
 
     /// The option "Open pages in OverSire".
     var on: Bool {
@@ -75,14 +80,32 @@ final class WebPages: NSObject, ObservableObject, NSWindowDelegate, NSMenuItemVa
     }
 
     func close(_ id: Int) {
-        guard list.close(id) else { return }
-        webs[id] = nil
+        guard let tab = list[id], list.close(id) else { return }
+        drop(tab)
         if let next = list.selected { show(next) } else { window.close() }
     }
 
     func closeOthers(_ id: Int) {
-        list.closeOthers(id).forEach { webs[$0] = nil }
+        let before = list
+        list.closeOthers(id).compactMap { before[$0] }.forEach(drop)
         if let next = list.selected { show(next) }
+    }
+
+    private func drop(_ tab: TabList.Tab) {
+        closed.append((tab.page, tab.title, webs[tab.id]?.web.interactionState))
+        webs[tab.id] = nil
+    }
+
+    @objc func reopenTab(_ sender: Any?) {
+        guard let tab = closed.popLast() else { return }
+        let id = list.add(tab.page)
+        list.update(id, title: tab.title)
+        if let history = tab.history {
+            let web = WebTab(self, id: id)
+            webs[id] = web
+            web.web.interactionState = history
+        }
+        show(id)
     }
 
     func pin(_ id: Int, _ on: Bool) {
@@ -189,6 +212,7 @@ final class WebPages: NSObject, ObservableObject, NSWindowDelegate, NSMenuItemVa
         case #selector(forward): canGoForward
         case #selector(closeTab): list.selected.flatMap { list[$0] }?.pinned == false
         case #selector(selectTab): list.tabs.indices.contains(item.tag - 1)
+        case #selector(reopenTab): !closed.isEmpty
         default: true
         }
     }

@@ -156,6 +156,7 @@ final class StatusMenu: NSObject {
         ])
         add("File", [
             item("New Tab", #selector(WebPages.newTab), "t"),
+            item("Reopen Closed Tab", #selector(WebPages.reopenTab), "T"),
             item("Close Tab", #selector(WebPages.closeTab), "w"),
             item("Close Window", #selector(NSWindow.performClose), "W"),
         ])

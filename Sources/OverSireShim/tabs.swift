@@ -15,9 +15,26 @@ struct TabList: Equatable {
         var pinned: Bool
     }
 
+    private static let key = "pinnedTabs"
+
     private(set) var tabs: [Tab] = []
     private(set) var selected: Int?
     private var last = 0
+
+    init() {}
+
+    /// Only the pinned tabs come back.
+    init(defaults: UserDefaults) {
+        for saved in defaults.array(forKey: Self.key) as? [[String: String]] ?? [] {
+            guard let page = saved["path"] else { continue }
+            last += 1
+            tabs.append(Tab(id: last, page: page, title: saved["title"] ?? "", view: "", pinned: true))
+        }
+    }
+
+    func save(_ defaults: UserDefaults) {
+        defaults.set(tabs.filter(\.pinned).map { ["path": $0.page, "title": $0.title] }, forKey: Self.key)
+    }
 
     subscript(id: Int) -> Tab? { tabs.first { $0.id == id } }
 
