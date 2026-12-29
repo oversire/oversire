@@ -142,6 +142,7 @@ enum TabMessage: Equatable {
 /// The strip in the title bar.
 struct TabBar: View {
     @ObservedObject var pages: WebPages
+    @Environment(\.colorScheme) private var scheme
     @State private var hover: Int?
     @FocusState private var focus: Int?
 
@@ -173,6 +174,15 @@ struct TabBar: View {
         }
         .padding(.leading, 14)
         .font(.system(size: 12, weight: .medium))
+        .foregroundStyle(ink)
+    }
+
+    // The text colors of the web app.
+    private var ink: Color { scheme == .dark ? Self.rgb(0xEEF0F3) : Self.rgb(0x14161A) }
+    private var mute: Color { scheme == .dark ? Self.rgb(0x9DA3AE) : Self.rgb(0x5A606B) }
+
+    private static func rgb(_ hex: Int) -> Color {
+        Color(red: Double(hex >> 16) / 255, green: Double(hex >> 8 & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
     }
 
     private var backRows: some View {
@@ -194,7 +204,7 @@ struct TabBar: View {
                         }
                         .buttonStyle(.plain)
                         .modifier(BarButton())
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(mute)
                         .accessibilityLabel("New tab")
                         .help("New tab")
                     }
@@ -221,7 +231,7 @@ struct TabBar: View {
         return ZStack(alignment: .trailing) {
             Button { pages.show(tab.id) } label: {
                 HStack(spacing: 7) {
-                    Image(systemName: "doc").frame(width: 18, height: 18)
+                    mark(pages.icons[tab.id]).frame(width: 18, height: 18)
                     HStack(spacing: 0) {
                         Text(title.dropLast(tail.count)).lineLimit(1)
                         Text(tail).fixedSize()
@@ -252,13 +262,25 @@ struct TabBar: View {
             .padding(.trailing, 4)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(selected ? .primary : .secondary)
-        .background(RoundedRectangle(cornerRadius: 7).fill(.primary.opacity(selected ? 0.14 : hover == tab.id ? 0.07 : 0)))
+        .foregroundStyle(selected ? ink : mute)
+        .background(RoundedRectangle(cornerRadius: 7).fill(ink.opacity(selected ? 0.14 : hover == tab.id ? 0.07 : 0)))
         .onHover { over in
             if over { hover = tab.id } else if hover == tab.id { hover = nil }
         }
         .help(title)
         .contextMenu { menu(tab) }
+    }
+
+    /// The icon of a page: a sign that takes the text color, or the mark of a project.
+    @ViewBuilder
+    private func mark(_ icon: NSImage?) -> some View {
+        if let icon, icon.isTemplate {
+            Image(nsImage: icon).renderingMode(.template).resizable().frame(width: 14, height: 14)
+        } else if let icon {
+            Image(nsImage: icon).resizable().clipShape(RoundedRectangle(cornerRadius: 5))
+        } else {
+            Image(systemName: "doc")
+        }
     }
 
     @ViewBuilder

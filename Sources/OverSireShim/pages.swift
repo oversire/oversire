@@ -12,6 +12,8 @@ final class WebPages: NSObject, ObservableObject, NSWindowDelegate, NSMenuItemVa
     /// The last live home. It stays after a loss of the link, so a reload still knows the origin.
     var home: Home?
     @Published private(set) var list: TabList { didSet { list.save(defaults) } }
+    /// The mark of the sidebar that each page gives for its tab.
+    @Published private(set) var icons: [Int: NSImage] = [:]
     /// A tab with no web view loads its page when it is selected.
     private var webs: [Int: WebTab] = [:]
     /// The closed tabs, the last one at the end. Each keeps its history for Reopen.
@@ -94,6 +96,7 @@ final class WebPages: NSObject, ObservableObject, NSWindowDelegate, NSMenuItemVa
     private func drop(_ tab: TabList.Tab) {
         closed.append((tab.page, tab.title, webs[tab.id]?.web.interactionState))
         webs[tab.id] = nil
+        icons[tab.id] = nil
     }
 
     @objc func reopenTab(_ sender: Any?) {
@@ -143,10 +146,21 @@ final class WebPages: NSObject, ObservableObject, NSWindowDelegate, NSMenuItemVa
     /// Puts the view of the selected tab into the window.
     private func place(_ tab: WebTab) {
         window.title = list[tab.id].map { $0.title.isEmpty ? "OverSire" : $0.title } ?? "OverSire"
+        paint(tab.web.themeColor)
         guard window.contentView !== tab.view else { return }
         window.contentView = tab.view
         // The keys of the page and of the menu go to the first responder.
         window.makeFirstResponder(tab.view)
+    }
+
+    /// The title bar has the ground color of the page.
+    private func paint(_ color: NSColor?) {
+        window.backgroundColor = color ?? .windowBackgroundColor
+        // Not on the window: the page inherits that, and it must follow the system.
+        bar.appearance = color?.usingColorSpace(.sRGB).flatMap {
+            let dark = 0.299 * $0.redComponent + 0.587 * $0.greenComponent + 0.114 * $0.blueComponent < 0.5
+            return NSAppearance(named: dark ? .darkAqua : .aqua)
+        }
     }
 
     /// A tab has another page, title or view.
@@ -160,7 +174,11 @@ final class WebPages: NSObject, ObservableObject, NSWindowDelegate, NSMenuItemVa
               let said = TabMessage(message.body, mainFrame: message.frameInfo.isMainFrame, from: message.webView?.url, home: home)
         else { return }
         switch said {
-        case .mark(let view, _, _): list.update(id, view: view)
+        case .mark(let view, let data, let template):
+            list.update(id, view: view)
+            let icon = data.flatMap(NSImage.init(data:))
+            icon?.isTemplate = template
+            icons[id] = icon
         case .open(let url): select(url)
         }
     }
@@ -228,6 +246,7 @@ final class WebPages: NSObject, ObservableObject, NSWindowDelegate, NSMenuItemVa
         window.tabbingMode = .disallowed
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .line
         // The empty toolbar makes the title bar high enough for the tabs.
         window.toolbar = NSToolbar()
         window.toolbarStyle = .unifiedCompact
@@ -337,6 +356,7 @@ final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate {
             web.observe(\.url) { [weak self] _, _ in MainActor.assumeIsolated { self?.report() } },
             web.observe(\.canGoBack) { [weak self] _, _ in MainActor.assumeIsolated { self?.report() } },
             web.observe(\.canGoForward) { [weak self] _, _ in MainActor.assumeIsolated { self?.report() } },
+            web.observe(\.themeColor) { [weak self] _, _ in MainActor.assumeIsolated { self?.report() } },
         ]
     }
 
