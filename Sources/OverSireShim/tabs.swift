@@ -87,6 +87,21 @@ struct TabList: Equatable {
     }
 }
 
+/// The rows of the Back list.
+enum BackList {
+    /// Gives the places in `items` (oldest first), the nearest page first. Neighbors with one URL give one row:
+    /// the steps inside an artifact make such neighbors.
+    static func rows(_ items: [(url: URL, title: String)], current: URL?) -> [Int] {
+        var rows: [Int] = []
+        var last = current
+        for i in items.indices.reversed() where items[i].url != last && rows.count < 10 {
+            last = items[i].url
+            rows.append(i)
+        }
+        return rows
+    }
+}
+
 /// What a page tells the window through the handler `oversireTab`.
 enum TabMessage: Equatable {
     case mark(view: String, icon: Data?, template: Bool)
@@ -114,6 +129,42 @@ struct TabBar: View {
     @FocusState private var focus: Int?
 
     var body: some View {
+        HStack(spacing: 2) {
+            Menu { backRows } label: {
+                Image(systemName: "chevron.left")
+            } primaryAction: {
+                pages.back(nil)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .modifier(BarButton())
+            .contextMenu { backRows }
+            .disabled(!pages.canGoBack)
+            .accessibilityLabel("Back")
+            .help("Back. Hold to see the last pages.")
+            Button { pages.forward(nil) } label: {
+                Image(systemName: "chevron.right").frame(width: 30, height: 28).contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .modifier(BarButton())
+            .disabled(!pages.canGoForward)
+            // A plain button does not dim enough by itself.
+            .opacity(pages.canGoForward ? 1 : 0.45)
+            .accessibilityLabel("Forward")
+            .help("Forward")
+            strip.padding(.leading, 10)
+        }
+        .padding(.leading, 14)
+        .font(.system(size: 12, weight: .medium))
+    }
+
+    private var backRows: some View {
+        ForEach(pages.backRows, id: \.place) { row in
+            Button(row.title) { pages.goBack(to: row.place) }
+        }
+    }
+
+    private var strip: some View {
         GeometryReader { space in
             ScrollViewReader { scroll in
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -125,6 +176,7 @@ struct TabBar: View {
                             Image(systemName: "plus").frame(width: 28, height: 28).contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .modifier(BarButton())
                         .foregroundStyle(.secondary)
                         .accessibilityLabel("New tab")
                         .help("New tab")
@@ -136,7 +188,6 @@ struct TabBar: View {
                 }
             }
         }
-        .font(.system(size: 12, weight: .medium))
     }
 
     private func chip(_ tab: TabList.Tab, share: CGFloat) -> some View {
@@ -204,5 +255,18 @@ struct TabBar: View {
         Divider()
         Button("Close tab") { pages.close(tab.id) }.keyboardShortcut("w").disabled(tab.pinned)
         Button("Close the other tabs") { pages.closeOthers(tab.id) }
+    }
+}
+
+/// The shape of a button of the bar under the pointer.
+private struct BarButton: ViewModifier {
+    @State private var over = false
+    @Environment(\.isEnabled) private var enabled
+
+    func body(content: Content) -> some View {
+        content
+            .frame(width: 30, height: 28)
+            .background(RoundedRectangle(cornerRadius: 7).fill(.primary.opacity(over && enabled ? 0.12 : 0)))
+            .onHover { over = $0 }
     }
 }

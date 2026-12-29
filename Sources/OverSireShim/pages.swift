@@ -160,6 +160,21 @@ final class WebPages: NSObject, ObservableObject, NSWindowDelegate, NSMenuItemVa
         if let id = list.selected { show(id) }
     }
 
+    var canGoBack: Bool { current?.web.canGoBack == true }
+    var canGoForward: Bool { current?.web.canGoForward == true }
+
+    /// The Back list of the selected tab, the nearest page first.
+    var backRows: [(place: Int, title: String)] {
+        guard let current else { return [] }
+        let items = current.backList
+        return BackList.rows(items, current: current.web.url).map { ($0, items[$0].title) }
+    }
+
+    func goBack(to place: Int) {
+        guard let web = current?.web, web.backForwardList.backList.indices.contains(place) else { return }
+        web.go(to: web.backForwardList.backList[place])
+    }
+
     @objc func back(_ sender: Any?) { current?.web.goBack() }
     @objc func forward(_ sender: Any?) { current?.web.goForward() }
     @objc func reloadPage(_ sender: Any?) { current?.reload() }
@@ -170,8 +185,8 @@ final class WebPages: NSObject, ObservableObject, NSWindowDelegate, NSMenuItemVa
 
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         switch item.action {
-        case #selector(back): current?.web.canGoBack == true
-        case #selector(forward): current?.web.canGoForward == true
+        case #selector(back): canGoBack
+        case #selector(forward): canGoForward
         case #selector(closeTab): list.selected.flatMap { list[$0] }?.pinned == false
         case #selector(selectTab): list.tabs.indices.contains(item.tag - 1)
         default: true
@@ -272,6 +287,8 @@ final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate {
     private unowned let pages: WebPages
     /// The last `/ui/` page that the main frame asked for. The web view forgets a page that did not load.
     private var wanted: URL?
+    /// The title of each page for the Back list. The history of WebKit can keep an old one.
+    private var titles: [URL: String] = [:]
     private var watches: [NSKeyValueObservation] = []
     private var ended = Date.distantPast
 
@@ -294,10 +311,20 @@ final class WebTab: NSObject, WKNavigationDelegate, WKUIDelegate {
         watches = [
             web.observe(\.title) { [weak self] _, _ in MainActor.assumeIsolated { self?.report() } },
             web.observe(\.url) { [weak self] _, _ in MainActor.assumeIsolated { self?.report() } },
+            web.observe(\.canGoBack) { [weak self] _, _ in MainActor.assumeIsolated { self?.report() } },
+            web.observe(\.canGoForward) { [weak self] _, _ in MainActor.assumeIsolated { self?.report() } },
         ]
     }
 
-    private func report() { pages.changed(self) }
+    private func report() {
+        if let url = web.url, let title { titles[url] = title }
+        pages.changed(self)
+    }
+
+    /// The pages before this one, oldest first.
+    var backList: [(url: URL, title: String)] {
+        web.backForwardList.backList.map { ($0.url, titles[$0.url] ?? $0.title ?? $0.url.path) }
+    }
 
     /// The page that the user sees or waits for.
     var page: URL? { failed ? wanted : web.url ?? wanted }

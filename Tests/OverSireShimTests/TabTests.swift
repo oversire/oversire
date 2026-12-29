@@ -28,6 +28,20 @@ final class TabTests: XCTestCase {
         }
     }
 
+    func testBackList() {
+        func url(_ name: String) -> URL { URL(string: "https://mbp/ui/\(name)")! }
+        let many = (0..<12).map(String.init)
+        let cases: [(String, [String], String, [Int])] = [
+            ("the nearest page is first", ["a", "b", "c"], "d", [2, 1, 0]),
+            ("neighbors join, also with the page itself", ["a", "b", "b", "c", "c"], "c", [2, 0]),
+            ("a page can come two times", ["a", "b", "a"], "c", [2, 1, 0]),
+            ("ten rows at most", many, "x", Array((2..<12).reversed())),
+        ]
+        for (name, pages, current, want) in cases {
+            XCTAssertEqual(BackList.rows(pages.map { (url($0), $0) }, current: url(current)), want, name)
+        }
+    }
+
     func testTabMessage() {
         let home = Home(machine: "mbp", api: HomeLink.local, token: nil, pages: URL(string: "https://mbp.example.ts.net:7443")!)
         let ui = "https://mbp.example.ts.net:7443/ui/project/A"
