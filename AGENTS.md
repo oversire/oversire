@@ -2,7 +2,7 @@
 
 Rules for coding agents in this repository. Also read CONTRIBUTING.md and the AGENTS.md of the workspace root.
 
-This repo is the macOS shim. Read "Browser UI and shim" in the root AGENTS.md before you change a file in `Sources/`. A function that a browser can do goes into the web UI in `cli`, not here. The shim has no vendor code, no action code and no settings other than its own. It has one web view (`pages.swift`), which shows only the `/ui/` pages of the home, with no logic of its own.
+This repo is the macOS shim. Read "Browser UI and shim" in the root AGENTS.md before you change a file in `Sources/`. A function that a browser can do goes into the web UI in `cli`, not here. The shim has no vendor code, no action code and no settings other than its own. It has one window with tabs (`pages.swift`, `tabs.swift`). Its web views show only the `/ui/` pages of the home, with no logic of their own.
 
 The tests decode byte copies of three fixture folders of `cli/contract/fixtures/` in `Tests/OverSireShimTests/fixtures/`: `notice`, `status-light` and `popover`. Do not edit them here.
 

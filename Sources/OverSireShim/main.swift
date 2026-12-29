@@ -270,6 +270,9 @@ final class Shim: NSObject, NSApplicationDelegate {
         for url in urls { open { $0.page(link: url) } }
     }
 
+    /// Cmd-W in a window with no tabs, for example Pair.
+    @objc func closeTab(_ sender: Any?) { NSApp.keyWindow?.performClose(sender) }
+
     /// A click on the Dock icon, or a second start, for example from Finder.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         // A click on a notice also starts the app again. The click picks the page.

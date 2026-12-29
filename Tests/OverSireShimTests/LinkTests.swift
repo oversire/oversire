@@ -58,4 +58,15 @@ final class LinkTests: XCTestCase {
         ]
         for (link, want) in cases { XCTAssertEqual(home.place(URL(string: link)!), want, link) }
     }
+
+    func testSavedPages() {
+        let base = "https://mbp.example.ts.net:7443"
+        let cases: [(String, Bool)] = [
+            ("/ui/item/A-1?x=1", true), ("//evil.example/ui/", false), ("@evil.example/ui/", false),
+            ("/v1/store", false), ("/ui/../v1/store", false),
+        ]
+        for (path, opens) in cases {
+            XCTAssertEqual(home.page(saved: path)?.absoluteString, opens ? base + path : nil, path)
+        }
+    }
 }
