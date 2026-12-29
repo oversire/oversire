@@ -25,3 +25,5 @@ AppIcon.iconset/
 .build/
 .swiftpm/
 __pycache__/
+xcuserdata/
+Mobile/build/
