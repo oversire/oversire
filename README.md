@@ -2,7 +2,7 @@
 
 # OverSire for macOS: the menu bar shim
 
-This repo holds the OverSire shim, a small menu bar app. The product is the daemon `oversire` and its web UI, in [oversire/cli](https://github.com/oversire/cli). The shim does only what a browser cannot do well:
+This repo holds the OverSire shim, a small menu bar app, and the app for [iPhone and iPad](#iphone-and-ipad). The product is the daemon `oversire` and its web UI, in [oversire/cli](https://github.com/oversire/cli). The shim does only what a browser cannot do well:
 
 - **Status light.** The menu bar icon shows the state of your work with a color, a shape and a word. A click opens a small popover with the tabs of the daemon. A row opens its page. A right click opens the menu.
 - **The pages in a window.** The app shows the web UI of the daemon in one window, with tabs that you can pin. A link to another site opens in the default browser.
@@ -54,6 +54,27 @@ To open the pages in the default browser, clear **Open pages in OverSire** in th
 | ⌃Tab and ⌃⇧Tab | Show the next or the previous tab |
 | ⌘Q | Close all windows. The status light stays. |
 | ⌥⌘Q | Quit OverSire |
+
+## iPhone and iPad
+
+The app shows the web UI of the daemon on an iPhone or an iPad, with tabs. It runs on iOS 17 or later. It is not in the App Store: an invited tester gets it in TestFlight.
+
+1. Get the app from TestFlight.
+2. Turn on Tailscale on the device.
+3. Open OverSire. Type the address of the home, for example `mbp.example.ts.net`, and tap **Connect**.
+4. On the home, run `oversire web pair`. Type its 6 digits in the app. You do this one time.
+
+On a wide screen, the bar shows the tabs. Touch and hold a tab to pin it, move it, copy its link or open it in Safari. On a narrow screen, the menu lists the tabs. Touch and hold Back to see the last pages. Pinned tabs and the last page come back after a restart. A download opens the share sheet. A link to another site opens in Safari, as does an artifact of another machine: you pair there again. To use a different home, select **Change home** in the menu.
+
+| Key of a keyboard | Action |
+|---|---|
+| ⌘[ and ⌘] | Back and Forward |
+| ⌘R | Reload the page |
+| ⌘+, ⌘- and ⌘0 | Zoom in, zoom out and actual size |
+| ⌘T | New tab |
+| ⌘W | Close the tab. A pinned tab stays. |
+| ⌘1 to ⌘9 | Show the tab at that place |
+| ⌃Tab and ⌃⇧Tab | Show the next or the previous tab |
 
 ## Hotkeys
 
