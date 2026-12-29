@@ -5,7 +5,7 @@
 This repo holds the OverSire shim, a small menu bar app. The product is the daemon `oversire` and its web UI, in [oversire/cli](https://github.com/oversire/cli). The shim does only what a browser cannot do well:
 
 - **Status light.** The menu bar icon shows the state of your work with a color, a shape and a word. A click opens a small popover with the tabs of the daemon. A row opens its page. A right click opens the menu.
-- **The pages in a window.** The app shows the web UI of the daemon in its own window, with tabs. A link to another site opens in the default browser.
+- **The pages in a window.** The app shows the web UI of the daemon in one window, with tabs that you can pin. A link to another site opens in the default browser.
 - **Global hotkeys.** A hotkey opens a page or starts a capture from any app.
 - **Notices.** The shim shows the notices of the daemon as macOS notifications. A click opens the page. A notice can have buttons, for example Reply.
 - **Screen capture.** The shim takes a screenshot, sends it to the daemon and opens the snap basket.
@@ -32,7 +32,11 @@ The shim connects to the daemon of this Mac. On a Mac with no daemon, pair it wi
 
 ## The window
 
-A page that a tab shows already opens in that tab. Each other page gets a new tab. A Command click in a page also makes a new tab. The Dock icon shows while a window is open.
+The window has one title bar with Back, Forward and the tabs. Each tab has its own history. Hold or right-click Back to see the last pages. A page that a tab shows already opens in that tab. Each other page gets a new tab. A Command click in a page also makes a new tab. The Dock icon shows while the window is open.
+
+Right-click a tab to pin it, move it, copy its link or open it in the browser. A pinned tab stays first and has no close button. A link to another page in a pinned tab opens a new tab. Pinned tabs come back after a restart and load when you select them. A tab cannot be dragged out to a second window.
+
+An artifact of this machine opens in the page. An artifact of another machine opens in the browser.
 
 To open the pages in the default browser, clear **Open pages in OverSire** in the menu of the status light.
 
@@ -42,7 +46,12 @@ To open the pages in the default browser, clear **Open pages in OverSire** in th
 | ⌘R | Reload the page |
 | ⌘+, ⌘- and ⌘0 | Zoom in, zoom out and actual size |
 | ⌘M | Minimize |
-| ⌘W | Close the tab |
+| ⌘T | New tab |
+| ⌘W | Close the tab. A pinned tab stays. |
+| ⇧⌘W | Close the window |
+| ⇧⌘T | Reopen the closed tab |
+| ⌘1 to ⌘9 | Show the tab at that place |
+| ⌃Tab and ⌃⇧Tab | Show the next or the previous tab |
 | ⌘Q | Close all windows. The status light stays. |
 | ⌥⌘Q | Quit OverSire |
 
@@ -68,7 +77,7 @@ The hotkeys need no Accessibility permission. A Mac that pairs keeps the credent
 
 ## Updates
 
-A release build looks for the latest release of `oversire/oversire` on GitHub each hour. It downloads a newer one and checks the Developer ID signature and the notarization. Then a notice asks you to restart. **Check for updates** in the menu does the same at once and gives an answer. A restart closes the tabs. When the new version does not start, the old one comes back and a notice tells you.
+A release build looks for the latest release of `oversire/oversire` on GitHub each hour. It downloads a newer one and checks the Developer ID signature and the notarization. Then a notice asks you to restart. **Check for updates** in the menu does the same at once and gives an answer. A restart keeps only the pinned tabs. When the new version does not start, the old one comes back and a notice tells you.
 
 The daemon updates itself. See [oversire/cli](https://github.com/oversire/cli).
 

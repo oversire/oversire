@@ -20,7 +20,7 @@ CODESIGN_IDENTITY="Developer ID Application: Your Name (TEAMID)" ./build.sh
 
 ## Guidelines
 
-- **Keep it small.** The package has one target, `Sources/OverSireShim`, and its tests. Use Apple frameworks only: no Swift package, and one web view that shows only the `/ui/` pages of the home, with no logic of its own.
+- **Keep it small.** The package has one target, `Sources/OverSireShim`, and its tests. Use Apple frameworks only: no Swift package, and one window with web views that show only the `/ui/` pages of the home, with no logic of their own.
 - **No actions of its own.** The shim shows the buttons that the daemon sends and posts their calls. It posts only to `/v1/` paths of the home daemon.
 - **Accessibility matters.** Color is never the only signal. The status light uses the Okabe-Ito palette, a shape and a word. Each control works with the keyboard.
 - **No telemetry, no GitHub tokens.**

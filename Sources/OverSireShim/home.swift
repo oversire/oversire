@@ -32,6 +32,12 @@ extension Home {
     /// A page that the shim itself names.
     func ui(_ path: String) -> URL { URL(string: "\(pages.absoluteString)/ui/\(path)")! }
 
+    /// The page of a saved path. Nil for each text that `place` does not call a page.
+    func page(saved path: String) -> URL? {
+        guard path.hasPrefix("/"), let url = URL(string: pages.absoluteString + path), case .page = place(url) else { return nil }
+        return url
+    }
+
     /// The page of a route. Nil for a text that is not a route (link.json), so no text leaves `/ui/`.
     func page(route: String, focus: String? = nil) -> URL? {
         var path = route
