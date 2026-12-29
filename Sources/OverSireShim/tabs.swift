@@ -1,0 +1,208 @@
+import AppKit
+import SwiftUI
+
+// The tabs of the web window (OVERSIRE-1501): their order, their pins and the strip in the title bar.
+
+/// Order, pins and selection. The pinned tabs are always first.
+struct TabList: Equatable {
+    struct Tab: Identifiable, Equatable {
+        let id: Int
+        /// The path of the page, with its query. The origin is that of the home.
+        var page: String
+        var title: String
+        /// The part of the title that the strip does not cut, for example "Map".
+        var view: String
+        var pinned: Bool
+    }
+
+    private(set) var tabs: [Tab] = []
+    private(set) var selected: Int?
+    private var last = 0
+
+    subscript(id: Int) -> Tab? { tabs.first { $0.id == id } }
+
+    private func index(_ id: Int) -> Int? { tabs.firstIndex { $0.id == id } }
+
+    mutating func add(_ page: String) -> Int {
+        last += 1
+        tabs.append(Tab(id: last, page: page, title: "", view: "", pinned: false))
+        selected = last
+        return last
+    }
+
+    mutating func update(_ id: Int, page: String? = nil, title: String? = nil, view: String? = nil) {
+        guard let i = index(id) else { return }
+        var tab = tabs[i]
+        tab.page = page ?? tab.page
+        tab.title = title ?? tab.title
+        tab.view = view ?? tab.view
+        if tab != tabs[i] { tabs[i] = tab }
+    }
+
+    mutating func select(_ id: Int) {
+        if index(id) != nil { selected = id }
+    }
+
+    /// The tab `by` places after the selected one. The ends join.
+    mutating func step(_ by: Int) {
+        guard let i = selected.flatMap(index) else { return }
+        selected = tabs[((i + by) % tabs.count + tabs.count) % tabs.count].id
+    }
+
+    /// False for a pinned tab. The next tab gets the selection, else the one before.
+    @discardableResult
+    mutating func close(_ id: Int) -> Bool {
+        guard let i = index(id), !tabs[i].pinned else { return false }
+        tabs.remove(at: i)
+        if selected == id { selected = tabs.isEmpty ? nil : tabs[min(i, tabs.count - 1)].id }
+        return true
+    }
+
+    /// Gives the closed tabs. The pinned tabs stay.
+    mutating func closeOthers(_ id: Int) -> [Int] {
+        guard index(id) != nil else { return [] }
+        let closed = tabs.filter { !$0.pinned && $0.id != id }.map(\.id)
+        tabs.removeAll { closed.contains($0.id) }
+        if let selected, closed.contains(selected) { self.selected = id }
+        return closed
+    }
+
+    /// The tab goes to the line between the pinned tabs and the others.
+    mutating func pin(_ id: Int, _ on: Bool) {
+        guard let i = index(id), tabs[i].pinned != on else { return }
+        var tab = tabs.remove(at: i)
+        tab.pinned = on
+        tabs.insert(tab, at: tabs.count { $0.pinned })
+    }
+
+    /// A tab does not cross that line.
+    func canMove(_ id: Int, by: Int) -> Bool {
+        guard let i = index(id), tabs.indices.contains(i + by) else { return false }
+        return tabs[i + by].pinned == tabs[i].pinned
+    }
+
+    mutating func move(_ id: Int, by: Int) {
+        guard canMove(id, by: by), let i = index(id) else { return }
+        tabs.insert(tabs.remove(at: i), at: i + by)
+    }
+}
+
+/// What a page tells the window through the handler `oversireTab`.
+enum TabMessage: Equatable {
+    case mark(view: String, icon: Data?, template: Bool)
+    case open(URL)
+
+    /// Only a `/ui/` page of the home can speak. A frame of an artifact can call the handler too.
+    init?(_ body: Any, mainFrame: Bool, from url: URL?, home: Home?) {
+        guard mainFrame, let url, let home, case .page = home.place(url), let body = body as? [String: Any] else { return nil }
+        if let path = body["open"] as? String {
+            guard let page = home.page(saved: path) else { return nil }
+            self = .open(page)
+        } else {
+            guard let view = body["view"] as? String, view.count <= 100 else { return nil }
+            let prefix = "data:image/png;base64,"
+            let icon = (body["icon"] as? String).flatMap { $0.hasPrefix(prefix) ? Data(base64Encoded: String($0.dropFirst(prefix.count))) : nil }
+            self = .mark(view: view, icon: icon.flatMap { $0.count <= 65_536 ? $0 : nil }, template: body["template"] as? Bool ?? false)
+        }
+    }
+}
+
+/// The strip in the title bar.
+struct TabBar: View {
+    @ObservedObject var pages: WebPages
+    @State private var hover: Int?
+    @FocusState private var focus: Int?
+
+    var body: some View {
+        GeometryReader { space in
+            ScrollViewReader { scroll in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        // The width that each tab gets when the strip is full. The "+" takes 36 points.
+                        let share = (space.size.width - 36) / CGFloat(max(pages.list.tabs.count, 1)) - 4
+                        ForEach(pages.list.tabs) { tab in chip(tab, share: share).id(tab.id) }
+                        Button { pages.newTab(nil) } label: {
+                            Image(systemName: "plus").frame(width: 28, height: 28).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(.secondary)
+                        .accessibilityLabel("New tab")
+                        .help("New tab")
+                    }
+                    .frame(height: space.size.height)
+                }
+                .onChange(of: pages.list.selected) { id in
+                    if let id { scroll.scrollTo(id) }
+                }
+            }
+        }
+        .font(.system(size: 12, weight: .medium))
+    }
+
+    private func chip(_ tab: TabList.Tab, share: CGFloat) -> some View {
+        let selected = tab.id == pages.list.selected
+        let title = tab.title.isEmpty ? "OverSire" : tab.title
+        func length(_ text: String) -> CGFloat {
+            (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .medium)]).width.rounded(.up)
+        }
+        // 66 is all that is not text: the edges, the icon, the gaps and the close button.
+        let width = min(max(min(length(title) + 66, share), 64), tab.pinned ? 180 : 230)
+        // A narrow tab cuts the whole title. Else the view name stays.
+        var tail = !tab.view.isEmpty && title.hasSuffix(": \(tab.view)") ? ": \(tab.view)" : ""
+        if width - 66 < length(tail) + 24 { tail = "" }
+        return ZStack(alignment: .trailing) {
+            Button { pages.show(tab.id) } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "doc").frame(width: 18, height: 18)
+                    HStack(spacing: 0) {
+                        Text(title.dropLast(tail.count)).lineLimit(1)
+                        Text(tail).fixedSize()
+                    }
+                }
+                .padding(.leading, 9)
+                .padding(.trailing, 31)
+                .frame(width: width, height: 28, alignment: .leading)
+                .contentShape(Rectangle())
+                .clipped()
+            }
+            .focused($focus, equals: tab.id)
+            .accessibilityLabel(tab.pinned ? "\(title), pinned" : title)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            Group {
+                if tab.pinned {
+                    Image(systemName: "pin").font(.system(size: 10)).frame(width: 20, height: 20).accessibilityHidden(true)
+                } else {
+                    Button { pages.close(tab.id) } label: {
+                        Image(systemName: "xmark").font(.system(size: 9, weight: .semibold)).frame(width: 20, height: 20)
+                            .contentShape(Rectangle())
+                    }
+                    .focused($focus, equals: -tab.id)
+                    .opacity(selected || hover == tab.id || focus.map(abs) == tab.id ? 1 : 0)
+                    .accessibilityLabel("Close \(title)")
+                }
+            }
+            .padding(.trailing, 4)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(selected ? .primary : .secondary)
+        .background(RoundedRectangle(cornerRadius: 7).fill(.primary.opacity(selected ? 0.14 : hover == tab.id ? 0.07 : 0)))
+        .onHover { over in
+            if over { hover = tab.id } else if hover == tab.id { hover = nil }
+        }
+        .help(title)
+        .contextMenu { menu(tab) }
+    }
+
+    @ViewBuilder
+    private func menu(_ tab: TabList.Tab) -> some View {
+        Button(tab.pinned ? "Unpin tab" : "Pin tab") { pages.pin(tab.id, !tab.pinned) }
+        Button("Move left") { pages.move(tab.id, by: -1) }.disabled(!pages.list.canMove(tab.id, by: -1))
+        Button("Move right") { pages.move(tab.id, by: 1) }.disabled(!pages.list.canMove(tab.id, by: 1))
+        Divider()
+        Button("Copy link") { pages.copyLink(tab.id) }
+        Button("Open in the browser") { pages.openInBrowser(tab.id) }
+        Divider()
+        Button("Close tab") { pages.close(tab.id) }.keyboardShortcut("w").disabled(tab.pinned)
+        Button("Close the other tabs") { pages.closeOthers(tab.id) }
+    }
+}

@@ -143,7 +143,7 @@ final class StatusMenu: NSObject {
             main.addItem(item)
         }
         // "+" is Shift with "=" on most keyboards. The hidden item takes the key without Shift.
-        let plus = item("Zoom In", #selector(WebTab.zoomIn), "=")
+        let plus = item("Zoom In", #selector(WebPages.zoomIn), "=")
         plus.isHidden = true
         plus.allowsKeyEquivalentWhenHidden = true
         add("OverSire", [
@@ -153,6 +153,11 @@ final class StatusMenu: NSObject {
             item("Hide OverSire", #selector(NSApplication.hide), "h"),
             own("Close All Windows", .closeWindows, "q"),
             own("Quit OverSire", .quit, "q", [.command, .option]),
+        ])
+        add("File", [
+            item("New Tab", #selector(WebPages.newTab), "t"),
+            item("Close Tab", #selector(WebPages.closeTab), "w"),
+            item("Close Window", #selector(NSWindow.performClose), "W"),
         ])
         add("Edit", [
             item("Undo", Selector(("undo:")), "z"),
@@ -164,21 +169,30 @@ final class StatusMenu: NSObject {
             item("Select All", #selector(NSText.selectAll), "a"),
         ])
         add("View", [
-            item("Back", #selector(WKWebView.goBack(_:)), "["),
-            item("Forward", #selector(WKWebView.goForward(_:)), "]"),
-            item("Reload Page", #selector(WebTab.reloadPage), "r"),
+            item("Back", #selector(WebPages.back), "["),
+            item("Forward", #selector(WebPages.forward), "]"),
+            item("Reload Page", #selector(WebPages.reloadPage), "r"),
             .separator(),
-            item("Actual Size", #selector(WebTab.actualSize), "0"),
-            item("Zoom In", #selector(WebTab.zoomIn), "+"),
+            item("Actual Size", #selector(WebPages.actualSize), "0"),
+            item("Zoom In", #selector(WebPages.zoomIn), "+"),
             plus,
-            item("Zoom Out", #selector(WebTab.zoomOut), "-"),
+            item("Zoom Out", #selector(WebPages.zoomOut), "-"),
             .separator(),
-            item("Open in Browser", #selector(WebTab.openInBrowser)),
+            item("Open in Browser", #selector(WebPages.openInBrowser(_:) as (WebPages) -> (Any?) -> Void)),
         ])
+        let places = (1...9).map { place in
+            let tab = item("Tab \(place)", #selector(WebPages.selectTab), "\(place)")
+            tab.tag = place
+            return tab
+        }
         add("Window", [
             item("Minimize", #selector(NSWindow.performMiniaturize), "m"),
-            item("Close", #selector(NSWindow.performClose), "w"),
-        ])
+            .separator(),
+            item("Show Next Tab", #selector(WebPages.nextTab), "\t", .control),
+            // Shift-Tab gives the backtab character.
+            item("Show Previous Tab", #selector(WebPages.previousTab), "\u{19}", [.control, .shift]),
+            .separator(),
+        ] + places)
         return main
     }
 }
