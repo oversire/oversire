@@ -70,3 +70,28 @@ jobs:
         run: |
           CONFIG=debug NO_RESTART=1 CODESIGN_IDENTITY=- ./build.sh
           ./OverSire.app/Contents/MacOS/oversire --selftest
+
+  # The iPhone and iPad app compiles with the two shared files.
+  mobile:
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'macos-15' || fromJSON('["self-hosted","macOS","ARM64"]') }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select Xcode
+        # DEVELOPER_DIR, not sudo xcode-select: the self-hosted Mac has no sudo without a password.
+        run: |
+          v=$(tr -d '[:space:]' < .xcode-version)
+          for app in "/Applications/Xcode_$v.app" /Applications/Xcode.app; do
+            [ "$(defaults read "$app/Contents/version" CFBundleShortVersionString 2>/dev/null)" = "$v" ] || continue
+            echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
+            DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version
+            exit 0
+          done
+          echo "::error::Xcode $v is not installed."
+          exit 1
+      - name: Build
+        run: |
+          xcodebuild build -project Mobile/OverSire.xcodeproj -scheme OverSire -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO -quiet

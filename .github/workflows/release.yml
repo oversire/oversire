@@ -12,6 +12,8 @@ on:
       - 'LICENSE'
       - 'update.sh'
       - 'Tests/**'
+      - 'Mobile/**'
+      - '.github/workflows/mobile.yml'
   workflow_dispatch:
 
 permissions: {}

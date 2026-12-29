@@ -26,6 +26,21 @@ iconutil -c icns AppIcon.iconset -o AppIcon.icns
 render AppIcon.svg 1024 1024 AppIcon.png
 rm -rf AppIcon.iconset
 
+# The icon of the iPhone and iPad app fills the full square with no alpha channel. iOS cuts the corners.
+for text in 'translate(100 100) scale(8.24)' 'rx="22.5"' ' filter="url(#shadow)"' '<rect x="0.25"'; do
+  grep -qF "$text" AppIcon.svg || { echo "AppIcon.svg has no: $text" >&2; exit 1; }
+done
+ios=$(mktemp -d)
+sed -e 's/translate(100 100) scale(8.24)/scale(10.24)/' -e 's/rx="22.5"/rx="0"/' \
+  -e 's/ filter="url(#shadow)"//' -e '/<rect x="0.25"/d' AppIcon.svg > "$ios/icon.svg"
+render "$ios/icon.svg" 1024 1024 "$ios/icon.png"
+# JPEG has no alpha channel.
+sips -s format jpeg -s formatOptions best "$ios/icon.png" --out "$ios/icon.jpg" >/dev/null
+out=../Mobile/App/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+sips -s format png "$ios/icon.jpg" --out $out >/dev/null
+rm -r "$ios"
+sips -g hasAlpha $out | grep -q 'hasAlpha: no'
+
 render OrgAvatar.svg 500 500 org-avatar.png
 
 # Social preview for each repo (1280 × 640).

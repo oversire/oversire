@@ -1,0 +1,107 @@
+name: Mobile
+
+# Each push to main that changes the iPhone and iPad app sends a build to TestFlight. The version is
+# the last mobile/v tag with the patch number plus one. A higher version in the project wins.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'Mobile/**'
+      - 'Sources/OverSireShim/link.swift'
+      - 'Sources/OverSireShim/tablist.swift'
+      - '.github/workflows/mobile.yml'
+  # A TestFlight build stops after 90 days. Each month, so that two runs can fail before that.
+  schedule:
+    - cron: '20 5 1 * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: mobile
+  cancel-in-progress: false
+
+jobs:
+  testflight:
+    # Only the owner can release. The actor of a schedule is not always the owner.
+    if: >-
+      github.repository == 'oversire/oversire' && github.ref == 'refs/heads/main' &&
+      (github.actor == 'flarco' || github.event_name == 'schedule')
+    runs-on: [self-hosted, macOS, ARM64]
+    timeout-minutes: 45
+    # The App Store Connect key lives in this environment. It accepts the main branch only.
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select Xcode
+        # DEVELOPER_DIR, not sudo xcode-select: the self-hosted Mac has no sudo without a password.
+        run: |
+          v=$(tr -d '[:space:]' < .xcode-version)
+          for app in "/Applications/Xcode_$v.app" /Applications/Xcode.app; do
+            [ "$(defaults read "$app/Contents/version" CFBundleShortVersionString 2>/dev/null)" = "$v" ] || continue
+            echo "DEVELOPER_DIR=$app/Contents/Developer" >> "$GITHUB_ENV"
+            DEVELOPER_DIR="$app/Contents/Developer" xcodebuild -version
+            exit 0
+          done
+          echo "::error::Xcode $v is not installed."
+          exit 1
+
+      - name: Test
+        run: swift test --filter 'LinkTests|TabTests'
+
+      - name: Compute version
+        id: version
+        run: |
+          latest=$(git tag -l 'mobile/v*' --sort=-v:refname | head -1)
+          latest=${latest#mobile/v}
+          base=$(sed -n 's/.*MARKETING_VERSION = \([0-9.]*\);.*/\1/p' Mobile/OverSire.xcodeproj/project.pbxproj | head -1)
+          if [ -z "$latest" ]; then
+            next=$base
+          else
+            IFS=. read -r major minor patch <<<"$latest"
+            next="$major.$minor.$((patch + 1))"
+            [ "$(printf '%s\n%s\n' "$next" "$base" | sort -V | tail -1)" = "$base" ] && next=$base
+          fi
+          echo "Version: $next"
+          echo "version=$next" >> "$GITHUB_OUTPUT"
+
+      # No signature here: the upload signs the app. Trebi makes an ad hoc signature before that.
+      - name: Archive
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          # A run that runs again gets a higher build number.
+          BUILD: ${{ github.run_number }}.${{ github.run_attempt }}
+        run: |
+          xcodebuild archive -project Mobile/OverSire.xcodeproj -scheme OverSire -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/dd" -archivePath "$RUNNER_TEMP/OverSire.xcarchive" \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" CODE_SIGNING_ALLOWED=NO
+          codesign --force --sign - "$RUNNER_TEMP/OverSire.xcarchive/Products/Applications/OverSire.app"
+
+      - name: Upload to TestFlight
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+        run: |
+          key="$RUNNER_TEMP/AuthKey.p8"
+          (umask 077; printf '%s' "$ASC_KEY_P8" | base64 --decode > "$key")
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/OverSire.xcarchive" -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist Mobile/ExportOptions.plist -allowProvisioningUpdates \
+            -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+
+      # The API, not a git push: GitHub can refuse a pushed tag on a commit that changes a workflow.
+      - name: Tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/mobile/v$VERSION" -f sha="$GITHUB_SHA"
+
+      - name: Remove the key and the archive
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/OverSire.xcarchive"
