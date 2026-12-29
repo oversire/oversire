@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 import SwiftUI
 import WebKit
 
@@ -238,8 +239,8 @@ final class WebPages: NSObject, ObservableObject, NSWindowDelegate, NSMenuItemVa
     // MARK: Window
 
     private func makeWindow() -> NSWindow {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
-                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let window = PageWindow(contentRect: NSRect(x: 0, y: 0, width: 1200, height: 800),
+                                styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
         window.title = "OverSire"
         window.isReleasedWhenClosed = false
         window.isRestorable = false
@@ -493,5 +494,13 @@ private struct ProblemView: View {
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private final class PageWindow: NSWindow {
+    /// The web view takes Ctrl-Tab for itself, so the menu gets it first.
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if Int(event.keyCode) == kVK_Tab, NSApp.mainMenu?.performKeyEquivalent(with: event) == true { return true }
+        return super.performKeyEquivalent(with: event)
     }
 }

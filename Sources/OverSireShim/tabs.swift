@@ -149,15 +149,17 @@ struct TabBar: View {
     var body: some View {
         HStack(spacing: 2) {
             Menu { backRows } label: {
-                Image(systemName: "chevron.left")
+                Image(systemName: "chevron.left").frame(width: 30, height: 28).contentShape(Rectangle())
             } primaryAction: {
                 pages.back(nil)
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
             .menuIndicator(.hidden)
             .modifier(BarButton())
             .contextMenu { backRows }
             .disabled(!pages.canGoBack)
+            .opacity(pages.canGoBack ? 1 : 0.45)
             .accessibilityLabel("Back")
             .help("Back. Hold to see the last pages.")
             Button { pages.forward(nil) } label: {
