@@ -59,7 +59,7 @@ extension Home {
         let focus = focus.flatMap { $0.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._\-]{0,99}/) == nil ? nil : $0 }
         // For settings, the row is a part of the path.
         if let focus, path.lowercased().hasPrefix("settings") { path += "/\(focus)" }
-        guard path.count <= 256, path.wholeMatch(of: /[A-Za-z]+(\/[A-Za-z0-9][A-Za-z0-9._:\-]{0,99}){0,4}/) != nil else { return nil }
+        guard path.count <= 256, path.wholeMatch(of: /[A-Za-z]+(\/[A-Za-z0-9_][A-Za-z0-9._:\-]{0,99}){0,4}/) != nil else { return nil }
         guard let focus, !path.lowercased().hasPrefix("settings") else { return ui(path) }
         return ui("\(path)?focus=\(focus)")
     }

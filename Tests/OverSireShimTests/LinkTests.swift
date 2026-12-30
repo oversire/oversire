@@ -34,6 +34,7 @@ final class LinkTests: XCTestCase {
             ("oversire://epic/OVERSIRE-1#OVERSIRE-2", "epic/OVERSIRE-1?focus=OVERSIRE-2"),
             ("oversire://settings/agents#queue", "settings/agents/queue"),
             ("oversire://needs/daemon:mbp:q1", "needs/daemon:mbp:q1"),
+            ("oversire://run/flarco/_/1", "run/flarco/_/1"),
             ("oversire://", ""),
             ("oversire://item/..%2F..%2Fv1", nil),
             ("oversire://item/a%20b", nil),
